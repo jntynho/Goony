@@ -1,0 +1,573 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.network.StashDbApiService
+import com.example.network.SubtitleCatScraper
+import com.example.ui.MainViewModel
+import com.example.ui.ScreenState
+import com.example.ui.components.AppTophead
+import com.example.ui.components.NavIconType
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+
+private val SavedModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+
+enum class SavedSceneSortOption(
+    val displayName: String,
+    val subtitle: String,
+    val iconRole: AppIconRole
+) {
+    RECENTLY_SAVED("Recently Saved", "Most recently bookmarked scenes first", AppIconRole.BOOKMARK),
+    JAV_ONLY("Jav Only", "Show only JAV scenes in your saved collection", AppIconRole.SUBTITLE_CAT),
+    ADD_SCENE("Add Scene", "Show manually added scenes only", AppIconRole.ADD_CIRCLE),
+    RELEASE_DATE_NEWEST("Release Date (Newest)", "Newest release date first", AppIconRole.CALENDAR),
+    RELEASE_DATE_OLDEST("Release Date (Oldest)", "Oldest release date first", AppIconRole.CALENDAR),
+    TITLE_AZ("Title (A - Z)", "Alphabetical order from A to Z", AppIconRole.SORT),
+    TITLE_ZA("Title (Z - A)", "Alphabetical order from Z to A", AppIconRole.SORT),
+    DURATION("Duration", "Longest scene duration first", AppIconRole.MOVIE)
+}
+
+/**
+ * Dedicated Saved Scenes screen navigated from the Bookmark icon in the Home top bar.
+ * Displays saved catalog scenes and manual Add Scene entries in a 2-column grid matching Actor.kt's exact design language,
+ * with Add (+), Sort (ModalBottomSheet with Jav Only), and Search actions in the top head.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SavedScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val focusManager = LocalFocusManager.current
+
+    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
+    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
+    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var currentSort by rememberSaveable { mutableStateOf(SavedSceneSortOption.RECENTLY_SAVED) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
+
+    val scrollKey = "saved_scenes_grid"
+    val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initialScroll.first,
+        initialFirstVisibleItemScrollOffset = initialScroll.second
+    )
+
+    BackHandler {
+        when {
+            showSortSheet -> showSortSheet = false
+            activeOverlayCardId != null -> activeOverlayCardId = null
+            isSearchExpanded -> {
+                if (searchQuery.isNotEmpty()) {
+                    searchQuery = ""
+                } else {
+                    isSearchExpanded = false
+                }
+            }
+            else -> onBack()
+        }
+    }
+
+    LaunchedEffect(gridState.isScrollInProgress) {
+        if (gridState.isScrollInProgress) {
+            focusManager.clearFocus()
+        }
+    }
+
+    // Record scroll position when browsing (not during temporary search filtering)
+    LaunchedEffect(gridState, searchQuery) {
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                if (searchQuery.isBlank()) {
+                    viewModel.saveScrollPosition(scrollKey, index, offset)
+                }
+            }
+    }
+
+    val manualAddSceneMap = remember(allLinks) {
+        buildMap<String, Long> {
+            for (link in allLinks) {
+                if (link.stashDbId.isNullOrBlank()) {
+                    put(link.id.trim().lowercase(), link.createdAt)
+                }
+            }
+        }
+    }
+
+    val searchFilteredScenes = remember(savedCatalogScenes, searchQuery, settings.blockMalePerformers) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            savedCatalogScenes
+        } else {
+            savedCatalogScenes.filter { scene ->
+                val searchablePerformers = if (settings.blockMalePerformers) {
+                    scene.femalePerformers
+                } else {
+                    scene.allPerformers.ifEmpty { scene.femalePerformers }
+                }
+                scene.title.lowercase().contains(q) ||
+                    scene.code?.lowercase()?.contains(q) == true ||
+                    scene.studioName?.lowercase()?.contains(q) == true ||
+                    scene.parentStudioName?.lowercase()?.contains(q) == true ||
+                    searchablePerformers.any { it.name.lowercase().contains(q) }
+            }
+        }
+    }
+
+    fun isSceneJav(scene: com.example.network.StashScene): Boolean {
+        if (scene.isJavStash) return true
+        if (!StashDbApiService.extractJavCode(scene.code, scene.title).isNullOrBlank()) return true
+        if (!SubtitleCatScraper.extractFirstJavCode(scene.code, scene.title).isNullOrBlank()) return true
+        return false
+    }
+
+    val javScenesCount = remember(savedCatalogScenes) {
+        savedCatalogScenes.count { isSceneJav(it) }
+    }
+
+    var previousSort by rememberSaveable { mutableStateOf(currentSort.name) }
+    LaunchedEffect(currentSort) {
+        if (previousSort != currentSort.name) {
+            previousSort = currentSort.name
+            activeOverlayCardId = null
+            viewModel.saveScrollPosition(scrollKey, 0, 0)
+            runCatching { gridState.scrollToItem(0) }
+        }
+    }
+
+    var previousSearchQuery by rememberSaveable { mutableStateOf(searchQuery) }
+    LaunchedEffect(searchQuery) {
+        if (previousSearchQuery != searchQuery) {
+            val wasSearching = previousSearchQuery.isNotBlank()
+            previousSearchQuery = searchQuery
+            if (searchQuery.isNotEmpty()) {
+                runCatching { gridState.scrollToItem(0) }
+            } else if (wasSearching) {
+                val saved = viewModel.getScrollPosition(scrollKey)
+                runCatching { gridState.scrollToItem(saved.first, saved.second) }
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = palette.bg,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            AppTophead(
+                title = "Saved",
+                subtitle = if (currentSort == SavedSceneSortOption.JAV_ONLY) "Jav Only" else null,
+                navIconType = NavIconType.BACK,
+                onNavClick = {
+                    if (isSearchExpanded) {
+                        if (searchQuery.isNotEmpty()) {
+                            searchQuery = ""
+                        }
+                        isSearchExpanded = false
+                    } else {
+                        onBack()
+                    }
+                },
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                isSearchExpanded = isSearchExpanded,
+                onSearchExpandedChange = { isSearchExpanded = it },
+                searchPlaceholder = "Search saved scenes, actors, studios...",
+                searchTestTag = "saved_screen_search_input",
+                onSearchSubmit = {
+                    focusManager.clearFocus()
+                },
+                showBorder = false,
+                actions = {
+                    // Add Scene (+) Button - unified visual size (22.dp) with balanced vector
+                    IconButton(
+                        onClick = {
+                            viewModel.navigateTo(ScreenState.AddEditLink(linkId = null))
+                        },
+                        modifier = Modifier.testTag("saved_screen_add_scene_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.ADD),
+                            contentDescription = "Add Scene",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    // Sort Button -> Opens ModalBottomSheet
+                    IconButton(
+                        onClick = { showSortSheet = true },
+                        modifier = Modifier.testTag("saved_screen_sort_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SORT),
+                                contentDescription = "Sort Saved Scenes",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            if (currentSort != SavedSceneSortOption.RECENTLY_SAVED) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                        .border(1.dp, palette.surface, CircleShape)
+                                )
+                            }
+                        }
+                    }
+
+                    // Search Button
+                    IconButton(
+                        onClick = { isSearchExpanded = true },
+                        modifier = Modifier.testTag("saved_screen_search_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH),
+                            contentDescription = "Search Saved Scenes",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            )
+        }
+    ) { paddingValues ->
+        AnimatedContent(
+            targetState = currentSort,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues),
+            transitionSpec = {
+                (
+                    fadeIn(animationSpec = tween(durationMillis = 280, easing = SavedModeTransitionEasing)) +
+                        scaleIn(
+                            initialScale = 0.975f,
+                            animationSpec = tween(durationMillis = 300, easing = SavedModeTransitionEasing)
+                        )
+                    ) togetherWith (
+                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)) +
+                        scaleOut(
+                            targetScale = 0.985f,
+                            animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
+                        )
+                    ) using SizeTransform(clip = false)
+            },
+            label = "saved_scenes_mode_transition"
+        ) { activeSortMode ->
+            val modeScenes = remember(searchFilteredScenes, manualAddSceneMap, activeSortMode) {
+                when (activeSortMode) {
+                    SavedSceneSortOption.RECENTLY_SAVED -> searchFilteredScenes
+                    SavedSceneSortOption.JAV_ONLY -> searchFilteredScenes.filter { scene -> isSceneJav(scene) }
+                    SavedSceneSortOption.ADD_SCENE -> searchFilteredScenes
+                        .filter { scene -> scene.id.trim().lowercase() in manualAddSceneMap }
+                        .sortedByDescending { scene -> manualAddSceneMap[scene.id.trim().lowercase()] ?: 0L }
+                    SavedSceneSortOption.RELEASE_DATE_NEWEST -> searchFilteredScenes.sortedByDescending {
+                        StashDbApiService.parseDateToMillis(it.date) ?: 0L
+                    }
+                    SavedSceneSortOption.RELEASE_DATE_OLDEST -> searchFilteredScenes.sortedBy {
+                        StashDbApiService.parseDateToMillis(it.date) ?: Long.MAX_VALUE
+                    }
+                    SavedSceneSortOption.TITLE_AZ -> searchFilteredScenes.sortedBy { it.title.lowercase() }
+                    SavedSceneSortOption.TITLE_ZA -> searchFilteredScenes.sortedByDescending { it.title.lowercase() }
+                    SavedSceneSortOption.DURATION -> searchFilteredScenes.sortedByDescending { it.durationSeconds ?: 0 }
+                }
+            }
+
+            if (modeScenes.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(
+                                if (activeSortMode == SavedSceneSortOption.JAV_ONLY) {
+                                    AppIconRole.SUBTITLE_CAT
+                                } else {
+                                    AppIconRole.BOOKMARK
+                                }
+                            ),
+                            contentDescription = null,
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = when {
+                                searchQuery.isNotBlank() -> "No saved scenes found for \"$searchQuery\""
+                                activeSortMode == SavedSceneSortOption.JAV_ONLY -> "No saved JAV scenes yet"
+                                activeSortMode == SavedSceneSortOption.ADD_SCENE -> "No manually added scenes yet"
+                                else -> "No saved scenes yet"
+                            },
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                        when {
+                            searchQuery.isNotBlank() -> {
+                                TextButton(onClick = { searchQuery = "" }) {
+                                    Text("Clear Search", color = accent, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            activeSortMode != SavedSceneSortOption.RECENTLY_SAVED -> {
+                                TextButton(onClick = { currentSort = SavedSceneSortOption.RECENTLY_SAVED }) {
+                                    Text("Show All Saved Scenes", color = accent, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            else -> {
+                                Text(
+                                    text = "Tap the Bookmark icon on any scene in Home or Scene Details to save it here.",
+                                    color = palette.textMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("saved_scenes_grid"),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(modeScenes, key = { it.id }) { scene ->
+                        val cardKey = "saved_feed_${scene.id}"
+                        val isSaving = savingSceneIds.contains(scene.id)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = tween(durationMillis = 220),
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    fadeOutSpec = tween(durationMillis = 150)
+                                )
+                        ) {
+                            CompactCatalogLinkCard(
+                                scene = scene,
+                                isDirectVideoSource = false,
+                                isActiveCard = activeOverlayCardId == cardKey,
+                                isSaved = true,
+                                isSaving = isSaving,
+                                onActivate = { activeOverlayCardId = cardKey },
+                                onDismissActive = {
+                                    if (activeOverlayCardId == cardKey) activeOverlayCardId = null
+                                },
+                                onPlay = {
+                                    activeOverlayCardId = null
+                                    viewModel.playHomeCatalogScene(scene)
+                                },
+                                onSave = {
+                                    activeOverlayCardId = null
+                                    viewModel.quickSaveHomeCatalogScene(scene)
+                                },
+                                onActorClick = { perf ->
+                                    activeOverlayCardId = null
+                                    if (perf != null) {
+                                        viewModel.openHomeCatalogActor(scene, perf)
+                                    }
+                                },
+                                onStudioClick = {
+                                    activeOverlayCardId = null
+                                    viewModel.openHomeCatalogStudio(scene)
+                                },
+                                onCardClick = {
+                                    viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSortSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSortSheet = false },
+            sheetState = sheetState,
+            containerColor = palette.dialogBg,
+            contentColor = palette.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 4.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.border.copy(alpha = 0.85f))
+                )
+            },
+            modifier = Modifier.testTag("saved_sort_bottom_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 6.dp, bottom = 20.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Sort by",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                    AnimatedVisibility(
+                        visible = currentSort != SavedSceneSortOption.RECENTLY_SAVED,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(150))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .defaultMinSize(minWidth = 48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    currentSort = SavedSceneSortOption.RECENTLY_SAVED
+                                }
+                                .padding(horizontal = 12.dp)
+                                .testTag("saved_sort_reset_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Reset",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    SavedSceneSortOption.entries.forEach { mode ->
+                        val isSelected = currentSort == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
+                                )
+                                .clickable {
+                                    showSortSheet = false
+                                    if (currentSort != mode) {
+                                        currentSort = mode
+                                    }
+                                }
+                                .defaultMinSize(minHeight = 48.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("saved_sort_option_${mode.name.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = mode.displayName,
+                                fontSize = 15.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) accent else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                    contentDescription = "Selected",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,851 @@
+package com.example.util
+
+import android.util.Base64
+import com.example.data.local.entity.ActorEntity
+import com.example.data.local.entity.LinkEntity
+import com.example.data.local.entity.SettingsEntity
+import com.example.data.local.entity.StudioEntity
+import com.example.network.ChaturbateRoomItem
+import com.example.network.StashPerformer
+import com.example.network.StashScene
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.Deflater
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.math.abs
+
+data class BackupEncodingResult(
+    val payload: String,
+    val payloadHash: String,
+    val legacyEstimatedBytes: Int,
+    val minifiedJsonBytes: Int,
+    val compressedBytes: Int,
+    val savingsPercent: Int,
+    val strippedEmbeddedImagesCount: Int,
+    val linksCount: Int,
+    val actorsCount: Int,
+    val studiosCount: Int,
+    val bookmarksCount: Int,
+    val savedScenesCount: Int,
+    val liveModelsCount: Int,
+    val includesSettings: Boolean = false
+) {
+    val totalItemsCount: Int
+        get() = linksCount + actorsCount + studiosCount + savedScenesCount + liveModelsCount + bookmarksCount
+}
+
+data class DecodedBackupData(
+    val links: List<LinkEntity>,
+    val actors: List<ActorEntity>,
+    val studios: List<StudioEntity>,
+    val bookmarkedIds: Set<String>,
+    val savedCatalogScenes: List<StashScene>,
+    val savedChaturbateModels: List<ChaturbateRoomItem>,
+    val settings: SettingsEntity? = null
+) {
+    val totalItemCount: Int
+        get() = links.size + actors.size + studios.size + savedCatalogScenes.size + savedChaturbateModels.size
+}
+
+/**
+ * Ultra-Compact URL-Only Backup Codec (v3):
+ * 1. Strips all full image binaries, Base64 data URIs, and local content/file blobs — retains ONLY http(s) URLs.
+ * 2. Deduplicates common URL domain prefixes into a compact lookup table (`up`) to shrink URL strings before GZIP.
+ * 3. Eliminates null/empty/default values and duplicated URL fields (`originalImageUrl` / `originalGalleryUrls`).
+ * 4. Includes complete App Settings & Customizations (`st`) alongside library items.
+ * 5. Compresses UTF-8 JSON with maximum GZIP compression (level 9) + SHA-256 content hash (`h`) for zero-egress delta checks.
+ * 6. Maintains full backward compatibility with v2 and v1 backups.
+ */
+object CloudBackupCodec {
+
+    private const val MAX_URL_LENGTH = 2048
+
+    private val COMMON_URL_PREFIXES = listOf(
+        "https://stashdb.org/images/",
+        "https://javstash.org/images/",
+        "https://thumb.live.mmcdn.com/riw/",
+        "https://roomimg.stream.highwebmedia.com/riw/",
+        "magnet:?xt=urn:btih:",
+        "https://",
+        "http://"
+    )
+
+    private class MaxCompressionGzipStream(out: ByteArrayOutputStream) : GZIPOutputStream(out) {
+        init {
+            def.setLevel(Deflater.BEST_COMPRESSION)
+        }
+    }
+
+    /**
+     * Retains ONLY valid external HTTP/HTTPS URLs.
+     * Drops Base64 data:image payloads, raw binary strings, content://, or file:// local images.
+     */
+    fun sanitizeExternalUrl(raw: String?, onStripped: (() -> Unit)? = null): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("data:") ||
+            lower.startsWith("content://") ||
+            lower.startsWith("file://") ||
+            lower.contains(";base64,") ||
+            trimmed.length > MAX_URL_LENGTH
+        ) {
+            onStripped?.invoke()
+            return null
+        }
+        return if (lower.startsWith("https://") || lower.startsWith("http://")) {
+            trimmed
+        } else {
+            onStripped?.invoke()
+            null
+        }
+    }
+
+    private fun compressUrlToken(url: String?, prefixes: List<String>): String? {
+        if (url.isNullOrBlank()) return null
+        for (i in prefixes.indices) {
+            val p = prefixes[i]
+            if (url.startsWith(p, ignoreCase = true)) {
+                return "~$i~${url.substring(p.length)}"
+            }
+        }
+        return url
+    }
+
+    private fun expandUrlToken(token: String?, prefixes: List<String>): String? {
+        val trimmed = token?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("~")) {
+            val secondTilde = trimmed.indexOf('~', startIndex = 1)
+            if (secondTilde in 2..4) {
+                val idx = trimmed.substring(1, secondTilde).toIntOrNull()
+                if (idx != null && idx in prefixes.indices) {
+                    return prefixes[idx] + trimmed.substring(secondTilde + 1)
+                }
+            }
+        }
+        return trimmed
+    }
+
+    private fun sanitizeUrlList(urls: List<String>, onStripped: (() -> Unit)? = null): List<String> {
+        if (urls.isEmpty()) return emptyList()
+        val result = ArrayList<String>(urls.size)
+        for (url in urls) {
+            val clean = sanitizeExternalUrl(url, onStripped)
+            if (!clean.isNullOrEmpty() && !result.contains(clean)) {
+                result.add(clean)
+            }
+        }
+        return result
+    }
+
+    fun sha256Hex(input: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input)
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format("%02x", b))
+        }
+        return sb.toString()
+    }
+
+    fun encode(
+        links: List<LinkEntity>,
+        actors: List<ActorEntity>,
+        studios: List<StudioEntity>,
+        bookmarkedIds: Set<String>,
+        savedCatalogScenes: List<StashScene>,
+        savedChaturbateModels: List<ChaturbateRoomItem>,
+        settings: SettingsEntity? = null,
+        compress: Boolean = true
+    ): BackupEncodingResult {
+        var strippedImages = 0
+        val onStrip: () -> Unit = { strippedImages++ }
+        val prefixes = COMMON_URL_PREFIXES
+
+        val compactRoot = JSONObject()
+        compactRoot.put("v", 3)
+        compactRoot.put("up", JSONArray(prefixes))
+
+        // 1. Links (URL-only + prefix dictionary, omit nulls/empty/defaults)
+        if (links.isNotEmpty()) {
+            val linksArr = JSONArray()
+            for (l in links) {
+                val obj = JSONObject()
+                obj.put("i", l.id)
+                l.stashDbId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
+                obj.put("t", l.title)
+
+                val cleanCover = sanitizeExternalUrl(l.coverImage, onStrip)
+                compressUrlToken(cleanCover, prefixes)?.let { obj.put("c", it) }
+                if (abs(l.coverOffset - 50f) > 0.01f) obj.put("co", l.coverOffset.toDouble())
+                if (l.aspectRatio != "16:9" && l.aspectRatio.isNotBlank()) obj.put("ar", l.aspectRatio)
+
+                compressUrlToken(l.urlHD?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("uh", it) }
+                compressUrlToken(l.url4K?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("u4", it) }
+                compressUrlToken(l.urlVR?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("uv", it) }
+                compressUrlToken(l.magnet?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("mh", it) }
+                compressUrlToken(l.magnet4K?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("m4", it) }
+                compressUrlToken(l.magnetVR?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("mv", it) }
+                compressUrlToken(l.torrentUrlHD?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("th", it) }
+                compressUrlToken(l.torrentUrl4K?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("t4", it) }
+                compressUrlToken(l.torrentUrlVR?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("tv", it) }
+                l.torrentSiteName?.takeIf { it.isNotBlank() }?.let { obj.put("ts", it) }
+                if (l.qualityPreference != "original" && l.qualityPreference.isNotBlank()) {
+                    obj.put("qp", l.qualityPreference)
+                }
+                compressUrlToken(sanitizeExternalUrl(l.galleryScraperUrl, onStrip), prefixes)?.let { obj.put("gs", it) }
+
+                val cleanGallery = sanitizeUrlList(l.galleryUrls, onStrip)
+                if (cleanGallery.isNotEmpty()) {
+                    obj.put("g", JSONArray(cleanGallery.mapNotNull { compressUrlToken(it, prefixes) }))
+                }
+                val cleanOrigGallery = sanitizeUrlList(l.originalGalleryUrls, onStrip)
+                if (cleanOrigGallery.isNotEmpty() && cleanOrigGallery != cleanGallery) {
+                    obj.put("og", JSONArray(cleanOrigGallery.mapNotNull { compressUrlToken(it, prefixes) }))
+                }
+
+                if (l.actorIds.isNotEmpty()) obj.put("a", JSONArray(l.actorIds))
+                if (l.studioIds.isNotEmpty()) obj.put("s", JSONArray(l.studioIds))
+                l.assignedDate?.let { obj.put("ad", it) }
+                obj.put("ca", l.createdAt)
+                linksArr.put(obj)
+            }
+            compactRoot.put("l", linksArr)
+        }
+
+        // 2. Bookmarks
+        if (bookmarkedIds.isNotEmpty()) {
+            compactRoot.put("bm", JSONArray(bookmarkedIds.sorted()))
+        }
+
+        // 3. Actors (URL-only images + prefix compression, omit default offsets/zoom)
+        if (actors.isNotEmpty()) {
+            val actorsArr = JSONArray()
+            for (a in actors) {
+                val obj = JSONObject()
+                obj.put("i", a.id)
+                a.stashDbId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
+                obj.put("n", a.name)
+
+                val cleanImg = sanitizeExternalUrl(a.imageUrl, onStrip)
+                compressUrlToken(cleanImg, prefixes)?.let { obj.put("im", it) }
+                val cleanOrigImg = sanitizeExternalUrl(a.originalImageUrl, onStrip)
+                if (!cleanOrigImg.isNullOrEmpty() && cleanOrigImg != cleanImg) {
+                    compressUrlToken(cleanOrigImg, prefixes)?.let { obj.put("oi", it) }
+                }
+
+                if (abs(a.imagePositionX - 50f) > 0.01f) obj.put("px", a.imagePositionX.toDouble())
+                if (abs(a.imagePositionY - 0f) > 0.01f) obj.put("py", a.imagePositionY.toDouble())
+                if (abs(a.imageZoom - 1.0f) > 0.01f) obj.put("pz", a.imageZoom.toDouble())
+                compressUrlToken(a.instagramUrl?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("ig", it) }
+                compressUrlToken(a.twitterUrl?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("tw", it) }
+                compressUrlToken(a.onlyFansUrl?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("of", it) }
+                if (a.isJavStash) obj.put("j", true)
+                actorsArr.put(obj)
+            }
+            compactRoot.put("a", actorsArr)
+        }
+
+        // 4. Studios (URL-only logo/banner + prefix compression)
+        if (studios.isNotEmpty()) {
+            val studiosArr = JSONArray()
+            for (s in studios) {
+                val obj = JSONObject()
+                obj.put("i", s.id)
+                s.stashDbId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
+                obj.put("n", s.name)
+                compressUrlToken(sanitizeExternalUrl(s.logoUrl, onStrip), prefixes)?.let { obj.put("lg", it) }
+                s.logoBgColor?.takeIf { it.isNotBlank() }?.let { obj.put("lc", it) }
+                val cleanImg = sanitizeExternalUrl(s.imageUrl, onStrip)
+                compressUrlToken(cleanImg, prefixes)?.let { obj.put("im", it) }
+                val cleanOrig = sanitizeExternalUrl(s.originalImageUrl, onStrip)
+                if (!cleanOrig.isNullOrEmpty() && cleanOrig != cleanImg) {
+                    compressUrlToken(cleanOrig, prefixes)?.let { obj.put("oi", it) }
+                }
+                if (s.isJavStash) obj.put("j", true)
+                studiosArr.put(obj)
+            }
+            compactRoot.put("s", studiosArr)
+        }
+
+        // 5. Saved Catalog Scenes (compact URL-only metadata + prefix compression)
+        if (savedCatalogScenes.isNotEmpty()) {
+            val scArr = JSONArray()
+            for (sc in savedCatalogScenes) {
+                val obj = JSONObject()
+                obj.put("i", sc.id)
+                obj.put("t", sc.title)
+                sc.code?.takeIf { it.isNotBlank() }?.let { obj.put("cd", it) }
+                sc.date?.takeIf { it.isNotBlank() }?.let { obj.put("dt", it) }
+                sc.studioId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
+                sc.studioName?.takeIf { it.isNotBlank() }?.let { obj.put("sn", it) }
+                compressUrlToken(sanitizeExternalUrl(sc.studioLogo, onStrip), prefixes)?.let { obj.put("sl", it) }
+                sc.parentStudioId?.takeIf { it.isNotBlank() }?.let { obj.put("psi", it) }
+                sc.parentStudioName?.takeIf { it.isNotBlank() }?.let { obj.put("psn", it) }
+                compressUrlToken(sanitizeExternalUrl(sc.coverUrl, onStrip), prefixes)?.let { obj.put("c", it) }
+                sc.durationSeconds?.takeIf { it > 0 }?.let { obj.put("dur", it) }
+                sc.director?.takeIf { it.isNotBlank() }?.let { obj.put("dir", it) }
+                compressUrlToken(sc.studioUrl?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("su", it) }
+                if (sc.isJavStash) obj.put("j", true)
+
+                val perfs = if (sc.femalePerformers.isNotEmpty()) sc.femalePerformers else sc.allPerformers
+                if (perfs.isNotEmpty()) {
+                    val pArr = JSONArray()
+                    for (p in perfs) {
+                        val pObj = JSONObject()
+                        pObj.put("i", p.id)
+                        pObj.put("n", p.name)
+                        p.gender?.takeIf { it.isNotBlank() && it != "FEMALE" }?.let { pObj.put("g", it) }
+                        compressUrlToken(sanitizeExternalUrl(p.imageUrl, onStrip), prefixes)?.let { pObj.put("im", it) }
+                        if (p.isJavStash) pObj.put("j", true)
+                        pArr.put(pObj)
+                    }
+                    obj.put("p", pArr)
+                }
+                scArr.put(obj)
+            }
+            compactRoot.put("sc", scArr)
+        }
+
+        // 6. Saved Chaturbate Models (compact URL-only metadata)
+        if (savedChaturbateModels.isNotEmpty()) {
+            val cbArr = JSONArray()
+            for (m in savedChaturbateModels) {
+                val obj = JSONObject()
+                obj.put("u", m.username)
+                m.displayAge?.takeIf { it in 18..98 }?.let { obj.put("age", it) }
+                if (m.gender != "f" && m.gender.isNotBlank()) obj.put("g", m.gender)
+                m.location.takeIf { it.isNotBlank() }?.let { obj.put("loc", it) }
+                m.country.takeIf { it.isNotBlank() }?.let { obj.put("co", it) }
+                if (m.roomSubject.isNotBlank()) obj.put("rs", m.roomSubject)
+                if (m.tags.isNotEmpty()) obj.put("tg", JSONArray(m.tags))
+                if (m.numFollowers > 0) obj.put("nf", m.numFollowers)
+                compressUrlToken(sanitizeExternalUrl(m.thumbnailUrl, onStrip), prefixes)?.let { obj.put("th", it) }
+                compressUrlToken(sanitizeExternalUrl(m.avatarUrl, onStrip), prefixes)?.let { obj.put("av", it) }
+                if (m.savedAt > 0L) obj.put("sa", m.savedAt)
+                if (m.realName.isNotBlank()) obj.put("rn", m.realName)
+                cbArr.put(obj)
+            }
+            compactRoot.put("cb", cbArr)
+        }
+
+        // 7. Complete App Settings & Customizations (delta-encoded against defaults)
+        if (settings != null) {
+            val def = SettingsEntity()
+            val stObj = JSONObject()
+            if (settings.currentTheme != def.currentTheme) stObj.put("th", settings.currentTheme)
+            if (settings.accentColorHex != def.accentColorHex) stObj.put("ac", settings.accentColorHex)
+            if (settings.iconStyle != def.iconStyle) stObj.put("ic", settings.iconStyle)
+            if (settings.enableSubtitleCat != def.enableSubtitleCat) stObj.put("sc", settings.enableSubtitleCat)
+            if (settings.preferredCaptionLang != def.preferredCaptionLang) stObj.put("pl", settings.preferredCaptionLang)
+            if (settings.enableAiCaptionFallback != def.enableAiCaptionFallback) stObj.put("af", settings.enableAiCaptionFallback)
+            if (settings.translateDescriptions != def.translateDescriptions) stObj.put("td", settings.translateDescriptions)
+            if (settings.descriptionTargetLang != def.descriptionTargetLang) stObj.put("dl", settings.descriptionTargetLang)
+            if (settings.adaptiveCoverAspectRatio != def.adaptiveCoverAspectRatio) stObj.put("ar", settings.adaptiveCoverAspectRatio)
+            if (settings.showManagementCards != def.showManagementCards) stObj.put("mc", settings.showManagementCards)
+            if (settings.enableVideoPlayerGestures != def.enableVideoPlayerGestures) stObj.put("vg", settings.enableVideoPlayerGestures)
+            if (settings.lockInlinePlayerPortrait != def.lockInlinePlayerPortrait) stObj.put("lp", settings.lockInlinePlayerPortrait)
+            if (settings.debridOrder != def.debridOrder) stObj.put("do", settings.debridOrder)
+            if (settings.enableStudioFilter != def.enableStudioFilter) stObj.put("sf", settings.enableStudioFilter)
+            if (settings.blockMalePerformers != def.blockMalePerformers) stObj.put("bm", settings.blockMalePerformers)
+            if (settings.blockedStudioNames.isNotEmpty()) stObj.put("bsn", JSONArray(settings.blockedStudioNames))
+            if (settings.blockedStudioIds.isNotEmpty()) stObj.put("bsi", JSONArray(settings.blockedStudioIds))
+            if (settings.navBarHeightDp != def.navBarHeightDp) stObj.put("nh", settings.navBarHeightDp)
+            if (abs(settings.navBarTransparency - def.navBarTransparency) > 0.01f) stObj.put("nt", settings.navBarTransparency.toDouble())
+            if (settings.navBarBlurDp != def.navBarBlurDp) stObj.put("nb", settings.navBarBlurDp)
+            if (settings.navBarActiveTabBlurDp != def.navBarActiveTabBlurDp) stObj.put("nab", settings.navBarActiveTabBlurDp)
+            if (abs(settings.navBarActiveTabIntensity - def.navBarActiveTabIntensity) > 0.01f) stObj.put("nai", settings.navBarActiveTabIntensity.toDouble())
+            if (settings.catalogOrder.isNotEmpty()) stObj.put("co", JSONArray(settings.catalogOrder))
+            if (settings.disabledCatalogIds.isNotEmpty()) stObj.put("dc", JSONArray(settings.disabledCatalogIds))
+            if (settings.logoOnLandscape != def.logoOnLandscape) stObj.put("ll", settings.logoOnLandscape)
+            if (settings.logoOnDetails != def.logoOnDetails) stObj.put("lod", settings.logoOnDetails)
+            if (settings.blurCovers != def.blurCovers) stObj.put("bc", settings.blurCovers)
+            if (settings.defaultAspectRatio != def.defaultAspectRatio) stObj.put("dar", settings.defaultAspectRatio)
+            if (settings.transitionStyle != def.transitionStyle) stObj.put("ts", settings.transitionStyle)
+            if (settings.studioLogoConfigsJson.isNotBlank() && settings.studioLogoConfigsJson != "{}") {
+                stObj.put("slc", settings.studioLogoConfigsJson)
+            }
+            if (settings.cardDepthConfigJson.isNotBlank() && settings.cardDepthConfigJson != "{}") {
+                stObj.put("cdc", settings.cardDepthConfigJson)
+            }
+            if (settings.edgeEffectEnabled != def.edgeEffectEnabled) stObj.put("ee", settings.edgeEffectEnabled)
+            if (settings.betaTestPrivacy != def.betaTestPrivacy) stObj.put("bp", settings.betaTestPrivacy)
+            if (settings.torboxApiKey.isNotBlank() && settings.torboxApiKey != def.torboxApiKey) stObj.put("tk", settings.torboxApiKey)
+            if (settings.realDebridApiKey.isNotBlank() && settings.realDebridApiKey != def.realDebridApiKey) stObj.put("rk", settings.realDebridApiKey)
+            if (settings.stashDbApiKey.isNotBlank() && settings.stashDbApiKey != def.stashDbApiKey) stObj.put("sk", settings.stashDbApiKey)
+            if (settings.javstashApiKey.isNotBlank() && settings.javstashApiKey != def.javstashApiKey) stObj.put("jk", settings.javstashApiKey)
+            if (settings.geminiApiKey.isNotBlank()) stObj.put("gk", settings.geminiApiKey)
+
+            compactRoot.put("st", stObj)
+        }
+
+        val minifiedJson = compactRoot.toString()
+        val minifiedBytes = minifiedJson.toByteArray(Charsets.UTF_8)
+        val contentHash = sha256Hex(minifiedBytes).take(32)
+
+        // Estimate legacy pretty-printed payload size (uncompressed, with full URLs, nulls & indentation)
+        val prettyOverheadEstimate = (minifiedBytes.size * 1.65).toInt() +
+            (links.size * 210) + (actors.size * 110) + (studios.size * 95) + (savedCatalogScenes.size * 160)
+
+        val finalPayload: String
+        val compressedByteCount: Int
+
+        if (compress) {
+            val gzOut = ByteArrayOutputStream()
+            MaxCompressionGzipStream(gzOut).use { gzip ->
+                gzip.write(minifiedBytes)
+            }
+            val gzBase64 = Base64.encodeToString(gzOut.toByteArray(), Base64.NO_WRAP)
+            val wrappedJson = JSONObject().apply {
+                put("gv", 3)
+                put("h", contentHash)
+                put("gz", gzBase64)
+            }.toString()
+
+            val wrappedBytes = wrappedJson.toByteArray(Charsets.UTF_8).size
+            if (wrappedBytes < minifiedBytes.size) {
+                finalPayload = wrappedJson
+                compressedByteCount = wrappedBytes
+            } else {
+                finalPayload = minifiedJson
+                compressedByteCount = minifiedBytes.size
+            }
+        } else {
+            finalPayload = minifiedJson
+            compressedByteCount = minifiedBytes.size
+        }
+
+        val baseline = maxOf(prettyOverheadEstimate, compressedByteCount)
+        val savings = if (baseline > 0) {
+            (((baseline - compressedByteCount).toDouble() / baseline.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 99)
+        } else 0
+
+        return BackupEncodingResult(
+            payload = finalPayload,
+            payloadHash = contentHash,
+            legacyEstimatedBytes = baseline,
+            minifiedJsonBytes = minifiedBytes.size,
+            compressedBytes = compressedByteCount,
+            savingsPercent = savings,
+            strippedEmbeddedImagesCount = strippedImages,
+            linksCount = links.size,
+            actorsCount = actors.size,
+            studiosCount = studios.size,
+            bookmarksCount = bookmarkedIds.size,
+            savedScenesCount = savedCatalogScenes.size,
+            liveModelsCount = savedChaturbateModels.size,
+            includesSettings = settings != null
+        )
+    }
+
+    fun decode(rawInput: String, baseSettings: SettingsEntity? = null): Result<DecodedBackupData> {
+        return try {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Backup payload is empty"))
+            }
+
+            val jsonText: String = when {
+                trimmed.startsWith("GV2:") -> {
+                    inflateBase64Gzip(trimmed.removePrefix("GV2:").trim())
+                }
+                trimmed.startsWith("GZIP:") -> {
+                    inflateBase64Gzip(trimmed.removePrefix("GZIP:").trim())
+                }
+                else -> {
+                    val outer = JSONObject(trimmed)
+                    if (outer.optInt("gv", 0) in 2..3 && outer.has("gz")) {
+                        inflateBase64Gzip(outer.getString("gz"))
+                    } else {
+                        trimmed
+                    }
+                }
+            }
+
+            val root = JSONObject(jsonText)
+            val version = root.optInt("v", 1)
+            val decoded = if (version >= 2 && (root.has("l") || root.has("a") || root.has("s") || root.has("sc") || root.has("cb") || root.has("bm") || root.has("st"))) {
+                parseCompactV2OrV3(root, baseSettings)
+            } else {
+                parseLegacyV1(root)
+            }
+            Result.success(decoded)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun inflateBase64Gzip(base64Str: String): String {
+        val compressedBytes = Base64.decode(base64Str, Base64.DEFAULT)
+        GZIPInputStream(ByteArrayInputStream(compressedBytes)).use { gis ->
+            return gis.bufferedReader(Charsets.UTF_8).readText()
+        }
+    }
+
+    private fun parseCompactV2OrV3(root: JSONObject, baseSettings: SettingsEntity?): DecodedBackupData {
+        val prefixes = readStringList(root.optJSONArray("up")).ifEmpty { COMMON_URL_PREFIXES }
+
+        fun readUrl(raw: String?): String? {
+            val expanded = expandUrlToken(raw, prefixes)
+            return sanitizeExternalUrl(expanded)
+        }
+
+        fun readAnyUri(raw: String?): String? {
+            return expandUrlToken(raw, prefixes)?.takeIf { it.isNotBlank() }
+        }
+
+        val actors = mutableListOf<ActorEntity>()
+        root.optJSONArray("a")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("i").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                val img = readUrl(obj.optString("im", "")) ?: ""
+                val origImg = readUrl(obj.optString("oi", "")) ?: img.takeIf { it.isNotEmpty() }
+                actors.add(
+                    ActorEntity(
+                        id = id,
+                        stashDbId = obj.optString("si").takeIf { it.isNotBlank() },
+                        name = obj.optString("n", "Unknown Actor"),
+                        imageUrl = img,
+                        originalImageUrl = origImg,
+                        imagePositionX = obj.optDouble("px", 50.0).toFloat().coerceIn(0f, 100f),
+                        imagePositionY = obj.optDouble("py", 0.0).toFloat().coerceIn(0f, 100f),
+                        imageZoom = obj.optDouble("pz", 1.0).toFloat().coerceIn(1.0f, 3.0f),
+                        instagramUrl = readAnyUri(obj.optString("ig")),
+                        twitterUrl = readAnyUri(obj.optString("tw")),
+                        onlyFansUrl = readAnyUri(obj.optString("of")),
+                        isJavStash = obj.optBoolean("j", false)
+                    )
+                )
+            }
+        }
+
+        val studios = mutableListOf<StudioEntity>()
+        root.optJSONArray("s")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("i").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                val img = readUrl(obj.optString("im", ""))
+                val orig = readUrl(obj.optString("oi", "")) ?: img
+                studios.add(
+                    StudioEntity(
+                        id = id,
+                        stashDbId = obj.optString("si").takeIf { it.isNotBlank() },
+                        name = obj.optString("n", "Unknown Studio"),
+                        imageUrl = img,
+                        logoUrl = readUrl(obj.optString("lg", "")),
+                        logoBgColor = obj.optString("lc").takeIf { it.isNotBlank() },
+                        originalImageUrl = orig,
+                        isJavStash = obj.optBoolean("j", false)
+                    )
+                )
+            }
+        }
+
+        val links = mutableListOf<LinkEntity>()
+        root.optJSONArray("l")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val gallery = readStringList(obj.optJSONArray("g")).mapNotNull { readUrl(it) }
+                val origGalleryRaw = readStringList(obj.optJSONArray("og")).mapNotNull { readUrl(it) }
+                val origGallery = if (origGalleryRaw.isNotEmpty()) origGalleryRaw else gallery
+                links.add(
+                    LinkEntity(
+                        id = obj.optString("i").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+                        stashDbId = obj.optString("si").takeIf { it.isNotBlank() },
+                        title = obj.optString("t", "Imported Scene"),
+                        urlHD = readAnyUri(obj.optString("uh")),
+                        url4K = readAnyUri(obj.optString("u4")),
+                        urlVR = readAnyUri(obj.optString("uv")),
+                        magnet = readAnyUri(obj.optString("mh")),
+                        magnet4K = readAnyUri(obj.optString("m4")),
+                        magnetVR = readAnyUri(obj.optString("mv")),
+                        torrentUrlHD = readAnyUri(obj.optString("th")),
+                        torrentUrl4K = readAnyUri(obj.optString("t4")),
+                        torrentUrlVR = readAnyUri(obj.optString("tv")),
+                        torrentSiteName = obj.optString("ts").takeIf { it.isNotBlank() },
+                        coverImage = readUrl(obj.optString("c", "")) ?: "",
+                        coverOffset = obj.optDouble("co", 50.0).toFloat().coerceIn(0f, 100f),
+                        aspectRatio = obj.optString("ar", "16:9").ifBlank { "16:9" },
+                        galleryUrls = gallery,
+                        originalGalleryUrls = origGallery,
+                        qualityPreference = obj.optString("qp", "original").ifBlank { "original" },
+                        galleryScraperUrl = readUrl(obj.optString("gs", "")),
+                        actorIds = readStringList(obj.optJSONArray("a")),
+                        studioIds = readStringList(obj.optJSONArray("s")),
+                        assignedDate = if (obj.has("ad")) obj.optLong("ad") else null,
+                        createdAt = obj.optLong("ca", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+
+        val bookmarks = readStringList(root.optJSONArray("bm")).toSet()
+
+        val savedScenes = mutableListOf<StashScene>()
+        root.optJSONArray("sc")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("i").trim()
+                val title = obj.optString("t").trim()
+                if (id.isEmpty() || title.isEmpty()) continue
+                val isJav = obj.optBoolean("j", false)
+                val perfs = mutableListOf<StashPerformer>()
+                obj.optJSONArray("p")?.let { pArr ->
+                    for (j in 0 until pArr.length()) {
+                        val pObj = pArr.optJSONObject(j) ?: continue
+                        val pName = pObj.optString("n").trim()
+                        if (pName.isNotEmpty()) {
+                            perfs.add(
+                                StashPerformer(
+                                    id = pObj.optString("i"),
+                                    name = pName,
+                                    gender = pObj.optString("g", "FEMALE").ifBlank { "FEMALE" },
+                                    imageUrl = readUrl(pObj.optString("im", "")),
+                                    isJavStash = pObj.optBoolean("j", isJav)
+                                )
+                            )
+                        }
+                    }
+                }
+                savedScenes.add(
+                    StashScene(
+                        id = id,
+                        title = title,
+                        code = obj.optString("cd").takeIf { it.isNotBlank() },
+                        date = obj.optString("dt").takeIf { it.isNotBlank() },
+                        studioId = obj.optString("si").takeIf { it.isNotBlank() },
+                        studioName = obj.optString("sn").takeIf { it.isNotBlank() },
+                        studioLogo = readUrl(obj.optString("sl", "")),
+                        parentStudioId = obj.optString("psi").takeIf { it.isNotBlank() },
+                        parentStudioName = obj.optString("psn").takeIf { it.isNotBlank() },
+                        coverUrl = readUrl(obj.optString("c", "")),
+                        femalePerformers = perfs,
+                        allPerformers = perfs,
+                        durationSeconds = obj.optInt("dur", -1).takeIf { it > 0 },
+                        director = obj.optString("dir").takeIf { it.isNotBlank() },
+                        studioUrl = readAnyUri(obj.optString("su")),
+                        isJavStash = isJav
+                    )
+                )
+            }
+        }
+
+        val liveModels = mutableListOf<ChaturbateRoomItem>()
+        root.optJSONArray("cb")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val username = obj.optString("u").trim()
+                if (username.isEmpty()) continue
+                val ageVal = obj.optInt("age", -1).takeIf { it in 18..98 }
+                val thumb = readUrl(obj.optString("th", ""))
+                    ?: "https://thumb.live.mmcdn.com/riw/$username.jpg"
+                liveModels.add(
+                    ChaturbateRoomItem(
+                        username = username,
+                        displayAge = ageVal,
+                        gender = obj.optString("g", "f").ifBlank { "f" },
+                        location = obj.optString("loc", ""),
+                        country = obj.optString("co", ""),
+                        currentShow = "public",
+                        roomSubject = obj.optString("rs", ""),
+                        tags = readStringList(obj.optJSONArray("tg")),
+                        isNew = false,
+                        isAgeVerified = true,
+                        isHd = true,
+                        numUsers = 0,
+                        numFollowers = obj.optInt("nf", 0),
+                        thumbnailUrl = thumb,
+                        startTimestamp = 0L,
+                        secondsOnline = 0,
+                        isOnline = false,
+                        savedAt = obj.optLong("sa", System.currentTimeMillis() - i * 1000L),
+                        avatarUrl = readUrl(obj.optString("av", "")) ?: "",
+                        realName = obj.optString("rn", "")
+                    )
+                )
+            }
+        }
+
+        val restoredSettings: SettingsEntity? = root.optJSONObject("st")?.let { stObj ->
+            val base = baseSettings ?: SettingsEntity()
+            base.copy(
+                currentTheme = stObj.optString("th", base.currentTheme).ifBlank { base.currentTheme },
+                accentColorHex = stObj.optString("ac", base.accentColorHex).ifBlank { base.accentColorHex },
+                iconStyle = stObj.optString("ic", base.iconStyle).ifBlank { base.iconStyle },
+                enableSubtitleCat = if (stObj.has("sc")) stObj.optBoolean("sc", base.enableSubtitleCat) else base.enableSubtitleCat,
+                preferredCaptionLang = stObj.optString("pl", base.preferredCaptionLang).ifBlank { base.preferredCaptionLang },
+                enableAiCaptionFallback = if (stObj.has("af")) stObj.optBoolean("af", base.enableAiCaptionFallback) else base.enableAiCaptionFallback,
+                translateDescriptions = if (stObj.has("td")) stObj.optBoolean("td", base.translateDescriptions) else base.translateDescriptions,
+                descriptionTargetLang = stObj.optString("dl", base.descriptionTargetLang).ifBlank { base.descriptionTargetLang },
+                adaptiveCoverAspectRatio = if (stObj.has("ar")) stObj.optBoolean("ar", base.adaptiveCoverAspectRatio) else base.adaptiveCoverAspectRatio,
+                showManagementCards = if (stObj.has("mc")) stObj.optBoolean("mc", base.showManagementCards) else base.showManagementCards,
+                enableVideoPlayerGestures = if (stObj.has("vg")) stObj.optBoolean("vg", base.enableVideoPlayerGestures) else base.enableVideoPlayerGestures,
+                lockInlinePlayerPortrait = if (stObj.has("lp")) stObj.optBoolean("lp", base.lockInlinePlayerPortrait) else base.lockInlinePlayerPortrait,
+                debridOrder = stObj.optString("do", base.debridOrder).ifBlank { base.debridOrder },
+                enableStudioFilter = if (stObj.has("sf")) stObj.optBoolean("sf", base.enableStudioFilter) else base.enableStudioFilter,
+                blockMalePerformers = if (stObj.has("bm")) stObj.optBoolean("bm", base.blockMalePerformers) else base.blockMalePerformers,
+                blockedStudioNames = if (stObj.has("bsn")) readStringList(stObj.optJSONArray("bsn")) else base.blockedStudioNames,
+                blockedStudioIds = if (stObj.has("bsi")) readStringList(stObj.optJSONArray("bsi")) else base.blockedStudioIds,
+                navBarHeightDp = stObj.optInt("nh", base.navBarHeightDp),
+                navBarTransparency = stObj.optDouble("nt", base.navBarTransparency.toDouble()).toFloat(),
+                navBarBlurDp = stObj.optInt("nb", base.navBarBlurDp),
+                navBarActiveTabBlurDp = stObj.optInt("nab", base.navBarActiveTabBlurDp),
+                navBarActiveTabIntensity = stObj.optDouble("nai", base.navBarActiveTabIntensity.toDouble()).toFloat(),
+                catalogOrder = if (stObj.has("co")) readStringList(stObj.optJSONArray("co")) else base.catalogOrder,
+                disabledCatalogIds = if (stObj.has("dc")) readStringList(stObj.optJSONArray("dc")) else base.disabledCatalogIds,
+                logoOnLandscape = if (stObj.has("ll")) stObj.optBoolean("ll", base.logoOnLandscape) else base.logoOnLandscape,
+                logoOnDetails = if (stObj.has("lod")) stObj.optBoolean("lod", base.logoOnDetails) else base.logoOnDetails,
+                blurCovers = if (stObj.has("bc")) stObj.optBoolean("bc", base.blurCovers) else base.blurCovers,
+                defaultAspectRatio = stObj.optString("dar", base.defaultAspectRatio).ifBlank { base.defaultAspectRatio },
+                transitionStyle = if (stObj.has("ts")) stObj.optInt("ts", base.transitionStyle) else base.transitionStyle,
+                studioLogoConfigsJson = stObj.optString("slc", base.studioLogoConfigsJson).ifBlank { base.studioLogoConfigsJson },
+                cardDepthConfigJson = stObj.optString("cdc", base.cardDepthConfigJson).ifBlank { base.cardDepthConfigJson },
+                edgeEffectEnabled = if (stObj.has("ee")) stObj.optBoolean("ee", base.edgeEffectEnabled) else base.edgeEffectEnabled,
+                betaTestPrivacy = if (stObj.has("bp")) stObj.optBoolean("bp", base.betaTestPrivacy) else base.betaTestPrivacy,
+                torboxApiKey = stObj.optString("tk", base.torboxApiKey).ifBlank { base.torboxApiKey },
+                realDebridApiKey = stObj.optString("rk", base.realDebridApiKey).ifBlank { base.realDebridApiKey },
+                stashDbApiKey = stObj.optString("sk", base.stashDbApiKey).ifBlank { base.stashDbApiKey },
+                javstashApiKey = stObj.optString("jk", base.javstashApiKey).ifBlank { base.javstashApiKey },
+                geminiApiKey = stObj.optString("gk", base.geminiApiKey).ifBlank { base.geminiApiKey }
+            )
+        }
+
+        return DecodedBackupData(
+            links = links,
+            actors = actors,
+            studios = studios,
+            bookmarkedIds = bookmarks,
+            savedCatalogScenes = savedScenes,
+            savedChaturbateModels = liveModels,
+            settings = restoredSettings
+        )
+    }
+
+    private fun parseLegacyV1(root: JSONObject): DecodedBackupData {
+        val actors = mutableListOf<ActorEntity>()
+        root.optJSONArray("actors")?.let { actorsArr ->
+            for (i in 0 until actorsArr.length()) {
+                val obj = actorsArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                val stashDbId = if (obj.isNull("stashDbId")) null else obj.optString("stashDbId").takeIf { it.isNotBlank() }
+                val name = obj.optString("name", "Unknown Actor")
+                val imageUrl = sanitizeExternalUrl(obj.optString("imageUrl", "")) ?: ""
+                val origRaw = if (obj.isNull("originalImageUrl")) null else obj.optString("originalImageUrl")
+                val originalImageUrl = sanitizeExternalUrl(origRaw)
+                actors.add(
+                    ActorEntity(
+                        id = id,
+                        stashDbId = stashDbId,
+                        name = name,
+                        imageUrl = imageUrl,
+                        originalImageUrl = originalImageUrl,
+                        imagePositionX = obj.optDouble("imagePositionX", 50.0).toFloat().coerceIn(0f, 100f),
+                        imagePositionY = obj.optDouble("imagePositionY", 0.0).toFloat().coerceIn(0f, 100f),
+                        imageZoom = obj.optDouble("imageZoom", 1.0).toFloat().coerceIn(1.0f, 3.0f)
+                    )
+                )
+            }
+        }
+
+        val studios = mutableListOf<StudioEntity>()
+        root.optJSONArray("studios")?.let { studiosArr ->
+            for (i in 0 until studiosArr.length()) {
+                val obj = studiosArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                val stashDbId = if (obj.isNull("stashDbId")) null else obj.optString("stashDbId").takeIf { it.isNotBlank() }
+                val name = obj.optString("name", "Unknown Studio")
+                val logoUrl = if (obj.isNull("logoUrl")) null else sanitizeExternalUrl(obj.optString("logoUrl"))
+                val logoBgColor = if (obj.isNull("logoBgColor")) null else obj.optString("logoBgColor").takeIf { it.isNotBlank() }
+                val imageUrl = if (obj.isNull("imageUrl")) null else sanitizeExternalUrl(obj.optString("imageUrl"))
+                val originalImageUrl = if (obj.isNull("originalImageUrl")) null else sanitizeExternalUrl(obj.optString("originalImageUrl"))
+                studios.add(
+                    StudioEntity(
+                        id = id,
+                        stashDbId = stashDbId,
+                        name = name,
+                        logoUrl = logoUrl,
+                        logoBgColor = logoBgColor,
+                        imageUrl = imageUrl,
+                        originalImageUrl = originalImageUrl
+                    )
+                )
+            }
+        }
+
+        val links = mutableListOf<LinkEntity>()
+        root.optJSONArray("links")?.let { linksArr ->
+            for (i in 0 until linksArr.length()) {
+                val obj = linksArr.optJSONObject(i) ?: continue
+                val gallery = readStringList(obj.optJSONArray("galleryUrls")).mapNotNull { sanitizeExternalUrl(it) }
+                val origGallery = readStringList(obj.optJSONArray("originalGalleryUrls")).mapNotNull { sanitizeExternalUrl(it) }
+                links.add(
+                    LinkEntity(
+                        id = obj.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+                        stashDbId = if (obj.isNull("stashDbId")) null else obj.optString("stashDbId").takeIf { it.isNotBlank() },
+                        title = obj.optString("title", "Imported Scene"),
+                        coverImage = sanitizeExternalUrl(obj.optString("coverImage", "")) ?: "",
+                        coverOffset = obj.optDouble("coverOffset", 50.0).toFloat().coerceIn(0f, 100f),
+                        urlHD = if (obj.isNull("urlHD")) null else obj.optString("urlHD").takeIf { it.isNotBlank() },
+                        url4K = if (obj.isNull("url4K")) null else obj.optString("url4K").takeIf { it.isNotBlank() },
+                        urlVR = if (obj.isNull("urlVR")) null else obj.optString("urlVR").takeIf { it.isNotBlank() },
+                        magnet = if (obj.isNull("magnet")) null else obj.optString("magnet").takeIf { it.isNotBlank() },
+                        magnet4K = if (obj.isNull("magnet4K")) null else obj.optString("magnet4K").takeIf { it.isNotBlank() },
+                        magnetVR = if (obj.isNull("magnetVR")) null else obj.optString("magnetVR").takeIf { it.isNotBlank() },
+                        torrentUrlHD = if (obj.isNull("torrentUrlHD")) null else obj.optString("torrentUrlHD").takeIf { it.isNotBlank() },
+                        torrentUrl4K = if (obj.isNull("torrentUrl4K")) null else obj.optString("torrentUrl4K").takeIf { it.isNotBlank() },
+                        torrentUrlVR = if (obj.isNull("torrentUrlVR")) null else obj.optString("torrentUrlVR").takeIf { it.isNotBlank() },
+                        torrentSiteName = if (obj.isNull("torrentSiteName")) null else obj.optString("torrentSiteName").takeIf { it.isNotBlank() },
+                        aspectRatio = obj.optString("aspectRatio", "16:9").ifBlank { "16:9" },
+                        galleryUrls = gallery,
+                        originalGalleryUrls = origGallery,
+                        assignedDate = if (obj.isNull("assignedDate")) null else obj.optLong("assignedDate"),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                        actorIds = readStringList(obj.optJSONArray("actorIds")),
+                        studioIds = readStringList(obj.optJSONArray("studioIds"))
+                    )
+                )
+            }
+        }
+
+        val bookmarks = readStringList(root.optJSONArray("bookmarkedIds")).toSet()
+
+        return DecodedBackupData(
+            links = links,
+            actors = actors,
+            studios = studios,
+            bookmarkedIds = bookmarks,
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            settings = null
+        )
+    }
+
+    private fun readStringList(arr: JSONArray?): List<String> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "").trim()
+            if (s.isNotEmpty()) list.add(s)
+        }
+        return list
+    }
+
+    fun formatByteSize(bytes: Int): String = formatByteSize(bytes.toLong().coerceAtLeast(0L))
+
+    fun formatByteSize(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe < 1024L -> "$safe B"
+            safe < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", safe / 1024.0)
+            else -> String.format(java.util.Locale.US, "%.2f MB", safe / (1024.0 * 1024.0))
+        }
+    }
+}

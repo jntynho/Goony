@@ -1,0 +1,254 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.request.ImageRequest
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+import com.example.ui.theme.privacyImageBlur
+
+private val PhotosetCardEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+val PhotosetCardShape: Shape = RoundedCornerShape(16.dp)
+
+/**
+ * Shared sweeping diagonal shimmer brush tuned for the active VaultPalette (Dark, AMOLED, Light).
+ */
+@Composable
+fun rememberPhotosetShimmerBrush(): Brush {
+    val palette = LocalVaultPalette.current
+    val isLight = isAppLightTheme()
+    val transition = rememberInfiniteTransition(label = "photoset_shimmer_transition")
+    val shimmerOffset by transition.animateFloat(
+        initialValue = -350f,
+        targetValue = 1150f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "photoset_shimmer_offset"
+    )
+
+    val baseColor = remember(palette.skeletonBg, palette.cardBg, isLight) {
+        lerp(palette.cardBg, palette.skeletonBg, 0.85f)
+    }
+    val sheenColor = remember(baseColor, isLight) {
+        if (isLight) {
+            lerp(baseColor, Color.White, 0.62f)
+        } else {
+            lerp(baseColor, Color.White, 0.16f)
+        }
+    }
+
+    return Brush.linearGradient(
+        colors = listOf(baseColor, sheenColor, baseColor),
+        start = Offset(shimmerOffset, shimmerOffset * 0.45f),
+        end = Offset(shimmerOffset + 320f, shimmerOffset * 0.45f + 320f)
+    )
+}
+
+/**
+ * Reusable Skeleton Loading card surface with sweeping shimmer and faint gallery watermark.
+ */
+@Composable
+fun PhotosetCardSkeletonLayer(
+    shimmerBrush: Brush,
+    modifier: Modifier = Modifier,
+    showWatermark: Boolean = true
+) {
+    val palette = LocalVaultPalette.current
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(shimmerBrush)
+    ) {
+        if (showWatermark) {
+            Icon(
+                imageVector = appIcon(AppIconRole.CAROUSEL),
+                contentDescription = null,
+                tint = palette.textMuted.copy(alpha = 0.22f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(26.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Borderless Gallery Card shared by PhotosetScreen Masonry Grid and
+ * StashSceneDetailsScreen Photoset Preview Strip.
+ * - Clean borderless rounded surface
+ * - Visible diagonal sweeping skeleton shimmer until the thumbnail finishes loading
+ * - Smooth fade/scale reveal
+ */
+@Composable
+fun PhotosetEditorialCard(
+    imageUrl: String,
+    index: Int,
+    contentDescription: String,
+    isBetaTest: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    imageModifier: Modifier = Modifier.fillMaxSize(),
+    isLoaded: Boolean,
+    onImageSuccess: (AsyncImagePainter.State.Success) -> Unit,
+    onImageError: () -> Unit,
+    shimmerBrush: Brush = rememberPhotosetShimmerBrush()
+) {
+    val context = LocalContext.current
+    val palette = LocalVaultPalette.current
+
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (isLoaded) 1f else 0f,
+        animationSpec = tween(durationMillis = 340, easing = PhotosetCardEaseOut),
+        label = "photoset_editorial_alpha"
+    )
+    val imageScale by animateFloatAsState(
+        targetValue = if (isLoaded) 1f else 1.03f,
+        animationSpec = tween(durationMillis = 360, easing = PhotosetCardEaseOut),
+        label = "photoset_editorial_scale"
+    )
+
+    Box(
+        modifier = modifier
+            .clip(PhotosetCardShape)
+            .background(palette.cardBg)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(imageUrl)
+                .crossfade(false)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            onSuccess = onImageSuccess,
+            onError = { onImageError() },
+            modifier = imageModifier
+                .graphicsLayer {
+                    alpha = imageAlpha
+                    scaleX = imageScale
+                    scaleY = imageScale
+                }
+                .privacyImageBlur(isBetaTest)
+        )
+
+        // Sweeping Skeleton Loading Layer on top until image decode finishes
+        AnimatedVisibility(
+            visible = !isLoaded,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(260, easing = PhotosetCardEaseOut)),
+            modifier = Modifier.matchParentSize()
+        ) {
+            PhotosetCardSkeletonLayer(shimmerBrush = shimmerBrush)
+        }
+    }
+}
+
+/**
+ * Borderless "View More Photos" trailing card for Scene Details Photoset strip.
+ */
+@Composable
+fun PhotosetMoreGalleryCard(
+    remainingCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val isLight = isAppLightTheme()
+
+    val cardBrush = remember(palette.cardBg, palette.surface, accent, isLight) {
+        Brush.verticalGradient(
+            colors = listOf(
+                lerp(palette.cardBg, accent, if (isLight) 0.08f else 0.12f),
+                lerp(palette.surface, Color.Black, if (isLight) 0.03f else 0.35f)
+            )
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .clip(PhotosetCardShape)
+            .background(brush = cardBrush)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = appIcon(AppIconRole.CAROUSEL),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = "+$remainingCount",
+                color = palette.textPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = "Full Gallery",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}

@@ -1,0 +1,822 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.network.KanimeSortOrder
+import com.example.network.KstreamMediaItem
+import com.example.ui.MainViewModel
+import com.example.ui.components.AppLottieLoadingAnimation
+import com.example.ui.components.AppTophead
+import com.example.ui.components.LocalCardEdgeEffectEnabled
+import com.example.ui.components.NavIconType
+import com.example.ui.components.ShimmerBrush
+import com.example.ui.components.cardEdgeEffect
+import com.example.ui.components.vaultTopGlow
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalBetaTestPrivacy
+import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+import com.example.ui.theme.privacyImageBlur
+
+internal const val KANIME_POSTER_ASPECT_RATIO = 268f / 394f
+private val KANIME_CAROUSEL_CARD_WIDTH = 134.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KanimeScreen(
+    viewModel: MainViewModel,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    val catalogStates by viewModel.kanimeCatalogStates.collectAsStateWithLifecycle()
+    val searchFeed by viewModel.kanimeFeed.collectAsStateWithLifecycle()
+    val isSearchLoading by viewModel.isKanimeLoading.collectAsStateWithLifecycle()
+    val isSearchLoadingMore by viewModel.isKanimeLoadingMore.collectAsStateWithLifecycle()
+    val searchError by viewModel.kanimeError.collectAsStateWithLifecycle()
+    val searchCanLoadMore by viewModel.kanimeCanLoadMore.collectAsStateWithLifecycle()
+    val currentSearchQuery by viewModel.kanimeSearchQuery.collectAsStateWithLifecycle()
+
+    var isSearchExpanded by remember { mutableStateOf(false) }
+    var searchInput by remember { mutableStateOf(currentSearchQuery) }
+    var isManualRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentSearchQuery) {
+        searchInput = currentSearchQuery
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.loadAllKanimeCatalogs(forceRefresh = false)
+    }
+
+    val anyCatalogLoading = remember(catalogStates) {
+        KanimeSortOrder.entries.any { catalogStates[it]?.isLoading == true }
+    }
+    LaunchedEffect(anyCatalogLoading) {
+        if (!anyCatalogLoading) {
+            isManualRefreshing = false
+        }
+    }
+
+    // Handle back button: close search input first if open; otherwise clear active search query
+    BackHandler(enabled = isSearchExpanded || currentSearchQuery.isNotEmpty()) {
+        if (isSearchExpanded) {
+            isSearchExpanded = false
+            searchInput = currentSearchQuery
+        } else if (currentSearchQuery.isNotEmpty()) {
+            searchInput = ""
+            viewModel.setKanimeSearchQuery("")
+        }
+    }
+
+    val isSearchMode = currentSearchQuery.isNotBlank()
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = palette.bg,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            AppTophead(
+                title = if (isSearchMode) "Kanime: \"$currentSearchQuery\"" else "Kanime",
+                navIconType = NavIconType.BACK,
+                onNavClick = { viewModel.navigateBack() },
+                searchQuery = searchInput,
+                onSearchQueryChange = { newText ->
+                    searchInput = newText
+                    if (!isSearchExpanded && newText.isEmpty() && currentSearchQuery.isNotEmpty()) {
+                        viewModel.setKanimeSearchQuery("")
+                    }
+                },
+                isSearchExpanded = isSearchExpanded,
+                onSearchExpandedChange = { expanded ->
+                    isSearchExpanded = expanded
+                    if (!expanded && searchInput.isEmpty() && currentSearchQuery.isNotEmpty()) {
+                        viewModel.setKanimeSearchQuery("")
+                    }
+                },
+                searchPlaceholder = "Search Kanime...",
+                searchTestTag = "kanime_header_search_input",
+                onSearchSubmit = {
+                    isSearchExpanded = false
+                    viewModel.setKanimeSearchQuery(searchInput)
+                },
+                enableBackHandler = false,
+                showBorder = false,
+                actions = {
+                    if (isSearchMode) {
+                        IconButton(
+                            onClick = {
+                                searchInput = ""
+                                viewModel.setKanimeSearchQuery("")
+                            },
+                            modifier = Modifier.testTag("kanime_clear_active_search_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                contentDescription = "Clear active search",
+                                tint = palette.textSecondary
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { isSearchExpanded = true },
+                        modifier = Modifier.testTag("kanime_search_action_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH, isActive = isSearchMode),
+                            contentDescription = "Search Kanime",
+                            tint = palette.textPrimary
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding())
+        ) {
+            // Catalogues Carousels Feed (visible when not searching)
+            AnimatedVisibility(
+                visible = !isSearchMode,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy
+                    ),
+                    expandFrom = Alignment.Top
+                ) + fadeIn(tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy
+                    ),
+                    shrinkTowards = Alignment.Top
+                ) + fadeOut(tween(180))
+            ) {
+                val verticalScrollKey = "kanime_catalogs_vertical"
+                val initialVertical = remember { viewModel.getScrollPosition(verticalScrollKey) }
+                val verticalListState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialVertical.first,
+                    initialFirstVisibleItemScrollOffset = initialVertical.second
+                )
+
+                LaunchedEffect(verticalListState) {
+                    snapshotFlow { verticalListState.firstVisibleItemIndex to verticalListState.firstVisibleItemScrollOffset }
+                        .collect { (index, offset) ->
+                            viewModel.saveScrollPosition(verticalScrollKey, index, offset)
+                        }
+                }
+
+                val pullRefreshState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    state = pullRefreshState,
+                    isRefreshing = isManualRefreshing,
+                    onRefresh = {
+                        isManualRefreshing = true
+                        viewModel.loadAllKanimeCatalogs(forceRefresh = true)
+                    },
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullRefreshState,
+                            isRefreshing = isManualRefreshing,
+                            containerColor = palette.dialogBg,
+                            color = accent,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    LazyColumn(
+                        state = verticalListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("kanime_catalog_list"),
+                        contentPadding = PaddingValues(
+                            top = 12.dp,
+                            bottom = 24.dp + navBottomPadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(24.dp)
+                    ) {
+                        items(KanimeSortOrder.entries, key = { it.name }) { order ->
+                            val state = catalogStates[order]
+                                ?: MainViewModel.KanimeCatalogFeedState(isLoading = true)
+                            val rowScrollKey = "kanime_catalog_row_${order.name}"
+
+                            KanimeCatalogCarouselSection(
+                                order = order,
+                                state = state,
+                                onHeaderClick = { viewModel.openKanimeCatalog(order) },
+                                onItemClick = { item -> viewModel.openKanimeItem(item) },
+                                onLoadMore = { viewModel.loadMoreKanimeCatalog(order) },
+                                onRetry = { viewModel.loadKanimeCatalog(order = order, forceRefresh = true) },
+                                initialScroll = viewModel.getScrollPosition(rowScrollKey),
+                                onSaveScroll = { idx, off ->
+                                    viewModel.saveScrollPosition(rowScrollKey, idx, off)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Search Results 2-Column Grid (visible when a search query is active)
+            AnimatedVisibility(
+                visible = isSearchMode,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy
+                    ),
+                    expandFrom = Alignment.Top
+                ) + fadeIn(tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy
+                    ),
+                    shrinkTowards = Alignment.Top
+                ) + fadeOut(tween(180))
+            ) {
+                val searchScrollKey = remember(currentSearchQuery) {
+                    "kanime_search_grid_${currentSearchQuery.trim().lowercase()}"
+                }
+                val initialSearchScroll = remember(searchScrollKey) {
+                    viewModel.getScrollPosition(searchScrollKey)
+                }
+                val searchGridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialSearchScroll.first,
+                    initialFirstVisibleItemScrollOffset = initialSearchScroll.second
+                )
+
+                LaunchedEffect(searchGridState, searchScrollKey, isSearchLoading, searchFeed.isNotEmpty()) {
+                    if (!isSearchLoading && searchFeed.isNotEmpty()) {
+                        snapshotFlow { searchGridState.firstVisibleItemIndex to searchGridState.firstVisibleItemScrollOffset }
+                            .collect { (index, offset) ->
+                                viewModel.saveScrollPosition(searchScrollKey, index, offset)
+                            }
+                    }
+                }
+
+                val shouldLoadMoreSearch by remember(
+                    searchGridState,
+                    searchFeed.size,
+                    searchCanLoadMore,
+                    isSearchLoading,
+                    isSearchLoadingMore
+                ) {
+                    derivedStateOf {
+                        if (!searchCanLoadMore || isSearchLoading || isSearchLoadingMore || searchFeed.isEmpty()) {
+                            false
+                        } else {
+                            val totalItems = searchGridState.layoutInfo.totalItemsCount
+                            val lastVisibleIndex = searchGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            totalItems > 0 && lastVisibleIndex >= totalItems - 4
+                        }
+                    }
+                }
+
+                LaunchedEffect(shouldLoadMoreSearch) {
+                    if (shouldLoadMoreSearch) {
+                        viewModel.loadMoreKanime()
+                    }
+                }
+
+                when {
+                    isSearchLoading && searchFeed.isEmpty() -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("kanime_search_skeleton_grid"),
+                            contentPadding = PaddingValues(
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 12.dp,
+                                bottom = 24.dp + navBottomPadding
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(6) {
+                                KanimePosterCardSkeleton(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+
+                    searchError != null && searchFeed.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = searchError ?: "Failed to load search results",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = { viewModel.loadKanimeFeed(forceRefresh = true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent)
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    searchFeed.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No results found for \"$currentSearchQuery\"",
+                                color = palette.textSecondary,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            state = searchGridState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("kanime_search_results_grid"),
+                            contentPadding = PaddingValues(
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 12.dp,
+                                bottom = 24.dp + navBottomPadding
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(searchFeed, key = { it.id }) { item ->
+                                Box(
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessLow
+                                        )
+                                    )
+                                ) {
+                                    KanimeCleanPosterCard(
+                                        item = item,
+                                        onClick = { viewModel.openKanimeItem(item) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            if (isSearchLoadingMore) {
+                                item(span = { GridItemSpan(2) }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AppLottieLoadingAnimation(
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KanimeCatalogCarouselSection(
+    order: KanimeSortOrder,
+    state: MainViewModel.KanimeCatalogFeedState,
+    onHeaderClick: () -> Unit,
+    onItemClick: (KstreamMediaItem) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    initialScroll: Pair<Int, Int>,
+    onSaveScroll: (Int, Int) -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val sectionTag = "kanime_section_${order.name.lowercase()}"
+
+    val rowState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScroll.first,
+        initialFirstVisibleItemScrollOffset = initialScroll.second
+    )
+
+    LaunchedEffect(rowState, state.isLoading, state.items.isNotEmpty()) {
+        if (!state.isLoading && state.items.isNotEmpty()) {
+            snapshotFlow { rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset }
+                .collect { (index, offset) ->
+                    onSaveScroll(index, offset)
+                }
+        }
+    }
+
+    val shouldTriggerLoadMore by remember(
+        rowState,
+        state.items.size,
+        state.canLoadMore,
+        state.isLoading,
+        state.isLoadingMore
+    ) {
+        derivedStateOf {
+            if (!state.canLoadMore || state.isLoading || state.isLoadingMore || state.items.isEmpty()) {
+                false
+            } else {
+                val lastVisible = rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= (state.items.size - 3).coerceAtLeast(0)
+            }
+        }
+    }
+
+    LaunchedEffect(shouldTriggerLoadMore) {
+        if (shouldTriggerLoadMore) {
+            onLoadMore()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(sectionTag),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Section Header matching Home Catalogues (pure title + circular forward arrow button)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = order.displayName,
+                color = palette.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clickable(onClick = onHeaderClick)
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onHeaderClick)
+                    .testTag("${sectionTag}_header_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(palette.textPrimary.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
+                        contentDescription = "View all ${order.displayName}",
+                        tint = palette.textPrimary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+
+        when {
+            state.isLoading && state.items.isEmpty() -> {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(5, key = { "${sectionTag}_skeleton_$it" }) {
+                        KanimePosterCardSkeleton(
+                            modifier = Modifier.width(KANIME_CAROUSEL_CARD_WIDTH)
+                        )
+                    }
+                }
+            }
+
+            state.items.isEmpty() -> {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .vaultTopGlow(cornerRadius = 16.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.cardBg)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = state.error ?: "No titles available in ${order.displayName}",
+                                color = palette.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Tap retry to reload ${order.displayName}",
+                                color = palette.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        TextButton(
+                            onClick = onRetry,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.textButtonColors(contentColor = accent),
+                            modifier = Modifier.testTag("${sectionTag}_retry_button")
+                        ) {
+                            Text(
+                                text = "Retry",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                LazyRow(
+                    state = rowState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("${sectionTag}_row"),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(state.items, key = { it.id }) { item ->
+                        KanimeCleanPosterCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            modifier = Modifier.width(KANIME_CAROUSEL_CARD_WIDTH)
+                        )
+                    }
+
+                    if (state.isLoadingMore) {
+                        item(key = "${sectionTag}_loading_more") {
+                            KanimePosterCardSkeleton(
+                                modifier = Modifier.width(KANIME_CAROUSEL_CARD_WIDTH)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean Poster Card:
+ * Poster image matching the 268:394 portrait ratio with ShimmerBrush loading reveal,
+ * optional Edge Effect highlight, and single-line title below the card.
+ */
+@Composable
+internal fun KanimeCleanPosterCard(
+    item: KstreamMediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val context = LocalContext.current
+    val isBetaTest = LocalBetaTestPrivacy.current
+    val edgeEffectEnabled = LocalCardEdgeEffectEnabled.current
+
+    var isImageLoaded by remember(item.posterUrl) { mutableStateOf(false) }
+    var isImageError by remember(item.posterUrl) { mutableStateOf(false) }
+
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "poster_alpha"
+    )
+    val imageScale by animateFloatAsState(
+        targetValue = if (isImageLoaded && !isImageError) 1f else 0.96f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "poster_scale"
+    )
+
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .testTag("kanime_poster_card_${item.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(KANIME_POSTER_ASPECT_RATIO)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.cardBg)
+                .cardEdgeEffect(enabled = edgeEffectEnabled, cornerRadiusDp = 12f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!isImageLoaded && !isImageError) {
+                val shimmerBrush = ShimmerBrush(targetValue = 900f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.cardBg)
+                        .background(shimmerBrush)
+                )
+            }
+
+            if (!isImageError) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(item.posterUrl)
+                        .crossfade(260)
+                        .build(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = {
+                        isImageLoaded = true
+                        isImageError = false
+                    },
+                    onError = {
+                        isImageLoaded = true
+                        isImageError = true
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = imageAlpha
+                            scaleX = imageScale
+                            scaleY = imageScale
+                        }
+                        .privacyImageBlur(isBetaTest)
+                )
+            } else {
+                Icon(
+                    imageVector = appIcon(AppIconRole.IMAGE),
+                    contentDescription = "Image Error",
+                    tint = palette.textSecondary.copy(alpha = 0.35f),
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = item.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+internal fun KanimePosterCardSkeleton(
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val shimmerBrush = ShimmerBrush(targetValue = 900f)
+
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(KANIME_POSTER_ASPECT_RATIO)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.cardBg)
+                .background(shimmerBrush)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(18.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.cardBg)
+                    .background(shimmerBrush)
+            )
+        }
+    }
+}

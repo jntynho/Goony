@@ -1,0 +1,1317 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.R
+import com.example.data.local.entity.SettingsEntity
+import com.example.network.AppLanguageOption
+import com.example.network.GoogleTranslateService
+import com.example.ui.SettingsSection
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.VaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+
+@Composable
+fun SettingsMainMenu(
+    modifier: Modifier = Modifier,
+    currentSettings: SettingsEntity,
+    supabaseSyncState: com.example.ui.SupabaseSyncUiState = com.example.ui.SupabaseSyncUiState(),
+    onNavigateTo: (SettingsSection) -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    val profileSubtitle = remember(
+        supabaseSyncState.isAuthenticated,
+        supabaseSyncState.username,
+        supabaseSyncState.uploadedCompressedBytes,
+        supabaseSyncState.awaitingEmailConfirmation
+    ) {
+        when {
+            supabaseSyncState.isAuthenticated -> {
+                val suffix = if (supabaseSyncState.uploadedCompressedBytes > 0) {
+                    " • ${com.example.util.CloudBackupCodec.formatByteSize(supabaseSyncState.uploadedCompressedBytes)} uploaded"
+                } else {
+                    " • Ready to sync"
+                }
+                val handle = supabaseSyncState.username.trim().ifBlank { "Signed in" }
+                "$handle$suffix"
+            }
+            supabaseSyncState.awaitingEmailConfirmation -> {
+                "Pending email confirmation"
+            }
+            else -> "Account sign-in, cloud sync & backup"
+        }
+    }
+
+    Column(
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        GroupedCard {
+            // 1. Profile (Standalone card at top of Settings)
+            SettingsRow(
+                title = "Profile",
+                subtitle = profileSubtitle,
+                iconRole = AppIconRole.ACTOR,
+                avatarUrl = if (supabaseSyncState.isAuthenticated) supabaseSyncState.avatarUrl else null,
+                avatarPosX = supabaseSyncState.avatarPosX,
+                avatarPosY = supabaseSyncState.avatarPosY,
+                avatarZoom = supabaseSyncState.avatarZoom,
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (supabaseSyncState.isAuthenticated) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF30D158))
+                            )
+                        } else if (supabaseSyncState.awaitingEmailConfirmation) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFF9F0A))
+                            )
+                        }
+                        SettingsNavigationChevron()
+                    }
+                },
+                onClick = { onNavigateTo(SettingsSection.PROFILE) },
+                modifier = Modifier.testTag("settings_profile_row")
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        GroupedCard {
+            // 2. Display
+            SettingsRow(
+                title = "Display",
+                subtitle = "Theme, accent & display options",
+                iconRole = AppIconRole.SETTINGS_DISPLAY,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.DISPLAY) }
+            )
+            SettingsDivider()
+            // 3. Captions
+            SettingsRow(
+                title = "Captions",
+                subtitle = if (currentSettings.enableSubtitleCat) {
+                    "SubtitleCat • ${GoogleTranslateService.getLanguageShortName(currentSettings.preferredCaptionLang)}"
+                } else {
+                    "SubtitleCat & description translation"
+                },
+                iconRole = AppIconRole.SETTINGS_CAPTIONS,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.CAPTIONS) },
+                modifier = Modifier.testTag("settings_captions_row")
+            )
+            SettingsDivider()
+            // 4. Privacy
+            SettingsRow(
+                title = "Privacy",
+                subtitle = "Content privacy blur",
+                iconRole = AppIconRole.SETTINGS_PRIVACY,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.PRIVACY) }
+            )
+            SettingsDivider()
+            // 5. Notifications
+            SettingsRow(
+                title = "Notifications",
+                subtitle = "Permissions, alerts & test notification",
+                iconRole = AppIconRole.NOTIFICATION,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.NOTIFICATIONS) }
+            )
+            SettingsDivider()
+            // 6. Integrations
+            SettingsRow(
+                title = "Integrations",
+                subtitle = "Real-Debrid, Torbox & StashDB",
+                iconRole = AppIconRole.SETTINGS_INTEGRATIONS,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.INTEGRATIONS) }
+            )
+            SettingsDivider()
+            // 7. Filter
+            SettingsRow(
+                title = "Filter",
+                subtitle = if (currentSettings.blockedStudioNames.isNotEmpty()) {
+                    "${currentSettings.blockedStudioNames.size} studio(s) blocked"
+                } else {
+                    "Blocked studios & content filters"
+                },
+                iconRole = AppIconRole.SETTINGS_FILTER,
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (currentSettings.blockedStudioNames.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = accent.copy(alpha = 0.15f),
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${currentSettings.blockedStudioNames.size}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent
+                                    )
+                                }
+                            }
+                        }
+                        SettingsNavigationChevron()
+                    }
+                },
+                onClick = { onNavigateTo(SettingsSection.FILTER) }
+            )
+            SettingsDivider()
+            // 8. Sample Dataset
+            SettingsRow(
+                title = "Sample Dataset",
+                subtitle = "Demo data for testing",
+                iconRole = AppIconRole.SETTINGS_SAMPLE_DATA,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.SAMPLE_DATA) }
+            )
+            SettingsDivider()
+            // 9. Catalogues Management
+            SettingsRow(
+                title = "Catalogues Management",
+                subtitle = "Reorder home screen carousels",
+                iconRole = AppIconRole.SETTINGS_CATALOGUES,
+                trailing = { SettingsNavigationChevron() },
+                onClick = { onNavigateTo(SettingsSection.CATALOGUES_MANAGEMENT) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(96.dp))
+    }
+}
+
+@Composable
+fun SettingsDisplaySection(
+    modifier: Modifier = Modifier,
+    themeName: String,
+    onThemeChange: (String) -> Unit,
+    accentHex: String,
+    onAccentChange: (String) -> Unit,
+    showManagementCards: Boolean,
+    onShowManagementCardsChange: (Boolean) -> Unit,
+    adaptiveCoverAspectRatio: Boolean = true,
+    onAdaptiveCoverAspectRatioChange: (Boolean) -> Unit = {},
+    enableVideoPlayerGestures: Boolean,
+    onEnableVideoPlayerGesturesChange: (Boolean) -> Unit,
+    lockInlinePlayerPortrait: Boolean = true,
+    onLockInlinePlayerPortraitChange: (Boolean) -> Unit = {},
+    navBarTransparency: Float = 0.65f,
+    onNavBarTransparencyChange: (Float) -> Unit = {},
+    navBarBlurDp: Int = 24,
+    onNavBarBlurDpChange: (Int) -> Unit = {},
+    navBarActiveTabBlurDp: Int = 16,
+    onNavBarActiveTabBlurDpChange: (Int) -> Unit = {},
+    navBarActiveTabIntensity: Float = 0.6f,
+    onNavBarActiveTabIntensityChange: (Float) -> Unit = {},
+    edgeEffectEnabled: Boolean = false,
+    onEdgeEffectEnabledChange: (Boolean) -> Unit = {},
+    iconStyle: String = "OUTLINE",
+    onIconStyleChange: (String) -> Unit = {}
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        // Theme selection in Grouped Card
+        GroupedCard {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    "Theme",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = palette.textPrimary
+                )
+
+                NativeThemeSelector(
+                    selectedTheme = themeName,
+                    onSelectTheme = onThemeChange
+                )
+            }
+        }
+
+        // Color Palette in Grouped Card
+        GroupedCard {
+            Box(modifier = Modifier.padding(20.dp)) {
+                ColorPalettePicker(
+                    selectedId = accentHex,
+                    onSelectPalette = onAccentChange
+                )
+            }
+        }
+
+        // Icon Style regular row that opens a centered Dialog
+        var showIconStyleDialog by remember { mutableStateOf(false) }
+        val parsedIconStyleEnum = com.example.ui.theme.icons.AppIconStyle.fromName(iconStyle)
+        val activeIconStyleEnum = if (parsedIconStyleEnum == com.example.ui.theme.icons.AppIconStyle.SOLID) {
+            com.example.ui.theme.icons.AppIconStyle.OUTLINE
+        } else {
+            parsedIconStyleEnum
+        }
+
+        GroupedCard {
+            SettingsRow(
+                title = stringResource(id = R.string.settings_icon_style_title),
+                subtitle = stringResource(id = R.string.settings_icon_style_subtitle),
+                iconRole = AppIconRole.BRUSH_ADJUST,
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = activeIconStyleEnum.label,
+                                color = accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        SettingsNavigationChevron()
+                    }
+                },
+                onClick = { showIconStyleDialog = true },
+                modifier = Modifier.testTag("settings_icon_style_row")
+            )
+        }
+
+        if (showIconStyleDialog) {
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { showIconStyleDialog = false }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .vaultTopGlow()
+                        .testTag("icon_style_picker_dialog"),
+                    shape = VaultDialogShape,
+                    color = palette.dialogBg,
+                    tonalElevation = 8.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(id = R.string.settings_icon_style_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = stringResource(id = R.string.settings_icon_style_subtitle),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = palette.textSecondary
+                            )
+                        }
+
+                        IconStyleSelector(
+                            selectedStyle = iconStyle,
+                            onSelectStyle = { selected ->
+                                onIconStyleChange(selected)
+                                showIconStyleDialog = false
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { showIconStyleDialog = false },
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "Done",
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Edge Effect toggle in Grouped Card
+        GroupedCard {
+            SettingsRow(
+                title = "Edge Effect",
+                subtitle = "Add a soft, thin white edge frame around cards",
+                trailing = {
+                    Switch(
+                        checked = edgeEffectEnabled,
+                        onCheckedChange = onEdgeEffectEnabledChange,
+                        colors = museSwitchColors(),
+                        modifier = Modifier.testTag("edge_effect_switch")
+                    )
+                },
+                onClick = { onEdgeEffectEnabledChange(!edgeEffectEnabled) }
+            )
+        }
+
+        // Navigation Bar Controls: Transparency (%), Background Blur (dp), and Active Tab Blur (dp)
+        GroupedCard {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Column {
+                    Text(
+                        "Navigation Bar",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        "Floating glass transparency, blur & density controls",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+
+                // 1. Navigation Bar Transparency percentage
+                NavBarSliderItem(
+                    title = "Transparency",
+                    valueDisplay = "${(navBarTransparency * 100).toInt()}%",
+                    icon = appIcon(AppIconRole.OPACITY),
+                    value = navBarTransparency,
+                    valueRange = 0f..1f,
+                    onValueChange = { onNavBarTransparencyChange(it.coerceIn(0f, 1f)) },
+                    testTag = "navbar_transparency_slider",
+                    accent = accent,
+                    palette = palette
+                )
+
+                // 2. Navigation Bar Blur Radius in dp
+                NavBarSliderItem(
+                    title = "Background Blur",
+                    valueDisplay = "$navBarBlurDp dp",
+                    icon = appIcon(AppIconRole.BLUR),
+                    value = navBarBlurDp.toFloat(),
+                    valueRange = 0f..40f,
+                    onValueChange = { onNavBarBlurDpChange(it.toInt().coerceIn(0, 40)) },
+                    testTag = "navbar_blur_slider",
+                    accent = accent,
+                    palette = palette
+                )
+
+                // 3. Active Tab Blur in dp
+                NavBarSliderItem(
+                    title = "Active Tab Blur",
+                    valueDisplay = "$navBarActiveTabBlurDp dp",
+                    icon = appIcon(AppIconRole.BLUR),
+                    value = navBarActiveTabBlurDp.toFloat(),
+                    valueRange = 0f..40f,
+                    onValueChange = { onNavBarActiveTabBlurDpChange(it.toInt().coerceIn(0, 40)) },
+                    testTag = "navbar_active_tab_blur_slider",
+                    accent = accent,
+                    palette = palette
+                )
+
+                // 4. Active Tab Intensity / Density percentage
+                NavBarSliderItem(
+                    title = "Active Tab Intensity",
+                    valueDisplay = "${(navBarActiveTabIntensity * 100).toInt()}%",
+                    icon = appIcon(AppIconRole.TUNE),
+                    value = navBarActiveTabIntensity,
+                    valueRange = 0f..1f,
+                    onValueChange = { onNavBarActiveTabIntensityChange(it.coerceIn(0f, 1f)) },
+                    testTag = "navbar_active_tab_intensity_slider",
+                    accent = accent,
+                    palette = palette
+                )
+            }
+        }
+
+        // Cards layout toggle in Grouped Card
+        GroupedCard {
+            SettingsRow(
+                title = "Cards Layout",
+                subtitle = "Display cards for Actors and Studios management",
+                trailing = {
+                    Switch(
+                        checked = showManagementCards,
+                        onCheckedChange = onShowManagementCardsChange,
+                        colors = museSwitchColors(),
+                        modifier = Modifier.testTag("cards_management_switch")
+                    )
+                },
+                onClick = { onShowManagementCardsChange(!showManagementCards) }
+            )
+        }
+
+        // Adaptive Cover Aspect Ratio toggle in Grouped Card
+        GroupedCard {
+            SettingsRow(
+                title = "Adaptive Cover Aspect Ratio",
+                subtitle = "Adapt link cards to match each cover image's natural dimensions and smoothly transition to 16:9 when playing video. When turned off, all cards default to 16:9.",
+                trailing = {
+                    Switch(
+                        checked = adaptiveCoverAspectRatio,
+                        onCheckedChange = onAdaptiveCoverAspectRatioChange,
+                        colors = museSwitchColors(),
+                        modifier = Modifier.testTag("adaptive_cover_aspect_ratio_switch")
+                    )
+                },
+                onClick = { onAdaptiveCoverAspectRatioChange(!adaptiveCoverAspectRatio) }
+            )
+        }
+
+
+        // Player Gestures toggle in Grouped Card
+        GroupedCard {
+            SettingsRow(
+                title = "Player Gestures",
+                subtitle = "Control volume and brightness by vertical swipes in the video overlay player. When turned off, vertical scrolling over the video passes through smoothly.",
+                trailing = {
+                    Switch(
+                        checked = enableVideoPlayerGestures,
+                        onCheckedChange = onEnableVideoPlayerGesturesChange,
+                        colors = museSwitchColors(),
+                        modifier = Modifier.testTag("player_gestures_switch")
+                    )
+                },
+                onClick = { onEnableVideoPlayerGesturesChange(!enableVideoPlayerGestures) }
+            )
+        }
+
+        // Lock Card Player Orientation toggle in Grouped Card
+        GroupedCard {
+            SettingsRow(
+                title = "Lock Card Player Orientation",
+                subtitle = "Prevent screen auto-rotation while playing video inline inside a link card. Landscape rotation remains active in fullscreen mode.",
+                trailing = {
+                    Switch(
+                        checked = lockInlinePlayerPortrait,
+                        onCheckedChange = onLockInlinePlayerPortraitChange,
+                        colors = museSwitchColors(),
+                        modifier = Modifier.testTag("lock_inline_player_portrait_switch")
+                    )
+                },
+                onClick = { onLockInlinePlayerPortraitChange(!lockInlinePlayerPortrait) }
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsPrivacySection(
+    modifier: Modifier = Modifier,
+    betaTestPrivacy: Boolean,
+    onBetaTestPrivacyChange: (Boolean) -> Unit,
+    isPasscodeEnabled: Boolean,
+    passcodeHash: String,
+    onEnablePasscode: (String) -> Unit,
+    onDisablePasscode: () -> Unit,
+    onChangePasscode: (String) -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accentColor = LocalAccentColor.current
+    var activeDialogMode by remember { mutableStateOf<PasscodeDialogMode?>(null) }
+
+    if (activeDialogMode != null) {
+        PasscodeSetupDialog(
+            mode = activeDialogMode!!,
+            storedHash = passcodeHash,
+            onSuccess = { newPin ->
+                when (activeDialogMode) {
+                    PasscodeDialogMode.SETUP_NEW -> {
+                        if (newPin != null) onEnablePasscode(newPin)
+                    }
+                    PasscodeDialogMode.VERIFY_TO_DISABLE -> {
+                        onDisablePasscode()
+                    }
+                    PasscodeDialogMode.CHANGE_OLD, PasscodeDialogMode.CHANGE_NEW -> {
+                        if (newPin != null) onChangePasscode(newPin)
+                    }
+                    null -> {}
+                }
+                activeDialogMode = null
+            },
+            onDismiss = { activeDialogMode = null }
+        )
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // App Security & Lock Section
+        GroupedCard {
+            Column {
+                val currentMode = activeDialogMode
+                SettingsRow(
+                    title = "App Passcode Lock",
+                    subtitle = if (isPasscodeEnabled) {
+                        "Application is protected by a 4-digit numeric code required upon launch"
+                    } else {
+                        "Protect access to the app with a 4-digit numeric passcode"
+                    },
+                    imageVector = appIcon(if (isPasscodeEnabled) AppIconRole.LOCK else AppIconRole.LOCK_OPEN),
+                    trailing = {
+                        Switch(
+                            checked = isPasscodeEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    activeDialogMode = PasscodeDialogMode.SETUP_NEW
+                                } else {
+                                    activeDialogMode = PasscodeDialogMode.VERIFY_TO_DISABLE
+                                }
+                            },
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("app_passcode_switch")
+                        )
+                    },
+                    onClick = {
+                        if (isPasscodeEnabled) {
+                            activeDialogMode = PasscodeDialogMode.VERIFY_TO_DISABLE
+                        } else {
+                            activeDialogMode = PasscodeDialogMode.SETUP_NEW
+                        }
+                    }
+                )
+
+                if (isPasscodeEnabled) {
+                    HorizontalDivider(
+                        color = palette.border.copy(alpha = 0.4f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    SettingsRow(
+                        title = "Change Passcode",
+                        subtitle = "Update your existing 4-digit security PIN",
+                        imageVector = appIcon(AppIconRole.KEY),
+                        trailing = { SettingsNavigationChevron() },
+                        onClick = {
+                            activeDialogMode = PasscodeDialogMode.CHANGE_OLD
+                        }
+                    )
+                }
+            }
+        }
+
+        // Media privacy blur section
+        GroupedCard {
+            SettingsRow(
+                title = "Beta Test Privacy",
+                subtitle = "Loads all media seamlessly in the app while applying a smart privacy blur to obscure image content across all screens.",
+                trailing = {
+                    Switch(
+                        checked = betaTestPrivacy,
+                        onCheckedChange = onBetaTestPrivacyChange,
+                        colors = museSwitchColors(),
+                        modifier = Modifier.testTag("beta_test_privacy_switch")
+                    )
+                },
+                onClick = { onBetaTestPrivacyChange(!betaTestPrivacy) }
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsSampleDataSection(
+    modifier: Modifier = Modifier,
+    sampleDataStatus: String,
+    accentColor: Color,
+    onLoadSample: () -> Unit,
+    onClearSample: () -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        GroupedCard {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    "Sample dataset management",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary
+                )
+                Text(
+                    "Load realistic sample data (studios, actors, scenes with magnets) or clean them completely from the database",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = onLoadSample,
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(imageVector = appIcon(AppIconRole.ADD), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Load")
+                    }
+
+                    OutlinedButton(
+                        onClick = onClearSample,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(imageVector = appIcon(AppIconRole.DELETE), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Clear All")
+                    }
+                }
+
+                if (sampleDataStatus.isNotEmpty()) {
+                    Text(
+                        sampleDataStatus,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsNotificationsSection(
+    modifier: Modifier = Modifier,
+    hasPermission: Boolean,
+    isSendingTest: Boolean,
+    testStatusMessage: String,
+    monitoredActorsCount: Int,
+    monitoredStudiosCount: Int,
+    unreadCount: Int,
+    onRequestPermission: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+    onSendTestNotification: () -> Unit,
+    onOpenNotificationsScreen: () -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    Column(
+        modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        // 1. System Alerts & Permissions Group
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(text = "System Alerts")
+
+            GroupedCard {
+                SettingsRow(
+                    title = "Phone Notifications",
+                    subtitle = if (hasPermission) {
+                        "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios"
+                    } else {
+                        "Tap to grant notification permission"
+                    },
+                    iconRole = AppIconRole.NOTIFICATION,
+                    trailing = {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hasPermission) {
+                                accent.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                            }
+                        ) {
+                            Text(
+                                text = if (hasPermission) "Allowed" else "Allow",
+                                color = if (hasPermission) accent else MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    },
+                    onClick = if (hasPermission) onOpenSystemSettings else onRequestPermission,
+                    modifier = Modifier.testTag("settings_grant_notification_permission_button")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "System Notification Settings",
+                    subtitle = "Sound, vibration & channel preferences",
+                    iconRole = AppIconRole.TUNE,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = onOpenSystemSettings,
+                    modifier = Modifier.testTag("settings_open_system_notification_settings_button")
+                )
+            }
+        }
+
+        // 2. Activity & Diagnostics Group
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(text = "Activity & Diagnostics")
+
+            GroupedCard {
+                SettingsRow(
+                    title = "Notifications History",
+                    subtitle = if (unreadCount > 0) {
+                        "$unreadCount unread scene alert${if (unreadCount == 1) "" else "s"}"
+                    } else {
+                        "View all recent scene alerts"
+                    },
+                    iconRole = AppIconRole.NOTIFICATION,
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (unreadCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        text = "$unreadCount",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                    )
+                                }
+                            }
+                            SettingsNavigationChevron()
+                        }
+                    },
+                    onClick = onOpenNotificationsScreen,
+                    modifier = Modifier.testTag("settings_open_notifications_screen_button")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Send Test Notification",
+                    subtitle = if (isSendingTest) {
+                        "Dispatching a live test scene alert..."
+                    } else {
+                        "Verify alerts in app and on your phone"
+                    },
+                    iconRole = AppIconRole.NOTIFICATION,
+                    trailing = {
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.copy(alpha = if (isSendingTest) 0.08f else 0.14f)
+                        ) {
+                            Text(
+                                text = if (isSendingTest) "Sending..." else "Test",
+                                color = if (isSendingTest) palette.textMuted else accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    },
+                    onClick = if (isSendingTest) null else onSendTestNotification,
+                    modifier = Modifier.testTag("settings_test_notification_button")
+                )
+
+                if (testStatusMessage.isNotBlank()) {
+                    SettingsDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.CHECK),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = testStatusMessage,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavBarSliderItem(
+    title: String,
+    valueDisplay: String,
+    icon: ImageVector,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    testTag: String,
+    accent: Color,
+    palette: VaultPalette
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Native Header: Icon + Title on left, Value/Percentage on right
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    ),
+                    color = palette.textPrimary
+                )
+            }
+
+            // Native Value/Percentage Text
+            Text(
+                text = valueDisplay,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                ),
+                color = accent
+            )
+        }
+
+        // Native Slider Track
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp)
+        ) {
+            SmoothFluidSlider(
+                value = value,
+                onValueChange = onValueChange,
+                valueRange = valueRange,
+                activeColor = accent,
+                inactiveTrackColor = palette.border.copy(alpha = 0.35f),
+                trackHeight = 8.dp,
+                thumbDiameter = 20.dp,
+                expandedThumbDiameter = 24.dp,
+                testTag = testTag,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsCaptionsSection(
+    modifier: Modifier = Modifier,
+    enableSubtitleCat: Boolean,
+    onEnableSubtitleCatChange: (Boolean) -> Unit,
+    preferredCaptionLang: String,
+    onPreferredCaptionLangChange: (String) -> Unit,
+    translateDescriptions: Boolean = true,
+    onTranslateDescriptionsChange: (Boolean) -> Unit = {},
+    descriptionTargetLang: String = "ar",
+    onDescriptionTargetLangChange: (String) -> Unit = {}
+) {
+    val palette = LocalVaultPalette.current
+    var showPreferredCaptionLangDialog by remember { mutableStateOf(false) }
+    var showDescriptionTargetLangDialog by remember { mutableStateOf(false) }
+
+    val preferredCaptionDisplay = remember(preferredCaptionLang) {
+        GoogleTranslateService.getLanguageDisplayName(preferredCaptionLang)
+    }
+    val descriptionTargetDisplay = remember(descriptionTargetLang) {
+        GoogleTranslateService.getLanguageDisplayName(descriptionTargetLang)
+    }
+
+    Column(
+        modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        // 1. SubtitleCat Source & Preferred Language
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(text = "Subtitle Source")
+
+            GroupedCard {
+                SettingsRow(
+                    title = "SubtitleCat",
+                    subtitle = "Automatically capture JAV subtitles by code from subtitlecat.com",
+                    iconRole = AppIconRole.SUBTITLE_CAT,
+                    trailing = {
+                        Switch(
+                            checked = enableSubtitleCat,
+                            onCheckedChange = onEnableSubtitleCatChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("subtitlecat_switch")
+                        )
+                    },
+                    onClick = { onEnableSubtitleCatChange(!enableSubtitleCat) },
+                    modifier = Modifier.testTag("subtitlecat_row")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Preferred Language",
+                    subtitle = preferredCaptionDisplay,
+                    iconRole = AppIconRole.LANGUAGE_WEB,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { showPreferredCaptionLangDialog = true },
+                    modifier = Modifier.testTag("preferred_caption_language_row")
+                )
+            }
+        }
+
+        // 2. Translate Descriptions (Google Translate Online for Scene Details & Kanime)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(text = "Description Translation")
+
+            GroupedCard {
+                SettingsRow(
+                    title = "Translate Descriptions",
+                    subtitle = "Translate descriptions online with Google Translate in Scene Details & Kanime",
+                    iconRole = AppIconRole.TRANSLATE,
+                    trailing = {
+                        Switch(
+                            checked = translateDescriptions,
+                            onCheckedChange = onTranslateDescriptionsChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("translate_descriptions_switch")
+                        )
+                    },
+                    onClick = { onTranslateDescriptionsChange(!translateDescriptions) },
+                    modifier = Modifier.testTag("translate_descriptions_row")
+                )
+
+                if (translateDescriptions) {
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title = "Target Language",
+                        subtitle = descriptionTargetDisplay,
+                        iconRole = AppIconRole.LANGUAGE_WEB,
+                        trailing = { SettingsNavigationChevron() },
+                        onClick = { showDescriptionTargetLangDialog = true },
+                        modifier = Modifier.testTag("description_target_language_row")
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPreferredCaptionLangDialog) {
+        SystemLocalesLanguagePickerDialog(
+            title = "Preferred Subtitle Language",
+            selectedLanguageCode = preferredCaptionLang,
+            onSelectLanguage = { code ->
+                onPreferredCaptionLangChange(code)
+                showPreferredCaptionLangDialog = false
+            },
+            onDismiss = { showPreferredCaptionLangDialog = false },
+            dialogTestTag = "preferred_caption_lang_dialog"
+        )
+    }
+
+    if (showDescriptionTargetLangDialog) {
+        SystemLocalesLanguagePickerDialog(
+            title = "Description Target Language",
+            selectedLanguageCode = descriptionTargetLang,
+            onSelectLanguage = { code ->
+                onDescriptionTargetLangChange(code)
+                showDescriptionTargetLangDialog = false
+            },
+            onDismiss = { showDescriptionTargetLangDialog = false },
+            dialogTestTag = "description_target_lang_dialog"
+        )
+    }
+}
+
+@Composable
+private fun SystemLocalesLanguagePickerDialog(
+    title: String,
+    selectedLanguageCode: String,
+    onSelectLanguage: (String) -> Unit,
+    onDismiss: () -> Unit,
+    dialogTestTag: String
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    val allLanguages = remember { GoogleTranslateService.getSystemLanguageCatalog() }
+    var pendingCode by remember(selectedLanguageCode) { mutableStateOf(selectedLanguageCode) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredLanguages = remember(allLanguages, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            allLanguages
+        } else {
+            allLanguages.filter { lang ->
+                lang.englishName.lowercase().contains(q) ||
+                    lang.nativeName.lowercase().contains(q) ||
+                    lang.code.lowercase().contains(q)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .vaultTopGlow()
+            .testTag(dialogTestTag),
+        title = {
+            Text(
+                text = title,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SceneInputField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Search...",
+                    backgroundColor = palette.cardBg,
+                    modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                    contentDescription = "Clear",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    } else null,
+                    testTag = "${dialogTestTag}_search_input"
+                )
+
+                if (filteredLanguages.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No languages found",
+                            color = palette.textMuted,
+                            fontSize = 13.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredLanguages, key = { it.code }) { option ->
+                            val isSelected = pendingCode.equals(option.code, ignoreCase = true)
+                            val showNative = option.nativeName.isNotBlank() &&
+                                !option.nativeName.equals(option.englishName, ignoreCase = true)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { pendingCode = option.code }
+                                    .background(if (isSelected) accent.copy(alpha = 0.08f) else Color.Transparent)
+                                    .padding(vertical = 10.dp, horizontal = 12.dp)
+                                    .testTag("lang_option_${option.code}"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) accent else Color.Transparent)
+                                        .border(
+                                            width = if (isSelected) 0.dp else 1.8.dp,
+                                            color = if (isSelected) accent else palette.border,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                            contentDescription = "Selected",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = option.englishName,
+                                        color = if (isSelected) accent else palette.textPrimary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (showNative) {
+                                        Text(
+                                            text = option.nativeName,
+                                            color = palette.textSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSelectLanguage(pendingCode) },
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = CircleShape,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("${dialogTestTag}_done")
+            ) {
+                Text(
+                    text = "Done",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier.testTag("${dialogTestTag}_close")
+            ) {
+                Text("Cancel", color = palette.textPrimary)
+            }
+        },
+        shape = VaultDialogShape,
+        containerColor = palette.dialogBg
+    )
+}
+
+
+

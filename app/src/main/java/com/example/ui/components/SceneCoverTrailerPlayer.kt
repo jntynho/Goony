@@ -1,0 +1,614 @@
+package com.example.ui.components
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.example.network.StashDbApiService
+import com.example.network.StashScene
+import com.example.network.StudioTrailerExtractor
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalBetaTestPrivacy
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+import com.example.ui.theme.privacyImageBlur
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+private object TrailerAudioSessionState {
+    var isMuted by mutableStateOf(true)
+}
+
+/**
+ * Extracts and pre-buffers the scene's official studio trailer in the background upon entering Show Details,
+ * but holds playback until the user explicitly gestures on the cover.
+ * Includes:
+ * - Bottom-left mute/unmute button with 3-layer drop shadow
+ * - Top-right X button (matching size & drop shadow) to stop trailer display
+ * - Thin bottom progress bar showing trailer progress
+ * - Horizontal finger gesture scrubbing to seek forward/backward
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
+    scene: StashScene,
+    isActivated: Boolean,
+    isMainVideoActive: Boolean = false,
+    onActivateTrailer: () -> Unit,
+    onDeactivateTrailer: () -> Unit = {},
+    onTrailerShowingChanged: (Boolean) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val accent = LocalAccentColor.current
+    val isBetaTest = LocalBetaTestPrivacy.current
+
+    val effectiveActivated = isActivated && !isMainVideoActive
+
+    var isMuted by remember { mutableStateOf(TrailerAudioSessionState.isMuted) }
+    var resolvedTrailer by remember(scene.id) {
+        mutableStateOf(StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}"))
+    }
+    var isExtracting by remember(scene.id) { mutableStateOf(resolvedTrailer == null) }
+    var triedHlsFormatFallback by remember(scene.id, resolvedTrailer?.url) { mutableStateOf(false) }
+    var isFirstFrameRendered by remember(scene.id, resolvedTrailer?.url) { mutableStateOf(false) }
+
+    var playbackProgress by remember(scene.id, resolvedTrailer?.url) { mutableFloatStateOf(0f) }
+    var durationMsState by remember(scene.id, resolvedTrailer?.url) { mutableLongStateOf(0L) }
+    var isUserScrubbing by remember { mutableStateOf(false) }
+
+    val hasAnyCandidateLink = remember(scene.studioUrl, scene.sceneUrls, scene.id, scene.title, scene.studioName, scene.code, scene.isJavStash) {
+        !scene.studioUrl.isNullOrBlank() ||
+            scene.sceneUrls.isNotEmpty() ||
+            scene.id.startsWith("http", ignoreCase = true) ||
+            (!scene.studioName.isNullOrBlank() && scene.title.isNotBlank()) ||
+            StashDbApiService.isJavScene(scene)
+    }
+
+    var attemptedCandidateSignature by remember(scene.id) { mutableStateOf("") }
+    val currentCandidateSignature = remember(scene.studioUrl, scene.sceneUrls, scene.title, scene.studioName, scene.code, scene.isJavStash) {
+        "${scene.studioUrl.orEmpty()}|${scene.sceneUrls.joinToString(",") { it.url }}|${scene.title}|${scene.studioName.orEmpty()}|${scene.code.orEmpty()}|${scene.isJavStash}"
+    }
+
+    // 1. Capture/extract trailer in the background upon entering the page
+    LaunchedEffect(scene.id, currentCandidateSignature) {
+        val cached = StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}")
+        if (cached != null) {
+            resolvedTrailer = cached
+            isExtracting = false
+            return@LaunchedEffect
+        }
+        if (!hasAnyCandidateLink) {
+            isExtracting = false
+            return@LaunchedEffect
+        }
+        if (attemptedCandidateSignature == currentCandidateSignature && resolvedTrailer != null) {
+            isExtracting = false
+            return@LaunchedEffect
+        }
+        attemptedCandidateSignature = currentCandidateSignature
+        isExtracting = true
+        val extracted = StudioTrailerExtractor.extractTrailerForScene(
+            context = context,
+            scene = scene,
+            forceWebView = false
+        )
+        if (extracted != null) {
+            resolvedTrailer = extracted
+        }
+        isExtracting = false
+    }
+
+    val trailerPlayer = remember(context) {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1_500, 25_000, 250, 500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val renderersFactory = DefaultRenderersFactory(context.applicationContext)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(context.applicationContext, renderersFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, false)
+            .build().apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = false
+                volume = if (TrailerAudioSessionState.isMuted) 0f else 1f
+            }
+    }
+
+    // Synchronously enforce pause if main video is active or trailer is not activated
+    if (!effectiveActivated && (trailerPlayer.playWhenReady || trailerPlayer.isPlaying)) {
+        trailerPlayer.playWhenReady = false
+        trailerPlayer.pause()
+    }
+
+    LaunchedEffect(isMuted, trailerPlayer) {
+        trailerPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    // 2. Prepare and play the trailer when activated by user gesture
+    LaunchedEffect(effectiveActivated, resolvedTrailer?.url, resolvedTrailer?.format, trailerPlayer) {
+        val active = resolvedTrailer
+        if (!effectiveActivated || active == null) {
+            trailerPlayer.playWhenReady = false
+            trailerPlayer.pause()
+            isFirstFrameRendered = false
+            isUserScrubbing = false
+            return@LaunchedEffect
+        }
+
+        isFirstFrameRendered = false
+        playbackProgress = 0f
+        try {
+            val mediaSource = PlayerFactory.buildMediaSource(
+                context = context,
+                rawUrl = active.url,
+                headers = active.headers,
+                formatHint = active.format
+            )
+            trailerPlayer.volume = if (isMuted) 0f else 1f
+            trailerPlayer.playWhenReady = true
+            trailerPlayer.setMediaSource(mediaSource)
+            trailerPlayer.prepare()
+            trailerPlayer.play()
+        } catch (_: Exception) {
+            resolvedTrailer = null
+        }
+    }
+
+    // Smoothly poll playback progress while trailer is active
+    LaunchedEffect(effectiveActivated, resolvedTrailer?.url, trailerPlayer) {
+        if (!effectiveActivated) return@LaunchedEffect
+        while (true) {
+            if (!isUserScrubbing) {
+                val dur = trailerPlayer.duration
+                val pos = trailerPlayer.currentPosition.coerceAtLeast(0L)
+                if (dur > 0L && dur != C.TIME_UNSET) {
+                    durationMsState = dur
+                    playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+            delay(40L)
+        }
+    }
+
+    val currentEffectiveActivated by androidx.compose.runtime.rememberUpdatedState(effectiveActivated)
+
+    DisposableEffect(trailerPlayer, resolvedTrailer?.url, resolvedTrailer?.format) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (currentEffectiveActivated) {
+                    isFirstFrameRendered = true
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (currentEffectiveActivated && videoSize.width > 0 && videoSize.height > 0 && trailerPlayer.isPlaying) {
+                    isFirstFrameRendered = true
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (currentEffectiveActivated && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)) {
+                    val dur = trailerPlayer.duration
+                    if (dur > 0L && dur != C.TIME_UNSET) {
+                        durationMsState = dur
+                    }
+                    if (trailerPlayer.isPlaying) {
+                        isFirstFrameRendered = true
+                    }
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (currentEffectiveActivated && isPlaying) {
+                    isFirstFrameRendered = true
+                } else if (!currentEffectiveActivated && isPlaying) {
+                    trailerPlayer.playWhenReady = false
+                    trailerPlayer.pause()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val active = resolvedTrailer
+                val isHttpStatusError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                if (active != null && active.format != "HLS" && !triedHlsFormatFallback && !isHttpStatusError) {
+                    triedHlsFormatFallback = true
+                    resolvedTrailer = active.copy(format = "HLS")
+                } else {
+                    isFirstFrameRendered = false
+                    trailerPlayer.playWhenReady = false
+                    trailerPlayer.stop()
+                    resolvedTrailer = null
+                }
+            }
+        }
+        trailerPlayer.addListener(listener)
+        onDispose {
+            trailerPlayer.removeListener(listener)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, trailerPlayer, effectiveActivated) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    trailerPlayer.pause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (resolvedTrailer != null && effectiveActivated) {
+                        trailerPlayer.play()
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(trailerPlayer) {
+        onDispose {
+            trailerPlayer.playWhenReady = false
+            trailerPlayer.stop()
+            trailerPlayer.clearVideoSurface()
+            trailerPlayer.release()
+        }
+    }
+
+    val isTrailerShowing = effectiveActivated && resolvedTrailer != null && (isFirstFrameRendered || trailerPlayer.isPlaying)
+    LaunchedEffect(isTrailerShowing) {
+        onTrailerShowingChanged(isTrailerShowing)
+    }
+
+    val videoAlpha by animateFloatAsState(
+        targetValue = if (isTrailerShowing) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "trailer_cover_alpha"
+    )
+
+    // 1. Trailer Video Surface over Cover Image + Horizontal Scrubbing Gesture Layer
+    if (effectiveActivated && resolvedTrailer != null) {
+        var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+        DisposableEffect(trailerPlayer) {
+            onDispose {
+                playerViewRef?.player = null
+                trailerPlayer.clearVideoSurface()
+            }
+        }
+
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    setKeepContentOnPlayerReset(false)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    player = trailerPlayer
+                    playerViewRef = this
+                }
+            },
+            update = { view ->
+                playerViewRef = view
+                if (view.player !== trailerPlayer) {
+                    view.player = trailerPlayer
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .alpha(videoAlpha)
+                .privacyImageBlur(isBetaTest)
+                .testTag("scene_details_trailer_player")
+        )
+
+        // Finger gesture layer to scrub trailer forward or backward
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(5f)
+                .pointerInput(trailerPlayer, resolvedTrailer?.url) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val boxWidth = size.width.toFloat().coerceAtLeast(1f)
+                        val boxHeight = size.height.toFloat().coerceAtLeast(1f)
+                        val startedOnBottomBar = down.position.y >= (boxHeight - 28.dp.toPx())
+
+                        var totalDragX = 0f
+                        var totalDragY = 0f
+                        var isHorizontalScrub = false
+                        var isVerticalScroll = false
+                        val initialPosMs = trailerPlayer.currentPosition.coerceAtLeast(0L)
+                        var lastSeekDispatchMs = 0L
+
+                        if (startedOnBottomBar) {
+                            val dur = trailerPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
+                            if (dur > 0L) {
+                                isHorizontalScrub = true
+                                isUserScrubbing = true
+                                val targetFrac = (down.position.x / boxWidth).coerceIn(0f, 1f)
+                                playbackProgress = targetFrac
+                                trailerPlayer.seekTo((targetFrac * dur).toLong())
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                break
+                            }
+
+                            val dx = change.position.x - change.previousPosition.x
+                            val dy = change.position.y - change.previousPosition.y
+                            totalDragX += dx
+                            totalDragY += dy
+
+                            if (!isHorizontalScrub && !isVerticalScroll) {
+                                val absX = abs(totalDragX)
+                                val absY = abs(totalDragY)
+                                if (absX > 12f && absX > absY * 1.1f) {
+                                    isHorizontalScrub = true
+                                    isUserScrubbing = true
+                                    change.consume()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (absY > 18f && absY > absX) {
+                                    isVerticalScroll = true
+                                }
+                            }
+
+                            if (isHorizontalScrub) {
+                                change.consume()
+                                val dur = trailerPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
+                                if (dur > 0L) {
+                                    val targetFrac = if (startedOnBottomBar) {
+                                        (change.position.x / boxWidth).coerceIn(0f, 1f)
+                                    } else {
+                                        val startFrac = (initialPosMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                                        (startFrac + (totalDragX / boxWidth)).coerceIn(0f, 1f)
+                                    }
+                                    playbackProgress = targetFrac
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastSeekDispatchMs >= 45L) {
+                                        lastSeekDispatchMs = now
+                                        trailerPlayer.seekTo((targetFrac * dur).toLong())
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isHorizontalScrub) {
+                            val dur = trailerPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
+                            if (dur > 0L) {
+                                trailerPlayer.seekTo((playbackProgress * dur).toLong())
+                            }
+                            isUserScrubbing = false
+                        }
+                    }
+                }
+        )
+    }
+
+    // 2. Frameless Bottom-Left Audio Mute / Unmute Icon with Drop Shadow
+    if (effectiveActivated && hasAnyCandidateLink && (isExtracting || resolvedTrailer != null)) {
+        val isBufferingTrailer = isExtracting || (resolvedTrailer != null && !isFirstFrameRendered)
+        val volumeVector = com.example.ui.theme.icons.AppIcons.resolve(
+            role = if (isMuted) AppIconRole.VOLUME_MUTE else AppIconRole.VOLUME_UP,
+            style = com.example.ui.theme.icons.AppIconStyle.OUTLINE,
+            isActive = false
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 8.dp, bottom = 8.dp)
+                .size(48.dp)
+                .zIndex(10f)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(bounded = true, radius = 20.dp),
+                    onClick = {
+                        val nextMuted = !isMuted
+                        isMuted = nextMuted
+                        TrailerAudioSessionState.isMuted = nextMuted
+                    }
+                )
+                .testTag("scene_trailer_mute_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isBufferingTrailer) {
+                // Shadow ring under progress indicator
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .offset(y = 1.dp)
+                        .blur(2.5.dp),
+                    color = Color.Black.copy(alpha = 0.75f),
+                    strokeWidth = 2.dp
+                )
+                CircularProgressIndicator(
+                    modifier = Modifier.size(30.dp),
+                    color = accent.copy(alpha = 0.92f),
+                    strokeWidth = 1.8.dp
+                )
+            }
+
+            // Soft radial dark scrim preserves contrast without filling the hollow outline speaker silhouette
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.50f),
+                                Color.Black.copy(alpha = 0.20f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+            )
+            // Foreground white outline sound icon
+            Icon(
+                imageVector = volumeVector,
+                contentDescription = if (isMuted) "Unmute Trailer" else "Mute Trailer",
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        // 3. Frameless Top-Right Close (X) Button with exact same size and 3-layer drop shadow as the sound button
+        val closeVector = appIcon(AppIconRole.CANCEL_CLOSE)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 8.dp)
+                .size(48.dp)
+                .zIndex(10f)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(bounded = true, radius = 20.dp),
+                    onClick = {
+                        trailerPlayer.playWhenReady = false
+                        trailerPlayer.pause()
+                        isFirstFrameRendered = false
+                        isUserScrubbing = false
+                        onDeactivateTrailer()
+                    }
+                )
+                .testTag("scene_trailer_close_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            // Soft ambient halo shadow layer
+            Icon(
+                imageVector = closeVector,
+                contentDescription = null,
+                tint = Color.Black.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .size(22.dp)
+                    .offset(x = 0.dp, y = 1.5.dp)
+                    .blur(3.5.dp)
+            )
+            // Crisp contact drop shadow layer
+            Icon(
+                imageVector = closeVector,
+                contentDescription = null,
+                tint = Color.Black.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .size(21.dp)
+                    .offset(x = 0.6.dp, y = 1.2.dp)
+            )
+            // Foreground white X icon
+            Icon(
+                imageVector = closeVector,
+                contentDescription = "Stop Trailer",
+                tint = Color.White,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+
+        // 4. Thin Bottom Progress Line showing trailer progress (thickens slightly while finger-scrubbing)
+        if (isTrailerShowing || isUserScrubbing) {
+            val barHeight by animateDpAsState(
+                targetValue = if (isUserScrubbing) 4.5.dp else 2.5.dp,
+                animationSpec = tween(durationMillis = 150),
+                label = "trailer_progress_bar_height"
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .zIndex(11f)
+                    .background(Color.White.copy(alpha = 0.24f))
+                    .testTag("scene_trailer_progress_bar")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(playbackProgress.coerceIn(0f, 1f))
+                        .background(accent)
+                )
+            }
+        }
+    }
+}
+

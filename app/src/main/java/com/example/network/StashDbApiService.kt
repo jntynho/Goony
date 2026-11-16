@@ -1,0 +1,2720 @@
+package com.example.network
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class StashPerformer(
+    val id: String,
+    val name: String,
+    val disambiguation: String? = null,
+    val aliases: List<String> = emptyList(),
+    val gender: String? = null,
+    val country: String? = null,
+    val imageUrl: String? = null,
+    val images: List<String> = emptyList(),
+    val isJavStash: Boolean = false
+)
+
+data class StashStudio(
+    val id: String,
+    val name: String,
+    val parentName: String? = null,
+    val logoUrl: String? = null,
+    val childIds: List<String> = emptyList(),
+    val isJavStash: Boolean = false
+)
+
+data class StashSceneLink(
+    val url: String,
+    val type: String = "Studio"
+)
+
+data class StashScene(
+    val id: String,
+    val title: String,
+    val code: String? = null,
+    val details: String? = null,
+    val date: String? = null,
+    val studioId: String? = null,
+    val studioName: String? = null,
+    val studioLogo: String? = null,
+    val parentStudioId: String? = null,
+    val parentStudioName: String? = null,
+    val coverUrl: String? = null,
+    val femalePerformers: List<StashPerformer> = emptyList(),
+    val allPerformers: List<StashPerformer> = femalePerformers,
+    val durationSeconds: Int? = null,
+    val director: String? = null,
+    val studioUrl: String? = null,
+    val sceneUrls: List<StashSceneLink> = emptyList(),
+    val tagNames: List<String> = emptyList(),
+    val isJavStash: Boolean = false,
+    val rawTitle: String? = null
+)
+
+data class StashSceneQueryResult(
+    val count: Int = 0,
+    val scenes: List<StashScene> = emptyList(),
+    val rawFetchedCount: Int = scenes.size
+)
+
+enum class StashSceneSortMode(
+    val displayName: String,
+    val graphQlSort: String,
+    val defaultDirection: String = "DESC"
+) {
+    RELEASE_DATE("Release Date", "DATE", "DESC"),
+    TITLE("Title", "TITLE", "ASC"),
+    TRENDING("Trending", "TRENDING", "DESC"),
+    POPULARITY("Popularity", "POPULARITY", "DESC"),
+    CREATED_AT("Created At", "CREATED_AT", "DESC"),
+    UPDATED_AT("Updated At", "UPDATED_AT", "DESC"),
+    DURATION("Duration", "DURATION", "DESC")
+}
+
+object StashDbApiService {
+    private const val GRAPHQL_ENDPOINT = "https://stashdb.org/graphql"
+    private const val JAVSTASH_GRAPHQL_ENDPOINT = "https://javstash.org/graphql"
+    const val JAVSTASH_COVER_ASPECT_RATIO = 545f / 366f
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val studioHierarchyCache = ConcurrentHashMap<String, List<String>>()
+    private val javTagIdCache = ConcurrentHashMap<String, Set<String>>()
+    private val javTagDiscoveryDone = ConcurrentHashMap<String, Boolean>()
+    private val javSchemaMutex = Mutex()
+    private val javTagDiscoveryMutex = Mutex()
+
+    private data class JavStashSchemaCapabilities(
+        val searchTagField: String? = "searchTag",
+        val hasQueryTags: Boolean = true,
+        val tagInputFilterField: String = "name",
+        val tagInputHasPage: Boolean = true,
+        val sceneInputHasTags: Boolean = true,
+        val tagsTypeName: String = "MultiIDCriterionInput",
+        val tagsHasExcludesField: Boolean = false,
+        val criterionHasExcludes: Boolean = true,
+        val compilationBoolField: String? = null,
+        val vrBoolField: String? = null
+    )
+
+    @Volatile
+    private var javSchemaCapabilities: JavStashSchemaCapabilities? = null
+    @Volatile
+    private var javAllTagsScanned = false
+
+    private data class CachedSearchValue<T>(
+        val value: T,
+        val cachedAtMs: Long = System.currentTimeMillis()
+    )
+
+    private const val SEARCH_CACHE_TTL_MS = 180_000L
+    private const val MAX_SEARCH_CACHE_ENTRIES = 120
+    private val performerSearchCache = ConcurrentHashMap<String, CachedSearchValue<List<StashPerformer>>>()
+    private val studioSearchCache = ConcurrentHashMap<String, CachedSearchValue<List<StashStudio>>>()
+    private val sceneTermSearchCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
+    private val performerScenesPreviewCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
+    private val studioScenesPreviewCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
+
+    private fun <T> getCachedSearchValue(
+        cache: ConcurrentHashMap<String, CachedSearchValue<T>>,
+        key: String
+    ): T? {
+        val entry = cache[key] ?: return null
+        if (System.currentTimeMillis() - entry.cachedAtMs > SEARCH_CACHE_TTL_MS) {
+            cache.remove(key)
+            return null
+        }
+        return entry.value
+    }
+
+    private fun <T> putCachedSearchValue(
+        cache: ConcurrentHashMap<String, CachedSearchValue<T>>,
+        key: String,
+        value: T
+    ) {
+        if (cache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+            val now = System.currentTimeMillis()
+            val iterator = cache.entries.iterator()
+            while (iterator.hasNext()) {
+                val item = iterator.next()
+                if (now - item.value.cachedAtMs > SEARCH_CACHE_TTL_MS) {
+                    iterator.remove()
+                }
+            }
+            if (cache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+                cache.clear()
+            }
+        }
+        cache[key] = CachedSearchValue(value)
+    }
+
+    fun prewarmConnections() {
+        listOf(GRAPHQL_ENDPOINT, JAVSTASH_GRAPHQL_ENDPOINT).forEach { endpoint ->
+            try {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .head()
+                    .build()
+                NetworkClient.graphqlClient.newCall(req).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = Unit
+                    override fun onResponse(call: Call, response: Response) {
+                        response.close()
+                    }
+                })
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private val JAV_CODE_REGEX = Regex("""\b([A-Za-z0-9]{2,8})-([A-Za-z0-9_]{2,12})\b""")
+    private val STRICT_JAV_CODE_EXACT_REGEX = Regex("""^([A-Za-z0-9]{2,8}[-_ ]\d{2,6}[A-Za-z]?|fc2[-_ ]?(?:ppv[-_ ]?)?\d{4,8})$""", RegexOption.IGNORE_CASE)
+    private val STRICT_JAV_TITLE_CODE_REGEX = Regex("""\b((?:[A-Za-z]{2,7}|\d{1,3}[A-Za-z]{2,6})[-_]\d{2,6}[A-Za-z]?)\b""")
+    private val STRICT_JAV_SPACED_CODE_REGEX = Regex("""\b([A-Za-z]{3,6})\s+(\d{3,5})\b""")
+    private val FC2_CODE_IN_TEXT_REGEX = Regex("""\bfc2[-_ ]?(?:ppv[-_ ]?)?(\d{4,8})\b""", RegexOption.IGNORE_CASE)
+    private val CARIB_CODE_IN_TEXT_REGEX = Regex("""\b(\d{6}[-_]\d{2,4})\b""")
+    private val VR_CODE_REGEX = Regex("""^(?:[A-Z0-9]*VR|DSVR|SIVR|KVR|IPVR|MIVR|PRVR|CAWDVR|KMVR|EBVR|CRVR|SAVR|JUVR|HNVR|AVVR|BZVR|MDVR|PMAXVR|TMVR|SSVR|PXVR|VRTM|WVR|FSVR|ROVR|KIWVR|VRKM|HQVR|EXVR|WAVR|KAVR|NHVR|OKVR|TUVR|SCVR|NKVR|MTVR|SHVR|TMAVR|MMVR|3DSVR|CBIKMV)[-_\s]?\d*""")
+    private val VR_CID_CODE_REGEX = Regex("""(?i)(?:^|[^a-z])(?:\d{1,3})?(?:dsvr|sivr|kmvr|ipvr|mivr|prvr|cawdvr|ebvr|crvr|savr|juvr|hnvr|avvr|bzvr|mdvr|pmaxvr|tmvr|ssvr|pxvr|vrtm|fsvr|rovr|kiwvr|vrkm|hqvr|exvr|wavr|kavr|nhvr|okvr|tuvr|scvr|nkvr|mtvr|shvr|tmavr|mmvr|3dsvr)\d{2,}""")
+    private val STANDALONE_VR_REGEX = Regex("""(?i)(?:^|[\s\[(\-【（［])(?:VR|8K\s*VR|3D\s*VR|VR\s*180|VR180|HQ\s*VR|VR専用|Virtual\s+Reality)(?:$|[\s\])\-:】）］！!])""")
+
+    val JAV_STUDIO_KEYWORDS = listOf(
+        "s1 no.1 style", "moodyz", "idea pocket", "sod", "soft on demand", "faleno", "attackers", "madonna",
+        "premium", "fanza", "dmm", "prestige", "kawaii*", "kawaii", "wanz", "honnaka", "das!", "muteki",
+        "e-body", "oppai", "beast", "dogma", "glory quest", "caribbeancom", "1pondo", "pacopacomama",
+        "heyzo", "tokyohot", "tokyo-hot", "fc2", "alice japan", "max-a", "km produce", "h.m.p",
+        "tameike goro", "fitch", "ippai", "rookie", "aroma planning", "crystal-eizou", "waap entertainment",
+        "natural high", "hibino", "deep's", "hajime-kikaku", "sod create", "planetplus", "nanpa japan",
+        "mgstage", "shirouto"
+    )
+
+    private val NON_JAV_ENGLISH_PREFIXES = setOf(
+        "PART", "SCENE", "EPISODE", "VOL", "VOLUME", "CHAPTER", "DAY", "ROOM", "CLUB", "AREA", "CASE",
+        "RULE", "TYPE", "YEAR", "AGE", "TOP", "HOT", "NEW", "BIG", "RAW", "SEX", "POV", "ASS", "CUM",
+        "ANAL", "MILF", "TEEN", "GIRL", "GIRLS", "BOYS", "WIFE", "STEP", "LOVE", "FUCK", "SUCK", "DEEP",
+        "HARD", "FAST", "SLOW", "FOUR", "FIVE", "NINE", "ZERO", "TEST", "BEST", "LAST", "NEXT", "ONLY",
+        "REAL", "TRUE", "FULL", "HIGH", "DARK", "BLUE", "PINK", "GOLD", "LIVE", "BACK", "MEGA", "MINI",
+        "PURE", "WILD", "SOFT", "BDSM", "SOLO", "CLIP", "TAPE", "SHOW", "TOUR", "TIME", "ZONE", "LINE",
+        "MODE", "CODE", "FILE", "PAGE", "SITE", "USER", "ITEM", "LIST", "HOME", "WORK", "PLAY", "GAME",
+        "TEAM", "PASS", "SIZE", "RATE", "DATE", "WEEK", "HOUR", "MALE", "MAID", "BOSS", "COCK", "DICK",
+        "SLUT", "PORN", "XXX"
+    )
+
+    fun extractJavCode(code: String?, title: String?): String? {
+        val cleanCode = code?.trim().orEmpty()
+        if (cleanCode.isNotEmpty()) {
+            if (STRICT_JAV_CODE_EXACT_REGEX.matches(cleanCode)) {
+                return cleanCode.replace(Regex("[_\\s]+"), "-").uppercase(Locale.US)
+            }
+            val match = JAV_CODE_REGEX.find(cleanCode)
+            if (match != null && match.groupValues[2].any { it.isDigit() }) {
+                return "${match.groupValues[1].uppercase(Locale.US)}-${match.groupValues[2].uppercase(Locale.US)}"
+            }
+            return cleanCode.uppercase(Locale.US)
+        }
+        val cleanTitle = title?.trim().orEmpty()
+        if (cleanTitle.isNotEmpty()) {
+            val fc2Match = FC2_CODE_IN_TEXT_REGEX.find(cleanTitle)
+            if (fc2Match != null) {
+                return "FC2-PPV-${fc2Match.groupValues[1]}"
+            }
+            val match = JAV_CODE_REGEX.find(cleanTitle)
+            if (match != null && match.groupValues[2].any { it.isDigit() }) {
+                val prefix = match.groupValues[1].uppercase(Locale.US)
+                if (prefix !in NON_JAV_ENGLISH_PREFIXES) {
+                    return "$prefix-${match.groupValues[2].uppercase(Locale.US)}"
+                }
+            }
+            val caribMatch = CARIB_CODE_IN_TEXT_REGEX.find(cleanTitle)
+            if (caribMatch != null) {
+                return caribMatch.groupValues[1].replace('_', '-')
+            }
+        }
+        return null
+    }
+
+    /**
+     * Strictly extracts a valid JAV studio code from a scene (works on both JAVStash and StashDB scenes)
+     * without misidentifying numeric Western StashDB scene codes (like "12345").
+     */
+    fun extractStrictJavCode(scene: StashScene): String? {
+        val studioLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        val parentLower = scene.parentStudioName?.trim()?.lowercase(Locale.US).orEmpty()
+        val hasKnownJavStudio = JAV_STUDIO_KEYWORDS.any { k ->
+            studioLower.contains(k) || parentLower.contains(k)
+        }
+
+        val cleanCode = scene.code?.trim().orEmpty()
+        if (cleanCode.isNotEmpty()) {
+            val fc2Match = FC2_CODE_IN_TEXT_REGEX.find(cleanCode)
+            if (fc2Match != null) {
+                return "FC2-PPV-${fc2Match.groupValues[1]}"
+            }
+            if (STRICT_JAV_CODE_EXACT_REGEX.matches(cleanCode)) {
+                val normalized = cleanCode.replace(Regex("[_\\s]+"), "-").uppercase(Locale.US)
+                val prefix = normalized.substringBefore('-')
+                if (prefix.any { it.isLetter() } && prefix !in NON_JAV_ENGLISH_PREFIXES) {
+                    return normalized
+                }
+            }
+            val caribCode = CARIB_CODE_IN_TEXT_REGEX.find(cleanCode)
+            if (caribCode != null) {
+                return caribCode.groupValues[1].replace('_', '-')
+            }
+        }
+
+        val candidates = listOfNotNull(scene.code, scene.title, scene.rawTitle)
+        for (text in candidates) {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) continue
+
+            val fc2Match = FC2_CODE_IN_TEXT_REGEX.find(trimmed)
+            if (fc2Match != null) {
+                return "FC2-PPV-${fc2Match.groupValues[1]}"
+            }
+
+            for (m in STRICT_JAV_TITLE_CODE_REGEX.findAll(trimmed)) {
+                val raw = m.groupValues[1].replace('_', '-').uppercase(Locale.US)
+                val prefix = raw.substringBefore('-')
+                val suffix = raw.substringAfter('-', "")
+                if (prefix.any { it.isLetter() } &&
+                    suffix.any { it.isDigit() } &&
+                    prefix !in NON_JAV_ENGLISH_PREFIXES
+                ) {
+                    return raw
+                }
+            }
+
+            if (scene.isJavStash || hasKnownJavStudio) {
+                val spaced = STRICT_JAV_SPACED_CODE_REGEX.find(trimmed)
+                if (spaced != null) {
+                    val prefix = spaced.groupValues[1].uppercase(Locale.US)
+                    val num = spaced.groupValues[2]
+                    if (prefix !in NON_JAV_ENGLISH_PREFIXES) {
+                        return "$prefix-$num"
+                    }
+                }
+            }
+
+            val carib = CARIB_CODE_IN_TEXT_REGEX.find(trimmed)
+            if (carib != null) {
+                return carib.groupValues[1].replace('_', '-')
+            }
+        }
+        return null
+    }
+
+    /**
+     * Determines whether a StashScene is a JAV scene (whether from JAVStash or StashDB),
+     * matching Webt's `isJavScene` logic (studio code, JAV studio keywords, or DMM/R18 URLs).
+     */
+    fun isJavScene(scene: StashScene): Boolean {
+        if (scene.isJavStash) return true
+        if (extractStrictJavCode(scene) != null) return true
+
+        val studioLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        val parentLower = scene.parentStudioName?.trim()?.lowercase(Locale.US).orEmpty()
+        if (studioLower.isNotEmpty() || parentLower.isNotEmpty()) {
+            if (JAV_STUDIO_KEYWORDS.any { k -> studioLower.contains(k) || parentLower.contains(k) }) {
+                return true
+            }
+        }
+
+        val allUrls = scene.sceneUrls.map { it.url } + listOfNotNull(scene.studioUrl, scene.coverUrl)
+        if (allUrls.any { url ->
+                val u = url.lowercase(Locale.US)
+                u.contains("dmm.co.jp") ||
+                    u.contains("r18.com") ||
+                    u.contains("javtrailers.com") ||
+                    u.contains("javstash.org") ||
+                    u.contains("javdb.com") ||
+                    u.contains("javlibrary.com") ||
+                    u.contains("mgstage.com") ||
+                    u.contains("caribbeancom.com") ||
+                    u.contains("1pondo.tv")
+            }
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    private fun isLatinAsciiName(value: String): Boolean {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return false
+        return trimmed.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+            trimmed.none { ch ->
+                val code = ch.code
+                (code in 0x3040..0x309F) ||
+                    (code in 0x30A0..0x30FF) ||
+                    (code in 0x4E00..0x9FFF) ||
+                    (code in 0x3400..0x4DBF) ||
+                    (code in 0xFF66..0xFF9F)
+            }
+    }
+
+    fun resolveEnglishPerformerName(name: String, aliases: List<String>): String {
+        val clean = name.trim()
+        if (isLatinAsciiName(clean)) return clean
+        val latinAlias = aliases.firstOrNull { isLatinAsciiName(it) }?.trim()
+        return if (!latinAlias.isNullOrBlank()) latinAlias else clean
+    }
+
+    private const val SCENE_QUERY = """
+        query QueryScenes(${'$'}input: SceneQueryInput!) {
+          queryScenes(input: ${'$'}input) {
+            count
+            scenes {
+              id
+              title
+              code
+              details
+              date
+              duration
+              director
+              urls {
+                url
+                type
+              }
+              images { url }
+              studio {
+                id
+                name
+                urls { url type }
+                images { url }
+                parent {
+                  id
+                  name
+                  urls { url type }
+                  images { url }
+                }
+              }
+              tags {
+                id
+                name
+              }
+              performers {
+                as
+                performer {
+                  id
+                  name
+                  disambiguation
+                  aliases
+                  gender
+                  images { url }
+                }
+              }
+            }
+          }
+        }
+    """
+
+    private const val SCENE_FAST_QUERY = """
+        query QueryScenesFast(${'$'}input: SceneQueryInput!) {
+          queryScenes(input: ${'$'}input) {
+            count
+            scenes {
+              id
+              title
+              code
+              date
+              duration
+              images { url }
+              studio {
+                id
+                name
+                images { url }
+                parent {
+                  id
+                  name
+                  images { url }
+                }
+              }
+              tags {
+                id
+                name
+              }
+              performers {
+                performer {
+                  id
+                  name
+                  gender
+                  images { url }
+                }
+              }
+            }
+          }
+        }
+    """
+
+    private const val SEARCH_SCENES_FAST_QUERY = """
+        query SearchScenesFast(${'$'}term: String!, ${'$'}page: Int!, ${'$'}perPage: Int!) {
+          searchScenes(term: ${'$'}term, page: ${'$'}page, per_page: ${'$'}perPage) {
+            count
+            scenes {
+              id
+              title
+              code
+              date
+              duration
+              images { url }
+              studio {
+                id
+                name
+                images { url }
+                parent {
+                  id
+                  name
+                  images { url }
+                }
+              }
+              tags {
+                id
+                name
+              }
+              performers {
+                performer {
+                  id
+                  name
+                  gender
+                  images { url }
+                }
+              }
+            }
+          }
+        }
+    """
+
+    private const val SEARCH_SCENES_QUERY = """
+        query SearchScenes(${'$'}term: String!, ${'$'}page: Int!, ${'$'}perPage: Int!) {
+          searchScenes(term: ${'$'}term, page: ${'$'}page, per_page: ${'$'}perPage) {
+            count
+            scenes {
+              id
+              title
+              code
+              details
+              date
+              duration
+              director
+              urls {
+                url
+                type
+              }
+              images { url }
+              studio {
+                id
+                name
+                urls { url type }
+                images { url }
+                parent {
+                  id
+                  name
+                  urls { url type }
+                  images { url }
+                }
+              }
+              tags {
+                id
+                name
+              }
+              performers {
+                as
+                performer {
+                  id
+                  name
+                  disambiguation
+                  aliases
+                  gender
+                  images { url }
+                }
+              }
+            }
+          }
+        }
+    """
+
+    private const val SEARCH_TAGS_QUERY = """
+        query SearchTags(${'$'}term: String!) {
+          searchTags(term: ${'$'}term, limit: 25) {
+            id
+            name
+          }
+        }
+    """
+
+    private const val SEARCH_TAG_SINGULAR_QUERY = """
+        query SearchTag(${'$'}term: String!) {
+          searchTag(term: ${'$'}term, limit: 25) {
+            id
+            name
+          }
+        }
+    """
+
+    private const val QUERY_TAGS_QUERY = """
+        query QueryTags(${'$'}input: TagQueryInput!) {
+          queryTags(input: ${'$'}input) {
+            count
+            tags {
+              id
+              name
+            }
+          }
+        }
+    """
+
+    private const val INTROSPECT_JAVSTASH_QUERY = """
+        query IntrospectJavStash {
+          queryType: __type(name: "Query") {
+            fields {
+              name
+            }
+          }
+          sceneInput: __type(name: "SceneQueryInput") {
+            inputFields {
+              name
+              type {
+                name
+                kind
+                ofType {
+                  name
+                  kind
+                  ofType {
+                    name
+                    kind
+                  }
+                }
+              }
+            }
+          }
+          tagInput: __type(name: "TagQueryInput") {
+            inputFields {
+              name
+            }
+          }
+          criterionEnum: __type(name: "CriterionModifier") {
+            enumValues {
+              name
+            }
+          }
+          hierarchicalInput: __type(name: "HierarchicalMultiIDCriterionInput") {
+            inputFields {
+              name
+            }
+          }
+        }
+    """
+
+    private const val SEARCH_PERFORMERS_QUERY = """
+        query SearchPerformers(${'$'}term: String!) {
+          searchPerformers(term: ${'$'}term, limit: 30) {
+            count
+            performers {
+              id
+              name
+              disambiguation
+              aliases
+              gender
+              country
+              images { url }
+            }
+          }
+        }
+    """
+
+    private const val FIND_PERFORMER_QUERY = """
+        query FindPerformer(${'$'}id: ID!) {
+          findPerformer(id: ${'$'}id) {
+            id
+            images { url }
+          }
+        }
+    """
+
+    private const val SEARCH_STUDIOS_QUERY = """
+        query SearchStudios(${'$'}term: String!) {
+          searchStudio(term: ${'$'}term, limit: 30) {
+            id
+            name
+            urls { url type }
+            images { url }
+            parent {
+              id
+              name
+              urls { url type }
+              images { url }
+              parent {
+                id
+                name
+                images { url }
+              }
+            }
+            child_studios {
+              id
+              name
+              child_studios {
+                id
+              }
+            }
+          }
+        }
+    """
+
+    private const val FIND_STUDIO_QUERY = """
+        query FindStudio(${'$'}id: ID!) {
+          findStudio(id: ${'$'}id) {
+            id
+            name
+            urls { url type }
+            images { url }
+            parent {
+              id
+              name
+              urls { url type }
+              images { url }
+            }
+            child_studios {
+              id
+              name
+              child_studios {
+                id
+              }
+            }
+          }
+        }
+    """
+
+    private const val STUDIO_HIERARCHY_QUERY = """
+        query FindStudioHierarchy(${'$'}id: ID!) {
+          findStudio(id: ${'$'}id) {
+            id
+            child_studios {
+              id
+              child_studios { id }
+            }
+          }
+        }
+    """
+
+    private val dateFormats = arrayOf(
+        "yyyy-MM-dd",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM",
+        "yyyy"
+    )
+
+    private val parsedDateCache = ConcurrentHashMap<String, Long>()
+    private const val INVALID_DATE_SENTINEL = Long.MIN_VALUE
+
+    fun parseDateToMillis(dateStr: String?): Long? {
+        if (dateStr.isNullOrBlank()) return null
+        val clean = dateStr.trim()
+        parsedDateCache[clean]?.let { cached ->
+            return if (cached == INVALID_DATE_SENTINEL) null else cached
+        }
+
+        if (clean.length == 10 && clean[4] == '-' && clean[7] == '-') {
+            try {
+                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val millis = sdf.parse(clean)?.time
+                if (millis != null) {
+                    if (parsedDateCache.size > 4000) parsedDateCache.clear()
+                    parsedDateCache[clean] = millis
+                    return millis
+                }
+            } catch (_: Exception) {}
+        }
+        for (fmt in dateFormats) {
+            try {
+                val sdf = SimpleDateFormat(fmt, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(clean)
+                if (parsed != null) {
+                    if (parsedDateCache.size > 4000) parsedDateCache.clear()
+                    parsedDateCache[clean] = parsed.time
+                    return parsed.time
+                }
+            } catch (_: Exception) {}
+        }
+        if (parsedDateCache.size > 4000) parsedDateCache.clear()
+        parsedDateCache[clean] = INVALID_DATE_SENTINEL
+        return null
+    }
+
+    private fun extractDomain(urlStr: String): String? {
+        return try {
+            val cleanUrl = if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) {
+                "https://$urlStr"
+            } else urlStr
+            val uri = java.net.URI(cleanUrl)
+            val host = uri.host ?: return null
+            if (host.startsWith("www.")) host.substring(4) else host
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractStudioLogo(studioObj: JSONObject?): String? {
+        if (studioObj == null) return null
+
+        val directImages = studioObj.optJSONArray("images")
+        if (directImages != null && directImages.length() > 0) {
+            val url = directImages.optJSONObject(0)?.optString("url")?.trim()
+            if (!url.isNullOrBlank()) return url
+        }
+
+        val parentObj = studioObj.optJSONObject("parent")
+        if (parentObj != null) {
+            val parentImages = parentObj.optJSONArray("images")
+            if (parentImages != null && parentImages.length() > 0) {
+                val url = parentImages.optJSONObject(0)?.optString("url")?.trim()
+                if (!url.isNullOrBlank()) return url
+            }
+
+            val grandParentObj = parentObj.optJSONObject("parent")
+            if (grandParentObj != null) {
+                val grandParentImages = grandParentObj.optJSONArray("images")
+                if (grandParentImages != null && grandParentImages.length() > 0) {
+                    val url = grandParentImages.optJSONObject(0)?.optString("url")?.trim()
+                    if (!url.isNullOrBlank()) return url
+                }
+            }
+        }
+
+        val urlsArray = studioObj.optJSONArray("urls") ?: parentObj?.optJSONArray("urls")
+        if (urlsArray != null) {
+            for (i in 0 until urlsArray.length()) {
+                val urlItem = urlsArray.optJSONObject(i)?.optString("url")
+                if (!urlItem.isNullOrBlank()) {
+                    val domain = extractDomain(urlItem)
+                    if (!domain.isNullOrBlank() && !domain.contains("stashdb.org") && !domain.contains("javstash.org")) {
+                        return "https://www.google.com/s2/favicons?domain=$domain&sz=128"
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private suspend fun executeGraphQL(
+        query: String,
+        variables: JSONObject,
+        apiKey: String,
+        isJavStash: Boolean = false
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        val endpoint = if (isJavStash) JAVSTASH_GRAPHQL_ENDPOINT else GRAPHQL_ENDPOINT
+        if (apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+        }
+        val bodyString = try {
+            JSONObject().apply {
+                put("query", query.trimIndent())
+                put("variables", variables)
+            }.toString()
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+
+        var lastException: Exception? = null
+        for (attempt in 0..1) {
+            if (attempt > 0) {
+                delay(180L)
+            }
+            try {
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .header("ApiKey", apiKey.trim())
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .post(bodyString.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+
+                val call = NetworkClient.graphqlClient.newCall(request)
+                val (code, rawBody, isSuccessful) = suspendCancellableCoroutine<Triple<Int, String, Boolean>> { cont ->
+                    cont.invokeOnCancellation {
+                        call.cancel()
+                    }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (cont.isActive) {
+                                cont.resumeWithException(e)
+                            }
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            response.use { resp ->
+                                val statusCode = resp.code
+                                val ok = resp.isSuccessful
+                                val body = try {
+                                    resp.body?.string().orEmpty()
+                                } catch (e: IOException) {
+                                    if (cont.isActive) cont.resumeWithException(e)
+                                    return
+                                }
+                                if (cont.isActive) {
+                                    cont.resume(Triple(statusCode, body, ok))
+                                }
+                            }
+                        }
+                    })
+                }
+
+                if (!isSuccessful) {
+                    val httpErr = Exception("$providerLabel Error: HTTP $code")
+                    if (attempt == 0 && (code == 429 || code == 502 || code == 503 || code == 504)) {
+                        lastException = httpErr
+                    } else {
+                        return@withContext Result.failure(httpErr)
+                    }
+                } else {
+                    val json = JSONObject(rawBody)
+                    val errors = json.optJSONArray("errors")
+                    if (errors != null && errors.length() > 0) {
+                        val errorMsg = errors.optJSONObject(0)?.optString("message") ?: "GraphQL query error"
+                        return@withContext Result.failure(Exception(errorMsg))
+                    }
+
+                    val dataObj = json.optJSONObject("data") ?: JSONObject()
+                    return@withContext Result.success(dataObj)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                lastException = e
+                if (attempt == 1) {
+                    return@withContext Result.failure(e)
+                }
+            } catch (e: Exception) {
+                return@withContext Result.failure(e)
+            }
+        }
+        Result.failure(lastException ?: Exception("Failed to execute $providerLabel GraphQL query"))
+    }
+
+    suspend fun searchPerformers(
+        query: String,
+        apiKey: String,
+        blockMalePerformers: Boolean = true,
+        isJavStash: Boolean = false
+    ): Result<List<StashPerformer>> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return Result.success(emptyList())
+        val cacheKey = "perf:$isJavStash:$blockMalePerformers:${clean.lowercase()}"
+        getCachedSearchValue(performerSearchCache, cacheKey)?.let { cached ->
+            return Result.success(cached)
+        }
+        val vars = JSONObject().apply { put("term", clean) }
+        return executeGraphQL(SEARCH_PERFORMERS_QUERY, vars, apiKey, isJavStash).map { dataObj ->
+            val performersArray = dataObj.optJSONObject("searchPerformers")?.optJSONArray("performers") ?: JSONArray()
+            val results = mutableListOf<StashPerformer>()
+            for (i in 0 until performersArray.length()) {
+                val item = performersArray.optJSONObject(i) ?: continue
+                val gender = extractNormalizedGender(item)
+                if (blockMalePerformers && gender != "FEMALE") continue
+
+                val id = item.optString("id")
+                val rawName = item.optString("name")
+                if (id.isBlank() || rawName.isBlank()) continue
+
+                val disambiguation = item.optString("disambiguation").ifBlank { null }
+                val country = item.optString("country").ifBlank { null }
+
+                val aliasesList = mutableListOf<String>()
+                val aliasesArray = item.optJSONArray("aliases")
+                if (aliasesArray != null) {
+                    for (j in 0 until aliasesArray.length()) {
+                        val alias = aliasesArray.optString(j)
+                        if (alias.isNotBlank()) aliasesList.add(alias)
+                    }
+                }
+
+                val displayName = if (isJavStash) resolveEnglishPerformerName(rawName, aliasesList) else rawName
+                if (isJavStash && displayName != rawName && !aliasesList.contains(rawName)) {
+                    aliasesList.add(0, rawName)
+                }
+
+                val imagesSet = LinkedHashSet<String>()
+                val imagesArray = item.optJSONArray("images")
+                if (imagesArray != null) {
+                    for (j in 0 until imagesArray.length()) {
+                        val url = imagesArray.optJSONObject(j)?.optString("url")?.trim()
+                        if (!url.isNullOrBlank()) imagesSet.add(url)
+                    }
+                }
+
+                results.add(
+                    StashPerformer(
+                        id = id,
+                        name = displayName,
+                        disambiguation = disambiguation,
+                        aliases = aliasesList,
+                        gender = gender,
+                        country = country,
+                        imageUrl = imagesSet.firstOrNull(),
+                        images = imagesSet.toList(),
+                        isJavStash = isJavStash
+                    )
+                )
+            }
+            val deduped = results.distinctBy { it.id }
+            putCachedSearchValue(performerSearchCache, cacheKey, deduped)
+            deduped
+        }
+    }
+
+    suspend fun fetchPerformerAllImages(
+        stashDbId: String?,
+        performerName: String,
+        apiKey: String,
+        isJavStash: Boolean = false
+    ): List<String> {
+        val imagesSet = LinkedHashSet<String>()
+        if (apiKey.isNotBlank() && !stashDbId.isNullOrBlank()) {
+            val vars = JSONObject().apply { put("id", stashDbId) }
+            executeGraphQL(FIND_PERFORMER_QUERY, vars, apiKey, isJavStash).onSuccess { dataObj ->
+                val imagesArr = dataObj.optJSONObject("findPerformer")?.optJSONArray("images")
+                if (imagesArr != null) {
+                    for (i in 0 until imagesArr.length()) {
+                        val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
+                        if (!url.isNullOrBlank()) imagesSet.add(url)
+                    }
+                }
+            }
+        }
+
+        if (imagesSet.isEmpty() && apiKey.isNotBlank() && performerName.isNotBlank()) {
+            val searchRes = searchPerformers(performerName, apiKey, isJavStash = isJavStash).getOrNull()
+            val match = searchRes?.firstOrNull { it.id == stashDbId } ?: searchRes?.firstOrNull()
+            match?.images?.let { imagesSet.addAll(it) }
+        }
+
+        return imagesSet.toList()
+    }
+
+    private fun hierarchyCacheKey(studioId: String, isJavStash: Boolean): String {
+        return if (isJavStash) "jav:$studioId" else "stash:$studioId"
+    }
+
+    suspend fun searchStudios(
+        query: String,
+        apiKey: String,
+        isJavStash: Boolean = false
+    ): Result<List<StashStudio>> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return Result.success(emptyList())
+        val cacheKey = "studio:$isJavStash:${clean.lowercase()}"
+        getCachedSearchValue(studioSearchCache, cacheKey)?.let { cached ->
+            return Result.success(cached)
+        }
+        val vars = JSONObject().apply { put("term", clean) }
+        return executeGraphQL(SEARCH_STUDIOS_QUERY, vars, apiKey, isJavStash).map { dataObj ->
+            val studiosArray = dataObj.optJSONArray("searchStudio") ?: JSONArray()
+            val results = mutableListOf<StashStudio>()
+
+            for (i in 0 until studiosArray.length()) {
+                val item = studiosArray.optJSONObject(i) ?: continue
+                val id = item.optString("id")
+                val name = item.optString("name")
+                if (id.isBlank() || name.isBlank()) continue
+
+                val parentName = item.optJSONObject("parent")?.optString("name")?.ifBlank { null }
+                val logoUrl = extractStudioLogo(item)
+
+                val childIds = LinkedHashSet<String>()
+                val childArray = item.optJSONArray("child_studios")
+                if (childArray != null) {
+                    for (c in 0 until childArray.length()) {
+                        val childObj = childArray.optJSONObject(c) ?: continue
+                        val cId = childObj.optString("id")
+                        if (cId.isNotBlank()) childIds.add(cId)
+                        val subChildArr = childObj.optJSONArray("child_studios")
+                        if (subChildArr != null) {
+                            for (j in 0 until subChildArr.length()) {
+                                val subId = subChildArr.optJSONObject(j)?.optString("id")
+                                if (!subId.isNullOrBlank()) childIds.add(subId)
+                            }
+                        }
+                    }
+                }
+                val childIdList = childIds.toList()
+                studioHierarchyCache[hierarchyCacheKey(id, isJavStash)] = (listOf(id) + childIdList).distinct()
+
+                results.add(
+                    StashStudio(
+                        id = id,
+                        name = name,
+                        parentName = parentName,
+                        logoUrl = logoUrl,
+                        childIds = childIdList,
+                        isJavStash = isJavStash
+                    )
+                )
+            }
+            val deduped = results.distinctBy { it.id }
+            putCachedSearchValue(studioSearchCache, cacheKey, deduped)
+            deduped
+        }
+    }
+
+    suspend fun findStudio(
+        id: String,
+        apiKey: String = "",
+        isJavStash: Boolean = false
+    ): StashStudio? {
+        if (id.isBlank()) return null
+        val vars = JSONObject().apply { put("id", id) }
+        val result = executeGraphQL(FIND_STUDIO_QUERY, vars, apiKey, isJavStash)
+        val studioObj = result.getOrNull()?.optJSONObject("findStudio") ?: return null
+
+        val name = studioObj.optString("name")
+        val parentName = studioObj.optJSONObject("parent")?.optString("name")?.ifBlank { null }
+        val logoUrl = extractStudioLogo(studioObj)
+        val childIds = LinkedHashSet<String>()
+        val childArr = studioObj.optJSONArray("child_studios")
+        if (childArr != null) {
+            for (i in 0 until childArr.length()) {
+                val childObj = childArr.optJSONObject(i) ?: continue
+                val cId = childObj.optString("id")
+                if (cId.isNotBlank()) childIds.add(cId)
+                val subChildArr = childObj.optJSONArray("child_studios")
+                if (subChildArr != null) {
+                    for (j in 0 until subChildArr.length()) {
+                        val subId = subChildArr.optJSONObject(j)?.optString("id")
+                        if (!subId.isNullOrBlank()) childIds.add(subId)
+                    }
+                }
+            }
+        }
+        val childIdList = childIds.toList()
+        studioHierarchyCache[hierarchyCacheKey(id, isJavStash)] = (listOf(id) + childIdList).distinct()
+
+        return StashStudio(
+            id = id,
+            name = name,
+            parentName = parentName,
+            logoUrl = logoUrl,
+            childIds = childIdList,
+            isJavStash = isJavStash
+        )
+    }
+
+    private suspend fun fetchStudioHierarchyIds(
+        studioId: String,
+        apiKey: String,
+        isJavStash: Boolean = false
+    ): List<String> {
+        val hKey = hierarchyCacheKey(studioId, isJavStash)
+        studioHierarchyCache[hKey]?.let { return it }
+        val vars = JSONObject().apply { put("id", studioId) }
+        val result = executeGraphQL(STUDIO_HIERARCHY_QUERY, vars, apiKey, isJavStash)
+        val studioObj = result.getOrNull()?.optJSONObject("findStudio") ?: return listOf(studioId)
+
+        val idsList = LinkedHashSet<String>().apply { add(studioId) }
+        val childArray = studioObj.optJSONArray("child_studios")
+        if (childArray != null) {
+            for (i in 0 until childArray.length()) {
+                val child = childArray.optJSONObject(i) ?: continue
+                val cId = child.optString("id")
+                if (cId.isNotBlank()) idsList.add(cId)
+                val subChildArr = child.optJSONArray("child_studios")
+                if (subChildArr != null) {
+                    for (j in 0 until subChildArr.length()) {
+                        val subId = subChildArr.optJSONObject(j)?.optString("id")
+                        if (!subId.isNullOrBlank()) idsList.add(subId)
+                    }
+                }
+            }
+        }
+        return idsList.toList().also { studioHierarchyCache[hKey] = it }
+    }
+
+    fun isCompilationScene(scene: StashScene): Boolean {
+        val hasCompilationTag = scene.tagNames.any { tag ->
+            val t = tag.trim().lowercase()
+            t == "compilation" || t == "compilations" || t == "omnibus" ||
+                t == "anthology" || t == "clip show" || t == "box set" ||
+                t == "best" || t == "best of" || t == "collection" || t == "digest" ||
+                t.contains("compilation") || t.contains("omnibus") ||
+                t.contains("anthology") || t.contains("best of") ||
+                t.contains("総集編") || t.contains("ベスト")
+        }
+        if (hasCompilationTag) return true
+
+        val combinedText = listOfNotNull(scene.rawTitle, scene.title, scene.details, scene.code)
+            .joinToString(" ")
+            .lowercase()
+
+        if (combinedText.contains("compilation") ||
+            combinedText.contains("omnibus") ||
+            combinedText.contains("anthology") ||
+            combinedText.contains("clip show") ||
+            combinedText.contains("best of ") ||
+            combinedText.contains("best selection") ||
+            combinedText.contains("complete collection") ||
+            combinedText.contains("complete best") ||
+            combinedText.contains("memorial best") ||
+            combinedText.contains("super best") ||
+            combinedText.contains("special best") ||
+            combinedText.contains("history best") ||
+            combinedText.contains("golden best") ||
+            combinedText.contains("anniversary best") ||
+            combinedText.contains("box set") ||
+            combinedText.contains("4 hours") ||
+            combinedText.contains("5 hours") ||
+            combinedText.contains("6 hours") ||
+            combinedText.contains("8 hours") ||
+            combinedText.contains("10 hours") ||
+            combinedText.contains("12 hours") ||
+            combinedText.contains("16 hours") ||
+            combinedText.contains("24 hours") ||
+            combinedText.contains("総集編") ||
+            combinedText.contains("ベスト") ||
+            combinedText.contains("傑作選") ||
+            combinedText.contains("永久保存版") ||
+            combinedText.contains("コンプリート") ||
+            combinedText.contains("ダイジェスト") ||
+            combinedText.contains("全集") ||
+            combinedText.contains("4時間") ||
+            combinedText.contains("5時間") ||
+            combinedText.contains("6時間") ||
+            combinedText.contains("8時間") ||
+            combinedText.contains("10時間") ||
+            combinedText.contains("12時間") ||
+            combinedText.contains("16時間") ||
+            combinedText.contains("24時間")
+        ) {
+            return true
+        }
+
+        // In JAVStash, single scenes rarely exceed 4.5 hours; >= 5 hours (18,000s) reliably indicates a compilation/best release
+        val duration = scene.durationSeconds
+        return scene.isJavStash && duration != null && duration >= 18_000
+    }
+
+    fun isVrScene(scene: StashScene): Boolean {
+        val hasVrTag = scene.tagNames.any { tag ->
+            val t = tag.trim().lowercase()
+            t == "vr" || t == "3d vr" || t == "vr 180" || t == "vr180" ||
+                t == "8k vr" || t == "8kvr" || t == "vr video" ||
+                t.contains("virtual reality") ||
+                STANDALONE_VR_REGEX.containsMatchIn(tag)
+        }
+        if (hasVrTag) return true
+
+        val cleanCode = (scene.code?.trim() ?: extractJavCode(null, scene.rawTitle) ?: "").uppercase()
+        if (cleanCode.isNotEmpty() && (VR_CODE_REGEX.containsMatchIn(cleanCode) || VR_CID_CODE_REGEX.containsMatchIn(cleanCode))) {
+            return true
+        }
+
+        val studioName = scene.studioName?.trim().orEmpty()
+        if (studioName.isNotEmpty() && (
+                STANDALONE_VR_REGEX.containsMatchIn(studioName) ||
+                    studioName.contains("virtual reality", ignoreCase = true) ||
+                    studioName.lowercase().endsWith("vr")
+                )
+        ) {
+            return true
+        }
+
+        val parentStudioName = scene.parentStudioName?.trim().orEmpty()
+        if (parentStudioName.isNotEmpty() && (
+                STANDALONE_VR_REGEX.containsMatchIn(parentStudioName) ||
+                    parentStudioName.contains("virtual reality", ignoreCase = true)
+                )
+        ) {
+            return true
+        }
+
+        val textCandidates = listOfNotNull(scene.rawTitle, scene.title, scene.details)
+        for (candidate in textCandidates) {
+            val trimmed = candidate.trim()
+            if (trimmed.isNotEmpty() && (
+                    STANDALONE_VR_REGEX.containsMatchIn(trimmed) ||
+                        trimmed.contains("virtual reality", ignoreCase = true) ||
+                        trimmed.contains("vr専用", ignoreCase = true) ||
+                        trimmed.contains("8kvr", ignoreCase = true) ||
+                        VR_CID_CODE_REGEX.containsMatchIn(trimmed)
+                    )
+            ) {
+                return true
+            }
+        }
+
+        val urlCandidates = listOfNotNull(scene.studioUrl) + scene.sceneUrls.map { it.url }
+        return urlCandidates.any { url ->
+            VR_CID_CODE_REGEX.containsMatchIn(url) || url.contains("/vr/", ignoreCase = true)
+        }
+    }
+
+    private fun learnTagForFilterCache(tagId: String, tagName: String, isJavStash: Boolean) {
+        if (!isJavStash || tagId.isBlank() || tagName.isBlank()) return
+        val lower = tagName.trim().lowercase()
+        if (lower == "compilation" || lower == "compilations" || lower == "omnibus" ||
+            lower == "anthology" || lower == "clip show" || lower == "box set" ||
+            lower == "best" || lower == "best of" || lower == "collection" || lower == "digest" ||
+            lower.contains("compilation") || lower.contains("omnibus") ||
+            lower.contains("anthology") || lower.contains("best of") ||
+            lower.contains("総集編") || lower.contains("ベスト")
+        ) {
+            javTagIdCache.compute("compilation") { _, existing -> (existing ?: emptySet()) + tagId }
+        }
+        if (lower == "vr" || lower == "virtual reality" || lower == "3d vr" ||
+            lower == "vr 180" || lower == "vr180" || lower == "8k vr" ||
+            lower == "8kvr" || lower == "vr video" ||
+            lower.contains("virtual reality") ||
+            STANDALONE_VR_REGEX.containsMatchIn(tagName)
+        ) {
+            javTagIdCache.compute("vr") { _, existing -> (existing ?: emptySet()) + tagId }
+        }
+    }
+
+    private suspend fun introspectJavStashSchema(apiKey: String): JavStashSchemaCapabilities {
+        javSchemaCapabilities?.let { return it }
+        return javSchemaMutex.withLock {
+            javSchemaCapabilities?.let { return@withLock it }
+            val result = executeGraphQL(INTROSPECT_JAVSTASH_QUERY, JSONObject(), apiKey, isJavStash = true)
+            val data = result.getOrNull()
+            if (data == null) {
+                val fallback = JavStashSchemaCapabilities()
+                return@withLock fallback
+            }
+
+            val queryFieldNames = buildSet {
+                val fields = data.optJSONObject("queryType")?.optJSONArray("fields")
+                if (fields != null) {
+                    for (i in 0 until fields.length()) {
+                        val name = fields.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            }
+
+            val searchTagField = when {
+                "searchTag" in queryFieldNames -> "searchTag"
+                "searchTags" in queryFieldNames -> "searchTags"
+                else -> null
+            }
+            val hasQueryTags = "queryTags" in queryFieldNames
+
+            val tagInputFieldNames = buildSet {
+                val fields = data.optJSONObject("tagInput")?.optJSONArray("inputFields")
+                if (fields != null) {
+                    for (i in 0 until fields.length()) {
+                        val name = fields.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            }
+            val tagInputFilterField = when {
+                "name" in tagInputFieldNames -> "name"
+                "names" in tagInputFieldNames -> "names"
+                "text" in tagInputFieldNames -> "text"
+                else -> "name"
+            }
+            val tagInputHasPage = tagInputFieldNames.isEmpty() || "page" in tagInputFieldNames
+
+            var sceneInputHasTags = true
+            var tagsTypeName = "MultiIDCriterionInput"
+            var compilationBoolField: String? = null
+            var vrBoolField: String? = null
+            val sceneFields = data.optJSONObject("sceneInput")?.optJSONArray("inputFields")
+            if (sceneFields != null && sceneFields.length() > 0) {
+                sceneInputHasTags = false
+                for (i in 0 until sceneFields.length()) {
+                    val fObj = sceneFields.optJSONObject(i) ?: continue
+                    val fName = fObj.optString("name").trim()
+                    val fLower = fName.lowercase()
+                    if (fName == "tags") {
+                        sceneInputHasTags = true
+                        var tObj = fObj.optJSONObject("type")
+                        while (tObj != null) {
+                            val tName = tObj.optString("name").trim()
+                            if (tName.isNotEmpty()) {
+                                tagsTypeName = tName
+                                break
+                            }
+                            tObj = tObj.optJSONObject("ofType")
+                        }
+                    } else if (fLower.contains("compilation") && (fLower.contains("hide") || fLower.contains("exclude") || fLower == "compilation" || fLower == "compilations")) {
+                        compilationBoolField = fName
+                    } else if ((fLower == "vr" || fLower.contains("hide_vr") || fLower.contains("exclude_vr")) && !fLower.contains("sort")) {
+                        vrBoolField = fName
+                    }
+                }
+            }
+
+            val hierarchicalFields = buildSet {
+                val fields = data.optJSONObject("hierarchicalInput")?.optJSONArray("inputFields")
+                if (fields != null) {
+                    for (i in 0 until fields.length()) {
+                        val name = fields.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            }
+
+            val criterionHasExcludes = buildSet {
+                val vals = data.optJSONObject("criterionEnum")?.optJSONArray("enumValues")
+                if (vals != null) {
+                    for (i in 0 until vals.length()) {
+                        val name = vals.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            }.let { enums -> enums.isEmpty() || "EXCLUDES" in enums }
+
+            val caps = JavStashSchemaCapabilities(
+                searchTagField = searchTagField,
+                hasQueryTags = hasQueryTags,
+                tagInputFilterField = tagInputFilterField,
+                tagInputHasPage = tagInputHasPage,
+                sceneInputHasTags = sceneInputHasTags,
+                tagsTypeName = tagsTypeName,
+                tagsHasExcludesField = tagsTypeName.contains("Hierarchical", ignoreCase = true) && "excludes" in hierarchicalFields,
+                criterionHasExcludes = criterionHasExcludes,
+                compilationBoolField = compilationBoolField,
+                vrBoolField = vrBoolField
+            )
+            javSchemaCapabilities = caps
+            caps
+        }
+    }
+
+    private fun parseTagListAndLearn(arr: JSONArray?) {
+        if (arr == null) return
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            val name = obj.optString("name").trim()
+            if (id.isNotBlank() && name.isNotBlank()) {
+                learnTagForFilterCache(id, name, isJavStash = true)
+            }
+        }
+    }
+
+    private suspend fun fetchAndCacheTagIdsByTerms(
+        terms: List<String>,
+        cacheBucket: String,
+        apiKey: String,
+        schema: JavStashSchemaCapabilities
+    ) {
+        javTagDiscoveryMutex.withLock {
+            if (javTagDiscoveryDone[cacheBucket] == true) return
+
+            var anySuccessfulCall = false
+            coroutineScope {
+                val tasks = mutableListOf<Deferred<Boolean>>()
+
+                for (term in terms) {
+                    if (schema.searchTagField == "searchTag" || schema.searchTagField == null) {
+                        tasks.add(async {
+                            val res = executeGraphQL(
+                                SEARCH_TAG_SINGULAR_QUERY,
+                                JSONObject().apply { put("term", term) },
+                                apiKey,
+                                isJavStash = true
+                            )
+                            val arr = res.getOrNull()?.optJSONArray("searchTag")
+                            parseTagListAndLearn(arr)
+                            res.isSuccess
+                        })
+                    }
+                    if (schema.searchTagField == "searchTags") {
+                        tasks.add(async {
+                            val res = executeGraphQL(
+                                SEARCH_TAGS_QUERY,
+                                JSONObject().apply { put("term", term) },
+                                apiKey,
+                                isJavStash = true
+                            )
+                            val arr = res.getOrNull()?.optJSONArray("searchTags")
+                            parseTagListAndLearn(arr)
+                            res.isSuccess
+                        })
+                    }
+                    if (schema.hasQueryTags) {
+                        tasks.add(async {
+                            val inputVars = JSONObject().apply {
+                                put("input", JSONObject().apply {
+                                    put(schema.tagInputFilterField, term)
+                                    if (schema.tagInputHasPage) {
+                                        put("page", 1)
+                                        put("per_page", 25)
+                                    }
+                                })
+                            }
+                            val res = executeGraphQL(QUERY_TAGS_QUERY, inputVars, apiKey, isJavStash = true)
+                            val arr = res.getOrNull()?.optJSONObject("queryTags")?.optJSONArray("tags")
+                            parseTagListAndLearn(arr)
+                            res.isSuccess
+                        })
+                    }
+                }
+
+                // Broad scan once across top tags on JAVStash in case names differ (e.g. "Best Of", Japanese tags, etc.)
+                if (schema.hasQueryTags && !javAllTagsScanned) {
+                    javAllTagsScanned = true
+                    tasks.add(async {
+                        val broadVars = JSONObject().apply {
+                            put("input", JSONObject().apply {
+                                if (schema.tagInputHasPage) {
+                                    put("page", 1)
+                                    put("per_page", 250)
+                                }
+                            })
+                        }
+                        val res = executeGraphQL(QUERY_TAGS_QUERY, broadVars, apiKey, isJavStash = true)
+                        val arr = res.getOrNull()?.optJSONObject("queryTags")?.optJSONArray("tags")
+                        parseTagListAndLearn(arr)
+                        res.isSuccess
+                    })
+                }
+
+                val outcomes = tasks.awaitAll()
+                anySuccessfulCall = outcomes.any { it }
+            }
+
+            if (anySuccessfulCall || !javTagIdCache[cacheBucket].isNullOrEmpty()) {
+                javTagDiscoveryDone[cacheBucket] = true
+            }
+        }
+    }
+
+    private suspend fun resolveJavExcludedTagIds(
+        apiKey: String,
+        hideCompilations: Boolean,
+        hideVr: Boolean,
+        schema: JavStashSchemaCapabilities
+    ): List<String> {
+        val ids = linkedSetOf<String>()
+        if (hideCompilations) {
+            if (javTagDiscoveryDone["compilation"] != true) {
+                fetchAndCacheTagIdsByTerms(
+                    terms = listOf("Compilation", "Compilations", "Omnibus", "Anthology", "Best", "Best Of", "Digest"),
+                    cacheBucket = "compilation",
+                    apiKey = apiKey,
+                    schema = schema
+                )
+            }
+            javTagIdCache["compilation"]?.let { ids.addAll(it) }
+        }
+        if (hideVr) {
+            if (javTagDiscoveryDone["vr"] != true) {
+                fetchAndCacheTagIdsByTerms(
+                    terms = listOf("VR", "Virtual Reality", "3D VR", "VR 180", "8K VR"),
+                    cacheBucket = "vr",
+                    apiKey = apiKey,
+                    schema = schema
+                )
+            }
+            javTagIdCache["vr"]?.let { ids.addAll(it) }
+        }
+        return ids.toList()
+    }
+
+    private fun applyJavSceneExclusionInputs(
+        inputObj: JSONObject,
+        excludedTagIds: List<String>,
+        hideCompilations: Boolean,
+        hideVr: Boolean,
+        schema: JavStashSchemaCapabilities
+    ) {
+        if (hideCompilations && !schema.compilationBoolField.isNullOrBlank()) {
+            val f = schema.compilationBoolField
+            val valBool = !(f.contains("hide", ignoreCase = true) || f.contains("exclude", ignoreCase = true))
+            inputObj.put(f, valBool)
+        }
+        if (hideVr && !schema.vrBoolField.isNullOrBlank()) {
+            val f = schema.vrBoolField
+            val valBool = !(f.contains("hide", ignoreCase = true) || f.contains("exclude", ignoreCase = true))
+            inputObj.put(f, valBool)
+        }
+        if (excludedTagIds.isNotEmpty() && schema.sceneInputHasTags) {
+            val tagArr = JSONArray().apply { excludedTagIds.forEach { put(it) } }
+            when {
+                schema.tagsHasExcludesField -> {
+                    inputObj.put("tags", JSONObject().apply {
+                        put("value", JSONArray())
+                        put("excludes", tagArr)
+                        put("modifier", "INCLUDES")
+                    })
+                }
+                schema.criterionHasExcludes -> {
+                    inputObj.put("tags", JSONObject().apply {
+                        put("value", tagArr)
+                        put("modifier", "EXCLUDES")
+                    })
+                }
+            }
+        }
+    }
+
+    private suspend fun queryScenesInternal(
+        inputObj: JSONObject,
+        apiKey: String,
+        blockMalePerformers: Boolean = true,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false,
+        hideCompilations: Boolean = false,
+        hideVr: Boolean = false,
+        lightweight: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val sceneQueryDoc = if (lightweight) SCENE_FAST_QUERY else SCENE_QUERY
+        val hadTagFilter = inputObj.has("tags")
+        val vars = JSONObject().apply { put("input", inputObj) }
+        var effectiveDataResult = executeGraphQL(sceneQueryDoc, vars, apiKey, isJavStash)
+
+        // If server rejected tag EXCLUDES criterion in GraphQL, retry cleanly without "tags" and rely on client filter
+        if (effectiveDataResult.isFailure && hadTagFilter) {
+            val noTagInput = JSONObject(inputObj.toString()).apply { remove("tags") }
+            effectiveDataResult = executeGraphQL(
+                sceneQueryDoc,
+                JSONObject().apply { put("input", noTagInput) },
+                apiKey,
+                isJavStash
+            )
+        }
+
+        if (effectiveDataResult.isFailure && sortMode == StashSceneSortMode.POPULARITY) {
+            // Fallback to TRENDING if the remote GraphQL schema aliases Popularity under TRENDING
+            val fallbackInput = JSONObject(inputObj.toString()).apply {
+                put("sort", StashSceneSortMode.TRENDING.graphQlSort)
+                put("direction", StashSceneSortMode.TRENDING.defaultDirection)
+            }
+            val fallbackVars = JSONObject().apply { put("input", fallbackInput) }
+            var trendingResult = executeGraphQL(sceneQueryDoc, fallbackVars, apiKey, isJavStash)
+            if (trendingResult.isFailure && hadTagFilter) {
+                fallbackInput.remove("tags")
+                trendingResult = executeGraphQL(
+                    sceneQueryDoc,
+                    JSONObject().apply { put("input", fallbackInput) },
+                    apiKey,
+                    isJavStash
+                )
+            }
+            effectiveDataResult = trendingResult
+        }
+
+        return effectiveDataResult.map { dataObj ->
+            val queryScenesObj = dataObj.optJSONObject("queryScenes")
+            val count = queryScenesObj?.optInt("count", 0) ?: 0
+            val scenesArray = queryScenesObj?.optJSONArray("scenes") ?: JSONArray()
+            val parsed = parseScenesJson(scenesArray, blockMalePerformers, isJavStash)
+            val filtered = if (isJavStash && (hideCompilations || hideVr)) {
+                parsed.filterNot { scene ->
+                    (hideCompilations && isCompilationScene(scene)) ||
+                        (hideVr && isVrScene(scene))
+                }
+            } else {
+                parsed
+            }
+            StashSceneQueryResult(
+                count = count,
+                scenes = filtered,
+                rawFetchedCount = parsed.size
+            )
+        }
+    }
+
+    suspend fun queryTrendingScenes(
+        apiKey: String,
+        page: Int = 1,
+        perPage: Int = 20,
+        blockMalePerformers: Boolean = true,
+        isJavStash: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+        val inputObj = JSONObject().apply {
+            put("page", page)
+            put("per_page", perPage)
+            put("direction", StashSceneSortMode.TRENDING.defaultDirection)
+            put("sort", StashSceneSortMode.TRENDING.graphQlSort)
+        }
+        val primary = queryScenesInternal(inputObj, apiKey, blockMalePerformers, StashSceneSortMode.TRENDING, isJavStash)
+        if (primary.isSuccess && primary.getOrNull()?.scenes?.isNotEmpty() == true) {
+            return primary
+        }
+        val fallbackInput = JSONObject().apply {
+            put("page", page)
+            put("per_page", perPage)
+            put("direction", StashSceneSortMode.RELEASE_DATE.defaultDirection)
+            put("sort", StashSceneSortMode.RELEASE_DATE.graphQlSort)
+        }
+        return queryScenesInternal(fallbackInput, apiKey, blockMalePerformers, StashSceneSortMode.RELEASE_DATE, isJavStash)
+    }
+
+    suspend fun queryScenesByTerm(
+        query: String,
+        apiKey: String,
+        page: Int = 1,
+        perPage: Int = 20,
+        blockMalePerformers: Boolean = true,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false,
+        lightweight: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return Result.success(StashSceneQueryResult(0, emptyList()))
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+
+        val cacheKey = "term:$isJavStash:$blockMalePerformers:$page:$perPage:$lightweight:${clean.lowercase()}"
+        getCachedSearchValue(sceneTermSearchCache, cacheKey)?.let { cached ->
+            return Result.success(cached)
+        }
+
+        val searchQueryDoc = if (lightweight) SEARCH_SCENES_FAST_QUERY else SEARCH_SCENES_QUERY
+        val searchVars = JSONObject().apply {
+            put("term", clean)
+            put("page", page)
+            put("perPage", perPage)
+        }
+
+        // For JAVStash code-like queries (e.g. SSIS-123), fire full-text & code search in parallel (zero serial wait)
+        val javCodeCandidate = if (isJavStash) extractJavCode(null, clean) else null
+        if (!javCodeCandidate.isNullOrBlank()) {
+            return coroutineScope {
+                val textSearchDeferred = async {
+                    executeGraphQL(searchQueryDoc, searchVars, apiKey, true).map { dataObj ->
+                        val searchScenesObj = dataObj.optJSONObject("searchScenes")
+                        val count = searchScenesObj?.optInt("count", 0) ?: 0
+                        val scenesArray = searchScenesObj?.optJSONArray("scenes") ?: JSONArray()
+                        StashSceneQueryResult(
+                            count = count,
+                            scenes = parseScenesJson(scenesArray, blockMalePerformers, true)
+                        )
+                    }
+                }
+                val codeSearchDeferred = async {
+                    val codeInputObj = JSONObject().apply {
+                        put("code", JSONObject().apply {
+                            put("value", javCodeCandidate)
+                            put("modifier", "INCLUDES")
+                        })
+                        put("page", page)
+                        put("per_page", perPage)
+                        put("direction", sortMode.defaultDirection)
+                        put("sort", sortMode.graphQlSort)
+                    }
+                    queryScenesInternal(
+                        inputObj = codeInputObj,
+                        apiKey = apiKey,
+                        blockMalePerformers = blockMalePerformers,
+                        sortMode = sortMode,
+                        isJavStash = true,
+                        lightweight = lightweight
+                    )
+                }
+
+                val codeRes = codeSearchDeferred.await()
+                val textRes = textSearchDeferred.await()
+                val codeScenes = codeRes.getOrNull()?.scenes.orEmpty()
+                val textScenes = textRes.getOrNull()?.scenes.orEmpty()
+                val mergedScenes = (codeScenes + textScenes).distinctBy { it.id }
+                if (mergedScenes.isNotEmpty() || codeRes.isSuccess || textRes.isSuccess) {
+                    val combined = StashSceneQueryResult(
+                        count = maxOf(
+                            codeRes.getOrNull()?.count ?: 0,
+                            textRes.getOrNull()?.count ?: 0,
+                            mergedScenes.size
+                        ),
+                        scenes = mergedScenes
+                    )
+                    putCachedSearchValue(sceneTermSearchCache, cacheKey, combined)
+                    Result.success(combined)
+                } else {
+                    codeRes
+                }
+            }
+        }
+
+        // 1. Single fast full-text query (eliminates 3 wasted sequential fallbacks on actor/studio searches)
+        val searchResult = executeGraphQL(searchQueryDoc, searchVars, apiKey, isJavStash).map { dataObj ->
+            val searchScenesObj = dataObj.optJSONObject("searchScenes")
+            val count = searchScenesObj?.optInt("count", 0) ?: 0
+            val scenesArray = searchScenesObj?.optJSONArray("scenes") ?: JSONArray()
+            StashSceneQueryResult(
+                count = count,
+                scenes = parseScenesJson(scenesArray, blockMalePerformers, isJavStash)
+            )
+        }
+        val primaryData = searchResult.getOrNull()
+        if (searchResult.isSuccess && primaryData != null) {
+            if (primaryData.scenes.isNotEmpty() || lightweight || !clean.contains(' ')) {
+                putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
+                return searchResult
+            }
+        }
+
+        // Optional single fallback for multi-word direct title queries when not in lightweight mode
+        if (!lightweight && clean.contains(' ')) {
+            val textInputObj = JSONObject().apply {
+                put("text", clean)
+                put("page", page)
+                put("per_page", perPage)
+                put("direction", sortMode.defaultDirection)
+                put("sort", sortMode.graphQlSort)
+            }
+            val fallbackRes = queryScenesInternal(textInputObj, apiKey, blockMalePerformers, sortMode, isJavStash, lightweight = false)
+            fallbackRes.getOrNull()?.let { putCachedSearchValue(sceneTermSearchCache, cacheKey, it) }
+            return fallbackRes
+        }
+
+        return searchResult
+    }
+
+    suspend fun queryPerformerScenes(
+        performerId: String,
+        apiKey: String,
+        page: Int = 1,
+        perPage: Int = 20,
+        blockMalePerformers: Boolean = true,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false,
+        hideCompilations: Boolean = false,
+        hideVr: Boolean = false,
+        lightweight: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val useCache = page == 1 && !hideCompilations && !hideVr && sortMode == StashSceneSortMode.RELEASE_DATE
+        val cacheKey = "perf_sc:$isJavStash:$performerId:$perPage:$blockMalePerformers:$lightweight"
+        if (useCache) {
+            getCachedSearchValue(performerScenesPreviewCache, cacheKey)?.let { cached ->
+                return Result.success(cached)
+            }
+        }
+
+        val schema = if (isJavStash && (hideCompilations || hideVr)) {
+            introspectJavStashSchema(apiKey)
+        } else {
+            null
+        }
+        val excludedTagIds = if (schema != null) {
+            resolveJavExcludedTagIds(apiKey, hideCompilations, hideVr, schema)
+        } else {
+            emptyList()
+        }
+        val inputObj = JSONObject().apply {
+            put("performers", JSONObject().apply {
+                put("value", JSONArray().apply { put(performerId) })
+                put("modifier", "INCLUDES")
+            })
+            if (schema != null) {
+                applyJavSceneExclusionInputs(this, excludedTagIds, hideCompilations, hideVr, schema)
+            }
+            put("page", page)
+            put("per_page", perPage)
+            put("direction", sortMode.defaultDirection)
+            put("sort", sortMode.graphQlSort)
+        }
+        return queryScenesInternal(
+            inputObj = inputObj,
+            apiKey = apiKey,
+            blockMalePerformers = blockMalePerformers,
+            sortMode = sortMode,
+            isJavStash = isJavStash,
+            hideCompilations = hideCompilations,
+            hideVr = hideVr,
+            lightweight = lightweight
+        ).also { res ->
+            if (useCache) {
+                res.getOrNull()?.let { putCachedSearchValue(performerScenesPreviewCache, cacheKey, it) }
+            }
+        }
+    }
+
+    suspend fun queryStudioScenes(
+        studioId: String,
+        apiKey: String,
+        page: Int = 1,
+        perPage: Int = 20,
+        providedChildIds: List<String>? = null,
+        blockMalePerformers: Boolean = true,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false,
+        lightweight: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+
+        val useCache = page == 1 && sortMode == StashSceneSortMode.RELEASE_DATE
+        val cacheKey = "studio_sc:$isJavStash:$studioId:$perPage:$blockMalePerformers:$lightweight"
+        if (useCache) {
+            getCachedSearchValue(studioScenesPreviewCache, cacheKey)?.let { cached ->
+                return Result.success(cached)
+            }
+        }
+
+        val hKey = hierarchyCacheKey(studioId, isJavStash)
+        val allStudioIds = if (providedChildIds != null) {
+            (listOf(studioId) + providedChildIds).distinct().also {
+                studioHierarchyCache[hKey] = it
+            }
+        } else {
+            studioHierarchyCache[hKey] ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
+        }
+
+        val inputObj = JSONObject().apply {
+            put("studios", JSONObject().apply {
+                val idsArray = JSONArray()
+                allStudioIds.forEach { idsArray.put(it) }
+                put("value", idsArray)
+                put("modifier", "INCLUDES")
+            })
+            put("page", page)
+            put("per_page", perPage)
+            put("direction", sortMode.defaultDirection)
+            put("sort", sortMode.graphQlSort)
+        }
+        return queryScenesInternal(
+            inputObj = inputObj,
+            apiKey = apiKey,
+            blockMalePerformers = blockMalePerformers,
+            sortMode = sortMode,
+            isJavStash = isJavStash,
+            lightweight = lightweight
+        ).also { res ->
+            if (useCache) {
+                res.getOrNull()?.let { putCachedSearchValue(studioScenesPreviewCache, cacheKey, it) }
+            }
+        }
+    }
+
+    suspend fun queryStudioScenesWithPerformerFilter(
+        studioId: String,
+        performerQuery: String,
+        apiKey: String,
+        page: Int = 1,
+        perPage: Int = 20,
+        providedChildIds: List<String>? = null,
+        blockMalePerformers: Boolean = true,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val cleanQuery = performerQuery.trim()
+        if (cleanQuery.isEmpty()) {
+            return queryStudioScenes(
+                studioId = studioId,
+                apiKey = apiKey,
+                page = page,
+                perPage = perPage,
+                providedChildIds = providedChildIds,
+                blockMalePerformers = blockMalePerformers,
+                sortMode = sortMode,
+                isJavStash = isJavStash
+            )
+        }
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+
+        val performersRes = searchPerformers(cleanQuery, apiKey, blockMalePerformers = blockMalePerformers, isJavStash = isJavStash)
+        val matchedPerformerIds = performersRes.getOrNull()?.map { it.id }?.filter { it.isNotBlank() }.orEmpty()
+        if (matchedPerformerIds.isEmpty()) {
+            return Result.success(StashSceneQueryResult(count = 0, scenes = emptyList()))
+        }
+
+        val hKey = hierarchyCacheKey(studioId, isJavStash)
+        val allStudioIds = if (providedChildIds != null) {
+            (listOf(studioId) + providedChildIds).distinct().also {
+                studioHierarchyCache[hKey] = it
+            }
+        } else {
+            studioHierarchyCache[hKey] ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
+        }
+
+        val inputObj = JSONObject().apply {
+            put("studios", JSONObject().apply {
+                val idsArray = JSONArray()
+                allStudioIds.forEach { idsArray.put(it) }
+                put("value", idsArray)
+                put("modifier", "INCLUDES")
+            })
+            put("performers", JSONObject().apply {
+                val perfIdsArray = JSONArray()
+                matchedPerformerIds.forEach { perfIdsArray.put(it) }
+                put("value", perfIdsArray)
+                put("modifier", "INCLUDES")
+            })
+            put("page", page)
+            put("per_page", perPage)
+            put("direction", sortMode.defaultDirection)
+            put("sort", sortMode.graphQlSort)
+        }
+        return queryScenesInternal(inputObj, apiKey, blockMalePerformers, sortMode, isJavStash)
+    }
+
+    suspend fun queryPerformerScenesWithStudioFilter(
+        performerId: String,
+        studioQuery: String,
+        apiKey: String,
+        page: Int = 1,
+        perPage: Int = 20,
+        blockMalePerformers: Boolean = true,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false,
+        hideCompilations: Boolean = false,
+        hideVr: Boolean = false
+    ): Result<StashSceneQueryResult> {
+        val cleanQuery = studioQuery.trim()
+        if (cleanQuery.isEmpty()) {
+            return queryPerformerScenes(
+                performerId = performerId,
+                apiKey = apiKey,
+                page = page,
+                perPage = perPage,
+                blockMalePerformers = blockMalePerformers,
+                sortMode = sortMode,
+                isJavStash = isJavStash,
+                hideCompilations = hideCompilations,
+                hideVr = hideVr
+            )
+        }
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+
+        val studiosRes = searchStudios(cleanQuery, apiKey, isJavStash = isJavStash)
+        val matchedStudios = studiosRes.getOrNull().orEmpty()
+        val matchedStudioIds = matchedStudios.flatMap { listOf(it.id) + it.childIds }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        if (matchedStudioIds.isEmpty()) {
+            return Result.success(StashSceneQueryResult(count = 0, scenes = emptyList()))
+        }
+
+        val schema = if (isJavStash && (hideCompilations || hideVr)) {
+            introspectJavStashSchema(apiKey)
+        } else {
+            null
+        }
+        val excludedTagIds = if (schema != null) {
+            resolveJavExcludedTagIds(apiKey, hideCompilations, hideVr, schema)
+        } else {
+            emptyList()
+        }
+
+        val inputObj = JSONObject().apply {
+            put("performers", JSONObject().apply {
+                put("value", JSONArray().apply { put(performerId) })
+                put("modifier", "INCLUDES")
+            })
+            put("studios", JSONObject().apply {
+                val idsArray = JSONArray()
+                matchedStudioIds.forEach { idsArray.put(it) }
+                put("value", idsArray)
+                put("modifier", "INCLUDES")
+            })
+            if (schema != null) {
+                applyJavSceneExclusionInputs(this, excludedTagIds, hideCompilations, hideVr, schema)
+            }
+            put("page", page)
+            put("per_page", perPage)
+            put("direction", sortMode.defaultDirection)
+            put("sort", sortMode.graphQlSort)
+        }
+        return queryScenesInternal(
+            inputObj = inputObj,
+            apiKey = apiKey,
+            blockMalePerformers = blockMalePerformers,
+            sortMode = sortMode,
+            isJavStash = isJavStash,
+            hideCompilations = hideCompilations,
+            hideVr = hideVr
+        )
+    }
+
+    private fun parseScenesJson(
+        scenesArray: JSONArray,
+        blockMalePerformers: Boolean = true,
+        isJavStash: Boolean = false
+    ): List<StashScene> {
+        val results = mutableListOf<StashScene>()
+        for (i in 0 until scenesArray.length()) {
+            val item = scenesArray.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            val rawTitle = item.optString("title").trim()
+            val rawCode = item.optString("code").trim().ifBlank { null }
+            val javCode = if (isJavStash) extractJavCode(rawCode, rawTitle) else rawCode
+            val title = if (isJavStash && !javCode.isNullOrBlank()) {
+                javCode
+            } else {
+                rawTitle
+            }
+            if (id.isBlank() || title.isBlank()) continue
+
+            val details = if (item.isNull("details")) {
+                null
+            } else {
+                item.optString("details").trim().takeIf {
+                    it.isNotEmpty() && !it.equals("null", ignoreCase = true)
+                }
+            }
+            val date = item.optString("date").ifBlank { null }
+
+            val imagesArray = item.optJSONArray("images")
+            val coverUrl = if (imagesArray != null && imagesArray.length() > 0) {
+                imagesArray.optJSONObject(0)?.optString("url")?.ifBlank { null }
+            } else null
+
+            val studioObj = item.optJSONObject("studio")
+            val studioId = studioObj?.optString("id")?.ifBlank { null }
+            val studioName = studioObj?.optString("name")?.ifBlank { null }
+            val studioLogo = extractStudioLogo(studioObj)
+            if (!isJavStash && !studioName.isNullOrBlank() && !studioLogo.isNullOrBlank()) {
+                val sKey = studioName.lowercase().replace(Regex("[^a-z0-9]"), "")
+                if (sKey.length >= 2) studioStashLogoCache[sKey] = studioLogo
+            }
+            val parentStudioObj = studioObj?.optJSONObject("parent")
+            val parentStudioId = parentStudioObj?.optString("id")?.ifBlank { null }
+            val parentStudioName = parentStudioObj?.optString("name")?.ifBlank { null }
+            val parentStudioLogo = extractStudioLogo(parentStudioObj)
+            if (!isJavStash && !parentStudioName.isNullOrBlank() && !parentStudioLogo.isNullOrBlank()) {
+                val pKey = parentStudioName.lowercase().replace(Regex("[^a-z0-9]"), "")
+                if (pKey.length >= 2) studioStashLogoCache[pKey] = parentStudioLogo
+            }
+
+            val femalePerformers = mutableListOf<StashPerformer>()
+            val allPerformers = mutableListOf<StashPerformer>()
+            val performersArray = item.optJSONArray("performers")
+            if (performersArray != null) {
+                for (j in 0 until performersArray.length()) {
+                    val perfEntry = performersArray.optJSONObject(j) ?: continue
+                    val perfObj = perfEntry.optJSONObject("performer") ?: continue
+                    val gender = extractNormalizedGender(perfObj)
+
+                    val perfId = perfObj.optString("id")
+                    val rawPerfName = perfObj.optString("name")
+                    if (perfId.isBlank() || rawPerfName.isBlank()) continue
+
+                    val perfDisambiguation = perfObj.optString("disambiguation").ifBlank { null }
+                    val perfAliases = mutableListOf<String>()
+                    val perfAliasesArr = perfObj.optJSONArray("aliases")
+                    if (perfAliasesArr != null) {
+                        for (a in 0 until perfAliasesArr.length()) {
+                            val alias = perfAliasesArr.optString(a)
+                            if (alias.isNotBlank()) perfAliases.add(alias)
+                        }
+                    }
+                    val perfName = if (isJavStash) resolveEnglishPerformerName(rawPerfName, perfAliases) else rawPerfName
+                    if (isJavStash && perfName != rawPerfName && !perfAliases.contains(rawPerfName)) {
+                        perfAliases.add(0, rawPerfName)
+                    }
+
+                    val perfImages = perfObj.optJSONArray("images")
+                    val perfImage = if (perfImages != null && perfImages.length() > 0) {
+                        perfImages.optJSONObject(0)?.optString("url")?.ifBlank { null }
+                    } else null
+
+                    val performer = StashPerformer(
+                        id = perfId,
+                        name = perfName,
+                        disambiguation = perfDisambiguation,
+                        aliases = perfAliases,
+                        gender = gender,
+                        imageUrl = perfImage,
+                        isJavStash = isJavStash
+                    )
+                    allPerformers.add(performer)
+                    if (gender == "FEMALE") {
+                        femalePerformers.add(performer)
+                    }
+                }
+            }
+
+            val durationSeconds = item.optInt("duration", -1).takeIf { it > 0 }
+            val director = item.optString("director").ifBlank { null }
+
+            val sceneUrlsList = mutableListOf<StashSceneLink>()
+            val sceneUrlsArray = item.optJSONArray("urls")
+            if (sceneUrlsArray != null) {
+                for (u in 0 until sceneUrlsArray.length()) {
+                    val uObj = sceneUrlsArray.optJSONObject(u) ?: continue
+                    val uUrl = uObj.optString("url").trim()
+                    val uType = uObj.optString("type").trim()
+                    if (uUrl.isNotBlank()) {
+                        sceneUrlsList.add(StashSceneLink(url = uUrl, type = if (uType.isNotBlank()) uType else "Studio"))
+                    }
+                }
+            }
+
+            val studioHomeUrls = mutableListOf<String>()
+            val studioUrlsArr = studioObj?.optJSONArray("urls")
+            if (studioUrlsArr != null) {
+                for (u in 0 until studioUrlsArr.length()) {
+                    val sUrl = studioUrlsArr.optJSONObject(u)?.optString("url")?.trim().orEmpty()
+                    if (sUrl.isNotBlank()) studioHomeUrls.add(sUrl)
+                }
+            }
+
+            val rankedSceneUrls = rankSceneLinksForStudio(
+                links = sceneUrlsList,
+                studioName = studioName,
+                parentStudioName = parentStudioName,
+                studioHomeUrls = studioHomeUrls
+            )
+
+            // Studio scene link: Pick highest-ranked scene URL (prioritizing exact studio domain match over generic member portals like app.reptyle.com)
+            val studioSceneUrl = rankedSceneUrls.firstOrNull()?.url
+                ?: studioHomeUrls.firstOrNull()
+
+            val tagNamesList = mutableListOf<String>()
+            val tagsArray = item.optJSONArray("tags")
+            if (tagsArray != null) {
+                for (t in 0 until tagsArray.length()) {
+                    val tObj = tagsArray.optJSONObject(t) ?: continue
+                    val tId = tObj.optString("id").trim()
+                    val tName = tObj.optString("name").trim()
+                    if (tName.isNotBlank()) {
+                        tagNamesList.add(tName)
+                        if (tId.isNotBlank()) {
+                            learnTagForFilterCache(tId, tName, isJavStash)
+                        }
+                    }
+                }
+            }
+
+            results.add(
+                StashScene(
+                    id = id,
+                    title = title,
+                    code = javCode,
+                    details = details,
+                    date = date,
+                    studioId = studioId,
+                    studioName = studioName,
+                    studioLogo = studioLogo,
+                    parentStudioId = parentStudioId,
+                    parentStudioName = parentStudioName,
+                    coverUrl = coverUrl,
+                    femalePerformers = if (blockMalePerformers) femalePerformers else allPerformers,
+                    allPerformers = allPerformers,
+                    durationSeconds = durationSeconds,
+                    director = director,
+                    studioUrl = studioSceneUrl,
+                    sceneUrls = rankedSceneUrls,
+                    tagNames = tagNamesList,
+                    isJavStash = isJavStash,
+                    rawTitle = rawTitle.ifBlank { null }
+                )
+            )
+        }
+        return results.distinctBy { it.id }
+    }
+
+    /**
+     * Ranks scene links so that a URL whose domain matches the scene's `studioName` (e.g., `www.freeuse.com`
+     * for studio `"Freeuse Fantasy"`) or official studio home URL is always prioritized ahead of generic
+     * parent/member-area portals (such as `app.reptyle.com`).
+     */
+    fun rankSceneLinksForStudio(
+        links: List<StashSceneLink>,
+        studioName: String?,
+        parentStudioName: String? = null,
+        studioHomeUrls: List<String> = emptyList()
+    ): List<StashSceneLink> {
+        if (links.size <= 1) return links
+
+        val studioClean = studioName.orEmpty().lowercase().replace(Regex("[^a-z0-9]"), "")
+        val studioWords = studioName.orEmpty()
+            .lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 && it !in setOf("the", "and", "network", "studios", "studio", "media", "productions", "films", "video", "videos", "com", "xxx") }
+
+        val parentClean = parentStudioName.orEmpty().lowercase().replace(Regex("[^a-z0-9]"), "")
+        val parentWords = parentStudioName.orEmpty()
+            .lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 && it !in setOf("the", "and", "network", "studios", "studio", "media", "productions", "films", "video", "videos", "com", "xxx") }
+
+        val studioHomeDomains = studioHomeUrls.mapNotNull { extractCoreDomain(it) }.toSet()
+
+        return links.sortedByDescending { link ->
+            scoreSceneLinkForStudio(
+                url = link.url,
+                type = link.type,
+                studioClean = studioClean,
+                studioWords = studioWords,
+                parentClean = parentClean,
+                parentWords = parentWords,
+                studioHomeDomains = studioHomeDomains
+            )
+        }
+    }
+
+    fun selectBestStudioUrlForScene(scene: StashScene): String? {
+        val candidates = mutableListOf<StashSceneLink>()
+        scene.sceneUrls.forEach { if (it.url.isNotBlank()) candidates.add(it) }
+        scene.studioUrl?.trim()?.takeIf { it.isNotBlank() }?.let { sUrl ->
+            if (candidates.none { it.url.equals(sUrl, ignoreCase = true) }) {
+                candidates.add(0, StashSceneLink(url = sUrl, type = "STUDIO"))
+            }
+        }
+        if (candidates.isEmpty()) {
+            return scene.id.takeIf { it.startsWith("http", ignoreCase = true) }
+        }
+        return rankSceneLinksForStudio(
+            links = candidates,
+            studioName = scene.studioName,
+            parentStudioName = scene.parentStudioName
+        ).firstOrNull()?.url
+    }
+
+    private fun extractCoreDomain(rawUrl: String): String? {
+        return try {
+            val host = java.net.URI(rawUrl.trim()).host?.lowercase() ?: return null
+            host.removePrefix("www.").removePrefix("tour.").removePrefix("app.").removePrefix("members.")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun scoreSceneLinkForStudio(
+        url: String,
+        type: String,
+        studioClean: String,
+        studioWords: List<String>,
+        parentClean: String,
+        parentWords: List<String>,
+        studioHomeDomains: Set<String>
+    ): Int {
+        var score = 0
+        if (type.equals("STUDIO", ignoreCase = true)) {
+            score += 100
+        }
+
+        val host = try {
+            java.net.URI(url.trim()).host?.lowercase().orEmpty()
+        } catch (_: Exception) {
+            url.lowercase()
+        }
+        val hostClean = host.replace(Regex("[^a-z0-9]"), "")
+        val coreDomain = extractCoreDomain(url).orEmpty()
+
+        // 1. Official Studio Home URL domain match
+        if (coreDomain.isNotEmpty() && coreDomain in studioHomeDomains) {
+            score += 500
+        }
+
+        // 2. Sub-studio name match (e.g., "Freeuse Fantasy" -> "freeuse" matches www.freeuse.com)
+        if (studioClean.length >= 3 && hostClean.contains(studioClean)) {
+            score += 420
+        } else if (studioWords.isNotEmpty()) {
+            val firstWord = studioWords.first()
+            if (firstWord.length >= 4 && hostClean.contains(firstWord)) {
+                score += 340
+            } else if (studioWords.any { it.length >= 4 && hostClean.contains(it) }) {
+                score += 260
+            }
+        }
+
+        // 3. Parent studio name match (lower weight than sub-studio match)
+        if (parentClean.length >= 3 && hostClean.contains(parentClean)) {
+            score += 120
+        } else if (parentWords.any { it.length >= 4 && hostClean.contains(it) }) {
+            score += 80
+        }
+
+        // 4. Deprioritize login-walled member portals (e.g., app.reptyle.com, members.*) behind public tour URLs
+        if (host.startsWith("app.") || host.startsWith("members.") || host.startsWith("member.")) {
+            score -= 180
+        }
+
+        // 5. Prefer descriptive slug paths over bare numeric IDs when both exist
+        val path = try {
+            java.net.URI(url.trim()).path?.trim('/').orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val lastSeg = path.substringAfterLast('/')
+        if (lastSeg.contains('-') && lastSeg.length >= 12) {
+            score += 40
+        }
+
+        return score
+    }
+
+    suspend fun fetchSceneById(
+        id: String,
+        apiKey: String,
+        isJavStash: Boolean = false,
+        blockMalePerformers: Boolean = true
+    ): Result<StashScene?> {
+        if (id.isBlank()) return Result.success(null)
+        val query = """
+            query FindScene(${'$'}id: ID!) {
+              findScene(id: ${'$'}id) {
+                id
+                title
+                code
+                details
+                date
+                duration
+                director
+                urls {
+                  url
+                  type
+                }
+                images { url }
+                studio {
+                  id
+                  name
+                  urls { url type }
+                  images { url }
+                  parent {
+                    id
+                    name
+                    urls { url type }
+                    images { url }
+                  }
+                }
+                performers {
+                  as
+                  performer {
+                    id
+                    name
+                    disambiguation
+                    aliases
+                    gender
+                    images { url }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val variables = JSONObject().apply { put("id", id) }
+        val body = JSONObject().apply {
+            put("query", query)
+            put("variables", variables)
+        }
+        val endpoint = if (isJavStash) JAVSTASH_GRAPHQL_ENDPOINT else GRAPHQL_ENDPOINT
+        val requestBuilder = Request.Builder()
+            .url(endpoint)
+            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+        if (apiKey.isNotBlank()) {
+            requestBuilder.header("ApiKey", apiKey.trim())
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                NetworkClient.okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    val respString = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(Exception("HTTP ${response.code}: $respString"))
+                    }
+                    val json = JSONObject(respString)
+                    val sceneObj = json.optJSONObject("data")?.optJSONObject("findScene") ?: return@withContext Result.success(null)
+                    val scenes = parseScenesJson(
+                        JSONArray().put(sceneObj),
+                        blockMalePerformers = blockMalePerformers,
+                        isJavStash = isJavStash
+                    )
+                    Result.success(scenes.firstOrNull())
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    private fun extractNormalizedGender(obj: JSONObject?): String {
+        if (obj == null || obj.isNull("gender")) return ""
+        val raw = obj.optString("gender", "").trim()
+        return if (raw.equals("null", ignoreCase = true)) "" else raw.uppercase(Locale.US)
+    }
+
+    fun isMalePerformer(performer: StashPerformer): Boolean {
+        val g = performer.gender?.trim()?.uppercase(Locale.US).orEmpty()
+        return g == "MALE" || g == "TRANSGENDER_MALE"
+    }
+
+    fun isPerformerAllowed(performer: StashPerformer, blockMalePerformers: Boolean): Boolean {
+        if (!blockMalePerformers) return true
+        val rawGender = performer.gender?.trim()?.uppercase(Locale.US) ?: return true
+        if (rawGender == "MALE" || rawGender == "TRANSGENDER_MALE") return false
+        return rawGender == "FEMALE"
+    }
+
+    fun applyBlockMalePerformersToScene(scene: StashScene, blockMalePerformers: Boolean): StashScene {
+        val masterPerformers = if (scene.allPerformers.isNotEmpty()) scene.allPerformers else scene.femalePerformers
+        val updatedFemalePerformers = if (blockMalePerformers) {
+            masterPerformers.filter { isPerformerAllowed(it, blockMalePerformers = true) }
+        } else {
+            masterPerformers
+        }
+        return if (scene.femalePerformers == updatedFemalePerformers && scene.allPerformers == masterPerformers) {
+            scene
+        } else {
+            scene.copy(
+                femalePerformers = updatedFemalePerformers,
+                allPerformers = masterPerformers
+            )
+        }
+    }
+
+    private val performerStashAvatarCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val studioStashLogoCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val studioLatestCoverCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private const val NO_AVATAR_SENTINEL = "__NONE__"
+
+    fun getCachedStudioLogo(studioName: String): String? {
+        val clean = studioName.trim()
+        if (clean.isBlank()) return null
+        val cacheKey = clean.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (cacheKey.length < 2) return null
+        val cached = studioStashLogoCache[cacheKey]
+        if (cached != null) {
+            return if (cached == NO_AVATAR_SENTINEL) null else cached
+        }
+        return if (cacheKey == "sexmex") SexMexScraper.SEXMEX_LOGO_URL else null
+    }
+
+    fun getCachedStudioLatestCover(studioName: String): String? {
+        val clean = studioName.trim()
+        if (clean.isBlank()) return null
+        val cacheKey = clean.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (cacheKey.length < 2) return null
+        val cached = studioLatestCoverCache[cacheKey] ?: return null
+        return if (cached == NO_AVATAR_SENTINEL) null else cached
+    }
+
+    suspend fun resolveStudioLatestSceneCoverFromStashDb(
+        studioName: String,
+        apiKey: String = com.example.data.TestDefaults.STASHDB_KEY,
+        isJavStash: Boolean = false
+    ): String? {
+        val clean = studioName.trim()
+        if (clean.isBlank()) return null
+        val cacheKey = clean.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (cacheKey.length < 2) return null
+
+        studioLatestCoverCache[cacheKey]?.let { cached ->
+            return if (cached == NO_AVATAR_SENTINEL) null else cached
+        }
+
+        val effectiveKey = if (isJavStash) {
+            apiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+        } else {
+            apiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
+        }
+        val studios = searchStudios(clean, effectiveKey, isJavStash = isJavStash).getOrNull().orEmpty()
+        val matched = studios.firstOrNull {
+            it.name.trim().equals(clean, ignoreCase = true)
+        } ?: studios.firstOrNull {
+            it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == cacheKey
+        } ?: studios.firstOrNull()
+
+        if (matched != null) {
+            matched.logoUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { logo ->
+                studioStashLogoCache[cacheKey] = logo
+            }
+            val scenesRes = queryStudioScenes(
+                studioId = matched.id,
+                apiKey = effectiveKey,
+                page = 1,
+                perPage = 5,
+                providedChildIds = matched.childIds,
+                blockMalePerformers = false,
+                sortMode = StashSceneSortMode.RELEASE_DATE,
+                isJavStash = isJavStash
+            ).getOrNull()
+
+            val latestCover = scenesRes?.scenes
+                ?.firstOrNull { !it.coverUrl.isNullOrBlank() }
+                ?.coverUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
+            if (latestCover != null) {
+                studioLatestCoverCache[cacheKey] = latestCover
+                return latestCover
+            }
+        }
+
+        if (clean.equals("SexMex", ignoreCase = true)) {
+            val sexMexScenes = try {
+                SexMexScraper.getLatestSexMexScenes()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val sexMexCover = sexMexScenes
+                .firstOrNull { !it.coverUrl.isNullOrBlank() }
+                ?.coverUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            if (sexMexCover != null) {
+                studioLatestCoverCache[cacheKey] = sexMexCover
+                return sexMexCover
+            }
+        }
+
+        studioLatestCoverCache[cacheKey] = NO_AVATAR_SENTINEL
+        return null
+    }
+
+    suspend fun resolveStudioLogoFromStashDb(
+        studioName: String,
+        apiKey: String = com.example.data.TestDefaults.STASHDB_KEY,
+        isJavStash: Boolean = false
+    ): String? {
+        val clean = studioName.trim()
+        if (clean.isBlank()) return null
+        val baseKey = clean.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (baseKey.length < 2) return null
+        val cacheKey = if (isJavStash) "jav:$baseKey" else baseKey
+
+        studioStashLogoCache[cacheKey]?.let { cached ->
+            return if (cached == NO_AVATAR_SENTINEL) null else cached
+        }
+
+        if (!isJavStash && baseKey == "sexmex") {
+            studioStashLogoCache[cacheKey] = SexMexScraper.SEXMEX_LOGO_URL
+            return SexMexScraper.SEXMEX_LOGO_URL
+        }
+
+        val effectiveKey = apiKey.ifBlank {
+            if (isJavStash) com.example.data.TestDefaults.JAVSTASH_KEY else com.example.data.TestDefaults.STASHDB_KEY
+        }
+        val studios = searchStudios(clean, effectiveKey, isJavStash = isJavStash).getOrNull().orEmpty()
+        val matched = studios.firstOrNull {
+            it.name.trim().equals(clean, ignoreCase = true) && !it.logoUrl.isNullOrBlank()
+        } ?: studios.firstOrNull {
+            it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == baseKey && !it.logoUrl.isNullOrBlank()
+        } ?: studios.firstOrNull {
+            !it.logoUrl.isNullOrBlank()
+        }
+
+        val resolvedLogo = matched?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+        studioStashLogoCache[cacheKey] = resolvedLogo ?: NO_AVATAR_SENTINEL
+        return resolvedLogo
+    }
+
+    suspend fun resolvePerformerAvatarFromStashDb(
+        performerName: String,
+        apiKey: String = com.example.data.TestDefaults.STASHDB_KEY,
+        isJavStash: Boolean = false
+    ): String? {
+        val normalized = SexMexScraper.normalizePerformerName(performerName).trim()
+        if (normalized.isBlank()) return null
+        val baseKey = normalized.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (baseKey.length < 3) return null
+        val cacheKey = if (isJavStash) "jav:$baseKey" else baseKey
+
+        performerStashAvatarCache[cacheKey]?.let { cached ->
+            return if (cached == NO_AVATAR_SENTINEL) null else cached
+        }
+
+        val effectiveKey = apiKey.ifBlank {
+            if (isJavStash) com.example.data.TestDefaults.JAVSTASH_KEY else com.example.data.TestDefaults.STASHDB_KEY
+        }
+        val results = searchPerformers(
+            query = normalized,
+            apiKey = effectiveKey,
+            blockMalePerformers = false,
+            isJavStash = isJavStash
+        ).getOrNull().orEmpty()
+
+        val matched = results.firstOrNull {
+            it.name.trim().equals(normalized, ignoreCase = true) && !it.imageUrl.isNullOrBlank()
+        } ?: results.firstOrNull {
+            it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == baseKey && !it.imageUrl.isNullOrBlank()
+        } ?: results.firstOrNull {
+            !it.imageUrl.isNullOrBlank()
+        }
+
+        val resolvedUrl = matched?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+        performerStashAvatarCache[cacheKey] = resolvedUrl ?: NO_AVATAR_SENTINEL
+        return resolvedUrl
+    }
+
+    suspend fun enrichScenePerformersFromStashDb(
+        scene: StashScene,
+        apiKey: String = com.example.data.TestDefaults.STASHDB_KEY
+    ): StashScene = coroutineScope {
+        val isSexMexScene = scene.studioId.equals("sexmex", ignoreCase = true) ||
+            scene.studioName.equals("SexMex", ignoreCase = true) ||
+            scene.id.contains("sexmex", ignoreCase = true)
+
+        suspend fun enrichList(list: List<StashPerformer>): List<StashPerformer> = coroutineScope {
+            if (list.isEmpty()) return@coroutineScope list
+            list.map { perf ->
+                async(Dispatchers.IO) {
+                    val existingImg = perf.imageUrl?.trim().orEmpty()
+                    val isStashImg = existingImg.isNotEmpty() && !existingImg.contains("sexmex", ignoreCase = true)
+                    if (!isSexMexScene && isStashImg) {
+                        perf
+                    } else if (isStashImg && existingImg.contains("stashdb", ignoreCase = true)) {
+                        perf
+                    } else {
+                        val stashImg = resolvePerformerAvatarFromStashDb(perf.name, apiKey)
+                        perf.copy(imageUrl = stashImg)
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val studioLogoDeferred = async(Dispatchers.IO) {
+            val existingLogo = scene.studioLogo?.trim().orEmpty()
+            if (existingLogo.isNotEmpty()) {
+                existingLogo
+            } else {
+                val sName = scene.studioName?.trim().orEmpty().ifEmpty { if (isSexMexScene) "SexMex" else "" }
+                if (sName.isNotEmpty()) resolveStudioLogoFromStashDb(sName, apiKey) else null
+            }
+        }
+
+        val enrichedFemales = enrichList(scene.femalePerformers)
+        val enrichedAll = if (scene.allPerformers.isNotEmpty()) {
+            enrichList(scene.allPerformers)
+        } else {
+            enrichedFemales
+        }
+        scene.copy(
+            studioLogo = studioLogoDeferred.await() ?: scene.studioLogo,
+            femalePerformers = enrichedFemales,
+            allPerformers = enrichedAll
+        )
+    }
+
+    suspend fun enrichScenesPerformersFromStashDb(
+        scenes: List<StashScene>,
+        apiKey: String = com.example.data.TestDefaults.STASHDB_KEY
+    ): List<StashScene> = coroutineScope {
+        if (scenes.isEmpty()) return@coroutineScope scenes
+        scenes.map { scene ->
+            async(Dispatchers.IO) {
+                enrichScenePerformersFromStashDb(scene, apiKey)
+            }
+        }.awaitAll()
+    }
+}
+

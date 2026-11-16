@@ -1,0 +1,929 @@
+package com.example.ui.screens
+
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.ui.MainViewModel
+import com.example.ui.ScreenState
+import com.example.ui.components.GoPlayer
+import com.example.ui.components.HorizontalBubbleLoadingAnimation
+import com.example.ui.components.VaultDialogShape
+import com.example.ui.components.vaultTopGlow
+import com.example.ui.components.glass.LiquidGlassNavigationBar
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import kotlinx.coroutines.launch
+
+private val DialogScrim = Color.Black.copy(alpha = 0.65f)
+
+val LocalHazeState = compositionLocalOf<HazeState?> { null }
+
+data class LandscapeLogoOverlayState(
+    val enabled: Boolean = false,
+    val configs: Map<String, com.example.data.local.entity.StudioLogoConfig> = emptyMap(),
+    val studioLogosByName: Map<String, String> = emptyMap(),
+    val stashDbApiKey: String = "",
+    val javstashApiKey: String = "",
+    val onRequestEditStudioLandscapeLogo: ((studioName: String, logoUrl: String?, coverUrl: String?, isJavStash: Boolean, cardAspectRatio: Float) -> Unit)? = null,
+    val onRequestSceneCardActions: ((studioId: String?, studioName: String, logoStudioName: String, logoUrl: String?, coverUrl: String?, isJavStash: Boolean, cardAspectRatio: Float) -> Unit)? = null
+)
+
+private data class SceneCardActionsTarget(
+    val studioId: String?,
+    val studioName: String,
+    val logoStudioItem: CustomizableCatalogStudio
+)
+
+val LocalLandscapeLogoState = compositionLocalOf { LandscapeLogoOverlayState() }
+
+private val SmoothScreenTransitionEasing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private fun getRootTabOrder(screen: ScreenState): Int? {
+    return when (screen) {
+        is ScreenState.Home -> 0
+        is ScreenState.Actors -> 1
+        is ScreenState.Studios -> 2
+        is ScreenState.Chaturbate -> 3
+        is ScreenState.Settings -> 4
+        else -> null
+    }
+}
+
+private fun getTabGroupOrder(screen: ScreenState): Int? {
+    return when (screen) {
+        is ScreenState.Home,
+        is ScreenState.CatalogFeed,
+        is ScreenState.StashSceneDetails,
+        is ScreenState.Photoset,
+        is ScreenState.HomeActor,
+        is ScreenState.HomeStudio,
+        is ScreenState.Saved -> 0
+        is ScreenState.Actors, is ScreenState.ActorScenes -> 1
+        is ScreenState.Studios, is ScreenState.StudioScenes -> 2
+        is ScreenState.Chaturbate -> 3
+        is ScreenState.Settings -> 4
+        else -> null
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainAppShell(viewModel: MainViewModel) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val coroutineScope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val hazeState = remember { HazeState() }
+
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val navDirection by viewModel.navDirection.collectAsStateWithLifecycle()
+    val activeVideo by viewModel.activeVideo.collectAsStateWithLifecycle()
+    val resolvingStatus by viewModel.resolvingVideoStatus.collectAsStateWithLifecycle()
+    val resolvingCardId by viewModel.resolvingCardId.collectAsStateWithLifecycle()
+    val videoResolutionError by viewModel.videoResolutionError.collectAsStateWithLifecycle()
+    val currentSettings by viewModel.settings.collectAsStateWithLifecycle()
+    val activeInlineVideo by viewModel.activeInlineVideo.collectAsStateWithLifecycle()
+    val activeChaturbateLiveRoom by viewModel.activeChaturbateLiveRoom.collectAsStateWithLifecycle()
+    val isChaturbateShowingSavedOnly by viewModel.isChaturbateShowingSavedOnly.collectAsStateWithLifecycle()
+    val activeSettingsSection by viewModel.activeSettingsSection.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    var isInPipMode by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+    val currentActiveVideo by rememberUpdatedState(activeVideo)
+    val currentActiveInlineVideo by rememberUpdatedState(activeInlineVideo)
+
+    // Synchronize screen orientation when inline card video playback is active (and not in fullscreen)
+    LaunchedEffect(activity, activeVideo, activeInlineVideo, currentSettings.lockInlinePlayerPortrait) {
+        if (activity != null && activeVideo == null) {
+            if (activeInlineVideo != null && currentSettings.lockInlinePlayerPortrait) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    DisposableEffect(activity) {
+        if (activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val listener = Consumer<PictureInPictureModeChangedInfo> { info ->
+                isInPipMode = info.isInPictureInPictureMode
+                if (info.isInPictureInPictureMode) {
+                    val inlineVid = currentActiveInlineVideo
+                    if (currentActiveVideo == null && inlineVid != null) {
+                        viewModel.enterPipFromInline(
+                            inlineVid.cardId,
+                            viewModel.sharedPlayerManager.getPlayer().currentPosition
+                        )
+                    }
+                } else {
+                    if (viewModel.enteredPipFromInlineCard) {
+                        viewModel.returnToInlineFromPip()
+                    }
+                }
+            }
+            activity.addOnPictureInPictureModeChangedListener(listener)
+            onDispose { activity.removeOnPictureInPictureModeChangedListener(listener) }
+        } else {
+            onDispose { }
+        }
+    }
+
+    // Handle back button press
+    BackHandler(enabled = activeVideo != null || drawerState.isOpen || currentScreen !is ScreenState.Home) {
+        if (activeVideo != null) {
+            viewModel.closeVideo()
+        } else if (drawerState.isOpen) {
+            coroutineScope.launch { drawerState.close() }
+        } else {
+            viewModel.navigateBack()
+        }
+    }
+
+    var activeSceneActionsTarget by remember {
+        mutableStateOf<SceneCardActionsTarget?>(null)
+    }
+    var activeStudioLogoSheetTarget by remember {
+        mutableStateOf<CustomizableCatalogStudio?>(null)
+    }
+
+    val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
+    val homeStashScenes by viewModel.homeStashTrendingScenes.collectAsStateWithLifecycle()
+    val homeJavStashScenes by viewModel.homeJavStashTrendingScenes.collectAsStateWithLifecycle()
+    val homeSexMexScenes by viewModel.homeSexMexLatestScenes.collectAsStateWithLifecycle()
+    val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
+    val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
+    val landscapeLogoState = remember(
+        currentSettings.logoOnLandscape,
+        currentSettings.studioLogoConfigsJson,
+        currentSettings.stashDbApiKey,
+        currentSettings.javstashApiKey,
+        allStudios,
+        homeStashScenes,
+        homeJavStashScenes,
+        homeSexMexScenes,
+        savedStudioCatalogs,
+        savedActorCatalogs
+    ) {
+        val studioLogosMap = mutableMapOf<String, String>()
+        for (studio in allStudios) {
+            val key = com.example.data.local.entity.normalizeStudioConfigKey(studio.name)
+            val logo = (studio.logoUrl ?: studio.imageUrl)?.trim().orEmpty()
+            if (key.isNotEmpty() && logo.isNotEmpty()) {
+                studioLogosMap[key] = logo
+            }
+        }
+        val allKnownScenes = buildList {
+            addAll(homeStashScenes)
+            addAll(homeJavStashScenes)
+            addAll(homeSexMexScenes)
+            savedStudioCatalogs.values.forEach { addAll(it) }
+            savedActorCatalogs.values.forEach { addAll(it) }
+        }
+        for (scene in allKnownScenes) {
+            val key = com.example.data.local.entity.normalizeStudioConfigKey(scene.studioName.orEmpty())
+            val logo = scene.studioLogo?.trim().orEmpty()
+            if (key.isNotEmpty() && logo.isNotEmpty() && !studioLogosMap.containsKey(key)) {
+                studioLogosMap[key] = logo
+            }
+        }
+        studioLogosMap.putIfAbsent("sexmex", com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
+        val buildLogoItem: (String, String?, String?, Boolean, Float) -> CustomizableCatalogStudio? =
+            { studioName, logoUrl, coverUrl, isJavStash, cardAspectRatio ->
+                val cleanName = studioName.trim()
+                val key = com.example.data.local.entity.normalizeStudioConfigKey(cleanName)
+                if (cleanName.isNotEmpty() && key.isNotEmpty()) {
+                    val resolvedLogo = logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: studioLogosMap[key]
+                        ?: com.example.network.StashDbApiService.getCachedStudioLogo(cleanName)
+                    val fallbackRes = if (resolvedLogo.isNullOrBlank() && key == "sexmex") {
+                        com.example.R.drawable.ic_sexmex
+                    } else {
+                        null
+                    }
+                    CustomizableCatalogStudio(
+                        key = key,
+                        name = cleanName,
+                        logoUrl = resolvedLogo,
+                        fallbackDrawableRes = fallbackRes,
+                        previewCoverUrl = coverUrl?.trim()?.takeIf { it.isNotEmpty() },
+                        isJavStash = isJavStash,
+                        previewAspectRatio = cardAspectRatio
+                    )
+                } else {
+                    null
+                }
+            }
+        LandscapeLogoOverlayState(
+            enabled = currentSettings.logoOnLandscape,
+            configs = com.example.data.local.entity.parseStudioLogoConfigs(currentSettings.studioLogoConfigsJson),
+            studioLogosByName = studioLogosMap,
+            stashDbApiKey = currentSettings.stashDbApiKey,
+            javstashApiKey = currentSettings.javstashApiKey,
+            onRequestEditStudioLandscapeLogo = { studioName, logoUrl, coverUrl, isJavStash, cardAspectRatio ->
+                buildLogoItem(studioName, logoUrl, coverUrl, isJavStash, cardAspectRatio)?.let {
+                    activeStudioLogoSheetTarget = it
+                }
+            },
+            onRequestSceneCardActions = { studioId, studioName, logoStudioName, logoUrl, coverUrl, isJavStash, cardAspectRatio ->
+                val cleanBlockName = studioName.trim().ifEmpty { logoStudioName.trim() }
+                val logoItem = buildLogoItem(
+                    logoStudioName.ifBlank { cleanBlockName },
+                    logoUrl,
+                    coverUrl,
+                    isJavStash,
+                    cardAspectRatio
+                )
+                if (cleanBlockName.isNotEmpty() && logoItem != null) {
+                    activeSceneActionsTarget = SceneCardActionsTarget(
+                        studioId = studioId,
+                        studioName = cleanBlockName,
+                        logoStudioItem = logoItem
+                    )
+                }
+            }
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalHazeState provides hazeState,
+        LocalLandscapeLogoState provides landscapeLogoState,
+        com.example.ui.components.LocalCardEdgeEffectEnabled provides currentSettings.edgeEffectEnabled
+    ) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = drawerState.isOpen && activeVideo == null && !isInPipMode,
+            scrimColor = Color.Black.copy(alpha = 0.5f),
+            drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = palette.cardBg,
+                        drawerContentColor = palette.textPrimary,
+                        modifier = Modifier.width(280.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_app_icon_full),
+                                    contentDescription = "Goony Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                )
+                                Text("Goony", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.textPrimary)
+                            }
+
+                            Spacer(modifier = Modifier.height(24.dp))
+                            HorizontalDivider(color = palette.border)
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            val drawerItemColors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = accent.copy(alpha = 0.18f),
+                                selectedTextColor = accent,
+                                selectedIconColor = accent,
+                                unselectedTextColor = palette.textPrimary,
+                                unselectedIconColor = palette.textSecondary
+                            )
+
+                            @Composable
+                            fun VaultDrawerItem(
+                                label: String,
+                                iconRole: AppIconRole? = null,
+                                brandIconRes: Int? = null,
+                                selected: Boolean,
+                                targetScreen: ScreenState
+                            ) {
+                                NavigationDrawerItem(
+                                    icon = {
+                                        if (iconRole != null) {
+                                            Icon(
+                                                imageVector = appIcon(iconRole, isActive = selected),
+                                                contentDescription = label,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        } else if (brandIconRes != null) {
+                                            Icon(
+                                                painter = painterResource(id = brandIconRes),
+                                                contentDescription = label,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    selected = selected,
+                                    onClick = {
+                                        viewModel.navigateTo(targetScreen)
+                                        coroutineScope.launch { drawerState.close() }
+                                    },
+                                    colors = drawerItemColors,
+                                    shape = CircleShape,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                            }
+
+                            VaultDrawerItem(
+                                label = "Home",
+                                iconRole = AppIconRole.HOME,
+                                selected = currentScreen is ScreenState.Home,
+                                targetScreen = ScreenState.Home
+                            )
+
+                            VaultDrawerItem(
+                                label = "Actors",
+                                iconRole = AppIconRole.ACTOR,
+                                selected = currentScreen is ScreenState.Actors || currentScreen is ScreenState.ActorScenes,
+                                targetScreen = ScreenState.Actors
+                            )
+
+                            VaultDrawerItem(
+                                label = "Studios",
+                                iconRole = AppIconRole.STUDIO,
+                                selected = currentScreen is ScreenState.Studios || currentScreen is ScreenState.StudioScenes,
+                                targetScreen = ScreenState.Studios
+                            )
+
+                            VaultDrawerItem(
+                                label = "Pornhub",
+                                brandIconRes = R.drawable.ic_pornhub,
+                                selected = currentScreen is ScreenState.Pornhub,
+                                targetScreen = ScreenState.Pornhub
+                            )
+
+                            VaultDrawerItem(
+                                label = "Onlyhaven",
+                                brandIconRes = R.drawable.ic_onlyhaven,
+                                selected = currentScreen is ScreenState.Onlyhaven ||
+                                    currentScreen is ScreenState.OnlyhavenCreatorsFeed ||
+                                    currentScreen is ScreenState.OnlyhavenPopularPosts ||
+                                    currentScreen is ScreenState.OnlyhavenCreatorDetails ||
+                                    currentScreen is ScreenState.OnlyhavenSavedCreators,
+                                targetScreen = ScreenState.Onlyhaven
+                            )
+
+                            VaultDrawerItem(
+                                label = "Kanime",
+                                brandIconRes = R.drawable.ic_kanime,
+                                selected = currentScreen is ScreenState.Kanime ||
+                                    currentScreen is ScreenState.KanimeCatalog ||
+                                    currentScreen is ScreenState.KanimeEpisodes,
+                                targetScreen = ScreenState.Kanime
+                            )
+
+                            VaultDrawerItem(
+                                label = "Live",
+                                iconRole = AppIconRole.LIVE,
+                                selected = currentScreen is ScreenState.Chaturbate,
+                                targetScreen = ScreenState.Chaturbate
+                            )
+
+                            Spacer(modifier = Modifier.weight(1f))
+                            HorizontalDivider(color = palette.border)
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            VaultDrawerItem(
+                                label = "Settings",
+                                iconRole = AppIconRole.SETTINGS,
+                                selected = currentScreen is ScreenState.Settings,
+                                targetScreen = ScreenState.Settings
+                            )
+                        }
+                    }
+                }
+            ) {
+                Scaffold(
+                    containerColor = palette.bg,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                ) { _ ->
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        val openDrawerLambda = remember(coroutineScope, drawerState) {
+                            {
+                                coroutineScope.launch { drawerState.open() }
+                                Unit
+                            }
+                        }
+
+                        val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+
+                        AnimatedContent(
+                            targetState = currentScreen,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .haze(hazeState),
+                            transitionSpec = {
+                                val latestDirection = viewModel.navDirection.value
+                                val isBack = latestDirection == MainViewModel.NavigationDirection.BACK
+
+                                if (isBack) {
+                                    // Returning / Back: Slide from Left (-width) to Right (+width)
+                                    (slideInHorizontally(
+                                        animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
+                                    ) { width -> -(width * 0.28f).toInt() } +
+                                        fadeIn(animationSpec = tween(220, easing = LinearOutSlowInEasing)) +
+                                        scaleIn(
+                                            initialScale = 0.98f,
+                                            animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
+                                        ))
+                                        .togetherWith(
+                                            slideOutHorizontally(
+                                                animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                            ) { width -> width } +
+                                                fadeOut(animationSpec = tween(210, easing = FastOutLinearInEasing))
+                                        ).apply {
+                                            targetContentZIndex = 0f
+                                        }
+                                } else {
+                                    // Navigating Forward: Slide from Right (+width) to Left (-width)
+                                    (slideInHorizontally(
+                                        animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
+                                    ) { width -> width } +
+                                        fadeIn(animationSpec = tween(220, easing = LinearOutSlowInEasing)))
+                                        .togetherWith(
+                                            slideOutHorizontally(
+                                                animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
+                                            ) { width -> -(width * 0.28f).toInt() } +
+                                                fadeOut(animationSpec = tween(220, easing = FastOutLinearInEasing)) +
+                                                scaleOut(
+                                                    targetScale = 0.98f,
+                                                    animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
+                                                )
+                                        ).apply {
+                                            targetContentZIndex = 1f
+                                        }
+                                }
+                            },
+                            label = "screen_motion_transition"
+                        ) { screen ->
+                            val stateKey = remember(screen) {
+                                when (screen) {
+                                    is ScreenState.ActorScenes -> "ActorScenes_${screen.actorId}"
+                                    is ScreenState.StudioScenes -> "StudioScenes_${screen.studioId}"
+                                    is ScreenState.AddEditLink -> "AddEditLink_${screen.linkId ?: "new"}"
+                                    is ScreenState.OnlyhavenCreatorDetails -> "OnlyhavenCreator_${screen.creator.service}_${screen.creator.id}"
+                                    is ScreenState.KanimeCatalog -> "KanimeCatalog_${screen.order.name}"
+                                    is ScreenState.KanimeEpisodes -> "KanimeEpisodes_${screen.item.id}"
+                                    is ScreenState.CatalogFeed -> "CatalogFeed_${screen.type.name}"
+                                    is ScreenState.StashSceneDetails -> "StashSceneDetails_${screen.scene.isJavStash}_${screen.scene.id}"
+                                    is ScreenState.Photoset -> "Photoset_${screen.sceneId}_${screen.items.size}"
+                                    is ScreenState.HomeActor -> "HomeActor_${screen.performer.isJavStash}_${screen.performer.id}_${screen.performer.name}"
+                                    is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
+                                    is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
+                                    else -> screen::class.simpleName ?: "screen"
+                                }
+                            }
+                            saveableStateHolder.SaveableStateProvider(key = stateKey) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(palette.bg)
+                                        .graphicsLayer()
+                                ) {
+                                    when (screen) {
+                                        is ScreenState.Home -> HomeScreen(
+                                            viewModel = viewModel,
+                                            screen = screen,
+                                            onOpenDrawer = openDrawerLambda
+                                        )
+                                        is ScreenState.Bookmarks -> BookmarksScreen(
+                                            viewModel = viewModel
+                                        )
+                                        is ScreenState.AddEditLink -> AddEditLinkScreen(viewModel, screen.linkId)
+                                        is ScreenState.Actors, is ScreenState.ActorScenes -> ActorManagementScreen(viewModel)
+                                        is ScreenState.Studios, is ScreenState.StudioScenes -> StudioManagementScreen(viewModel)
+                                        is ScreenState.Onlyhaven -> OnlyhavenScreen(
+                                             viewModel = viewModel,
+                                             onOpenDrawer = openDrawerLambda
+                                         )
+                                        is ScreenState.OnlyhavenCreatorsFeed -> OnlyhavenCreatorsScreen(
+                                            viewModel = viewModel
+                                        )
+                                        is ScreenState.OnlyhavenPopularPosts -> OnlyhavenPopularPostsScreen(
+                                            viewModel = viewModel
+                                        )
+                                        is ScreenState.OnlyhavenCreatorDetails -> CreatorDetailsScreen(
+                                            viewModel = viewModel,
+                                            creator = screen.creator
+                                        )
+                                        is ScreenState.OnlyhavenSavedCreators -> SavedCreatorsScreen(
+                                            viewModel = viewModel
+                                        )
+                                         is ScreenState.Kanime -> KanimeScreen(viewModel = viewModel)
+                                         is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
+                                             viewModel = viewModel,
+                                             order = screen.order,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.KanimeEpisodes -> KanimeEpisodesScreen(
+                                             viewModel = viewModel,
+                                             item = screen.item
+                                         )
+                                         is ScreenState.Chaturbate -> ChaturbateScreen(
+                                             viewModel = viewModel,
+                                             onOpenDrawer = openDrawerLambda
+                                         )
+                                         is ScreenState.Pornhub -> PornhubScreen(
+                                             viewModel = viewModel
+                                         )
+                                         is ScreenState.Settings -> SettingsScreen(viewModel)
+                                         is ScreenState.CatalogFeed -> CatalogFeedScreen(
+                                             viewModel = viewModel,
+                                             catalogType = screen.type,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.StashSceneDetails -> StashSceneDetailsScreen(
+                                             viewModel = viewModel,
+                                             scene = screen.scene,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.Photoset -> PhotosetScreen(
+                                             title = screen.title,
+                                             items = screen.items,
+                                             initialPreviewIndex = screen.initialPreviewIndex,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.HomeActor -> ActorScreen(
+                                             viewModel = viewModel,
+                                             performer = screen.performer,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.HomeStudio -> StudioScreen(
+                                             viewModel = viewModel,
+                                             studioId = screen.studioId,
+                                             studioName = screen.studioName,
+                                             isJavStash = screen.isJavStash,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.HomeSearchScenes -> HomeSearchScenesScreen(
+                                             viewModel = viewModel,
+                                             query = screen.query,
+                                             isJavStash = screen.isJavStash,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.Saved -> SavedScreen(
+                                             viewModel = viewModel,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.Notifications -> NotificationsScreen(
+                                             viewModel = viewModel,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        val selectedTabId = remember(currentScreen) {
+                            when (currentScreen) {
+                                is ScreenState.Home,
+                                is ScreenState.CatalogFeed,
+                                is ScreenState.StashSceneDetails,
+                                is ScreenState.Photoset,
+                                is ScreenState.HomeActor,
+                                is ScreenState.HomeStudio,
+                                is ScreenState.HomeSearchScenes,
+                                is ScreenState.Saved,
+                                is ScreenState.Notifications -> "home"
+                                is ScreenState.Actors, is ScreenState.ActorScenes -> "actor"
+                                is ScreenState.Studios, is ScreenState.StudioScenes -> "studio"
+                                is ScreenState.Chaturbate -> "live"
+                                is ScreenState.Settings -> "settings"
+                                else -> ""
+                            }
+                        }
+
+                        val isChaturbateSubScreen = currentScreen is ScreenState.Chaturbate &&
+                            (activeChaturbateLiveRoom != null || isChaturbateShowingSavedOnly)
+
+                        val isSettingsSubScreen = currentScreen is ScreenState.Settings &&
+                            activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
+
+                        val shouldShowBottomBar = activeVideo == null &&
+                            currentScreen !is ScreenState.AddEditLink &&
+                            currentScreen !is ScreenState.Photoset &&
+                            currentScreen !is ScreenState.Pornhub &&
+                            currentScreen !is ScreenState.OnlyhavenCreatorsFeed &&
+                            currentScreen !is ScreenState.OnlyhavenPopularPosts &&
+                            currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
+                            currentScreen !is ScreenState.OnlyhavenSavedCreators &&
+                            currentScreen !is ScreenState.Kanime &&
+                            currentScreen !is ScreenState.KanimeCatalog &&
+                            currentScreen !is ScreenState.KanimeEpisodes &&
+                            !isChaturbateSubScreen &&
+                            !isSettingsSubScreen
+
+                        AnimatedVisibility(
+                            visible = shouldShowBottomBar,
+                            enter = slideInVertically(animationSpec = tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(animationSpec = tween(220)),
+                            exit = slideOutVertically(animationSpec = tween(300, easing = FastOutSlowInEasing)) { it } + fadeOut(animationSpec = tween(220)),
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        ) {
+                            LiquidGlassNavigationBar(
+                                selectedId = selectedTabId,
+                                hazeState = hazeState,
+                                onItemSelected = { item ->
+                                    viewModel.navigateTo(item.targetScreen)
+                                },
+                                onItemReselected = { item ->
+                                    when (item.id) {
+                                        "home" -> {
+                                            if (currentScreen is ScreenState.ActorScenes ||
+                                                currentScreen is ScreenState.StudioScenes ||
+                                                currentScreen is ScreenState.CatalogFeed ||
+                                                currentScreen is ScreenState.StashSceneDetails ||
+                                                currentScreen is ScreenState.HomeActor ||
+                                                currentScreen is ScreenState.HomeStudio ||
+                                                currentScreen is ScreenState.HomeSearchScenes ||
+                                                currentScreen is ScreenState.Saved ||
+                                                currentScreen is ScreenState.Notifications
+                                            ) {
+                                                viewModel.navigateBack()
+                                            } else {
+                                                if (viewModel.searchQuery.value.isNotEmpty()) {
+                                                    viewModel.searchQuery.value = ""
+                                                }
+                                                viewModel.triggerScrollToTop()
+                                            }
+                                        }
+                                        "actor" -> {
+                                            if (currentScreen is ScreenState.ActorScenes) {
+                                                viewModel.navigateBack()
+                                            }
+                                        }
+                                        "studio" -> {
+                                            if (currentScreen is ScreenState.StudioScenes) {
+                                                viewModel.navigateBack()
+                                            }
+                                        }
+                                        "live" -> {
+                                            if (viewModel.chaturbateSearchQuery.value.isNotEmpty()) {
+                                                viewModel.setChaturbateSearchQuery("")
+                                            }
+                                            viewModel.triggerScrollToTop()
+                                        }
+                                    }
+                                },
+                                barHeightDp = currentSettings.navBarHeightDp,
+                                transparency = currentSettings.navBarTransparency,
+                                blurRadiusDp = currentSettings.navBarBlurDp,
+                                activeTabBlurDp = currentSettings.navBarActiveTabBlurDp,
+                                activeTabIntensity = currentSettings.navBarActiveTabIntensity
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = activeVideo != null,
+                            enter = fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing)) +
+                                    scaleOut(targetScale = 0.95f, animationSpec = tween(200, easing = FastOutLinearInEasing))
+                        ) {
+                            activeVideo?.let { video ->
+                                GoPlayer(
+                                    title = video.title,
+                                    qualities = video.qualities,
+                                    subtitles = video.subtitles,
+                                    defaultHeaders = video.headers,
+                                    initialPositionMs = video.initialPositionMs,
+                                    startInLandscape = video.startInLandscape,
+                                    startInVrMode = video.startInVrMode,
+                                    exoPlayer = viewModel.sharedPlayerManager.getPlayer(),
+                                    lockInlinePortrait = currentSettings.lockInlinePlayerPortrait,
+                                    onClose = { viewModel.closeVideo() },
+                                    onTerminateAll = { viewModel.terminateAllVideoPlayback() }
+                                )
+                            }
+                        }
+
+                        if (resolvingCardId == null && !isInPipMode) {
+                            resolvingStatus?.let { statusText ->
+                                BackHandler {
+                                    viewModel.cancelVideoResolution()
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(DialogScrim)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {},
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Card(
+                                        modifier = Modifier
+                                            .widthIn(max = 320.dp)
+                                            .padding(20.dp),
+                                        shape = RoundedCornerShape(20.dp),
+                                        colors = CardDefaults.cardColors(containerColor = palette.cardBg)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 14.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_app_icon_full),
+                                                contentDescription = "App Icon",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(54.dp)
+                                                    .clip(CircleShape)
+                                            )
+                                            HorizontalBubbleLoadingAnimation(
+                                                bubbleColor = accent,
+                                                bubbleCount = 4,
+                                                bubbleSize = 11.dp
+                                            )
+                                            Text(
+                                                text = statusText,
+                                                color = palette.textSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Normal,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            )
+                                            TextButton(
+                                                onClick = { viewModel.cancelVideoResolution() },
+                                                modifier = Modifier.testTag("cancel_video_resolution_button")
+                                            ) {
+                                                Text(
+                                                    text = "Cancel",
+                                                    color = accent,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (resolvingCardId == null && !isInPipMode) {
+                            videoResolutionError?.let { errText ->
+                                AlertDialog(
+                                    onDismissRequest = { viewModel.dismissVideoError() },
+                                    modifier = Modifier.vaultTopGlow(glowColor = MaterialTheme.colorScheme.error),
+                                    shape = VaultDialogShape,
+                                    containerColor = palette.dialogBg,
+                                    icon = {
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.ERROR),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    },
+                                    title = {
+                                        Text(
+                                            text = "Stream Playback Error",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            color = palette.textPrimary
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = errText,
+                                            fontSize = 13.sp,
+                                            lineHeight = 18.sp,
+                                            color = palette.textSecondary
+                                        )
+                                    },
+                                    confirmButton = {
+                                        Button(
+                                            onClick = { viewModel.dismissVideoError() },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = accent)
+                                        ) {
+                                            Text("OK", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        if (!isInPipMode) {
+                            activeSceneActionsTarget?.let { target ->
+                                val savedCfg = landscapeLogoState.configs[target.logoStudioItem.key]
+                                    ?: com.example.data.local.entity.StudioLogoConfig()
+                                val isLogoCurrentlyVisibleOnCard = currentSettings.logoOnLandscape && savedCfg.enabled
+                                SceneCardStudioActionsBottomSheet(
+                                    studioName = target.studioName,
+                                    logoStudioItem = target.logoStudioItem,
+                                    stashDbApiKey = if (target.logoStudioItem.isJavStash) {
+                                        currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+                                    } else {
+                                        currentSettings.stashDbApiKey
+                                    },
+                                    isLogoVisibleOnCard = isLogoCurrentlyVisibleOnCard,
+                                    onOpenLogoCustomizer = {
+                                        val logoTarget = target.logoStudioItem
+                                        activeSceneActionsTarget = null
+                                        activeStudioLogoSheetTarget = logoTarget
+                                    },
+                                    onConfirmBlockStudio = {
+                                        viewModel.blockStudio(
+                                            studioId = target.studioId,
+                                            studioName = target.studioName
+                                        )
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "${target.studioName} blocked",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                        activeSceneActionsTarget = null
+                                    },
+                                    onDismiss = { activeSceneActionsTarget = null }
+                                )
+                            }
+
+                            activeStudioLogoSheetTarget?.let { targetStudio ->
+                                val savedConfig = landscapeLogoState.configs[targetStudio.key]
+                                    ?: com.example.data.local.entity.StudioLogoConfig()
+                                val effectiveInitialConfig = savedConfig.copy(
+                                    enabled = currentSettings.logoOnLandscape && savedConfig.enabled
+                                )
+                                StudioLogoCustomizerBottomSheet(
+                                    studioItem = targetStudio,
+                                    initialConfig = effectiveInitialConfig,
+                                    stashDbApiKey = if (targetStudio.isJavStash) {
+                                        currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+                                    } else {
+                                        currentSettings.stashDbApiKey
+                                    },
+                                    isBetaTest = com.example.ui.theme.LocalBetaTestPrivacy.current,
+                                    onDismiss = { activeStudioLogoSheetTarget = null },
+                                    onSave = { updatedConfig ->
+                                        val updatedMap = landscapeLogoState.configs.toMutableMap()
+                                        val nextLogoOnLandscape = if (updatedConfig.enabled) {
+                                            true
+                                        } else {
+                                            currentSettings.logoOnLandscape
+                                        }
+                                        if (updatedConfig.isDefault()) {
+                                            updatedMap.remove(targetStudio.key)
+                                        } else if (!nextLogoOnLandscape && !updatedConfig.enabled && !updatedMap.containsKey(targetStudio.key)) {
+                                            // Keep map untouched when global Logo on Landscape remains Off
+                                        } else {
+                                            updatedMap[targetStudio.key] = updatedConfig
+                                        }
+                                        viewModel.updateSettings(
+                                            currentSettings.copy(
+                                                logoOnLandscape = nextLogoOnLandscape,
+                                                studioLogoConfigsJson = com.example.data.local.entity.serializeStudioLogoConfigs(updatedMap)
+                                            )
+                                        )
+                                        activeStudioLogoSheetTarget = null
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
