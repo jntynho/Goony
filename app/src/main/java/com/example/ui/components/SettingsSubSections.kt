@@ -756,14 +756,40 @@ fun SettingsNotificationsSection(
     testStatusMessage: String,
     monitoredActorsCount: Int,
     monitoredStudiosCount: Int,
+    monitoredLiveModelsCount: Int = 0,
     unreadCount: Int,
+    isBackgroundSyncScheduled: Boolean = true,
+    isCheckingBackground: Boolean = false,
+    lastSyncAtMs: Long = 0L,
+    lastSyncSource: String = "",
+    lastPauseReason: String = "",
+    smartPowerGuardEnabled: Boolean = true,
+    isBatteryOptimizationIgnored: Boolean = false,
     onRequestPermission: () -> Unit,
     onOpenSystemSettings: () -> Unit,
+    onRunBackgroundCheckNow: () -> Unit = {},
+    onSmartPowerGuardChange: (Boolean) -> Unit = {},
+    onOpenBatteryOptimizationSettings: () -> Unit = {},
     onSendTestNotification: () -> Unit,
     onOpenNotificationsScreen: () -> Unit
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val lastSyncFormatted = remember(lastSyncAtMs) {
+        if (lastSyncAtMs <= 0L) {
+            ""
+        } else {
+            val fmt = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.ENGLISH)
+            fmt.format(java.util.Date(lastSyncAtMs))
+        }
+    }
+    val monitoringSummary = remember(monitoredActorsCount, monitoredStudiosCount, monitoredLiveModelsCount) {
+        if (monitoredLiveModelsCount > 0) {
+            "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios • $monitoredLiveModelsCount live"
+        } else {
+            "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios"
+        }
+    }
 
     Column(
         modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
@@ -777,7 +803,7 @@ fun SettingsNotificationsSection(
                 SettingsRow(
                     title = "Phone Notifications",
                     subtitle = if (hasPermission) {
-                        "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios"
+                        monitoringSummary
                     } else {
                         "Tap to grant notification permission"
                     },
@@ -817,7 +843,108 @@ fun SettingsNotificationsSection(
             }
         }
 
-        // 2. Activity & Diagnostics Group
+        // 2. Background Delivery & Battery Exemption Group
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(text = "Background Delivery")
+
+            GroupedCard {
+                val scheduleLabel = if (isBackgroundSyncScheduled) "Every 15 min" else "Paused"
+                val syncSubtitle = when {
+                    isCheckingBackground -> "Running lightweight micro-probe..."
+                    lastPauseReason.isNotBlank() -> {
+                        if (lastSyncFormatted.isNotBlank()) {
+                            "Paused • $lastPauseReason • Last: $lastSyncFormatted"
+                        } else {
+                            "Paused • $lastPauseReason"
+                        }
+                    }
+                    lastSyncFormatted.isNotBlank() -> {
+                        val originLabel = when (lastSyncSource.uppercase()) {
+                            "BACKGROUND" -> "Background"
+                            "MANUAL" -> "Manual"
+                            "FOREGROUND" -> "Active"
+                            else -> "Checked"
+                        }
+                        "$scheduleLabel • Smart probe • $originLabel: $lastSyncFormatted"
+                    }
+                    else -> "$scheduleLabel • Smart ID probe when app is closed"
+                }
+
+                SettingsRow(
+                    title = "Background Sync",
+                    subtitle = syncSubtitle,
+                    iconRole = AppIconRole.CLOUD_SYNC,
+                    trailing = {
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.copy(alpha = if (isCheckingBackground) 0.08f else 0.14f)
+                        ) {
+                            Text(
+                                text = if (isCheckingBackground) "Checking..." else "Check Now",
+                                color = if (isCheckingBackground) palette.textMuted else accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    },
+                    onClick = if (isCheckingBackground) null else onRunBackgroundCheckNow,
+                    modifier = Modifier.testTag("settings_background_sync_button")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Smart Power Guard",
+                    subtitle = "Pause automatic checks on Low Battery, Battery Saver, or Data Saver",
+                    iconRole = AppIconRole.SETTINGS_PRIVACY,
+                    trailing = {
+                        Switch(
+                            checked = smartPowerGuardEnabled,
+                            onCheckedChange = onSmartPowerGuardChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("settings_smart_power_guard_switch")
+                        )
+                    },
+                    onClick = { onSmartPowerGuardChange(!smartPowerGuardEnabled) },
+                    modifier = Modifier.testTag("settings_smart_power_guard_row")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Battery Optimization",
+                    subtitle = if (isBatteryOptimizationIgnored) {
+                        "Unrestricted background execution is enabled"
+                    } else {
+                        "System battery limits may delay closed-app alerts. Open Battery and choose Unrestricted."
+                    },
+                    iconRole = if (isBatteryOptimizationIgnored) AppIconRole.VERIFIED else AppIconRole.WARNING,
+                    trailing = {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isBatteryOptimizationIgnored) {
+                                accent.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                            }
+                        ) {
+                            Text(
+                                text = if (isBatteryOptimizationIgnored) "Unrestricted" else "Optimize",
+                                color = if (isBatteryOptimizationIgnored) accent else MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    },
+                    onClick = onOpenBatteryOptimizationSettings,
+                    modifier = Modifier.testTag("settings_battery_optimization_button")
+                )
+            }
+        }
+
+        // 3. Activity & Diagnostics Group
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionHeader(text = "Activity & Diagnostics")
 
@@ -1218,8 +1345,6 @@ private fun SystemLocalesLanguagePickerDialog(
                     ) {
                         items(filteredLanguages, key = { it.code }) { option ->
                             val isSelected = pendingCode.equals(option.code, ignoreCase = true)
-                            val showNative = option.nativeName.isNotBlank() &&
-                                !option.nativeName.equals(option.englishName, ignoreCase = true)
 
                             Row(
                                 modifier = Modifier
@@ -1255,28 +1380,15 @@ private fun SystemLocalesLanguagePickerDialog(
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                                ) {
-                                    Text(
-                                        text = option.englishName,
-                                        color = if (isSelected) accent else palette.textPrimary,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (showNative) {
-                                        Text(
-                                            text = option.nativeName,
-                                            color = palette.textSecondary,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = option.englishName,
+                                    color = if (isSelected) accent else palette.textPrimary,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }

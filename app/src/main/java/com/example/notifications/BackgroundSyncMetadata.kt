@@ -1,0 +1,194 @@
+package com.example.notifications
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class BackgroundSyncState(
+    val lastSyncAtMs: Long = 0L,
+    val lastSyncSource: String = "",
+    val lastNewCount: Int = 0,
+    val lastSuccess: Boolean = true,
+    val smartPowerGuardEnabled: Boolean = true,
+    val lastPauseReason: String = ""
+)
+
+object NotificationSyncMetadata {
+    private const val PREFS_NAME = "background_notif_sync_prefs"
+    private const val KEY_LAST_SYNC_AT_MS = "last_sync_at_ms"
+    private const val KEY_LAST_SYNC_SOURCE = "last_sync_source"
+    private const val KEY_LAST_NEW_COUNT = "last_new_count"
+    private const val KEY_LAST_SUCCESS = "last_success"
+    private const val KEY_SMART_POWER_GUARD = "smart_power_guard_enabled"
+    private const val KEY_LAST_PAUSE_REASON = "last_pause_reason"
+
+    private val _state = MutableStateFlow(BackgroundSyncState())
+    val state: StateFlow<BackgroundSyncState> = _state.asStateFlow()
+
+    @Volatile
+    private var initialized = false
+
+    fun initialize(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            _state.value = BackgroundSyncState(
+                lastSyncAtMs = prefs.getLong(KEY_LAST_SYNC_AT_MS, 0L),
+                lastSyncSource = prefs.getString(KEY_LAST_SYNC_SOURCE, "").orEmpty(),
+                lastNewCount = prefs.getInt(KEY_LAST_NEW_COUNT, 0),
+                lastSuccess = prefs.getBoolean(KEY_LAST_SUCCESS, true),
+                smartPowerGuardEnabled = prefs.getBoolean(KEY_SMART_POWER_GUARD, true),
+                lastPauseReason = prefs.getString(KEY_LAST_PAUSE_REASON, "").orEmpty()
+            )
+            initialized = true
+        }
+    }
+
+    fun setSmartPowerGuardEnabled(context: Context, enabled: Boolean) {
+        initialize(context)
+        val appContext = context.applicationContext
+        val current = _state.value
+        val updated = current.copy(
+            smartPowerGuardEnabled = enabled,
+            lastPauseReason = if (enabled) current.lastPauseReason else ""
+        )
+        _state.value = updated
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SMART_POWER_GUARD, enabled)
+            .apply {
+                if (!enabled) putString(KEY_LAST_PAUSE_REASON, "")
+            }
+            .apply()
+        NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext, updateExisting = true)
+    }
+
+    fun recordSyncCompleted(
+        context: Context,
+        source: String,
+        newCount: Int,
+        success: Boolean,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
+        initialize(context)
+        val updated = _state.value.copy(
+            lastSyncAtMs = timestampMs,
+            lastSyncSource = source,
+            lastNewCount = newCount,
+            lastSuccess = success,
+            lastPauseReason = ""
+        )
+        _state.value = updated
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_SYNC_AT_MS, timestampMs)
+            .putString(KEY_LAST_SYNC_SOURCE, source)
+            .putInt(KEY_LAST_NEW_COUNT, newCount)
+            .putBoolean(KEY_LAST_SUCCESS, success)
+            .putString(KEY_LAST_PAUSE_REASON, "")
+            .apply()
+    }
+
+    fun recordSyncPaused(
+        context: Context,
+        source: String,
+        reason: String
+    ) {
+        initialize(context)
+        val updated = _state.value.copy(
+            lastSyncSource = source,
+            lastSuccess = true,
+            lastPauseReason = reason
+        )
+        _state.value = updated
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_SYNC_SOURCE, source)
+            .putBoolean(KEY_LAST_SUCCESS, true)
+            .putString(KEY_LAST_PAUSE_REASON, reason)
+            .apply()
+    }
+
+    fun getPowerOrDataSaverBlockReason(context: Context): String? {
+        initialize(context)
+        if (!_state.value.smartPowerGuardEnabled) return null
+        val appContext = context.applicationContext
+
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)) {
+            return "Battery Saver active"
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val restrictStatus = runCatching { cm?.restrictBackgroundStatus }.getOrNull()
+            if (restrictStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED) {
+                return "Data Saver active"
+            }
+        }
+
+        val batteryIntent = runCatching {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        if (batteryIntent != null) {
+            val plugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+            val isCharging = plugged != 0
+            val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val batteryLowFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                batteryIntent.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false)
+            } else {
+                false
+            }
+            if (!isCharging && (batteryLowFlag || (level >= 0 && scale > 0 && (level * 100 / scale) <= 15))) {
+                return "Low battery"
+            }
+        }
+
+        return null
+    }
+
+    fun isBatteryOptimizationIgnored(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+    }
+
+    /**
+     * Opens Android App Details -> Battery settings directly so the user can select
+     * "Unrestricted" without hunting through the full system app list, staying
+     * compliant with Google Play's restricted permissions policy.
+     */
+    fun openBatteryOptimizationSettings(context: Context) {
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val started = runCatching {
+            context.startActivity(appDetailsIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!started && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val batteryListIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(batteryListIntent)
+            }
+        }
+    }
+}

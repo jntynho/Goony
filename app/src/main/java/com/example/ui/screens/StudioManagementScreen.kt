@@ -473,8 +473,10 @@ fun StudioManagementScreen(
                         label = { Text("Studio Name") },
                         isError = isDuplicate,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.cardBg
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            errorContainerColor = Color.Transparent
                         ),
                         supportingText = {
                             if (isDuplicate) {
@@ -496,8 +498,10 @@ fun StudioManagementScreen(
                         onValueChange = { logoUrl = it },
                         label = { Text("Logo Image URL") },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.cardBg
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            errorContainerColor = Color.Transparent
                         ),
                         shape = RoundedCornerShape(32.dp),
                         modifier = Modifier

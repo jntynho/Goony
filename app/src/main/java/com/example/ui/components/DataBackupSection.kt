@@ -42,7 +42,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -269,6 +271,7 @@ private enum class DestructiveActionMode {
  * - Auto Sync, Cloud Data Deletion & Permanent Account Deletion (Password + 5s confirmation)
  * - Local Compressed JSON File Export & Import
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DataBackupSection(
     onExportJson: suspend () -> String,
@@ -310,6 +313,7 @@ fun DataBackupSection(
 
     // Supabase Auth Form State
     var isSignUpMode by remember { mutableStateOf(false) }
+    var pendingAutofillCommit by remember { mutableStateOf(false) }
     var identifierInput by remember { mutableStateOf("") } // Username or Email for Sign In
     var signupUsernameInput by remember { mutableStateOf("") }
     var emailInput by remember {
@@ -320,6 +324,32 @@ fun DataBackupSection(
     var otpCodeInput by remember { mutableStateOf("") }
     var showManualVerifyBox by remember { mutableStateOf(false) }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSignUpMode) {
+        if (isSignUpMode) {
+            pendingAutofillCommit = false
+            cancelPlatformAutofillSession(context)
+        }
+    }
+
+    LaunchedEffect(
+        pendingAutofillCommit,
+        supabaseSyncState.isLoadingAuth,
+        supabaseSyncState.isAuthenticated,
+        supabaseSyncState.isError,
+        supabaseSyncState.awaitingEmailConfirmation
+    ) {
+        if (!pendingAutofillCommit || supabaseSyncState.isLoadingAuth) return@LaunchedEffect
+        when {
+            supabaseSyncState.isAuthenticated -> {
+                pendingAutofillCommit = false
+                commitPlatformAutofillSession(context)
+            }
+            supabaseSyncState.isError || supabaseSyncState.awaitingEmailConfirmation -> {
+                pendingAutofillCommit = false
+            }
+        }
+    }
 
     // Live username availability state during Create Account
     var isCheckingUsernameAvailability by remember { mutableStateOf(false) }
@@ -518,8 +548,10 @@ fun DataBackupSection(
     }
 
     val inputColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.035f) else Color.White.copy(alpha = 0.045f),
-        unfocusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.025f) else Color.White.copy(alpha = 0.03f),
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        disabledContainerColor = Color.Transparent,
+        errorContainerColor = Color.Transparent,
         focusedBorderColor = accent,
         unfocusedBorderColor = palette.border.copy(alpha = 0.40f),
         focusedTextColor = palette.textPrimary,
@@ -2500,64 +2532,87 @@ fun DataBackupSection(
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .autofill(
+                                            autofillTypes = listOf(
+                                                AutofillType.Username,
+                                                AutofillType.EmailAddress
+                                            ),
+                                            value = identifierInput,
+                                            onFill = { identifierInput = it }
+                                        )
                                         .testTag("supabase_email_input")
                                 )
                             }
 
-                            OutlinedTextField(
-                                value = passwordInput,
-                                onValueChange = { passwordInput = it },
-                                label = { Text("Password", fontSize = 13.sp) },
-                                placeholder = {
-                                    Text(
-                                        if (isSignUpMode) "At least 6 characters" else "Enter your password",
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.KEY),
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        focusManager.clearFocus()
-                                        if (canSubmitAuth) {
-                                            if (isSignUpMode) {
-                                                onSupabaseSignUp(signupUsernameInput, emailInput, passwordInput)
-                                            } else {
-                                                onSupabaseSignIn(identifierInput, passwordInput)
+                            key(isSignUpMode) {
+                                OutlinedTextField(
+                                    value = passwordInput,
+                                    onValueChange = { passwordInput = it },
+                                    label = { Text("Password", fontSize = 13.sp) },
+                                    placeholder = {
+                                        Text(
+                                            if (isSignUpMode) "At least 6 characters" else "Enter your password",
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    singleLine = true,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.KEY),
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            focusManager.clearFocus()
+                                            if (canSubmitAuth) {
+                                                if (isSignUpMode) {
+                                                    pendingAutofillCommit = false
+                                                    onSupabaseSignUp(signupUsernameInput, emailInput, passwordInput)
+                                                } else {
+                                                    pendingAutofillCommit = true
+                                                    onSupabaseSignIn(identifierInput, passwordInput)
+                                                }
                                             }
                                         }
-                                    }
-                                ),
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { showPassword = !showPassword },
-                                        modifier = Modifier.testTag("supabase_toggle_password_visibility")
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(if (showPassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
-                                            contentDescription = if (showPassword) "Hide password" else "Show password",
-                                            tint = palette.textSecondary
-                                        )
-                                    }
-                                },
-                                colors = inputColors,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("supabase_password_input")
-                            )
+                                    ),
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { showPassword = !showPassword },
+                                            modifier = Modifier.testTag("supabase_toggle_password_visibility")
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(if (showPassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
+                                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                                                tint = palette.textSecondary
+                                            )
+                                        }
+                                    },
+                                    colors = inputColors,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .let { baseModifier ->
+                                            if (!isSignUpMode) {
+                                                baseModifier.autofill(
+                                                    autofillTypes = listOf(AutofillType.Password),
+                                                    value = passwordInput,
+                                                    onFill = { passwordInput = it }
+                                                )
+                                            } else {
+                                                baseModifier
+                                            }
+                                        }
+                                        .testTag("supabase_password_input")
+                                )
+                            }
 
                             // Smooth password requirement hint in Create Account mode
                             AnimatedVisibility(
@@ -2591,8 +2646,10 @@ fun DataBackupSection(
                             onClick = {
                                 focusManager.clearFocus()
                                 if (isSignUpMode) {
+                                    pendingAutofillCommit = false
                                     onSupabaseSignUp(signupUsernameInput, emailInput, passwordInput)
                                 } else {
+                                    pendingAutofillCommit = true
                                     onSupabaseSignIn(identifierInput, passwordInput)
                                 }
                             },
@@ -2798,6 +2855,9 @@ fun DataBackupSection(
                                     Button(
                                         onClick = {
                                             focusManager.clearFocus()
+                                            if (!isSignUpMode) {
+                                                pendingAutofillCommit = true
+                                            }
                                             onSupabaseSignIn(targetEmail, passwordInput)
                                         },
                                         enabled = canConfirmSignIn,

@@ -52,6 +52,8 @@ fun HomeSearchScenesScreen(
 
     val stashScenes by viewModel.homeSearchScenes.collectAsStateWithLifecycle()
     val javScenes by viewModel.homeSearchJavScenes.collectAsStateWithLifecycle()
+    val stashTotalCount by viewModel.homeSearchScenesTotalCount.collectAsStateWithLifecycle()
+    val javTotalCount by viewModel.homeSearchJavScenesTotalCount.collectAsStateWithLifecycle()
     val isSearchLoading by viewModel.isHomeSearchLoading.collectAsStateWithLifecycle()
 
     val isStashLoadingMore by viewModel.isHomeSearchScenesLoadingMore.collectAsStateWithLifecycle()
@@ -60,6 +62,7 @@ fun HomeSearchScenesScreen(
     val javCanLoadMore by viewModel.homeSearchJavScenesCanLoadMore.collectAsStateWithLifecycle()
 
     val rawScenes = if (isJavStash) javScenes else stashScenes
+    val totalCount = if (isJavStash) javTotalCount else stashTotalCount
     val isLoadingMore = if (isJavStash) isJavLoadingMore else isStashLoadingMore
     val canLoadMore = if (isJavStash) javCanLoadMore else stashCanLoadMore
 
@@ -304,8 +307,9 @@ fun HomeSearchScenesScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
+                                val headerScenesCount = if (localFilterQuery.isBlank() && totalCount > 0) totalCount else displayedScenes.size
                                 Text(
-                                    text = "${displayedScenes.size} scenes",
+                                    text = "$headerScenesCount scenes",
                                     color = palette.textSecondary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium

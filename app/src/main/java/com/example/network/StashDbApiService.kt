@@ -1,5 +1,6 @@
 package com.example.network
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,18 @@ data class StashScene(
     val rawTitle: String? = null
 )
 
+data class SceneProbeEntry(
+    val id: String,
+    val date: String? = null
+)
+
+data class SceneProbeResult(
+    val count: Int = 0,
+    val entries: List<SceneProbeEntry> = emptyList()
+) {
+    val sceneIds: List<String> get() = entries.map { it.id }
+}
+
 data class StashSceneQueryResult(
     val count: Int = 0,
     val scenes: List<StashScene> = emptyList(),
@@ -103,11 +116,21 @@ object StashDbApiService {
     private const val JAVSTASH_GRAPHQL_ENDPOINT = "https://javstash.org/graphql"
     const val JAVSTASH_COVER_ASPECT_RATIO = 545f / 366f
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private const val STUDIO_HIERARCHY_PREFS = "studio_hierarchy_cache_prefs"
+    private const val STUDIO_HIERARCHY_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+    @Volatile
+    private var appPrefsContext: Context? = null
     private val studioHierarchyCache = ConcurrentHashMap<String, List<String>>()
     private val javTagIdCache = ConcurrentHashMap<String, Set<String>>()
     private val javTagDiscoveryDone = ConcurrentHashMap<String, Boolean>()
     private val javSchemaMutex = Mutex()
     private val javTagDiscoveryMutex = Mutex()
+
+    fun initialize(context: Context) {
+        if (appPrefsContext == null) {
+            appPrefsContext = context.applicationContext
+        }
+    }
 
     private data class JavStashSchemaCapabilities(
         val searchTagField: String? = "searchTag",
@@ -428,6 +451,18 @@ object StashDbApiService {
                   images { url }
                 }
               }
+            }
+          }
+        }
+    """
+
+    private const val PROBE_SCENE_IDS_QUERY = """
+        query ProbeSceneIds(${'$'}input: SceneQueryInput!) {
+          queryScenes(input: ${'$'}input) {
+            count
+            scenes {
+              id
+              date
             }
           }
         }
@@ -1026,6 +1061,50 @@ object StashDbApiService {
         return if (isJavStash) "jav:$studioId" else "stash:$studioId"
     }
 
+    private fun getCachedStudioHierarchy(hKey: String): List<String>? {
+        studioHierarchyCache[hKey]?.let { return it }
+        val ctx = appPrefsContext ?: return null
+        return runCatching {
+            val prefs = ctx.getSharedPreferences(STUDIO_HIERARCHY_PREFS, Context.MODE_PRIVATE)
+            val raw = prefs.getString(hKey, null) ?: return null
+            val obj = JSONObject(raw)
+            val cachedAt = obj.optLong("ts", 0L)
+            if (System.currentTimeMillis() - cachedAt > STUDIO_HIERARCHY_TTL_MS) {
+                prefs.edit().remove(hKey).apply()
+                return null
+            }
+            val arr = obj.optJSONArray("ids") ?: return null
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+            if (list.isNotEmpty()) {
+                studioHierarchyCache[hKey] = list
+                list
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun putCachedStudioHierarchy(hKey: String, ids: List<String>) {
+        if (ids.isEmpty()) return
+        studioHierarchyCache[hKey] = ids
+        val ctx = appPrefsContext ?: return
+        runCatching {
+            val payload = JSONObject().apply {
+                put("ts", System.currentTimeMillis())
+                put("ids", JSONArray().apply { ids.forEach { put(it) } })
+            }.toString()
+            ctx.getSharedPreferences(STUDIO_HIERARCHY_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(hKey, payload)
+                .apply()
+        }
+    }
+
     suspend fun searchStudios(
         query: String,
         apiKey: String,
@@ -1068,7 +1147,7 @@ object StashDbApiService {
                     }
                 }
                 val childIdList = childIds.toList()
-                studioHierarchyCache[hierarchyCacheKey(id, isJavStash)] = (listOf(id) + childIdList).distinct()
+                putCachedStudioHierarchy(hierarchyCacheKey(id, isJavStash), (listOf(id) + childIdList).distinct())
 
                 results.add(
                     StashStudio(
@@ -1117,7 +1196,7 @@ object StashDbApiService {
             }
         }
         val childIdList = childIds.toList()
-        studioHierarchyCache[hierarchyCacheKey(id, isJavStash)] = (listOf(id) + childIdList).distinct()
+        putCachedStudioHierarchy(hierarchyCacheKey(id, isJavStash), (listOf(id) + childIdList).distinct())
 
         return StashStudio(
             id = id,
@@ -1135,7 +1214,7 @@ object StashDbApiService {
         isJavStash: Boolean = false
     ): List<String> {
         val hKey = hierarchyCacheKey(studioId, isJavStash)
-        studioHierarchyCache[hKey]?.let { return it }
+        getCachedStudioHierarchy(hKey)?.let { return it }
         val vars = JSONObject().apply { put("id", studioId) }
         val result = executeGraphQL(STUDIO_HIERARCHY_QUERY, vars, apiKey, isJavStash)
         val studioObj = result.getOrNull()?.optJSONObject("findStudio") ?: return listOf(studioId)
@@ -1156,7 +1235,7 @@ object StashDbApiService {
                 }
             }
         }
-        return idsList.toList().also { studioHierarchyCache[hKey] = it }
+        return idsList.toList().also { putCachedStudioHierarchy(hKey, it) }
     }
 
     fun isCompilationScene(scene: StashScene): Boolean {
@@ -1702,79 +1781,49 @@ object StashDbApiService {
             put("perPage", perPage)
         }
 
-        // For JAVStash code-like queries (e.g. SSIS-123), fire full-text & code search in parallel (zero serial wait)
-        val javCodeCandidate = if (isJavStash) extractJavCode(null, clean) else null
-        if (!javCodeCandidate.isNullOrBlank()) {
-            return coroutineScope {
-                val textSearchDeferred = async {
-                    executeGraphQL(searchQueryDoc, searchVars, apiKey, true).map { dataObj ->
-                        val searchScenesObj = dataObj.optJSONObject("searchScenes")
-                        val count = searchScenesObj?.optInt("count", 0) ?: 0
-                        val scenesArray = searchScenesObj?.optJSONArray("scenes") ?: JSONArray()
-                        StashSceneQueryResult(
-                            count = count,
-                            scenes = parseScenesJson(scenesArray, blockMalePerformers, true)
-                        )
-                    }
-                }
-                val codeSearchDeferred = async {
-                    val codeInputObj = JSONObject().apply {
-                        put("code", JSONObject().apply {
-                            put("value", javCodeCandidate)
-                            put("modifier", "INCLUDES")
-                        })
-                        put("page", page)
-                        put("per_page", perPage)
-                        put("direction", sortMode.defaultDirection)
-                        put("sort", sortMode.graphQlSort)
-                    }
-                    queryScenesInternal(
-                        inputObj = codeInputObj,
-                        apiKey = apiKey,
-                        blockMalePerformers = blockMalePerformers,
-                        sortMode = sortMode,
-                        isJavStash = true,
-                        lightweight = lightweight
-                    )
-                }
-
-                val codeRes = codeSearchDeferred.await()
-                val textRes = textSearchDeferred.await()
-                val codeScenes = codeRes.getOrNull()?.scenes.orEmpty()
-                val textScenes = textRes.getOrNull()?.scenes.orEmpty()
-                val mergedScenes = (codeScenes + textScenes).distinctBy { it.id }
-                if (mergedScenes.isNotEmpty() || codeRes.isSuccess || textRes.isSuccess) {
-                    val combined = StashSceneQueryResult(
-                        count = maxOf(
-                            codeRes.getOrNull()?.count ?: 0,
-                            textRes.getOrNull()?.count ?: 0,
-                            mergedScenes.size
-                        ),
-                        scenes = mergedScenes
-                    )
-                    putCachedSearchValue(sceneTermSearchCache, cacheKey, combined)
-                    Result.success(combined)
-                } else {
-                    codeRes
-                }
-            }
-        }
-
-        // 1. Single fast full-text query (eliminates 3 wasted sequential fallbacks on actor/studio searches)
+        // 1. Primary Stash-Box searchScenes query matching StashDB & JAVStash website search engine
         val searchResult = executeGraphQL(searchQueryDoc, searchVars, apiKey, isJavStash).map { dataObj ->
             val searchScenesObj = dataObj.optJSONObject("searchScenes")
             val count = searchScenesObj?.optInt("count", 0) ?: 0
             val scenesArray = searchScenesObj?.optJSONArray("scenes") ?: JSONArray()
+            val parsed = parseScenesJson(scenesArray, blockMalePerformers, isJavStash)
             StashSceneQueryResult(
                 count = count,
-                scenes = parseScenesJson(scenesArray, blockMalePerformers, isJavStash)
+                scenes = parsed,
+                rawFetchedCount = parsed.size
             )
         }
         val primaryData = searchResult.getOrNull()
-        if (searchResult.isSuccess && primaryData != null) {
-            if (primaryData.scenes.isNotEmpty() || lightweight || !clean.contains(' ')) {
-                putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
-                return searchResult
+        if (searchResult.isSuccess && primaryData != null && primaryData.scenes.isNotEmpty()) {
+            putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
+            return searchResult
+        }
+
+        // For JAVStash code-like queries without hyphenation/formatting, fall back to code filter if searchScenes returned empty
+        val javCodeCandidate = if (isJavStash) extractJavCode(null, clean) else null
+        if (!javCodeCandidate.isNullOrBlank()) {
+            val codeInputObj = JSONObject().apply {
+                put("code", JSONObject().apply {
+                    put("value", javCodeCandidate)
+                    put("modifier", "INCLUDES")
+                })
+                put("page", page)
+                put("per_page", perPage)
+                put("direction", sortMode.defaultDirection)
+                put("sort", sortMode.graphQlSort)
+            }
+            val codeRes = queryScenesInternal(
+                inputObj = codeInputObj,
+                apiKey = apiKey,
+                blockMalePerformers = blockMalePerformers,
+                sortMode = sortMode,
+                isJavStash = true,
+                lightweight = lightweight
+            )
+            val codeData = codeRes.getOrNull()
+            if (codeRes.isSuccess && codeData != null && codeData.scenes.isNotEmpty()) {
+                putCachedSearchValue(sceneTermSearchCache, cacheKey, codeData)
+                return codeRes
             }
         }
 
@@ -1792,6 +1841,9 @@ object StashDbApiService {
             return fallbackRes
         }
 
+        if (searchResult.isSuccess && primaryData != null) {
+            putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
+        }
         return searchResult
     }
 
@@ -1854,6 +1906,85 @@ object StashDbApiService {
         }
     }
 
+    suspend fun probePerformerSceneIds(
+        performerId: String,
+        apiKey: String,
+        perPage: Int = 5,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false
+    ): Result<SceneProbeResult> {
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+        val inputObj = JSONObject().apply {
+            put("performers", JSONObject().apply {
+                put("value", JSONArray().apply { put(performerId) })
+                put("modifier", "INCLUDES")
+            })
+            put("page", 1)
+            put("per_page", perPage)
+            put("direction", sortMode.defaultDirection)
+            put("sort", sortMode.graphQlSort)
+        }
+        return executeProbeSceneIds(inputObj, apiKey, isJavStash)
+    }
+
+    suspend fun probeStudioSceneIds(
+        studioId: String,
+        apiKey: String,
+        perPage: Int = 5,
+        providedChildIds: List<String>? = null,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false
+    ): Result<SceneProbeResult> {
+        val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
+        if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
+        val hKey = hierarchyCacheKey(studioId, isJavStash)
+        val allStudioIds = if (providedChildIds != null) {
+            (listOf(studioId) + providedChildIds).distinct().also {
+                putCachedStudioHierarchy(hKey, it)
+            }
+        } else {
+            getCachedStudioHierarchy(hKey) ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
+        }
+        val inputObj = JSONObject().apply {
+            put("studios", JSONObject().apply {
+                val idsArray = JSONArray()
+                allStudioIds.forEach { idsArray.put(it) }
+                put("value", idsArray)
+                put("modifier", "INCLUDES")
+            })
+            put("page", 1)
+            put("per_page", perPage)
+            put("direction", sortMode.defaultDirection)
+            put("sort", sortMode.graphQlSort)
+        }
+        return executeProbeSceneIds(inputObj, apiKey, isJavStash)
+    }
+
+    private suspend fun executeProbeSceneIds(
+        inputObj: JSONObject,
+        apiKey: String,
+        isJavStash: Boolean
+    ): Result<SceneProbeResult> {
+        val vars = JSONObject().apply { put("input", inputObj) }
+        return executeGraphQL(PROBE_SCENE_IDS_QUERY, vars, apiKey, isJavStash).map { dataObj ->
+            val queryScenesObj = dataObj.optJSONObject("queryScenes")
+            val count = queryScenesObj?.optInt("count", 0) ?: 0
+            val scenesArr = queryScenesObj?.optJSONArray("scenes") ?: JSONArray()
+            val entries = buildList {
+                for (i in 0 until scenesArr.length()) {
+                    val obj = scenesArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    if (id.isNotEmpty()) {
+                        val date = obj.optString("date", "").trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                        add(SceneProbeEntry(id = id, date = date))
+                    }
+                }
+            }
+            SceneProbeResult(count = count, entries = entries)
+        }
+    }
+
     suspend fun queryStudioScenes(
         studioId: String,
         apiKey: String,
@@ -1879,10 +2010,10 @@ object StashDbApiService {
         val hKey = hierarchyCacheKey(studioId, isJavStash)
         val allStudioIds = if (providedChildIds != null) {
             (listOf(studioId) + providedChildIds).distinct().also {
-                studioHierarchyCache[hKey] = it
+                putCachedStudioHierarchy(hKey, it)
             }
         } else {
-            studioHierarchyCache[hKey] ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
+            getCachedStudioHierarchy(hKey) ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
         }
 
         val inputObj = JSONObject().apply {
@@ -1947,10 +2078,10 @@ object StashDbApiService {
         val hKey = hierarchyCacheKey(studioId, isJavStash)
         val allStudioIds = if (providedChildIds != null) {
             (listOf(studioId) + providedChildIds).distinct().also {
-                studioHierarchyCache[hKey] = it
+                putCachedStudioHierarchy(hKey, it)
             }
         } else {
-            studioHierarchyCache[hKey] ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
+            getCachedStudioHierarchy(hKey) ?: fetchStudioHierarchyIds(studioId, apiKey, isJavStash)
         }
 
         val inputObj = JSONObject().apply {

@@ -1,0 +1,1172 @@
+package com.example.notifications
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.util.Log
+import com.example.data.TestDefaults
+import com.example.data.local.AppDatabase
+import com.example.data.local.entity.ActorEntity
+import com.example.data.local.entity.NotificationEntity
+import com.example.data.local.entity.SavedCatalogBaselineEntity
+import com.example.data.local.entity.SettingsEntity
+import com.example.data.local.entity.StudioEntity
+import com.example.data.repository.GoonyRepository
+import com.example.data.util.PendingSystemNotification
+import com.example.data.util.SceneNotificationHelper
+import com.example.network.ChaturbateGenderFilter
+import com.example.network.ChaturbateRoomItem
+import com.example.network.ChaturbateScraper
+import com.example.network.StashDbApiService
+import com.example.network.StashScene
+import com.example.ui.screens.cleanPerformerName
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Collections
+
+data class FullNotificationSyncResult(
+    val newNotificationsCount: Int,
+    val actorCatalogUpdates: Map<String, List<StashScene>>,
+    val studioCatalogUpdates: Map<String, List<StashScene>>,
+    val updatedLiveModels: List<ChaturbateRoomItem>?,
+    val timestampMs: Long,
+    val success: Boolean
+)
+
+/**
+ * Headless, process-safe notification sync coordinator shared between Android WorkManager
+ * background jobs and the foreground ViewModel. All persistence is read directly from Room
+ * and SharedPreferences so it works reliably even when the UI process is closed.
+ */
+object NotificationSyncEngine {
+    private const val TAG = "NotificationSyncEngine"
+    private const val SAVED_MODELS_PREFS = "chaturbate_saved_models_prefs"
+    private const val KEY_SAVED_MODELS_JSON = "saved_models_json"
+    private const val LIVE_NOTIF_PREFS = "cb_live_notif_prefs"
+    private const val MIN_SYNC_COOLDOWN_MS = 20_000L
+
+    private val fullSyncMutex = Mutex()
+    private val liveModelCheckMutex = Mutex()
+
+    @Volatile
+    private var lastCompletedFullSyncMs: Long = 0L
+
+    fun actorBaselineKey(actorName: String): String =
+        "ACTOR:${cleanPerformerName(actorName).ifBlank { actorName.trim() }.lowercase()}"
+
+    fun studioBaselineKey(studioName: String): String =
+        "STUDIO:${studioName.trim().lowercase()}"
+
+    internal fun hasUnseenProbeIds(
+        probeIds: List<String>,
+        existingBaseline: SavedCatalogBaselineEntity?
+    ): Boolean {
+        if (existingBaseline == null || !existingBaseline.isBaselineInitialized) return true
+        val cleanProbe = probeIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (cleanProbe.isEmpty()) return false
+        val knownSet = existingBaseline.knownSceneIds.asSequence().map { it.trim() }.toHashSet()
+        return cleanProbe.any { it !in knownSet }
+    }
+
+    fun isStashUuidFormat(id: String?): Boolean {
+        if (id.isNullOrBlank()) return false
+        val clean = id.trim()
+        if (clean.startsWith("actor_", ignoreCase = true) ||
+            clean.startsWith("studio_", ignoreCase = true) ||
+            clean.startsWith("sexmex", ignoreCase = true) ||
+            clean.startsWith("pornhub", ignoreCase = true) ||
+            clean.startsWith("http", ignoreCase = true)
+        ) return false
+        return clean.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) ||
+            clean.length >= 32
+    }
+
+    fun isStudioBlocked(
+        studioId: String?,
+        studioName: String?,
+        settings: SettingsEntity
+    ): Boolean {
+        if (!settings.enableStudioFilter) return false
+        val sName = studioName?.trim()
+        val sId = studioId?.trim()
+        if (!sName.isNullOrBlank() && settings.blockedStudioNames.any { it.equals(sName, ignoreCase = true) }) {
+            return true
+        }
+        if (!sId.isNullOrBlank() && settings.blockedStudioIds.any { it.equals(sId, ignoreCase = true) }) {
+            return true
+        }
+        return false
+    }
+
+    private fun liveModelNotifPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(LIVE_NOTIF_PREFS, Context.MODE_PRIVATE)
+
+    fun seedLiveNotificationBaselineIfMissing(context: Context, models: List<ChaturbateRoomItem>) {
+        if (models.isEmpty()) return
+        val prefs = liveModelNotifPrefs(context)
+        val editor = prefs.edit()
+        var dirty = false
+        for (model in models) {
+            val key = model.username.trim().lowercase()
+            if (key.isBlank()) continue
+            if (!prefs.contains("seeded:$key")) {
+                editor.putBoolean("seeded:$key", true)
+                editor.putBoolean("known_online:$key", model.isOnline)
+                dirty = true
+            }
+        }
+        if (dirty) editor.apply()
+    }
+
+    fun markLiveNotificationSeeded(context: Context, username: String, isOnline: Boolean) {
+        val key = username.trim().lowercase()
+        if (key.isBlank()) return
+        liveModelNotifPrefs(context).edit()
+            .putBoolean("seeded:$key", true)
+            .putBoolean("known_online:$key", isOnline)
+            .apply()
+    }
+
+    fun clearLiveNotificationPrefsFor(context: Context, username: String) {
+        val key = username.trim().lowercase()
+        if (key.isBlank()) return
+        liveModelNotifPrefs(context).edit()
+            .remove("seeded:$key")
+            .remove("known_online:$key")
+            .remove("last_notified_at:$key")
+            .remove("session_seq:$key")
+            .apply()
+    }
+
+    fun loadSavedChaturbateModelsFromPrefs(context: Context): List<ChaturbateRoomItem> {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(SAVED_MODELS_PREFS, Context.MODE_PRIVATE)
+            val jsonStr = prefs.getString(KEY_SAVED_MODELS_JSON, null) ?: return emptyList()
+            if (jsonStr.isBlank()) return emptyList()
+            val arr = JSONArray(jsonStr)
+            val parsed = mutableListOf<ChaturbateRoomItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val username = obj.optString("username", "").trim()
+                if (username.isEmpty()) continue
+                val tagsArr = obj.optJSONArray("tags")
+                val tags = mutableListOf<String>()
+                if (tagsArr != null) {
+                    for (t in 0 until tagsArr.length()) {
+                        val tag = tagsArr.optString(t, "").trim()
+                        if (tag.isNotEmpty()) tags.add(tag)
+                    }
+                }
+                parsed.add(
+                    ChaturbateRoomItem(
+                        username = username,
+                        displayAge = obj.optInt("displayAge", -1).takeIf { it in 18..98 },
+                        gender = obj.optString("gender", "f"),
+                        location = obj.optString("location", ""),
+                        country = obj.optString("country", ""),
+                        currentShow = obj.optString("currentShow", "public"),
+                        roomSubject = obj.optString("roomSubject", ""),
+                        tags = tags,
+                        isNew = obj.optBoolean("isNew", false),
+                        isAgeVerified = true,
+                        isHd = obj.optBoolean("isHd", true),
+                        numUsers = obj.optInt("numUsers", 0),
+                        numFollowers = obj.optInt("numFollowers", 0),
+                        thumbnailUrl = obj.optString("thumbnailUrl", "https://thumb.live.mmcdn.com/riw/$username.jpg"),
+                        startTimestamp = obj.optLong("startTimestamp", 0L),
+                        secondsOnline = obj.optInt("secondsOnline", 0),
+                        isOnline = obj.optBoolean("isOnline", false),
+                        savedAt = obj.optLong("savedAt", System.currentTimeMillis() - i * 1000L),
+                        avatarUrl = obj.optString("avatarUrl", ""),
+                        realName = obj.optString("realName", "")
+                    )
+                )
+            }
+            seedLiveNotificationBaselineIfMissing(context, parsed)
+            parsed
+        } catch (e: Exception) {
+            Log.e(TAG, "Error loading saved Chaturbate models from prefs", e)
+            emptyList()
+        }
+    }
+
+    fun persistSavedChaturbateModels(context: Context, list: List<ChaturbateRoomItem>) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(SAVED_MODELS_PREFS, Context.MODE_PRIVATE)
+            val arr = JSONArray()
+            for (item in list) {
+                val obj = JSONObject()
+                obj.put("username", item.username)
+                obj.put("displayAge", item.displayAge ?: -1)
+                obj.put("gender", item.gender)
+                obj.put("location", item.location)
+                obj.put("country", item.country)
+                obj.put("currentShow", item.currentShow)
+                obj.put("roomSubject", item.roomSubject)
+                val tagsArr = JSONArray()
+                item.tags.forEach { tagsArr.put(it) }
+                obj.put("tags", tagsArr)
+                obj.put("isNew", item.isNew)
+                obj.put("isHd", item.isHd)
+                obj.put("numUsers", item.numUsers)
+                obj.put("numFollowers", item.numFollowers)
+                obj.put("thumbnailUrl", item.thumbnailUrl)
+                obj.put("startTimestamp", item.startTimestamp)
+                obj.put("secondsOnline", item.secondsOnline)
+                obj.put("isOnline", item.isOnline)
+                obj.put("savedAt", item.savedAt)
+                obj.put("avatarUrl", item.avatarUrl)
+                obj.put("realName", item.realName)
+                arr.put(obj)
+            }
+            prefs.edit().putString(KEY_SAVED_MODELS_JSON, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving Chaturbate models", e)
+        }
+    }
+
+    fun serializeChaturbateRoomJson(room: ChaturbateRoomItem): String {
+        return JSONObject().apply {
+            put("username", room.username)
+            put("displayAge", room.displayAge ?: -1)
+            put("gender", room.gender)
+            put("location", room.location)
+            put("country", room.country)
+            put("currentShow", room.currentShow)
+            put("roomSubject", room.roomSubject)
+            put("isNew", room.isNew)
+            put("isHd", room.isHd)
+            put("numUsers", room.numUsers)
+            put("numFollowers", room.numFollowers)
+            put("thumbnailUrl", room.thumbnailUrl)
+            put("avatarUrl", room.avatarUrl)
+            put("realName", room.realName)
+            put("isOnline", room.isOnline)
+        }.toString()
+    }
+
+    fun deserializeChaturbateRoomFromNotification(notification: NotificationEntity): ChaturbateRoomItem {
+        val cleanUser = notification.sourceId.trim().removePrefix("@").ifBlank {
+            notification.sceneId.removePrefix("cb_live:").trim()
+        }
+        if (notification.sceneJson.isNotBlank()) {
+            try {
+                val obj = JSONObject(notification.sceneJson)
+                val parsedUser = obj.optString("username", cleanUser).ifBlank { cleanUser }
+                return ChaturbateRoomItem(
+                    username = parsedUser,
+                    displayAge = obj.optInt("displayAge", -1).takeIf { it in 18..98 },
+                    gender = obj.optString("gender", "f"),
+                    location = obj.optString("location", ""),
+                    country = obj.optString("country", ""),
+                    currentShow = obj.optString("currentShow", "public"),
+                    roomSubject = obj.optString("roomSubject", notification.sceneTitle),
+                    tags = emptyList(),
+                    isNew = obj.optBoolean("isNew", false),
+                    isAgeVerified = true,
+                    isHd = obj.optBoolean("isHd", true),
+                    numUsers = obj.optInt("numUsers", 0),
+                    numFollowers = obj.optInt("numFollowers", 0),
+                    thumbnailUrl = obj.optString(
+                        "thumbnailUrl",
+                        notification.sceneCoverUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/$parsedUser.jpg" }
+                    ),
+                    startTimestamp = 0L,
+                    secondsOnline = 0,
+                    isOnline = true,
+                    avatarUrl = obj.optString("avatarUrl", notification.sourceImageUrl),
+                    realName = obj.optString("realName", notification.sourceName)
+                )
+            } catch (_: Exception) {}
+        }
+        return ChaturbateRoomItem(
+            username = cleanUser,
+            displayAge = null,
+            gender = "f",
+            location = "",
+            country = "",
+            currentShow = "public",
+            roomSubject = notification.sceneTitle,
+            tags = emptyList(),
+            isNew = false,
+            isAgeVerified = true,
+            isHd = true,
+            numUsers = 0,
+            numFollowers = 0,
+            thumbnailUrl = notification.sceneCoverUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/$cleanUser.jpg" },
+            startTimestamp = 0L,
+            secondsOnline = 0,
+            isOnline = true,
+            avatarUrl = notification.sourceImageUrl,
+            realName = notification.sourceName
+        )
+    }
+
+    suspend fun hasAnyMonitoredSources(context: Context): Boolean {
+        val db = AppDatabase.getInstance(context.applicationContext)
+        val repository = GoonyRepository(db)
+        if (repository.allActors.first().isNotEmpty()) return true
+        if (repository.allStudios.first().isNotEmpty()) return true
+        return loadSavedChaturbateModelsFromPrefs(context).isNotEmpty()
+    }
+
+    suspend fun runFullSync(
+        context: Context,
+        triggerSource: String,
+        force: Boolean = false,
+        activeLiveFeed: List<ChaturbateRoomItem> = emptyList(),
+        onSourceStarted: ((String) -> Unit)? = null,
+        onSourceFinished: ((String) -> Unit)? = null
+    ): FullNotificationSyncResult = fullSyncMutex.withLock {
+        val appContext = context.applicationContext
+        StashDbApiService.initialize(appContext)
+        NotificationSyncMetadata.initialize(appContext)
+        SceneNotificationHelper.ensureChannelCreated(appContext)
+
+        val now = System.currentTimeMillis()
+        if (!force && lastCompletedFullSyncMs > 0L && (now - lastCompletedFullSyncMs) < MIN_SYNC_COOLDOWN_MS) {
+            return@withLock FullNotificationSyncResult(
+                newNotificationsCount = 0,
+                actorCatalogUpdates = emptyMap(),
+                studioCatalogUpdates = emptyMap(),
+                updatedLiveModels = null,
+                timestampMs = lastCompletedFullSyncMs,
+                success = true
+            )
+        }
+
+        val db = AppDatabase.getInstance(appContext)
+        val repository = GoonyRepository(db)
+        val settings = repository.getSettingsOnce()
+        val actors = repository.allActors.first()
+        val studios = repository.allStudios.first()
+
+        val pendingSystemNotifications = Collections.synchronizedList(mutableListOf<PendingSystemNotification>())
+        val semaphore = Semaphore(4)
+
+        val (actorResults, studioResults) = coroutineScope {
+            val actorJobs = actors.map { actor ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        onSourceStarted?.invoke(actor.name)
+                        try {
+                            val res = syncSavedActorInternal(
+                                context = appContext,
+                                repository = repository,
+                                actor = actor,
+                                settings = settings,
+                                useMicroProbe = true,
+                                pendingAlertsOut = pendingSystemNotifications
+                            )
+                            actor.name to res
+                        } finally {
+                            onSourceFinished?.invoke(actor.name)
+                        }
+                    }
+                }
+            }
+            val studioJobs = studios.map { studio ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        onSourceStarted?.invoke(studio.name)
+                        try {
+                            val res = syncSavedStudioInternal(
+                                context = appContext,
+                                repository = repository,
+                                studio = studio,
+                                settings = settings,
+                                useMicroProbe = true,
+                                pendingAlertsOut = pendingSystemNotifications
+                            )
+                            studio.name to res
+                        } finally {
+                            onSourceFinished?.invoke(studio.name)
+                        }
+                    }
+                }
+            }
+            actorJobs.awaitAll() to studioJobs.awaitAll()
+        }
+
+        var totalNew = 0
+        var anyStepSucceeded = actors.isEmpty() && studios.isEmpty()
+        val actorCatalogUpdates = mutableMapOf<String, List<StashScene>>()
+        for ((name, res) in actorResults) {
+            val (delta, fetchedScenes) = res
+            if (delta >= 0) anyStepSucceeded = true
+            if (delta > 0) totalNew += delta
+            if (fetchedScenes.isNotEmpty()) {
+                actorCatalogUpdates[name] = fetchedScenes
+            }
+        }
+        val studioCatalogUpdates = mutableMapOf<String, List<StashScene>>()
+        for ((name, res) in studioResults) {
+            val (delta, fetchedScenes) = res
+            if (delta >= 0) anyStepSucceeded = true
+            if (delta > 0) totalNew += delta
+            if (fetchedScenes.isNotEmpty()) {
+                studioCatalogUpdates[name] = fetchedScenes
+            }
+        }
+
+        val (liveNew, updatedLiveModels) = syncSavedLiveModels(
+            context = appContext,
+            repository = repository,
+            settings = settings,
+            activeLiveFeed = activeLiveFeed,
+            pendingAlertsOut = pendingSystemNotifications
+        )
+        totalNew += liveNew
+        if (updatedLiveModels != null) anyStepSucceeded = true
+
+        if (pendingSystemNotifications.isNotEmpty()) {
+            val hidePreview = settings.blurCovers || settings.betaTestPrivacy
+            SceneNotificationHelper.postNotificationBatch(
+                context = appContext,
+                items = pendingSystemNotifications.toList(),
+                hidePreviewImage = hidePreview
+            )
+        }
+
+        val completedAt = System.currentTimeMillis()
+        lastCompletedFullSyncMs = completedAt
+        NotificationSyncMetadata.recordSyncCompleted(
+            context = appContext,
+            source = triggerSource,
+            newCount = totalNew,
+            success = anyStepSucceeded || (actors.isEmpty() && studios.isEmpty() && updatedLiveModels == null),
+            timestampMs = completedAt
+        )
+
+        FullNotificationSyncResult(
+            newNotificationsCount = totalNew,
+            actorCatalogUpdates = actorCatalogUpdates,
+            studioCatalogUpdates = studioCatalogUpdates,
+            updatedLiveModels = updatedLiveModels,
+            timestampMs = completedAt,
+            success = true
+        )
+    }
+
+    suspend fun syncSingleActor(
+        context: Context,
+        actor: ActorEntity
+    ): Pair<Int, List<StashScene>> {
+        val appContext = context.applicationContext
+        StashDbApiService.initialize(appContext)
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val (delta, scenes) = syncSavedActorInternal(
+            context = appContext,
+            repository = repository,
+            actor = actor,
+            settings = settings,
+            useMicroProbe = false,
+            pendingAlertsOut = pendingAlerts
+        )
+        if (pendingAlerts.isNotEmpty()) {
+            SceneNotificationHelper.postNotificationBatch(
+                context = appContext,
+                items = pendingAlerts,
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy
+            )
+        }
+        return maxOf(0, delta) to scenes
+    }
+
+    suspend fun syncSingleStudio(
+        context: Context,
+        studio: StudioEntity
+    ): Pair<Int, List<StashScene>> {
+        val appContext = context.applicationContext
+        StashDbApiService.initialize(appContext)
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val (delta, scenes) = syncSavedStudioInternal(
+            context = appContext,
+            repository = repository,
+            studio = studio,
+            settings = settings,
+            useMicroProbe = false,
+            pendingAlertsOut = pendingAlerts
+        )
+        if (pendingAlerts.isNotEmpty()) {
+            SceneNotificationHelper.postNotificationBatch(
+                context = appContext,
+                items = pendingAlerts,
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy
+            )
+        }
+        return maxOf(0, delta) to scenes
+    }
+
+    suspend fun syncSavedLiveModelsOnly(
+        context: Context,
+        inMemorySaved: List<ChaturbateRoomItem>? = null,
+        activeLiveFeed: List<ChaturbateRoomItem> = emptyList()
+    ): Pair<Int, List<ChaturbateRoomItem>?> {
+        val appContext = context.applicationContext
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        return syncSavedLiveModels(
+            context = appContext,
+            repository = repository,
+            settings = settings,
+            inMemorySaved = inMemorySaved,
+            activeLiveFeed = activeLiveFeed
+        )
+    }
+
+    suspend fun handleSingleModelOnlineTransition(
+        context: Context,
+        model: ChaturbateRoomItem,
+        wasOnline: Boolean,
+        isNowOnline: Boolean,
+        emitIfTransitioned: Boolean = true
+    ): Int {
+        val appContext = context.applicationContext
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        return handleSavedModelOnlineTransition(
+            context = appContext,
+            repository = repository,
+            settings = settings,
+            model = model,
+            wasOnline = wasOnline,
+            isNowOnline = isNowOnline,
+            emitIfTransitioned = emitIfTransitioned
+        )
+    }
+
+    private suspend fun syncSavedActorInternal(
+        context: Context,
+        repository: GoonyRepository,
+        actor: ActorEntity,
+        settings: SettingsEntity,
+        useMicroProbe: Boolean = false,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+    ): Pair<Int, List<StashScene>> {
+        val isJav = actor.isJavStash
+        val apiKey = if (isJav) {
+            settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
+        } else {
+            settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
+        }
+        return try {
+            var targetId = actor.stashDbId.takeIf { isStashUuidFormat(it) }.orEmpty()
+            var resolvedImageUrl = actor.imageUrl.trim()
+            val cleanName = cleanPerformerName(actor.name).ifBlank { actor.name.trim() }
+            if (targetId.isBlank() && actor.name.isNotBlank()) {
+                val searchRes = StashDbApiService.searchPerformers(
+                    query = cleanName,
+                    apiKey = apiKey,
+                    blockMalePerformers = false,
+                    isJavStash = isJav
+                ).getOrNull()
+                val matched = searchRes?.firstOrNull {
+                    it.name.equals(cleanName, ignoreCase = true) ||
+                        it.aliases.any { al -> al.equals(cleanName, ignoreCase = true) }
+                } ?: searchRes?.firstOrNull()
+                if (matched != null) {
+                    targetId = matched.id
+                    if (resolvedImageUrl.isBlank()) resolvedImageUrl = matched.imageUrl.orEmpty().trim()
+                    if (targetId != actor.stashDbId || resolvedImageUrl != actor.imageUrl) {
+                        repository.insertActor(
+                            actor.copy(
+                                stashDbId = targetId.ifBlank { actor.stashDbId },
+                                imageUrl = resolvedImageUrl.ifBlank { actor.imageUrl }
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (targetId.isNotBlank()) {
+                val sourceKey = actorBaselineKey(actor.name)
+                val existingBaseline = repository.getBaselineByKey(sourceKey)
+
+                // Phase 1: Ultra-lightweight ID micro-probe (~200 bytes) before fetching full scenes
+                if (useMicroProbe && existingBaseline != null && existingBaseline.isBaselineInitialized) {
+                    val probeResult = StashDbApiService.probePerformerSceneIds(
+                        performerId = targetId,
+                        apiKey = apiKey,
+                        perPage = 5,
+                        isJavStash = isJav
+                    )
+                    val probeData = probeResult.getOrNull() ?: return -1 to emptyList()
+                    if (!hasUnseenProbeIds(probeData.sceneIds, existingBaseline)) {
+                        return 0 to emptyList()
+                    }
+                }
+
+                // Phase 2: Hydrate full metadata only when baseline is missing or unseen ID was probed
+                val perPageCount = if (useMicroProbe && existingBaseline?.isBaselineInitialized == true) 10 else 20
+                val res = StashDbApiService.queryPerformerScenes(
+                    performerId = targetId,
+                    apiKey = apiKey,
+                    page = 1,
+                    perPage = perPageCount,
+                    blockMalePerformers = settings.blockMalePerformers,
+                    isJavStash = isJav
+                ).getOrNull() ?: return -1 to emptyList()
+                val fetched = res.scenes.filterNot { scene ->
+                    isStudioBlocked(scene.studioId, scene.studioName, settings) ||
+                        isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                }.map { scene ->
+                    StashDbApiService.applyBlockMalePerformersToScene(scene, settings.blockMalePerformers)
+                }
+
+                if (resolvedImageUrl.isBlank() && fetched.isNotEmpty()) {
+                    val scenePerfImg = fetched.asSequence()
+                        .flatMap { (it.allPerformers + it.femalePerformers).asSequence() }
+                        .firstOrNull { perf ->
+                            perf.id == targetId ||
+                                perf.name.equals(cleanName, ignoreCase = true) ||
+                                cleanPerformerName(perf.name).equals(cleanName, ignoreCase = true)
+                        }?.imageUrl?.trim().orEmpty()
+                    val fallbackImg = scenePerfImg.ifBlank {
+                        StashDbApiService.resolvePerformerAvatarFromStashDb(
+                            performerName = cleanName,
+                            apiKey = apiKey,
+                            isJavStash = isJav
+                        ).orEmpty().trim()
+                    }
+                    if (fallbackImg.isNotBlank()) {
+                        resolvedImageUrl = fallbackImg
+                        repository.insertActor(actor.copy(stashDbId = targetId, imageUrl = resolvedImageUrl))
+                    }
+                }
+
+                if (fetched.isNotEmpty()) {
+                    val inserted = processFetchedScenesForSavedSource(
+                        context = context,
+                        repository = repository,
+                        settings = settings,
+                        sourceKey = sourceKey,
+                        sourceType = "ACTOR",
+                        sourceId = targetId,
+                        sourceName = actor.name,
+                        sourceImageUrl = resolvedImageUrl,
+                        isJavStash = isJav,
+                        fetchedScenes = fetched,
+                        actorPositionX = actor.imagePositionX,
+                        actorPositionY = actor.imagePositionY,
+                        actorZoom = actor.imageZoom,
+                        pendingAlertsOut = pendingAlertsOut
+                    )
+                    return inserted to fetched
+                }
+            }
+            0 to emptyList()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "Actor sync error for ${actor.name}", e)
+            -1 to emptyList()
+        }
+    }
+
+    private suspend fun syncSavedStudioInternal(
+        context: Context,
+        repository: GoonyRepository,
+        studio: StudioEntity,
+        settings: SettingsEntity,
+        useMicroProbe: Boolean = false,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+    ): Pair<Int, List<StashScene>> {
+        val isJav = studio.isJavStash
+        val apiKey = if (isJav) {
+            settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
+        } else {
+            settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
+        }
+        return try {
+            var targetId = studio.stashDbId.takeIf { isStashUuidFormat(it) }.orEmpty()
+            var childIds: List<String>? = null
+            var resolvedLogoUrl = (studio.logoUrl ?: studio.imageUrl)?.trim()?.takeIf { it.isNotEmpty() }
+            if (targetId.isBlank() && studio.name.isNotBlank()) {
+                val studiosRes = StashDbApiService.searchStudios(studio.name.trim(), apiKey, isJavStash = isJav).getOrNull()
+                val matched = studiosRes?.firstOrNull {
+                    it.name.equals(studio.name.trim(), ignoreCase = true)
+                } ?: studiosRes?.firstOrNull()
+                if (matched != null) {
+                    targetId = matched.id
+                    childIds = matched.childIds
+                    if (resolvedLogoUrl.isNullOrBlank()) {
+                        resolvedLogoUrl = matched.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                    if (targetId != studio.stashDbId || resolvedLogoUrl != studio.logoUrl) {
+                        repository.insertStudio(
+                            studio.copy(
+                                stashDbId = targetId.ifBlank { studio.stashDbId },
+                                logoUrl = resolvedLogoUrl ?: studio.logoUrl,
+                                imageUrl = studio.imageUrl ?: resolvedLogoUrl
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (targetId.isNotBlank()) {
+                val sourceKey = studioBaselineKey(studio.name)
+                val existingBaseline = repository.getBaselineByKey(sourceKey)
+
+                // Phase 1: Ultra-lightweight ID micro-probe (~200 bytes) using persistent hierarchy cache
+                if (useMicroProbe && existingBaseline != null && existingBaseline.isBaselineInitialized) {
+                    val probeResult = StashDbApiService.probeStudioSceneIds(
+                        studioId = targetId,
+                        apiKey = apiKey,
+                        perPage = 5,
+                        providedChildIds = childIds,
+                        isJavStash = isJav
+                    )
+                    val probeData = probeResult.getOrNull() ?: return -1 to emptyList()
+                    if (!hasUnseenProbeIds(probeData.sceneIds, existingBaseline)) {
+                        return 0 to emptyList()
+                    }
+                }
+
+                // Phase 2: Hydrate full scenes only when needed
+                val perPageCount = if (useMicroProbe && existingBaseline?.isBaselineInitialized == true) 10 else 20
+                val res = if (!childIds.isNullOrEmpty()) {
+                    StashDbApiService.queryStudioScenesWithPerformerFilter(
+                        studioId = targetId,
+                        performerQuery = "",
+                        apiKey = apiKey,
+                        page = 1,
+                        perPage = perPageCount,
+                        providedChildIds = childIds,
+                        blockMalePerformers = settings.blockMalePerformers,
+                        isJavStash = isJav
+                    ).getOrNull()
+                } else {
+                    StashDbApiService.queryStudioScenes(
+                        studioId = targetId,
+                        apiKey = apiKey,
+                        page = 1,
+                        perPage = perPageCount,
+                        blockMalePerformers = settings.blockMalePerformers,
+                        isJavStash = isJav
+                    ).getOrNull()
+                } ?: return -1 to emptyList()
+
+                val fetched = res.scenes.filterNot { scene ->
+                    isStudioBlocked(scene.studioId, scene.studioName, settings) ||
+                        isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                }.map { scene ->
+                    StashDbApiService.applyBlockMalePerformersToScene(scene, settings.blockMalePerformers)
+                }
+
+                if (resolvedLogoUrl.isNullOrBlank()) {
+                    val sceneStudioLogo = fetched.firstNotNullOfOrNull { s ->
+                        s.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                    val fallbackLogo = sceneStudioLogo
+                        ?: StashDbApiService.getCachedStudioLogo(studio.name)
+                        ?: StashDbApiService.findStudio(targetId, apiKey, isJavStash = isJav)?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: StashDbApiService.resolveStudioLogoFromStashDb(studio.name, apiKey, isJavStash = isJav)
+                    if (!fallbackLogo.isNullOrBlank()) {
+                        resolvedLogoUrl = fallbackLogo
+                        repository.insertStudio(
+                            studio.copy(
+                                stashDbId = targetId,
+                                logoUrl = resolvedLogoUrl,
+                                imageUrl = studio.imageUrl ?: resolvedLogoUrl
+                            )
+                        )
+                    }
+                }
+
+                if (fetched.isNotEmpty()) {
+                    val inserted = processFetchedScenesForSavedSource(
+                        context = context,
+                        repository = repository,
+                        settings = settings,
+                        sourceKey = sourceKey,
+                        sourceType = "STUDIO",
+                        sourceId = targetId,
+                        sourceName = studio.name,
+                        sourceImageUrl = resolvedLogoUrl.orEmpty(),
+                        isJavStash = isJav,
+                        fetchedScenes = fetched,
+                        studioBgColorHex = studio.logoBgColor,
+                        pendingAlertsOut = pendingAlertsOut
+                    )
+                    return inserted to fetched
+                }
+            }
+            0 to emptyList()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "Studio sync error for ${studio.name}", e)
+            -1 to emptyList()
+        }
+    }
+
+    private suspend fun processFetchedScenesForSavedSource(
+        context: Context,
+        repository: GoonyRepository,
+        settings: SettingsEntity,
+        sourceKey: String,
+        sourceType: String,
+        sourceId: String,
+        sourceName: String,
+        sourceImageUrl: String,
+        isJavStash: Boolean,
+        fetchedScenes: List<StashScene>,
+        actorPositionX: Float = 50f,
+        actorPositionY: Float = 0f,
+        actorZoom: Float = 1.0f,
+        studioBgColorHex: String? = null,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+    ): Int {
+        if (fetchedScenes.isEmpty()) return 0
+        val existingBaseline = repository.getBaselineByKey(sourceKey)
+        if (existingBaseline == null || !existingBaseline.isBaselineInitialized) {
+            repository.upsertBaseline(
+                SavedCatalogBaselineEntity(
+                    sourceKey = sourceKey,
+                    sourceType = sourceType,
+                    sourceName = sourceName,
+                    knownSceneIds = fetchedScenes.map { it.id.trim() }.filter { it.isNotEmpty() }.distinct(),
+                    isBaselineInitialized = true,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            return 0
+        }
+
+        val knownSet = existingBaseline.knownSceneIds.map { it.trim() }.toHashSet()
+        val leadingNew = fetchedScenes.takeWhile { it.id.trim() !in knownSet }
+        val topFiveNew = fetchedScenes.take(5).filter { it.id.trim() !in knownSet }
+        val newlyDiscovered = (leadingNew + topFiveNew).distinctBy { it.id.trim() }
+
+        val updatedKnownIds = (fetchedScenes.map { it.id.trim() } + existingBaseline.knownSceneIds)
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(300)
+
+        if (newlyDiscovered.isNotEmpty() || updatedKnownIds.size != existingBaseline.knownSceneIds.size) {
+            repository.upsertBaseline(
+                existingBaseline.copy(
+                    knownSceneIds = updatedKnownIds,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+        if (newlyDiscovered.isEmpty()) return 0
+
+        var insertedCount = 0
+        val hidePreview = settings.blurCovers || settings.betaTestPrivacy
+        for (scene in newlyDiscovered.reversed()) {
+            val cleanSourceKey = sourceName.trim().lowercase().replace(Regex("\\s+"), "_")
+            val notificationId = "${sourceType}_${cleanSourceKey}_${scene.id.trim()}"
+            val sceneFallbackImageUrl = if (sourceType == "ACTOR") {
+                val cleanTargetName = cleanPerformerName(sourceName)
+                (scene.allPerformers + scene.femalePerformers).firstOrNull { perf ->
+                    perf.id == sourceId ||
+                        perf.name.equals(sourceName, ignoreCase = true) ||
+                        cleanPerformerName(perf.name).equals(cleanTargetName, ignoreCase = true)
+                }?.imageUrl.orEmpty()
+            } else {
+                scene.studioLogo ?: StashDbApiService.getCachedStudioLogo(sourceName).orEmpty()
+            }
+            val finalSourceImageUrl = sourceImageUrl.ifBlank { sceneFallbackImageUrl }
+
+            val entity = NotificationEntity(
+                id = notificationId,
+                sceneId = scene.id.trim(),
+                sceneTitle = scene.title.ifBlank { scene.code ?: "New Scene" },
+                sceneCode = scene.code,
+                sceneCoverUrl = scene.coverUrl.orEmpty(),
+                sceneDate = scene.date,
+                studioId = scene.studioId,
+                studioName = scene.studioName ?: if (sourceType == "STUDIO") sourceName else null,
+                studioLogo = scene.studioLogo ?: if (sourceType == "STUDIO") finalSourceImageUrl.ifBlank { null } else null,
+                durationSeconds = scene.durationSeconds,
+                sourceType = sourceType,
+                sourceId = sourceId,
+                sourceName = sourceName,
+                sourceImageUrl = finalSourceImageUrl,
+                isJavStash = scene.isJavStash || isJavStash,
+                isRead = false,
+                createdAt = System.currentTimeMillis(),
+                sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene)
+            )
+            val rowId = repository.insertNotification(entity)
+            if (rowId != -1L) {
+                insertedCount++
+                val pending = PendingSystemNotification(
+                    notification = entity,
+                    actorPositionX = actorPositionX,
+                    actorPositionY = actorPositionY,
+                    actorZoom = actorZoom,
+                    studioBgColorHex = studioBgColorHex
+                )
+                if (pendingAlertsOut != null) {
+                    pendingAlertsOut.add(pending)
+                } else {
+                    SceneNotificationHelper.postNotificationBatch(
+                        context = context,
+                        items = listOf(pending),
+                        hidePreviewImage = hidePreview
+                    )
+                }
+            }
+        }
+        return insertedCount
+    }
+
+    private suspend fun syncSavedLiveModels(
+        context: Context,
+        repository: GoonyRepository,
+        settings: SettingsEntity,
+        inMemorySaved: List<ChaturbateRoomItem>? = null,
+        activeLiveFeed: List<ChaturbateRoomItem> = emptyList(),
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+    ): Pair<Int, List<ChaturbateRoomItem>?> = liveModelCheckMutex.withLock {
+        val saved = if (!inMemorySaved.isNullOrEmpty()) {
+            inMemorySaved
+        } else {
+            loadSavedChaturbateModelsFromPrefs(context)
+        }
+        if (saved.isEmpty()) return@withLock 0 to null
+
+        val activeMap = activeLiveFeed.associateBy { it.username.lowercase() }
+        val semaphore = Semaphore(4)
+        val localBatchAlerts = if (pendingAlertsOut == null) {
+            Collections.synchronizedList(mutableListOf<PendingSystemNotification>())
+        } else {
+            pendingAlertsOut
+        }
+
+        val updatedList = coroutineScope {
+            saved.map { model ->
+                async(Dispatchers.IO) {
+                    val key = model.username.lowercase()
+                    val feedMatch = activeMap[key]
+                    var isDeterminateState = true
+                    val freshModel = if (feedMatch != null) {
+                        feedMatch.copy(
+                            savedAt = model.savedAt,
+                            isOnline = true,
+                            avatarUrl = model.avatarUrl.ifBlank { feedMatch.avatarUrl },
+                            realName = model.realName.ifBlank { feedMatch.realName },
+                            numFollowers = maxOf(feedMatch.numFollowers, model.numFollowers)
+                        )
+                    } else {
+                        val liveStatus = semaphore.withPermit {
+                            ChaturbateScraper.checkRoomLiveStatus(model.username)
+                        }
+                        when (liveStatus) {
+                            ChaturbateScraper.RoomLiveStatus.ONLINE_PUBLIC -> {
+                                val needsMetadataRefresh = !model.isOnline ||
+                                    model.avatarUrl.isBlank() ||
+                                    model.roomSubject.isBlank()
+                                if (!needsMetadataRefresh) {
+                                    model.copy(isOnline = true)
+                                } else {
+                                    val queried = runCatching {
+                                        ChaturbateScraper.getRooms(
+                                            offset = 0,
+                                            limit = 10,
+                                            gender = ChaturbateGenderFilter.ALL,
+                                            query = model.username
+                                        ).rooms.firstOrNull { it.username.equals(model.username, ignoreCase = true) }
+                                    }.getOrNull()
+                                    if (queried != null) {
+                                        queried.copy(
+                                            savedAt = model.savedAt,
+                                            isOnline = true,
+                                            avatarUrl = model.avatarUrl.ifBlank { queried.avatarUrl },
+                                            realName = model.realName.ifBlank { queried.realName },
+                                            numFollowers = maxOf(queried.numFollowers, model.numFollowers)
+                                        )
+                                    } else {
+                                        val bio = runCatching {
+                                            ChaturbateScraper.getModelBio(
+                                                model.username,
+                                                includeMediaAndSocial = model.avatarUrl.isBlank()
+                                            )
+                                        }.getOrNull()
+                                        model.copy(
+                                            isOnline = true,
+                                            numUsers = maxOf(model.numUsers, 1),
+                                            realName = model.realName.ifBlank { bio?.realName.orEmpty() },
+                                            avatarUrl = model.avatarUrl.ifBlank { bio?.avatarUrl.orEmpty() },
+                                            numFollowers = maxOf(model.numFollowers, bio?.followerCount ?: 0)
+                                        )
+                                    }
+                                }
+                            }
+                            ChaturbateScraper.RoomLiveStatus.OFFLINE_OR_PRIVATE -> {
+                                model.copy(isOnline = false, numUsers = 0)
+                            }
+                            ChaturbateScraper.RoomLiveStatus.INDETERMINATE -> {
+                                isDeterminateState = false
+                                model
+                            }
+                        }
+                    }
+
+                    val delta = if (isDeterminateState) {
+                        handleSavedModelOnlineTransition(
+                            context = context,
+                            repository = repository,
+                            settings = settings,
+                            model = freshModel,
+                            wasOnline = model.isOnline,
+                            isNowOnline = freshModel.isOnline,
+                            emitIfTransitioned = true,
+                            pendingAlertsOut = localBatchAlerts
+                        )
+                    } else {
+                        0
+                    }
+                    freshModel to delta
+                }
+            }.awaitAll()
+        }
+
+        if (pendingAlertsOut == null && localBatchAlerts.isNotEmpty()) {
+            SceneNotificationHelper.postNotificationBatch(
+                context = context,
+                items = localBatchAlerts.toList(),
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy
+            )
+        }
+
+        val newNotifs = updatedList.sumOf { it.second }
+        val sortedUpdated = updatedList.map { it.first }.sortedWith(
+            compareByDescending<ChaturbateRoomItem> { it.isOnline }
+                .thenByDescending { it.numUsers }
+                .thenByDescending { it.savedAt }
+        )
+        persistSavedChaturbateModels(context, sortedUpdated)
+        newNotifs to sortedUpdated
+    }
+
+    private suspend fun handleSavedModelOnlineTransition(
+        context: Context,
+        repository: GoonyRepository,
+        settings: SettingsEntity,
+        model: ChaturbateRoomItem,
+        wasOnline: Boolean,
+        isNowOnline: Boolean,
+        emitIfTransitioned: Boolean = true,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+    ): Int {
+        val key = model.username.trim().lowercase()
+        if (key.isBlank()) return 0
+        val prefs = liveModelNotifPrefs(context)
+        val effectiveWasOnline = if (prefs.contains("seeded:$key")) {
+            prefs.getBoolean("known_online:$key", wasOnline)
+        } else {
+            wasOnline
+        }
+        prefs.edit()
+            .putBoolean("seeded:$key", true)
+            .putBoolean("known_online:$key", isNowOnline)
+            .apply()
+
+        if (!emitIfTransitioned || effectiveWasOnline || !isNowOnline) {
+            return 0
+        }
+
+        val now = System.currentTimeMillis()
+        val lastNotifiedAt = prefs.getLong("last_notified_at:$key", 0L)
+        if (now - lastNotifiedAt < 5 * 60_000L) {
+            return 0
+        }
+
+        val avatarsDir = File(context.applicationContext.filesDir, "chaturbate_avatars")
+        var avatarUrl = model.avatarUrl.trim()
+        val safeName = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val localAvatarFile = File(avatarsDir, "cb_avatar_$safeName.jpg")
+        var resolvedModel = model
+        if (localAvatarFile.exists() && localAvatarFile.length() > 1200L) {
+            avatarUrl = Uri.fromFile(localAvatarFile).toString()
+        } else if (avatarUrl.isBlank()) {
+            val (resolvedAvatar, bio) = runCatching {
+                ChaturbateScraper.resolveAndCacheModelAvatar(
+                    username = model.username,
+                    liveSnapshotUrl = model.thumbnailUrl,
+                    avatarsDir = avatarsDir
+                )
+            }.getOrDefault("" to null)
+            avatarUrl = resolvedAvatar.ifBlank {
+                model.thumbnailUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/${model.username}.jpg" }
+            }
+            if (bio != null) {
+                resolvedModel = model.copy(
+                    avatarUrl = avatarUrl,
+                    realName = model.realName.ifBlank { bio.realName },
+                    numFollowers = if (bio.followerCount > 0) bio.followerCount else model.numFollowers,
+                    location = model.location.ifBlank { bio.location }
+                )
+            }
+        }
+
+        val sessionSeq = prefs.getLong("session_seq:$key", 0L) + 1L
+        val notificationId = "LIVE_MODEL_${key}_s$sessionSeq"
+        val displayTitle = resolvedModel.roomSubject.trim().ifBlank { "@${resolvedModel.username} is live now" }
+        val displayName = resolvedModel.realName.trim().ifBlank { "@${resolvedModel.username}" }
+        val liveDateBadge = if (resolvedModel.numUsers > 0) "${resolvedModel.numUsers} viewers" else "Live now"
+
+        val entity = NotificationEntity(
+            id = notificationId,
+            sceneId = "cb_live:$key",
+            sceneTitle = displayTitle,
+            sceneCode = "@${resolvedModel.username}",
+            sceneCoverUrl = resolvedModel.thumbnailUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/${resolvedModel.username}.jpg" },
+            sceneDate = liveDateBadge,
+            studioId = "chaturbate",
+            studioName = "Chaturbate",
+            studioLogo = null,
+            durationSeconds = null,
+            sourceType = "LIVE_MODEL",
+            sourceId = resolvedModel.username,
+            sourceName = displayName,
+            sourceImageUrl = avatarUrl,
+            isJavStash = false,
+            isRead = false,
+            createdAt = now,
+            sceneJson = serializeChaturbateRoomJson(resolvedModel.copy(isOnline = true, avatarUrl = avatarUrl))
+        )
+
+        val rowId = repository.insertNotification(entity)
+        return if (rowId != -1L) {
+            prefs.edit()
+                .putLong("last_notified_at:$key", now)
+                .putLong("session_seq:$key", sessionSeq)
+                .apply()
+            val pending = PendingSystemNotification(notification = entity)
+            if (pendingAlertsOut != null) {
+                pendingAlertsOut.add(pending)
+            } else {
+                val hidePreview = settings.blurCovers || settings.betaTestPrivacy
+                SceneNotificationHelper.postNotificationBatch(
+                    context = context,
+                    items = listOf(pending),
+                    hidePreviewImage = hidePreview
+                )
+            }
+            1
+        } else {
+            0
+        }
+    }
+}

@@ -851,19 +851,41 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 val savedCfg = landscapeLogoState.configs[target.logoStudioItem.key]
                                     ?: com.example.data.local.entity.StudioLogoConfig()
                                 val isLogoCurrentlyVisibleOnCard = currentSettings.logoOnLandscape && savedCfg.enabled
+                                val effectiveInitialConfig = savedCfg.copy(
+                                    enabled = isLogoCurrentlyVisibleOnCard
+                                )
                                 SceneCardStudioActionsBottomSheet(
                                     studioName = target.studioName,
                                     logoStudioItem = target.logoStudioItem,
+                                    initialLogoConfig = effectiveInitialConfig,
                                     stashDbApiKey = if (target.logoStudioItem.isJavStash) {
                                         currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
                                     } else {
                                         currentSettings.stashDbApiKey
                                     },
                                     isLogoVisibleOnCard = isLogoCurrentlyVisibleOnCard,
-                                    onOpenLogoCustomizer = {
-                                        val logoTarget = target.logoStudioItem
+                                    isBetaTest = com.example.ui.theme.LocalBetaTestPrivacy.current,
+                                    onSaveLogoConfig = { updatedConfig ->
+                                        val updatedMap = landscapeLogoState.configs.toMutableMap()
+                                        val nextLogoOnLandscape = if (updatedConfig.enabled) {
+                                            true
+                                        } else {
+                                            currentSettings.logoOnLandscape
+                                        }
+                                        if (updatedConfig.isDefault()) {
+                                            updatedMap.remove(target.logoStudioItem.key)
+                                        } else if (!nextLogoOnLandscape && !updatedConfig.enabled && !updatedMap.containsKey(target.logoStudioItem.key)) {
+                                            // Keep map untouched when global Logo on Landscape remains Off
+                                        } else {
+                                            updatedMap[target.logoStudioItem.key] = updatedConfig
+                                        }
+                                        viewModel.updateSettings(
+                                            currentSettings.copy(
+                                                logoOnLandscape = nextLogoOnLandscape,
+                                                studioLogoConfigsJson = com.example.data.local.entity.serializeStudioLogoConfigs(updatedMap)
+                                            )
+                                        )
                                         activeSceneActionsTarget = null
-                                        activeStudioLogoSheetTarget = logoTarget
                                     },
                                     onConfirmBlockStudio = {
                                         viewModel.blockStudio(

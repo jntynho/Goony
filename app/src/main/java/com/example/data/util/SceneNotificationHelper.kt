@@ -27,11 +27,21 @@ import okhttp3.Request
 import kotlin.math.max
 import kotlin.math.min
 
+data class PendingSystemNotification(
+    val notification: NotificationEntity,
+    val actorPositionX: Float = 50f,
+    val actorPositionY: Float = 0f,
+    val actorZoom: Float = 1.0f,
+    val studioBgColorHex: String? = null
+)
+
 object SceneNotificationHelper {
     const val CHANNEL_ID = "new_scenes_channel"
     const val CHANNEL_NAME = "New Actor & Studio Scenes"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_NOTIFICATION_SCENE_ID = "extra_notification_scene_id"
+    private const val GROUP_KEY_SCENE_ALERTS = "com.example.GOONY_SCENE_ALERTS"
+    private const val SUMMARY_NOTIFICATION_ID = 900_001
 
     fun ensureChannelCreated(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -71,88 +81,167 @@ object SceneNotificationHelper {
         actorZoom: Float = 1.0f,
         studioBgColorHex: String? = null
     ) {
+        postNotificationBatch(
+            context = context,
+            items = listOf(
+                PendingSystemNotification(
+                    notification = notification,
+                    actorPositionX = actorPositionX,
+                    actorPositionY = actorPositionY,
+                    actorZoom = actorZoom,
+                    studioBgColorHex = studioBgColorHex
+                )
+            ),
+            hidePreviewImage = hidePreviewImage
+        )
+    }
+
+    suspend fun postNotificationBatch(
+        context: Context,
+        items: List<PendingSystemNotification>,
+        hidePreviewImage: Boolean = false
+    ) {
+        if (items.isEmpty()) return
         ensureChannelCreated(context)
         if (!hasNotificationPermission(context)) return
 
-        val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
-        val isLiveModelSource = notification.sourceType.equals("LIVE_MODEL", ignoreCase = true)
-        val isPersonAvatar = isActorSource || isLiveModelSource
-        val avatarUrl = notification.sourceImageUrl.ifBlank {
-            if (!isPersonAvatar) notification.studioLogo.orEmpty() else ""
+        val manager = NotificationManagerCompat.from(context)
+        val useGroupSummary = items.size > 1
+        val childAlertBehavior = if (useGroupSummary) {
+            NotificationCompat.GROUP_ALERT_SUMMARY
+        } else {
+            NotificationCompat.GROUP_ALERT_ALL
         }
 
-        // Load only the lightweight Actor/Model/Studio thumbnail (never the full 16:9 scene cover)
-        val avatarBitmap = if (!hidePreviewImage && avatarUrl.isNotBlank()) {
-            loadStyledSourceAvatarBitmap(
-                context = context,
-                url = avatarUrl,
-                isActor = isPersonAvatar,
-                actorPositionX = actorPositionX,
-                actorPositionY = actorPositionY,
-                actorZoom = actorZoom,
-                studioBgColorHex = studioBgColorHex
+        for (item in items) {
+            val notification = item.notification
+            val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
+            val isLiveModelSource = notification.sourceType.equals("LIVE_MODEL", ignoreCase = true)
+            val isPersonAvatar = isActorSource || isLiveModelSource
+            val avatarUrl = notification.sourceImageUrl.ifBlank {
+                if (!isPersonAvatar) notification.studioLogo.orEmpty() else ""
+            }
+
+            // Load only the lightweight Actor/Model/Studio thumbnail (never the full 16:9 scene cover)
+            val avatarBitmap = if (!hidePreviewImage && avatarUrl.isNotBlank()) {
+                loadStyledSourceAvatarBitmap(
+                    context = context,
+                    url = avatarUrl,
+                    isActor = isPersonAvatar,
+                    actorPositionX = item.actorPositionX,
+                    actorPositionY = item.actorPositionY,
+                    actorZoom = item.actorZoom,
+                    studioBgColorHex = item.studioBgColorHex
+                )
+            } else {
+                null
+            }
+
+            val tapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIFICATION_ID, notification.id)
+                putExtra(EXTRA_NOTIFICATION_SCENE_ID, notification.sceneId)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                notification.id.hashCode(),
+                tapIntent,
+                pendingFlags
             )
-        } else {
-            null
-        }
 
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_NOTIFICATION_ID, notification.id)
-            putExtra(EXTRA_NOTIFICATION_SCENE_ID, notification.sceneId)
-        }
-        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notification.id.hashCode(),
-            tapIntent,
-            pendingFlags
-        )
+            val sourceLabel = when {
+                isLiveModelSource -> "Live Model"
+                isActorSource -> "Saved Actor"
+                else -> "Saved Studio"
+            }
+            val titleText = if (isLiveModelSource) {
+                "${notification.sourceName} is LIVE"
+            } else {
+                "New Scene • ${notification.sourceName}"
+            }
+            val bodyText = buildString {
+                append(notification.sceneTitle)
+                if (!isLiveModelSource && !notification.sceneDate.isNullOrBlank()) {
+                    append(" (")
+                    append(notification.sceneDate)
+                    append(")")
+                }
+            }
 
-        val sourceLabel = when {
-            isLiveModelSource -> "Live Model"
-            isActorSource -> "Saved Actor"
-            else -> "Saved Studio"
-        }
-        val titleText = if (isLiveModelSource) {
-            "${notification.sourceName} is LIVE"
-        } else {
-            "New Scene • ${notification.sourceName}"
-        }
-        val bodyText = buildString {
-            append(notification.sceneTitle)
-            if (!isLiveModelSource && !notification.sceneDate.isNullOrBlank()) {
-                append(" (")
-                append(notification.sceneDate)
-                append(")")
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_bell)
+                .setContentTitle(titleText)
+                .setContentText(bodyText)
+                .setSubText(sourceLabel)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .setGroup(GROUP_KEY_SCENE_ALERTS)
+                .setGroupAlertBehavior(childAlertBehavior)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(titleText)
+                        .bigText(bodyText)
+                        .setSummaryText(sourceLabel)
+                )
+
+            if (avatarBitmap != null) {
+                builder.setLargeIcon(avatarBitmap)
+            }
+
+            try {
+                manager.notify(notification.id.hashCode(), builder.build())
+            } catch (_: SecurityException) {
+                return
             }
         }
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_bell)
-            .setContentTitle(titleText)
-            .setContentText(bodyText)
-            .setSubText(sourceLabel)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(titleText)
-                    .bigText(bodyText)
-                    .setSummaryText(sourceLabel)
+        if (useGroupSummary) {
+            val summaryTapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIFICATION_ID, items.last().notification.id)
+                putExtra(EXTRA_NOTIFICATION_SCENE_ID, items.last().notification.sceneId)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val summaryPendingIntent = PendingIntent.getActivity(
+                context,
+                SUMMARY_NOTIFICATION_ID,
+                summaryTapIntent,
+                pendingFlags
             )
 
-        if (avatarBitmap != null) {
-            builder.setLargeIcon(avatarBitmap)
-        }
+            val inboxStyle = NotificationCompat.InboxStyle()
+                .setBigContentTitle("${items.size} new alerts")
+            items.takeLast(5).reversed().forEach { item ->
+                val n = item.notification
+                inboxStyle.addLine("${n.sourceName}: ${n.sceneTitle}")
+            }
+            if (items.size > 5) {
+                inboxStyle.setSummaryText("+${items.size - 5} more alerts")
+            }
 
-        try {
-            NotificationManagerCompat.from(context).notify(notification.id.hashCode(), builder.build())
-        } catch (_: SecurityException) {
-            // Ignored if permission was revoked at runtime
+            val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_bell)
+                .setContentTitle("${items.size} new alerts")
+                .setContentText(items.joinToString(", ") { it.notification.sourceName })
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setAutoCancel(true)
+                .setContentIntent(summaryPendingIntent)
+                .setGroup(GROUP_KEY_SCENE_ALERTS)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                .setStyle(inboxStyle)
+
+            try {
+                manager.notify(SUMMARY_NOTIFICATION_ID, summaryBuilder.build())
+            } catch (_: SecurityException) {
+                // Ignored if permission was revoked at runtime
+            }
         }
     }
 

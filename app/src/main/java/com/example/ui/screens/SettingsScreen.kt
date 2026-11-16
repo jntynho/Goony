@@ -101,13 +101,34 @@ fun SettingsScreen(
     }
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
+    val savedChaturbateModels by viewModel.savedChaturbateModels.collectAsStateWithLifecycle()
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val isSendingTestNotification by viewModel.isSendingTestNotification.collectAsStateWithLifecycle()
+    val isCheckingNotifications by viewModel.isCheckingNotifications.collectAsStateWithLifecycle()
+    val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
+    val isPeriodicBackgroundSyncScheduled by viewModel.isPeriodicBackgroundSyncScheduled.collectAsStateWithLifecycle()
 
     var hasNotificationPermission by remember {
         mutableStateOf(com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context))
     }
+    var isBatteryOptimizationIgnored by remember {
+        mutableStateOf(viewModel.isBatteryOptimizationIgnored())
+    }
     var testNotificationStatus by remember { mutableStateOf("") }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -387,7 +408,9 @@ fun SettingsScreen(
                     SettingsSection.NOTIFICATIONS -> {
                         LaunchedEffect(Unit) {
                             com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
+                            com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
                             hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                            isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
                         }
                         SettingsNotificationsSection(
                             modifier = Modifier
@@ -401,7 +424,15 @@ fun SettingsScreen(
                             testStatusMessage = testNotificationStatus,
                             monitoredActorsCount = allActors.size,
                             monitoredStudiosCount = allStudios.size,
+                            monitoredLiveModelsCount = savedChaturbateModels.size,
                             unreadCount = unreadNotificationsCount,
+                            isBackgroundSyncScheduled = isPeriodicBackgroundSyncScheduled,
+                            isCheckingBackground = isCheckingNotifications,
+                            lastSyncAtMs = backgroundSyncState.lastSyncAtMs,
+                            lastSyncSource = backgroundSyncState.lastSyncSource,
+                            lastPauseReason = backgroundSyncState.lastPauseReason,
+                            smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
+                            isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                             onRequestPermission = {
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -421,6 +452,22 @@ fun SettingsScreen(
                                     }
                                     context.startActivity(intent)
                                 }
+                            },
+                            onRunBackgroundCheckNow = {
+                                com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
+                                viewModel.checkNewScenesForNotifications { newFound ->
+                                    testNotificationStatus = if (newFound > 0) {
+                                        "Sync complete: found $newFound new alert${if (newFound == 1) "" else "s"}."
+                                    } else {
+                                        "Sync complete: everything is up to date."
+                                    }
+                                }
+                            },
+                            onSmartPowerGuardChange = { enabled ->
+                                viewModel.setSmartPowerGuardEnabled(enabled)
+                            },
+                            onOpenBatteryOptimizationSettings = {
+                                viewModel.openBatteryOptimizationSettings()
                             },
                             onSendTestNotification = {
                                 hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)

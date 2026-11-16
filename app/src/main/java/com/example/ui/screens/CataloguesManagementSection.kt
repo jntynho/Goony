@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -1071,24 +1072,34 @@ private fun StudioSmallLogoPreview(
     }
 }
 
+private enum class SceneCardActionsStep {
+    MENU,
+    LOGO_CUSTOMIZER,
+    CONFIRM_BLOCK
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SceneCardStudioActionsBottomSheet(
     studioName: String,
     logoStudioItem: CustomizableCatalogStudio,
+    initialLogoConfig: StudioLogoConfig = StudioLogoConfig(),
     stashDbApiKey: String,
     isLogoVisibleOnCard: Boolean,
-    onOpenLogoCustomizer: () -> Unit,
+    isBetaTest: Boolean = false,
+    onSaveLogoConfig: (StudioLogoConfig) -> Unit = {},
     onConfirmBlockStudio: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isConfirmingBlock by remember(studioName, logoStudioItem.key) { mutableStateOf(false) }
+    var currentStep by remember(studioName, logoStudioItem.key) {
+        mutableStateOf(SceneCardActionsStep.MENU)
+    }
 
-    BackHandler(enabled = isConfirmingBlock) {
-        isConfirmingBlock = false
+    BackHandler(enabled = currentStep != SceneCardActionsStep.MENU) {
+        currentStep = SceneCardActionsStep.MENU
     }
 
     ModalBottomSheet(
@@ -1120,338 +1131,287 @@ fun SceneCardStudioActionsBottomSheet(
                 )
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 22.dp)
+                .padding(top = 6.dp, bottom = 18.dp)
         ) {
             AnimatedContent(
-                targetState = isConfirmingBlock,
+                targetState = currentStep,
                 transitionSpec = {
-                    if (targetState) {
-                        (fadeIn(tween(220, easing = LinearOutSlowInEasing)) +
-                            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 6 })
-                            .togetherWith(
-                                fadeOut(tween(140)) +
-                                    slideOutVertically(tween(180)) { -it / 8 }
+                    val expanding = targetState != SceneCardActionsStep.MENU
+                    val enter = fadeIn(tween(240, delayMillis = 45, easing = LinearOutSlowInEasing)) +
+                        slideInVertically(tween(260, easing = FastOutSlowInEasing)) {
+                            if (expanding) it / 8 else -it / 8
+                        }
+                    val exit = fadeOut(tween(130)) +
+                        slideOutVertically(tween(160)) {
+                            if (expanding) -it / 10 else it / 10
+                        }
+                    (enter togetherWith exit) using SizeTransform(
+                        clip = false,
+                        sizeAnimationSpec = { _, _ ->
+                            spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
                             )
-                    } else {
-                        (fadeIn(tween(220, easing = LinearOutSlowInEasing)) +
-                            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { -it / 6 })
-                            .togetherWith(
-                                fadeOut(tween(140)) +
-                                    slideOutVertically(tween(180)) { it / 8 }
-                            )
-                    }
+                        }
+                    )
                 },
                 label = "scene_card_actions_step_transition"
-            ) { confirming ->
-                if (!confirming) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) { step ->
+                when (step) {
+                    SceneCardActionsStep.MENU -> {
+                        val errorColor = MaterialTheme.colorScheme.error
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            StudioSmallLogoPreview(
-                                studioItem = logoStudioItem,
-                                stashDbApiKey = stashDbApiKey,
-                                isEnabled = true
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                StudioSmallLogoPreview(
+                                    studioItem = logoStudioItem,
+                                    stashDbApiKey = stashDbApiKey,
+                                    isEnabled = true
+                                )
                                 Text(
                                     text = studioName,
                                     color = palette.textPrimary,
-                                    fontSize = 18.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Studio options for this scene",
-                                    color = palette.textSecondary,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                        }
 
-                        HorizontalDivider(
-                            thickness = 0.75.dp,
-                            color = palette.border.copy(alpha = 0.45f)
-                        )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = palette.border.copy(alpha = 0.28f)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
 
-                        // Option 1: Logo On Landscape
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = palette.cardBg,
-                            border = BorderStroke(1.dp, palette.border.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable(onClick = onOpenLogoCustomizer)
-                                .testTag("scene_actions_logo_on_landscape")
-                        ) {
+                            // Option 1: Simple flat row — Logo On Landscape
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 60.dp)
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .defaultMinSize(minHeight = 52.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { currentStep = SceneCardActionsStep.LOGO_CUSTOMIZER }
+                                    .padding(horizontal = 6.dp, vertical = 12.dp)
+                                    .testTag("scene_actions_logo_on_landscape"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.IMAGE),
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.IMAGE),
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(21.dp)
+                                )
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "Logo On Landscape",
-                                        color = palette.textPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (isLogoVisibleOnCard) {
-                                            "Active on cards • Tap to customize"
-                                        } else {
-                                            "Hidden on cards • Tap to enable"
-                                        },
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = "Logo On Landscape",
+                                    color = palette.textPrimary,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
 
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isLogoVisibleOnCard) {
-                                        accent.copy(alpha = 0.16f)
-                                    } else {
-                                        palette.border.copy(alpha = 0.35f)
-                                    }
-                                ) {
-                                    Text(
-                                        text = if (isLogoVisibleOnCard) "On" else "Off",
-                                        color = if (isLogoVisibleOnCard) accent else palette.textSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                    )
-                                }
+                                Text(
+                                    text = if (isLogoVisibleOnCard) "On" else "Off",
+                                    color = if (isLogoVisibleOnCard) accent else palette.textMuted,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
 
                                 SettingsNavigationChevron()
                             }
-                        }
 
-                        // Option 2: Block Studio (expands sheet in place to confirm)
-                        val errorColor = MaterialTheme.colorScheme.error
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = palette.cardBg,
-                            border = BorderStroke(1.dp, errorColor.copy(alpha = 0.28f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { isConfirmingBlock = true }
-                                .testTag("scene_actions_block_studio")
-                        ) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = palette.border.copy(alpha = 0.18f),
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+
+                            // Option 2: Simple flat row — Block Studio
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 60.dp)
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .defaultMinSize(minHeight = 52.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { currentStep = SceneCardActionsStep.CONFIRM_BLOCK }
+                                    .padding(horizontal = 6.dp, vertical = 12.dp)
+                                    .testTag("scene_actions_block_studio"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(errorColor.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.SETTINGS_FILTER),
-                                        contentDescription = null,
-                                        tint = errorColor,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.SETTINGS_FILTER),
+                                    contentDescription = null,
+                                    tint = errorColor,
+                                    modifier = Modifier.size(21.dp)
+                                )
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "Block Studio",
-                                        color = errorColor,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Hide all scenes from $studioName",
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = "Block Studio",
+                                    color = errorColor,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
 
                                 SettingsNavigationChevron()
                             }
                         }
                     }
-                } else {
-                    // Expanded Block Studio Confirmation State inside the same Bottom Sheet
-                    val errorColor = MaterialTheme.colorScheme.error
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("scene_actions_block_confirm_panel"),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .clickable { isConfirmingBlock = false }
-                                    .testTag("scene_actions_block_back_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.BACK),
-                                    contentDescription = "Back",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Block Studio?",
-                                    color = palette.textPrimary,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Confirm hiding this studio from feeds",
-                                    color = palette.textSecondary,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                    SceneCardActionsStep.LOGO_CUSTOMIZER -> {
+                        StudioLogoCustomizerContent(
+                            studioItem = logoStudioItem,
+                            initialConfig = initialLogoConfig,
+                            stashDbApiKey = stashDbApiKey,
+                            isBetaTest = isBetaTest,
+                            onDismiss = onDismiss,
+                            onSave = onSaveLogoConfig,
+                            onBack = { currentStep = SceneCardActionsStep.MENU },
+                            modifier = Modifier.testTag("studio_logo_customizer_dialog")
+                        )
+                    }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = errorColor.copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, errorColor.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
+                    SceneCardActionsStep.CONFIRM_BLOCK -> {
+                        // Expanded Block Studio Confirmation State inside the same Bottom Sheet
+                        val errorColor = MaterialTheme.colorScheme.error
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("scene_actions_block_confirm_panel"),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable { currentStep = SceneCardActionsStep.MENU }
+                                        .testTag("scene_actions_block_back_button"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(errorColor)
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.BACK),
+                                        contentDescription = "Back",
+                                        tint = palette.textPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Block Studio?",
+                                        color = palette.textPrimary,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = studioName,
-                                        color = errorColor,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "Confirm hiding this studio from feeds",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = "All scenes and future results from \"$studioName\" will be filtered out across your feeds. You can unblock it anytime in Settings.",
-                                    color = palette.textSecondary,
-                                    fontSize = 12.8.sp,
-                                    lineHeight = 18.sp
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { isConfirmingBlock = false },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, palette.border),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("scene_actions_cancel_block_button")
-                            ) {
-                                Text(
-                                    text = "Cancel",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
                             }
 
-                            Button(
-                                onClick = onConfirmBlockStudio,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = errorColor,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("scene_actions_confirm_block_button")
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = errorColor.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, errorColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = "Block Studio",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(errorColor)
+                                        )
+                                        Text(
+                                            text = studioName,
+                                            color = errorColor,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "All scenes and future results from \"$studioName\" will be filtered out across your feeds. You can unblock it anytime in Settings.",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.8.sp,
+                                        lineHeight = 18.sp
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { currentStep = SceneCardActionsStep.MENU },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, palette.border),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("scene_actions_cancel_block_button")
+                                ) {
+                                    Text(
+                                        text = "Cancel",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                Button(
+                                    onClick = onConfirmBlockStudio,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = errorColor,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("scene_actions_confirm_block_button")
+                                ) {
+                                    Text(
+                                        text = "Block Studio",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -1471,10 +1431,56 @@ fun StudioLogoCustomizerBottomSheet(
     onDismiss: () -> Unit,
     onSave: (StudioLogoConfig) -> Unit
 ) {
+    val palette = LocalVaultPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.dialogBg,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(palette.border.copy(alpha = 0.85f))
+            )
+        },
+        modifier = Modifier.testTag("studio_logo_customizer_dialog")
+    ) {
+        StudioLogoCustomizerContent(
+            studioItem = studioItem,
+            initialConfig = initialConfig,
+            stashDbApiKey = stashDbApiKey,
+            isBetaTest = isBetaTest,
+            onDismiss = onDismiss,
+            onSave = onSave,
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 6.dp, bottom = 16.dp)
+        )
+    }
+}
+
+@Composable
+fun StudioLogoCustomizerContent(
+    studioItem: CustomizableCatalogStudio,
+    initialConfig: StudioLogoConfig,
+    stashDbApiKey: String,
+    isBetaTest: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (StudioLogoConfig) -> Unit,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var selectedEnabled by remember(studioItem.key, initialConfig) {
         mutableStateOf(initialConfig.enabled)
@@ -1512,7 +1518,6 @@ fun StudioLogoCustomizerBottomSheet(
 
     LaunchedEffect(studioItem.name, studioItem.logoUrl, studioItem.previewCoverUrl, studioItem.isJavStash) {
         if (previewCoverUrl.isNullOrBlank()) {
-            // Fetch latest scene cover from StashDB/JAVStash for this studio (also populates studio logo cache if needed)
             val latestStashCover = StashDbApiService.resolveStudioLatestSceneCoverFromStashDb(
                 studioName = studioItem.name,
                 apiKey = stashDbApiKey,
@@ -1556,42 +1561,43 @@ fun StudioLogoCustomizerBottomSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.border.copy(alpha = 0.85f))
-            )
-        },
-        modifier = Modifier.testTag("studio_logo_customizer_dialog")
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Pinned Header with Optional Back Arrow + Enable/Disable Switch
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Pinned Header with Enable/Disable Switch
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (onBack != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onBack)
+                            .testTag("studio_logo_customizer_back_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.BACK),
+                            contentDescription = "Back",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
@@ -1612,14 +1618,15 @@ fun StudioLogoCustomizerBottomSheet(
                         fontSize = 12.5.sp
                     )
                 }
-
-                Switch(
-                    checked = selectedEnabled,
-                    onCheckedChange = { selectedEnabled = it },
-                    colors = museSwitchColors(),
-                    modifier = Modifier.testTag("dialog_studio_logo_enabled_switch")
-                )
             }
+
+            Switch(
+                checked = selectedEnabled,
+                onCheckedChange = { selectedEnabled = it },
+                colors = museSwitchColors(),
+                modifier = Modifier.testTag("dialog_studio_logo_enabled_switch")
+            )
+        }
 
             // Pinned Live Card Preview respecting the exact aspect ratio of the card (16:9 or JAV 545:366)
             Box(
@@ -2219,7 +2226,6 @@ fun StudioLogoCustomizerBottomSheet(
                     }
                 }
             }
-        }
 }
 
 private fun <T> MutableList<T>.move(fromIndex: Int, toIndex: Int) {

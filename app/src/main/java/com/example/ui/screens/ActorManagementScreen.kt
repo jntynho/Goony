@@ -478,8 +478,10 @@ fun ActorManagementScreen(
                         label = { Text("Actor Name") },
                         isError = isDuplicate,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.cardBg
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            errorContainerColor = Color.Transparent
                         ),
                         supportingText = {
                             if (isDuplicate) {
@@ -501,8 +503,10 @@ fun ActorManagementScreen(
                         onValueChange = { imageUrl = it },
                         label = { Text("Profile Image URL") },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.cardBg
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            errorContainerColor = Color.Transparent
                         ),
                         shape = RoundedCornerShape(32.dp),
                         modifier = Modifier.fillMaxWidth()

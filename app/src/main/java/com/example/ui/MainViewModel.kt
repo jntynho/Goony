@@ -8,6 +8,10 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
 import com.example.data.repository.VaultRepository
 import com.example.network.*
+import com.example.notifications.BackgroundSyncState
+import com.example.notifications.NotificationSyncEngine
+import com.example.notifications.NotificationSyncMetadata
+import com.example.notifications.NotificationSyncScheduler
 import com.example.ui.player.SharedPlayerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -5243,444 +5247,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadSavedChaturbateModels() {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val prefs = getApplication<Application>().getSharedPreferences("chaturbate_saved_models_prefs", Context.MODE_PRIVATE)
-                val jsonStr = prefs.getString("saved_models_json", null)
-                if (!jsonStr.isNullOrBlank()) {
-                    val arr = JSONArray(jsonStr)
-                    val list = mutableListOf<ChaturbateRoomItem>()
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val username = obj.optString("username", "").trim()
-                        if (username.isEmpty()) continue
-                        val tagsArr = obj.optJSONArray("tags")
-                        val tags = mutableListOf<String>()
-                        if (tagsArr != null) {
-                            for (t in 0 until tagsArr.length()) {
-                                val tag = tagsArr.optString(t, "").trim()
-                                if (tag.isNotEmpty()) tags.add(tag)
-                            }
-                        }
-                        val ageVal = obj.optInt("displayAge", -1).takeIf { it in 18..98 }
-                        list.add(
-                            ChaturbateRoomItem(
-                                username = username,
-                                displayAge = ageVal,
-                                gender = obj.optString("gender", "f"),
-                                location = obj.optString("location", ""),
-                                country = obj.optString("country", ""),
-                                currentShow = obj.optString("currentShow", "public"),
-                                roomSubject = obj.optString("roomSubject", ""),
-                                tags = tags,
-                                isNew = obj.optBoolean("isNew", false),
-                                isAgeVerified = true,
-                                isHd = obj.optBoolean("isHd", true),
-                                numUsers = obj.optInt("numUsers", 0),
-                                numFollowers = obj.optInt("numFollowers", 0),
-                                thumbnailUrl = obj.optString("thumbnailUrl", "https://thumb.live.mmcdn.com/riw/$username.jpg"),
-                                startTimestamp = obj.optLong("startTimestamp", 0L),
-                                secondsOnline = obj.optInt("secondsOnline", 0),
-                                isOnline = obj.optBoolean("isOnline", false),
-                                savedAt = obj.optLong("savedAt", System.currentTimeMillis() - i * 1000L),
-                                avatarUrl = obj.optString("avatarUrl", ""),
-                                realName = obj.optString("realName", "")
-                            )
-                        )
-                    }
-                    _savedChaturbateModels.value = list
-                    _savedChaturbateUsernames.value = list.map { it.username.lowercase() }.toSet()
-                    seedLiveNotificationBaselineIfMissing(list)
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Error loading saved Chaturbate models", e)
+            val list = NotificationSyncEngine.loadSavedChaturbateModelsFromPrefs(getApplication())
+            if (list.isNotEmpty()) {
+                _savedChaturbateModels.value = list
+                _savedChaturbateUsernames.value = list.map { it.username.lowercase() }.toSet()
             }
         }
     }
 
-    private val liveModelCheckMutex = Mutex()
     @Volatile
     private var lastSavedChaturbateRefreshMs: Long = 0L
 
-    private fun liveModelNotifPrefs(): android.content.SharedPreferences {
-        return getApplication<Application>().getSharedPreferences("cb_live_notif_prefs", Context.MODE_PRIVATE)
-    }
-
-    private fun seedLiveNotificationBaselineIfMissing(models: List<ChaturbateRoomItem>) {
-        if (models.isEmpty()) return
-        val prefs = liveModelNotifPrefs()
-        val editor = prefs.edit()
-        var dirty = false
-        for (model in models) {
-            val key = model.username.trim().lowercase()
-            if (key.isBlank()) continue
-            if (!prefs.contains("seeded:$key")) {
-                editor.putBoolean("seeded:$key", true)
-                editor.putBoolean("known_online:$key", model.isOnline)
-                dirty = true
-            }
-        }
-        if (dirty) editor.apply()
-    }
-
-    private fun serializeChaturbateRoomJson(room: ChaturbateRoomItem): String {
-        return JSONObject().apply {
-            put("username", room.username)
-            put("displayAge", room.displayAge ?: -1)
-            put("gender", room.gender)
-            put("location", room.location)
-            put("country", room.country)
-            put("currentShow", room.currentShow)
-            put("roomSubject", room.roomSubject)
-            put("isNew", room.isNew)
-            put("isHd", room.isHd)
-            put("numUsers", room.numUsers)
-            put("numFollowers", room.numFollowers)
-            put("thumbnailUrl", room.thumbnailUrl)
-            put("avatarUrl", room.avatarUrl)
-            put("realName", room.realName)
-            put("isOnline", room.isOnline)
-        }.toString()
-    }
-
-    private fun deserializeChaturbateRoomFromNotification(notification: NotificationEntity): ChaturbateRoomItem {
-        val cleanUser = notification.sourceId.trim().removePrefix("@").ifBlank {
-            notification.sceneId.removePrefix("cb_live:").trim()
-        }
-        if (notification.sceneJson.isNotBlank()) {
-            try {
-                val obj = JSONObject(notification.sceneJson)
-                val parsedUser = obj.optString("username", cleanUser).ifBlank { cleanUser }
-                return ChaturbateRoomItem(
-                    username = parsedUser,
-                    displayAge = obj.optInt("displayAge", -1).takeIf { it in 18..98 },
-                    gender = obj.optString("gender", "f"),
-                    location = obj.optString("location", ""),
-                    country = obj.optString("country", ""),
-                    currentShow = obj.optString("currentShow", "public"),
-                    roomSubject = obj.optString("roomSubject", notification.sceneTitle),
-                    tags = emptyList(),
-                    isNew = obj.optBoolean("isNew", false),
-                    isAgeVerified = true,
-                    isHd = obj.optBoolean("isHd", true),
-                    numUsers = obj.optInt("numUsers", 0),
-                    numFollowers = obj.optInt("numFollowers", 0),
-                    thumbnailUrl = obj.optString(
-                        "thumbnailUrl",
-                        notification.sceneCoverUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/$parsedUser.jpg" }
-                    ),
-                    startTimestamp = 0L,
-                    secondsOnline = 0,
-                    isOnline = true,
-                    avatarUrl = obj.optString("avatarUrl", notification.sourceImageUrl),
-                    realName = obj.optString("realName", notification.sourceName)
-                )
-            } catch (_: Exception) {}
-        }
-        return ChaturbateRoomItem(
-            username = cleanUser,
-            displayAge = null,
-            gender = "f",
-            location = "",
-            country = "",
-            currentShow = "public",
-            roomSubject = notification.sceneTitle,
-            tags = emptyList(),
-            isNew = false,
-            isAgeVerified = true,
-            isHd = true,
-            numUsers = 0,
-            numFollowers = 0,
-            thumbnailUrl = notification.sceneCoverUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/$cleanUser.jpg" },
-            startTimestamp = 0L,
-            secondsOnline = 0,
-            isOnline = true,
-            avatarUrl = notification.sourceImageUrl,
-            realName = notification.sourceName
-        )
-    }
+    private fun deserializeChaturbateRoomFromNotification(notification: NotificationEntity): ChaturbateRoomItem =
+        NotificationSyncEngine.deserializeChaturbateRoomFromNotification(notification)
 
     private suspend fun handleSavedModelOnlineTransition(
         model: ChaturbateRoomItem,
         wasOnline: Boolean,
         isNowOnline: Boolean,
         emitIfTransitioned: Boolean = true
-    ): Int {
-        val key = model.username.trim().lowercase()
-        if (key.isBlank()) return 0
-        val prefs = liveModelNotifPrefs()
-        val effectiveWasOnline = if (prefs.contains("seeded:$key")) {
-            prefs.getBoolean("known_online:$key", wasOnline)
-        } else {
-            wasOnline
-        }
-        prefs.edit()
-            .putBoolean("seeded:$key", true)
-            .putBoolean("known_online:$key", isNowOnline)
-            .apply()
+    ): Int = NotificationSyncEngine.handleSingleModelOnlineTransition(
+        context = getApplication(),
+        model = model,
+        wasOnline = wasOnline,
+        isNowOnline = isNowOnline,
+        emitIfTransitioned = emitIfTransitioned
+    )
 
-        if (!emitIfTransitioned || effectiveWasOnline || !isNowOnline) {
-            return 0
-        }
+    private val enrichedLiveAvatarAttempts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
-        val now = System.currentTimeMillis()
-        val lastNotifiedAt = prefs.getLong("last_notified_at:$key", 0L)
-        if (now - lastNotifiedAt < 5 * 60_000L) {
-            return 0
-        }
-
-        val avatarsDir = java.io.File(getApplication<Application>().filesDir, "chaturbate_avatars")
-        var avatarUrl = model.avatarUrl.trim()
-        val safeName = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        val localAvatarFile = java.io.File(avatarsDir, "cb_avatar_$safeName.jpg")
-        var resolvedModel = model
-        if (localAvatarFile.exists() && localAvatarFile.length() > 1200L) {
-            avatarUrl = android.net.Uri.fromFile(localAvatarFile).toString()
-        } else {
-            val (resolvedAvatar, bio) = runCatching {
-                ChaturbateScraper.resolveAndCacheModelAvatar(
-                    username = model.username,
-                    liveSnapshotUrl = model.thumbnailUrl,
-                    avatarsDir = avatarsDir
-                )
-            }.getOrDefault("" to null)
-            avatarUrl = resolvedAvatar.ifBlank {
-                avatarUrl.ifBlank { model.thumbnailUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/${model.username}.jpg" } }
-            }
-            if (bio != null) {
-                resolvedModel = model.copy(
-                    avatarUrl = avatarUrl,
-                    realName = model.realName.ifBlank { bio.realName },
-                    numFollowers = if (bio.followerCount > 0) bio.followerCount else model.numFollowers,
-                    location = model.location.ifBlank { bio.location }
-                )
-            }
-        }
-
-        val sessionSeq = prefs.getLong("session_seq:$key", 0L) + 1L
-        val notificationId = "LIVE_MODEL_${key}_s$sessionSeq"
-        val displayTitle = resolvedModel.roomSubject.trim().ifBlank { "@${resolvedModel.username} is live now" }
-        val displayName = resolvedModel.realName.trim().ifBlank { "@${resolvedModel.username}" }
-        val liveDateBadge = if (resolvedModel.numUsers > 0) "${resolvedModel.numUsers} viewers" else "Live now"
-
-        val entity = NotificationEntity(
-            id = notificationId,
-            sceneId = "cb_live:$key",
-            sceneTitle = displayTitle,
-            sceneCode = "@${resolvedModel.username}",
-            sceneCoverUrl = resolvedModel.thumbnailUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/${resolvedModel.username}.jpg" },
-            sceneDate = liveDateBadge,
-            studioId = "chaturbate",
-            studioName = "Chaturbate",
-            studioLogo = null,
-            durationSeconds = null,
-            sourceType = "LIVE_MODEL",
-            sourceId = resolvedModel.username,
-            sourceName = displayName,
-            sourceImageUrl = avatarUrl,
-            isJavStash = false,
-            isRead = false,
-            createdAt = now,
-            sceneJson = serializeChaturbateRoomJson(resolvedModel.copy(isOnline = true, avatarUrl = avatarUrl))
+    private suspend fun checkSavedLiveModelsForNotifications(): Int {
+        val (newNotifs, updated) = NotificationSyncEngine.syncSavedLiveModelsOnly(
+            context = getApplication(),
+            inMemorySaved = _savedChaturbateModels.value,
+            activeLiveFeed = _rawChaturbateRooms.value
         )
-
-        val rowId = repository.insertNotification(entity)
-        return if (rowId != -1L) {
-            prefs.edit()
-                .putLong("last_notified_at:$key", now)
-                .putLong("session_seq:$key", sessionSeq)
-                .apply()
-            val hidePreview = settings.value.blurCovers || settings.value.betaTestPrivacy
-            com.example.data.util.SceneNotificationHelper.postNewSceneSystemNotification(
-                context = getApplication(),
-                notification = entity,
-                hidePreviewImage = hidePreview
-            )
-            1
-        } else {
-            0
+        if (updated != null) {
+            _savedChaturbateModels.value = updated
+            lastSavedChaturbateRefreshMs = System.currentTimeMillis()
+            updated.filter { it.avatarUrl.isBlank() && enrichedLiveAvatarAttempts.add(it.username.lowercase()) }
+                .forEach { enrichSavedChaturbateModelAvatar(it) }
         }
-    }
-
-    private suspend fun checkSavedLiveModelsForNotifications(): Int = liveModelCheckMutex.withLock {
-        var saved = _savedChaturbateModels.value
-        if (saved.isEmpty()) {
-            // Ensure disk saved models are read if monitor ran right after cold start
-            try {
-                val prefs = getApplication<Application>().getSharedPreferences("chaturbate_saved_models_prefs", Context.MODE_PRIVATE)
-                val jsonStr = prefs.getString("saved_models_json", null)
-                if (!jsonStr.isNullOrBlank()) {
-                    val arr = JSONArray(jsonStr)
-                    val parsed = mutableListOf<ChaturbateRoomItem>()
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val username = obj.optString("username", "").trim()
-                        if (username.isEmpty()) continue
-                        parsed.add(
-                            ChaturbateRoomItem(
-                                username = username,
-                                displayAge = obj.optInt("displayAge", -1).takeIf { it in 18..98 },
-                                gender = obj.optString("gender", "f"),
-                                location = obj.optString("location", ""),
-                                country = obj.optString("country", ""),
-                                currentShow = obj.optString("currentShow", "public"),
-                                roomSubject = obj.optString("roomSubject", ""),
-                                tags = emptyList(),
-                                isNew = obj.optBoolean("isNew", false),
-                                isAgeVerified = true,
-                                isHd = obj.optBoolean("isHd", true),
-                                numUsers = obj.optInt("numUsers", 0),
-                                numFollowers = obj.optInt("numFollowers", 0),
-                                thumbnailUrl = obj.optString("thumbnailUrl", "https://thumb.live.mmcdn.com/riw/$username.jpg"),
-                                startTimestamp = obj.optLong("startTimestamp", 0L),
-                                secondsOnline = obj.optInt("secondsOnline", 0),
-                                isOnline = obj.optBoolean("isOnline", false),
-                                savedAt = obj.optLong("savedAt", 0L),
-                                avatarUrl = obj.optString("avatarUrl", ""),
-                                realName = obj.optString("realName", "")
-                            )
-                        )
-                    }
-                    if (parsed.isNotEmpty()) {
-                        saved = parsed
-                        _savedChaturbateModels.value = parsed
-                        _savedChaturbateUsernames.value = parsed.map { it.username.lowercase() }.toSet()
-                        seedLiveNotificationBaselineIfMissing(parsed)
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        if (saved.isEmpty()) return 0
-
-        val activeMap = _rawChaturbateRooms.value.associateBy { it.username.lowercase() }
-        val semaphore = kotlinx.coroutines.sync.Semaphore(4)
-
-        val updatedList = coroutineScope {
-            saved.map { model ->
-                async(Dispatchers.IO) {
-                    val key = model.username.lowercase()
-                    val feedMatch = activeMap[key]
-                    var isDeterminateState = true
-                    val freshModel = if (feedMatch != null) {
-                        feedMatch.copy(
-                            savedAt = model.savedAt,
-                            isOnline = true,
-                            avatarUrl = model.avatarUrl.ifBlank { feedMatch.avatarUrl },
-                            realName = model.realName.ifBlank { feedMatch.realName },
-                            numFollowers = maxOf(feedMatch.numFollowers, model.numFollowers)
-                        )
-                    } else {
-                        semaphore.acquire()
-                        val liveStatus = try {
-                            ChaturbateScraper.checkRoomLiveStatus(model.username)
-                        } finally {
-                            semaphore.release()
-                        }
-                        when (liveStatus) {
-                            ChaturbateScraper.RoomLiveStatus.ONLINE_PUBLIC -> {
-                                val queried = runCatching {
-                                    ChaturbateScraper.getRooms(
-                                        offset = 0,
-                                        limit = 10,
-                                        gender = ChaturbateGenderFilter.ALL,
-                                        query = model.username
-                                    ).rooms.firstOrNull { it.username.equals(model.username, ignoreCase = true) }
-                                }.getOrNull()
-                                if (queried != null) {
-                                    queried.copy(
-                                        savedAt = model.savedAt,
-                                        isOnline = true,
-                                        avatarUrl = model.avatarUrl.ifBlank { queried.avatarUrl },
-                                        realName = model.realName.ifBlank { queried.realName },
-                                        numFollowers = maxOf(queried.numFollowers, model.numFollowers)
-                                    )
-                                } else {
-                                    val bio = runCatching {
-                                        ChaturbateScraper.getModelBio(
-                                            model.username,
-                                            includeMediaAndSocial = model.avatarUrl.isBlank()
-                                        )
-                                    }.getOrNull()
-                                    model.copy(
-                                        isOnline = true,
-                                        numUsers = maxOf(model.numUsers, 1),
-                                        realName = model.realName.ifBlank { bio?.realName.orEmpty() },
-                                        avatarUrl = model.avatarUrl.ifBlank { bio?.avatarUrl.orEmpty() },
-                                        numFollowers = maxOf(model.numFollowers, bio?.followerCount ?: 0)
-                                    )
-                                }
-                            }
-                            ChaturbateScraper.RoomLiveStatus.OFFLINE_OR_PRIVATE -> {
-                                model.copy(isOnline = false, numUsers = 0)
-                            }
-                            ChaturbateScraper.RoomLiveStatus.INDETERMINATE -> {
-                                isDeterminateState = false
-                                model
-                            }
-                        }
-                    }
-
-                    val delta = if (isDeterminateState) {
-                        handleSavedModelOnlineTransition(
-                            model = freshModel,
-                            wasOnline = model.isOnline,
-                            isNowOnline = freshModel.isOnline,
-                            emitIfTransitioned = true
-                        )
-                    } else {
-                        0
-                    }
-                    freshModel to delta
-                }
-            }.awaitAll()
-        }
-
-        val newNotifs = updatedList.sumOf { it.second }
-        val sortedUpdated = updatedList.map { it.first }.sortedWith(
-            compareByDescending<ChaturbateRoomItem> { it.isOnline }
-                .thenByDescending { it.numUsers }
-                .thenByDescending { it.savedAt }
-        )
-        _savedChaturbateModels.value = sortedUpdated
-        persistSavedChaturbateModels(sortedUpdated)
-        lastSavedChaturbateRefreshMs = System.currentTimeMillis()
-        sortedUpdated.filter { it.avatarUrl.isBlank() || it.realName.isBlank() }.forEach { enrichSavedChaturbateModelAvatar(it) }
         return newNotifs
     }
 
     private fun persistSavedChaturbateModels(list: List<ChaturbateRoomItem>) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val prefs = getApplication<Application>().getSharedPreferences("chaturbate_saved_models_prefs", Context.MODE_PRIVATE)
-                val arr = JSONArray()
-                for (item in list) {
-                    val obj = JSONObject()
-                    obj.put("username", item.username)
-                    obj.put("displayAge", item.displayAge ?: -1)
-                    obj.put("gender", item.gender)
-                    obj.put("location", item.location)
-                    obj.put("country", item.country)
-                    obj.put("currentShow", item.currentShow)
-                    obj.put("roomSubject", item.roomSubject)
-                    val tagsArr = JSONArray()
-                    item.tags.forEach { tagsArr.put(it) }
-                    obj.put("tags", tagsArr)
-                    obj.put("isNew", item.isNew)
-                    obj.put("isHd", item.isHd)
-                    obj.put("numUsers", item.numUsers)
-                    obj.put("numFollowers", item.numFollowers)
-                    obj.put("thumbnailUrl", item.thumbnailUrl)
-                    obj.put("startTimestamp", item.startTimestamp)
-                    obj.put("secondsOnline", item.secondsOnline)
-                    obj.put("isOnline", item.isOnline)
-                    obj.put("savedAt", item.savedAt)
-                    obj.put("avatarUrl", item.avatarUrl)
-                    obj.put("realName", item.realName)
-                    arr.put(obj)
-                }
-                prefs.edit().putString("saved_models_json", arr.toString()).apply()
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Error saving Chaturbate models", e)
-            }
+            NotificationSyncEngine.persistSavedChaturbateModels(getApplication(), list)
         }
     }
 
@@ -5724,20 +5337,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val exists = current.any { it.username.equals(room.username, ignoreCase = true) }
         var addedEntry: ChaturbateRoomItem? = null
         val updated = if (exists) {
-            liveModelNotifPrefs().edit()
-                .remove("seeded:$key")
-                .remove("known_online:$key")
-                .remove("last_notified_at:$key")
-                .remove("session_seq:$key")
-                .apply()
+            NotificationSyncEngine.clearLiveNotificationPrefsFor(getApplication(), room.username)
             current.filterNot { it.username.equals(room.username, ignoreCase = true) }
         } else {
             val newEntry = room.copy(savedAt = System.currentTimeMillis(), isOnline = room.isOnline)
             addedEntry = newEntry
-            liveModelNotifPrefs().edit()
-                .putBoolean("seeded:$key", true)
-                .putBoolean("known_online:$key", room.isOnline)
-                .apply()
+            NotificationSyncEngine.markLiveNotificationSeeded(getApplication(), room.username, room.isOnline)
             listOf(newEntry) + current
         }
         _savedChaturbateModels.value = updated
@@ -6919,7 +6524,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Home StashDB + JAVStash.org Unified Search States
+    // Home StashDB + JAVStash.org Unified Search States ("Search for performer or scene...")
+    private val homeSearchScenesPerPage = 40
+
     private val _isHomeSearchLoading = MutableStateFlow(false)
     val isHomeSearchLoading: StateFlow<Boolean> = _isHomeSearchLoading.asStateFlow()
 
@@ -6934,14 +6541,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeSearchJavActors = MutableStateFlow<List<StashPerformer>>(emptyList())
     val homeSearchJavActors: StateFlow<List<StashPerformer>> = _homeSearchJavActors.asStateFlow()
 
-    private val _rawHomeSearchStudios = MutableStateFlow<List<StashStudio>>(emptyList())
-    private val _homeSearchStudios = MutableStateFlow<List<StashStudio>>(emptyList())
-    val homeSearchStudios: StateFlow<List<StashStudio>> = _homeSearchStudios.asStateFlow()
-
-    private val _rawHomeSearchJavStudios = MutableStateFlow<List<StashStudio>>(emptyList())
-    private val _homeSearchJavStudios = MutableStateFlow<List<StashStudio>>(emptyList())
-    val homeSearchJavStudios: StateFlow<List<StashStudio>> = _homeSearchJavStudios.asStateFlow()
-
     private val _rawHomeSearchScenes = MutableStateFlow<List<StashScene>>(emptyList())
     private val _homeSearchScenes = MutableStateFlow<List<StashScene>>(emptyList())
     val homeSearchScenes: StateFlow<List<StashScene>> = _homeSearchScenes.asStateFlow()
@@ -6949,6 +6548,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _rawHomeSearchJavScenes = MutableStateFlow<List<StashScene>>(emptyList())
     private val _homeSearchJavScenes = MutableStateFlow<List<StashScene>>(emptyList())
     val homeSearchJavScenes: StateFlow<List<StashScene>> = _homeSearchJavScenes.asStateFlow()
+
+    private val _homeSearchScenesTotalCount = MutableStateFlow(0)
+    val homeSearchScenesTotalCount: StateFlow<Int> = _homeSearchScenesTotalCount.asStateFlow()
+
+    private val _homeSearchJavScenesTotalCount = MutableStateFlow(0)
+    val homeSearchJavScenesTotalCount: StateFlow<Int> = _homeSearchJavScenesTotalCount.asStateFlow()
 
     private val _homeSearchError = MutableStateFlow<String?>(null)
     val homeSearchError: StateFlow<String?> = _homeSearchError.asStateFlow()
@@ -6971,6 +6576,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeSearchJavScenesCanLoadMore = MutableStateFlow(false)
     val homeSearchJavScenesCanLoadMore: StateFlow<Boolean> = _homeSearchJavScenesCanLoadMore.asStateFlow()
 
+    private var rawHomeSearchScenesServerCount = 0
+    private var rawHomeSearchJavScenesServerCount = 0
     private var homeSearchScenePage = 1
     private var homeSearchJavScenePage = 1
     private var homeSearchStashLoadMoreJob: Job? = null
@@ -7007,25 +6614,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ).joinToString("|")
     }
 
-    private fun applyStudioFilterToStudios(
-        rawStudios: List<StashStudio>,
-        currentSettings: SettingsEntity = settings.value
-    ): List<StashStudio> {
-        rawStudios.forEach { studio ->
-            val sName = studio.name.trim()
-            val sId = studio.id.trim()
-            if (sName.isNotEmpty() && sId.isNotEmpty()) {
-                blockedStudioNameIdMap[sName.lowercase()] = sId
-            }
-        }
-        return if (currentSettings.enableStudioFilter) {
-            rawStudios.filterNot { studio ->
-                isStudioBlocked(studio.id, studio.name, currentSettings) ||
-                    (!studio.parentName.isNullOrBlank() && isStudioBlocked(null, studio.parentName, currentSettings))
-            }.distinctBy { it.id }
-        } else {
-            rawStudios.distinctBy { it.id }
-        }
+    private fun computeEffectiveSearchScenesCount(
+        serverCount: Int,
+        rawLoadedCount: Int,
+        filteredLoadedCount: Int,
+        canLoadMore: Boolean
+    ): Int {
+        if (!canLoadMore) return filteredLoadedCount
+        val droppedByLocalFilters = (rawLoadedCount - filteredLoadedCount).coerceAtLeast(0)
+        val baseTotal = maxOf(serverCount, rawLoadedCount)
+        return (baseTotal - droppedByLocalFilters).coerceAtLeast(filteredLoadedCount)
     }
 
     private fun applyHomeSearchSceneFilters(
@@ -7052,14 +6650,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         hideCompilations: Boolean = _hideJavCompilations.value,
         hideVr: Boolean = _hideJavVr.value
     ) {
-        if (_rawHomeSearchStudios == null || _rawHomeSearchScenes == null) return
+        if (_rawHomeSearchActors == null || _rawHomeSearchScenes == null) return
         val isStashEnabled = !currentSettings.disabledCatalogIds.contains("STASHDB_TRENDING")
         val isJavEnabled = !currentSettings.disabledCatalogIds.contains("JAVSTASH_TRENDING")
 
         if (!isStashEnabled) {
             _homeSearchActors.value = emptyList()
-            _homeSearchStudios.value = emptyList()
             _homeSearchScenes.value = emptyList()
+            _homeSearchScenesTotalCount.value = 0
+            _homeSearchScenesCanLoadMore.value = false
             _homeSearchStashError.value = null
         } else {
             val rawActors = _rawHomeSearchActors.value.ifEmpty { _homeSearchActors.value }
@@ -7068,18 +6667,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     StashDbApiService.isPerformerAllowed(it, currentSettings.blockMalePerformers)
                 }
             }
-            if (_rawHomeSearchStudios.value.isNotEmpty() || _homeSearchStudios.value.isNotEmpty()) {
-                _homeSearchStudios.value = applyStudioFilterToStudios(_rawHomeSearchStudios.value, currentSettings)
-            }
             if (_rawHomeSearchScenes.value.isNotEmpty() || _homeSearchScenes.value.isNotEmpty()) {
-                _homeSearchScenes.value = applyHomeSearchSceneFilters(_rawHomeSearchScenes.value, isJav = false, currentSettings, hideCompilations, hideVr)
+                val filtered = applyHomeSearchSceneFilters(_rawHomeSearchScenes.value, isJav = false, currentSettings, hideCompilations, hideVr)
+                _homeSearchScenes.value = filtered
+                _homeSearchScenesTotalCount.value = computeEffectiveSearchScenesCount(
+                    serverCount = rawHomeSearchScenesServerCount,
+                    rawLoadedCount = _rawHomeSearchScenes.value.size,
+                    filteredLoadedCount = filtered.size,
+                    canLoadMore = _homeSearchScenesCanLoadMore.value
+                )
             }
         }
 
         if (!isJavEnabled) {
             _homeSearchJavActors.value = emptyList()
-            _homeSearchJavStudios.value = emptyList()
             _homeSearchJavScenes.value = emptyList()
+            _homeSearchJavScenesTotalCount.value = 0
+            _homeSearchJavScenesCanLoadMore.value = false
             _homeSearchJavError.value = null
         } else {
             val rawJavActors = _rawHomeSearchJavActors.value.ifEmpty { _homeSearchJavActors.value }
@@ -7088,11 +6692,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     StashDbApiService.isPerformerAllowed(it, currentSettings.blockMalePerformers)
                 }
             }
-            if (_rawHomeSearchJavStudios.value.isNotEmpty() || _homeSearchJavStudios.value.isNotEmpty()) {
-                _homeSearchJavStudios.value = applyStudioFilterToStudios(_rawHomeSearchJavStudios.value, currentSettings)
-            }
             if (_rawHomeSearchJavScenes.value.isNotEmpty() || _homeSearchJavScenes.value.isNotEmpty()) {
-                _homeSearchJavScenes.value = applyHomeSearchSceneFilters(_rawHomeSearchJavScenes.value, isJav = true, currentSettings, hideCompilations, hideVr)
+                val filtered = applyHomeSearchSceneFilters(_rawHomeSearchJavScenes.value, isJav = true, currentSettings, hideCompilations, hideVr)
+                _homeSearchJavScenes.value = filtered
+                _homeSearchJavScenesTotalCount.value = computeEffectiveSearchScenesCount(
+                    serverCount = rawHomeSearchJavScenesServerCount,
+                    rawLoadedCount = _rawHomeSearchJavScenes.value.size,
+                    filteredLoadedCount = filtered.size,
+                    canLoadMore = _homeSearchJavScenesCanLoadMore.value
+                )
             }
         }
     }
@@ -7131,14 +6739,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isHomeSearchLoading.value = false
             _homeSearchActors.value = emptyList()
             _homeSearchJavActors.value = emptyList()
-            _rawHomeSearchStudios.value = emptyList()
-            _homeSearchStudios.value = emptyList()
-            _rawHomeSearchJavStudios.value = emptyList()
-            _homeSearchJavStudios.value = emptyList()
             _rawHomeSearchScenes.value = emptyList()
             _homeSearchScenes.value = emptyList()
+            _homeSearchScenesTotalCount.value = 0
+            rawHomeSearchScenesServerCount = 0
             _rawHomeSearchJavScenes.value = emptyList()
             _homeSearchJavScenes.value = emptyList()
+            _homeSearchJavScenesTotalCount.value = 0
+            rawHomeSearchJavScenesServerCount = 0
             _homeSearchStashError.value = null
             _homeSearchJavError.value = null
             _homeSearchError.value = "Both StashDB & JAVStash catalogs are disabled in Catalogues Management"
@@ -7170,14 +6778,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _homeSearchActors.value = emptyList()
                     _rawHomeSearchJavActors.value = emptyList()
                     _homeSearchJavActors.value = emptyList()
-                    _rawHomeSearchStudios.value = emptyList()
-                    _homeSearchStudios.value = emptyList()
-                    _rawHomeSearchJavStudios.value = emptyList()
-                    _homeSearchJavStudios.value = emptyList()
                     _rawHomeSearchScenes.value = emptyList()
                     _homeSearchScenes.value = emptyList()
+                    _homeSearchScenesTotalCount.value = 0
+                    rawHomeSearchScenesServerCount = 0
                     _rawHomeSearchJavScenes.value = emptyList()
                     _homeSearchJavScenes.value = emptyList()
+                    _homeSearchJavScenesTotalCount.value = 0
+                    rawHomeSearchJavScenesServerCount = 0
                     homeSearchScenePage = 1
                     homeSearchJavScenePage = 1
                     _homeSearchScenesCanLoadMore.value = false
@@ -7185,26 +6793,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     saveScrollPosition("home_search_vertical", 0, 0)
                     saveScrollPosition("home_search_row_actor", 0, 0)
                     saveScrollPosition("home_search_row_jav_actor", 0, 0)
-                    saveScrollPosition("home_search_row_studio", 0, 0)
-                    saveScrollPosition("home_search_row_jav_studio", 0, 0)
                     saveScrollPosition("home_search_row_scene", 0, 0)
                     saveScrollPosition("home_search_row_jav_scene", 0, 0)
                 } else {
                     if (!isStashEnabled) {
                         _rawHomeSearchActors.value = emptyList()
                         _homeSearchActors.value = emptyList()
-                        _rawHomeSearchStudios.value = emptyList()
-                        _homeSearchStudios.value = emptyList()
                         _rawHomeSearchScenes.value = emptyList()
                         _homeSearchScenes.value = emptyList()
+                        _homeSearchScenesTotalCount.value = 0
+                        rawHomeSearchScenesServerCount = 0
+                        _homeSearchScenesCanLoadMore.value = false
                     }
                     if (!isJavEnabled) {
                         _rawHomeSearchJavActors.value = emptyList()
                         _homeSearchJavActors.value = emptyList()
-                        _rawHomeSearchJavStudios.value = emptyList()
-                        _homeSearchJavStudios.value = emptyList()
                         _rawHomeSearchJavScenes.value = emptyList()
                         _homeSearchJavScenes.value = emptyList()
+                        _homeSearchJavScenesTotalCount.value = 0
+                        rawHomeSearchJavScenesServerCount = 0
+                        _homeSearchJavScenesCanLoadMore.value = false
                     }
                 }
 
@@ -7213,107 +6821,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val errorMessage: String?
                 )
 
-                val queryLower = q.lowercase()
-                val queryTokens = queryLower.split(Regex("\\s+")).filter { it.length >= 2 }
-
-                fun isStrongDirectSceneMatch(scene: StashScene): Boolean {
-                    val titleLower = scene.title.trim().lowercase()
-                    val codeLower = scene.code?.trim()?.lowercase().orEmpty()
-                    if (titleLower.contains(queryLower) || (codeLower.isNotEmpty() && codeLower.contains(queryLower))) {
-                        return true
-                    }
-                    return queryTokens.size >= 2 && queryTokens.all { tok -> titleLower.contains(tok) }
-                }
-
-                suspend fun runProgressiveProviderSearch(
+                suspend fun runProviderSearch(
                     isJav: Boolean,
                     apiKey: String,
                     rawActorsTarget: MutableStateFlow<List<StashPerformer>>,
                     actorsTarget: MutableStateFlow<List<StashPerformer>>,
-                    rawStudiosTarget: MutableStateFlow<List<StashStudio>>,
-                    studiosTarget: MutableStateFlow<List<StashStudio>>,
                     rawScenesTarget: MutableStateFlow<List<StashScene>>,
                     scenesTarget: MutableStateFlow<List<StashScene>>,
+                    scenesCountTarget: MutableStateFlow<Int>,
+                    canLoadMoreTarget: MutableStateFlow<Boolean>,
                     errorTarget: MutableStateFlow<String?>
                 ): ProviderSearchStatus = coroutineScope {
-                    val sceneLock = Any()
-                    var topActorScore = 0
-                    var topStudioScore = 0
-                    var directScenes = emptyList<StashScene>()
-                    var actorScenes = emptyList<StashScene>()
-                    var studioScenes = emptyList<StashScene>()
+                    val statusLock = Any()
                     var anySuccess = false
                     val errors = mutableListOf<String>()
 
-                    fun emitMergedScenes() {
-                        val rawMerged = synchronized(sceneLock) {
-                            val strongDirect = directScenes.filter { isStrongDirectSceneMatch(it) }
-                            val strongIds = strongDirect.mapTo(HashSet()) { it.id }
-                            val otherDirect = directScenes.filterNot { it.id in strongIds }
-
-                            buildList {
-                                if (topActorScore >= 90 && topActorScore >= topStudioScore) {
-                                    addAll(strongDirect)
-                                    addAll(actorScenes)
-                                    addAll(otherDirect)
-                                    addAll(studioScenes)
-                                } else if (topStudioScore >= 90) {
-                                    addAll(strongDirect)
-                                    addAll(studioScenes)
-                                    addAll(otherDirect)
-                                    addAll(actorScenes)
-                                } else {
-                                    addAll(directScenes)
-                                    addAll(actorScenes)
-                                    addAll(studioScenes)
-                                }
-                            }.distinctBy { it.id }
-                        }
-                        rawScenesTarget.value = rawMerged
-                        val latestSettings = settings.value
-                        val filtered = applyHomeSearchSceneFilters(
-                            rawScenes = rawMerged,
-                            isJav = isJav,
-                            currentSettings = latestSettings,
-                            hideCompilations = _hideJavCompilations.value,
-                            hideVr = _hideJavVr.value
-                        )
-                        if (filtered.isNotEmpty() || scenesTarget.value.isNotEmpty()) {
-                            scenesTarget.value = filtered
-                        }
-                    }
-
-                    // 1. Direct text/code scene search (lightweight single-round-trip, never blocks actors/studios)
-                    val directScenesDeferred = async {
+                    // 1. Direct Scene search matching StashDB / JAVStash searchScenes engine & exact count
+                    val scenesJob = launch {
                         val res = StashDbApiService.queryScenesByTerm(
                             query = q,
                             apiKey = apiKey,
                             page = 1,
-                            perPage = 18,
+                            perPage = homeSearchScenesPerPage,
                             blockMalePerformers = currentSettings.blockMalePerformers,
                             isJavStash = isJav,
                             lightweight = true
                         )
                         val queryResult = res.getOrNull()
                         val fetched = queryResult?.scenes.orEmpty()
-                        val totalCount = queryResult?.count ?: 0
-                        val hasMorePages = fetched.isNotEmpty() && (18 < totalCount || fetched.size >= 18)
+                        val serverCount = queryResult?.count ?: 0
+                        val hasMorePages = fetched.isNotEmpty() && if (serverCount > 0) {
+                            homeSearchScenesPerPage < serverCount
+                        } else {
+                            fetched.size >= homeSearchScenesPerPage
+                        }
                         if (isJav) {
                             homeSearchJavScenePage = 1
-                            _homeSearchJavScenesCanLoadMore.value = hasMorePages
+                            rawHomeSearchJavScenesServerCount = serverCount
                         } else {
                             homeSearchScenePage = 1
-                            _homeSearchScenesCanLoadMore.value = hasMorePages
+                            rawHomeSearchScenesServerCount = serverCount
                         }
-                        synchronized(sceneLock) {
+                        canLoadMoreTarget.value = hasMorePages
+
+                        synchronized(statusLock) {
                             if (res.isSuccess) anySuccess = true else res.exceptionOrNull()?.message?.let { errors.add(it) }
-                            directScenes = fetched
                         }
-                        if (fetched.isNotEmpty()) emitMergedScenes()
-                        fetched
+
+                        rawScenesTarget.value = fetched
+                        val latestSettings = settings.value
+                        val filtered = applyHomeSearchSceneFilters(
+                            rawScenes = fetched,
+                            isJav = isJav,
+                            currentSettings = latestSettings,
+                            hideCompilations = _hideJavCompilations.value,
+                            hideVr = _hideJavVr.value
+                        )
+                        scenesTarget.value = filtered
+                        scenesCountTarget.value = computeEffectiveSearchScenesCount(
+                            serverCount = serverCount,
+                            rawLoadedCount = fetched.size,
+                            filteredLoadedCount = filtered.size,
+                            canLoadMore = hasMorePages
+                        )
                     }
 
-                    // 2. Actors lookup -> immediate UI emission + smart actorScenes fetch (handles homonyms up to top 2 exact)
+                    // 2. Direct Performer search matching StashDB / JAVStash searchPerformers
                     val actorsJob = launch {
                         val res = StashDbApiService.searchPerformers(
                             query = q,
@@ -7321,11 +6894,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             blockMalePerformers = currentSettings.blockMalePerformers,
                             isJavStash = isJav
                         )
-                        synchronized(sceneLock) {
+                        synchronized(statusLock) {
                             if (res.isSuccess) anySuccess = true else res.exceptionOrNull()?.message?.let { errors.add(it) }
                         }
                         val rawActors = res.getOrDefault(emptyList())
-
                         val sortedActors = rawActors
                             .filter { StashDbApiService.isPerformerAllowed(it, settings.value.blockMalePerformers) }
                             .sortedWith(
@@ -7335,91 +6907,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         rawActorsTarget.value = sortedActors
                         actorsTarget.value = sortedActors
-
-                        val topActor = sortedActors.firstOrNull() ?: return@launch
-                        val actorScore = scoreSearchMatch(topActor.name, topActor.aliases, q)
-                        synchronized(sceneLock) { topActorScore = actorScore }
-
-                        val shouldFetchActorScenes = actorScore >= 82 ||
-                            (actorScore >= 60 && directScenesDeferred.await().isEmpty())
-                        if (shouldFetchActorScenes) {
-                            val actorsToFetch = buildList {
-                                add(topActor)
-                                val second = sortedActors.getOrNull(1)
-                                if (second != null && scoreSearchMatch(second.name, second.aliases, q) >= 92) {
-                                    add(second)
-                                }
-                            }
-                            val fetchedLists = actorsToFetch.map { perf ->
-                                async {
-                                    val perfRes = StashDbApiService.queryPerformerScenes(
-                                        performerId = perf.id,
-                                        apiKey = apiKey,
-                                        page = 1,
-                                        perPage = if (actorsToFetch.size > 1) 10 else 16,
-                                        blockMalePerformers = currentSettings.blockMalePerformers,
-                                        isJavStash = isJav,
-                                        hideCompilations = isJav && _hideJavCompilations.value,
-                                        hideVr = isJav && _hideJavVr.value,
-                                        lightweight = true
-                                    )
-                                    perfRes.getOrNull()?.scenes.orEmpty()
-                                }
-                            }.awaitAll()
-                            val combinedActorScenes = fetchedLists.flatten().distinctBy { it.id }
-                            synchronized(sceneLock) { actorScenes = combinedActorScenes }
-                            if (combinedActorScenes.isNotEmpty()) emitMergedScenes()
-                        }
                     }
 
-                    // 3. Studios lookup -> immediate UI emission + smart studioScenes fetch
-                    val studiosJob = launch {
-                        val res = StashDbApiService.searchStudios(
-                            query = q,
-                            apiKey = apiKey,
-                            isJavStash = isJav
-                        )
-                        synchronized(sceneLock) {
-                            if (res.isSuccess) anySuccess = true else res.exceptionOrNull()?.message?.let { errors.add(it) }
-                        }
-                        val rawStudios = res.getOrDefault(emptyList())
-
-                        val sortedStudios = rawStudios.sortedWith(
-                            compareByDescending<StashStudio> { scoreSearchMatch(it.name, emptyList(), q) }
-                                .thenByDescending { if (!it.logoUrl.isNullOrBlank()) 1 else 0 }
-                                .thenBy { it.name.lowercase() }
-                        )
-                        rawStudiosTarget.value = sortedStudios
-                        studiosTarget.value = applyStudioFilterToStudios(sortedStudios, settings.value)
-
-                        val topStudio = sortedStudios.firstOrNull() ?: return@launch
-                        val studioScore = scoreSearchMatch(topStudio.name, emptyList(), q)
-                        synchronized(sceneLock) { topStudioScore = studioScore }
-
-                        val shouldFetchStudioScenes = studioScore >= 82 ||
-                            (studioScore >= 60 && directScenesDeferred.await().isEmpty())
-                        if (shouldFetchStudioScenes) {
-                            val fetched = StashDbApiService.queryStudioScenes(
-                                studioId = topStudio.id,
-                                apiKey = apiKey,
-                                page = 1,
-                                perPage = 16,
-                                providedChildIds = topStudio.childIds,
-                                blockMalePerformers = currentSettings.blockMalePerformers,
-                                isJavStash = isJav,
-                                lightweight = true
-                            ).getOrNull()?.scenes.orEmpty()
-                            synchronized(sceneLock) { studioScenes = fetched }
-                            if (fetched.isNotEmpty()) emitMergedScenes()
-                        }
-                    }
-
-                    directScenesDeferred.await()
+                    scenesJob.join()
                     actorsJob.join()
-                    studiosJob.join()
-                    emitMergedScenes()
 
-                    val finalError = synchronized(sceneLock) {
+                    val finalError = synchronized(statusLock) {
                         if (!anySuccess && errors.isNotEmpty()) {
                             errors.first()
                         } else {
@@ -7439,15 +6932,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 coroutineScope {
                     val stashDeferred = if (isStashEnabled) {
                         async {
-                            runProgressiveProviderSearch(
+                            runProviderSearch(
                                 isJav = false,
                                 apiKey = stashApiKey,
                                 rawActorsTarget = _rawHomeSearchActors,
                                 actorsTarget = _homeSearchActors,
-                                rawStudiosTarget = _rawHomeSearchStudios,
-                                studiosTarget = _homeSearchStudios,
                                 rawScenesTarget = _rawHomeSearchScenes,
                                 scenesTarget = _homeSearchScenes,
+                                scenesCountTarget = _homeSearchScenesTotalCount,
+                                canLoadMoreTarget = _homeSearchScenesCanLoadMore,
                                 errorTarget = _homeSearchStashError
                             )
                         }
@@ -7455,15 +6948,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     val javDeferred = if (isJavEnabled) {
                         async {
-                            runProgressiveProviderSearch(
+                            runProviderSearch(
                                 isJav = true,
                                 apiKey = javApiKey,
                                 rawActorsTarget = _rawHomeSearchJavActors,
                                 actorsTarget = _homeSearchJavActors,
-                                rawStudiosTarget = _rawHomeSearchJavStudios,
-                                studiosTarget = _homeSearchJavStudios,
                                 rawScenesTarget = _rawHomeSearchJavScenes,
                                 scenesTarget = _homeSearchJavScenes,
+                                scenesCountTarget = _homeSearchJavScenesTotalCount,
+                                canLoadMoreTarget = _homeSearchJavScenesCanLoadMore,
                                 errorTarget = _homeSearchJavError
                             )
                         }
@@ -7519,30 +7012,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     query = q,
                     apiKey = apiKey,
                     page = nextPage,
-                    perPage = 24,
+                    perPage = homeSearchScenesPerPage,
                     blockMalePerformers = settings.value.blockMalePerformers,
                     isJavStash = isJav,
                     lightweight = true
                 )
                 res.onSuccess { queryResult ->
                     val fetched = queryResult.scenes
+                    val serverCount = maxOf(
+                        queryResult.count,
+                        if (isJav) rawHomeSearchJavScenesServerCount else rawHomeSearchScenesServerCount
+                    )
                     if (isJav) {
                         homeSearchJavScenePage = nextPage
+                        rawHomeSearchJavScenesServerCount = serverCount
                     } else {
                         homeSearchScenePage = nextPage
+                        rawHomeSearchScenesServerCount = serverCount
                     }
                     val rawTarget = if (isJav) _rawHomeSearchJavScenes else _rawHomeSearchScenes
                     val filteredTarget = if (isJav) _homeSearchJavScenes else _homeSearchScenes
+                    val totalCountTarget = if (isJav) _homeSearchJavScenesTotalCount else _homeSearchScenesTotalCount
                     val mergedRaw = (rawTarget.value + fetched).distinctBy { it.id }
                     rawTarget.value = mergedRaw
-                    filteredTarget.value = applyHomeSearchSceneFilters(
+                    val filtered = applyHomeSearchSceneFilters(
                         rawScenes = mergedRaw,
                         isJav = isJav,
                         currentSettings = settings.value,
                         hideCompilations = _hideJavCompilations.value,
                         hideVr = _hideJavVr.value
                     )
-                    canLoadMoreFlow.value = fetched.isNotEmpty() && (fetched.size >= 24 || nextPage * 24 < queryResult.count)
+                    filteredTarget.value = filtered
+                    val hasMore = fetched.isNotEmpty() && if (serverCount > 0) {
+                        nextPage * homeSearchScenesPerPage < serverCount
+                    } else {
+                        fetched.size >= homeSearchScenesPerPage
+                    }
+                    canLoadMoreFlow.value = hasMore
+                    totalCountTarget.value = computeEffectiveSearchScenesCount(
+                        serverCount = serverCount,
+                        rawLoadedCount = mergedRaw.size,
+                        filteredLoadedCount = filtered.size,
+                        canLoadMore = hasMore
+                    )
                 }.onFailure {
                     canLoadMoreFlow.value = false
                 }
@@ -7568,6 +7080,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastExecutedHomeSearchNormalizedQuery = ""
         homeSearchScenePage = 1
         homeSearchJavScenePage = 1
+        rawHomeSearchScenesServerCount = 0
+        rawHomeSearchJavScenesServerCount = 0
         _homeSearchExecutedQuery.value = ""
         _isHomeSearchLoading.value = false
         _isHomeSearchScenesLoadingMore.value = false
@@ -7578,14 +7092,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _homeSearchActors.value = emptyList()
         _rawHomeSearchJavActors.value = emptyList()
         _homeSearchJavActors.value = emptyList()
-        _rawHomeSearchStudios.value = emptyList()
-        _homeSearchStudios.value = emptyList()
-        _rawHomeSearchJavStudios.value = emptyList()
-        _homeSearchJavStudios.value = emptyList()
         _rawHomeSearchScenes.value = emptyList()
         _homeSearchScenes.value = emptyList()
+        _homeSearchScenesTotalCount.value = 0
         _rawHomeSearchJavScenes.value = emptyList()
         _homeSearchJavScenes.value = emptyList()
+        _homeSearchJavScenesTotalCount.value = 0
         _homeSearchError.value = null
         _homeSearchStashError.value = null
         _homeSearchJavError.value = null
@@ -7635,11 +7147,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _lastNotificationCheckTime = MutableStateFlow(0L)
     val lastNotificationCheckTime: StateFlow<Long> = _lastNotificationCheckTime.asStateFlow()
 
+    val backgroundSyncState: StateFlow<BackgroundSyncState> = NotificationSyncMetadata.state
+
+    val isPeriodicBackgroundSyncScheduled: StateFlow<Boolean> =
+        NotificationSyncScheduler.observePeriodicWorkScheduled(getApplication())
+            .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    private val _isAppInForeground = MutableStateFlow(true)
+
+    fun setAppInForeground(inForeground: Boolean) {
+        _isAppInForeground.value = inForeground
+    }
+
+    fun setSmartPowerGuardEnabled(enabled: Boolean) {
+        NotificationSyncMetadata.setSmartPowerGuardEnabled(getApplication(), enabled)
+    }
+
+    fun isBatteryOptimizationIgnored(): Boolean =
+        NotificationSyncMetadata.isBatteryOptimizationIgnored(getApplication())
+
+    fun openBatteryOptimizationSettings() {
+        NotificationSyncMetadata.openBatteryOptimizationSettings(getApplication())
+    }
+
     private fun actorBaselineKey(actorName: String): String =
-        "ACTOR:${com.example.ui.screens.cleanPerformerName(actorName).ifBlank { actorName.trim() }.lowercase()}"
+        NotificationSyncEngine.actorBaselineKey(actorName)
 
     private fun studioBaselineKey(studioName: String): String =
-        "STUDIO:${studioName.trim().lowercase()}"
+        NotificationSyncEngine.studioBaselineKey(studioName)
 
     fun toggleSaveActor(performer: StashPerformer) {
         val cleanName = com.example.ui.screens.cleanPerformerName(performer.name).ifBlank { performer.name.trim() }
@@ -7706,331 +7241,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun isStashUuidFormat(id: String?): Boolean {
-        if (id.isNullOrBlank()) return false
-        val clean = id.trim()
-        if (clean.startsWith("actor_", ignoreCase = true) ||
-            clean.startsWith("studio_", ignoreCase = true) ||
-            clean.startsWith("sexmex", ignoreCase = true) ||
-            clean.startsWith("pornhub", ignoreCase = true) ||
-            clean.startsWith("http", ignoreCase = true)
-        ) return false
-        return clean.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) ||
-            clean.length >= 32
-    }
-
-    private suspend fun processFetchedScenesForSavedSource(
-        sourceKey: String,
-        sourceType: String,
-        sourceId: String,
-        sourceName: String,
-        sourceImageUrl: String,
-        isJavStash: Boolean,
-        fetchedScenes: List<StashScene>,
-        actorPositionX: Float = 50f,
-        actorPositionY: Float = 0f,
-        actorZoom: Float = 1.0f,
-        studioBgColorHex: String? = null
-    ): Int {
-        if (fetchedScenes.isEmpty()) return 0
-        val existingBaseline = repository.getBaselineByKey(sourceKey)
-        if (existingBaseline == null || !existingBaseline.isBaselineInitialized) {
-            // First sync for this saved Actor/Studio: record current scene IDs silently as baseline
-            repository.upsertBaseline(
-                SavedCatalogBaselineEntity(
-                    sourceKey = sourceKey,
-                    sourceType = sourceType,
-                    sourceName = sourceName,
-                    knownSceneIds = fetchedScenes.map { it.id.trim() }.filter { it.isNotEmpty() }.distinct(),
-                    isBaselineInitialized = true,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-            return 0
-        }
-
-        val knownSet = existingBaseline.knownSceneIds.map { it.trim() }.toHashSet()
-        // Scenes are fetched sorted by DATE DESC (newest first).
-        // Capture leading brand-new scenes before the first known scene, plus any new scene in the top 5 slots.
-        val leadingNew = fetchedScenes.takeWhile { it.id.trim() !in knownSet }
-        val topFiveNew = fetchedScenes.take(5).filter { it.id.trim() !in knownSet }
-        val newlyDiscovered = (leadingNew + topFiveNew).distinctBy { it.id.trim() }
-
-        val updatedKnownIds = (fetchedScenes.map { it.id.trim() } + existingBaseline.knownSceneIds)
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .take(300)
-
-        if (newlyDiscovered.isNotEmpty() || updatedKnownIds.size != existingBaseline.knownSceneIds.size) {
-            repository.upsertBaseline(
-                existingBaseline.copy(
-                    knownSceneIds = updatedKnownIds,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        }
-
-        if (newlyDiscovered.isEmpty()) return 0
-
-        var insertedCount = 0
-        val hidePreview = settings.value.blurCovers || settings.value.betaTestPrivacy
-        // Insert in chronological order so the newest ends up with the highest createdAt
-        for (scene in newlyDiscovered.reversed()) {
-            val cleanSourceKey = sourceName.trim().lowercase().replace(Regex("\\s+"), "_")
-            val notificationId = "${sourceType}_${cleanSourceKey}_${scene.id.trim()}"
-            val sceneFallbackImageUrl = if (sourceType == "ACTOR") {
-                val cleanTargetName = com.example.ui.screens.cleanPerformerName(sourceName)
-                (scene.allPerformers + scene.femalePerformers).firstOrNull { perf ->
-                    perf.id == sourceId ||
-                        perf.name.equals(sourceName, ignoreCase = true) ||
-                        com.example.ui.screens.cleanPerformerName(perf.name).equals(cleanTargetName, ignoreCase = true)
-                }?.imageUrl.orEmpty()
-            } else {
-                scene.studioLogo ?: StashDbApiService.getCachedStudioLogo(sourceName).orEmpty()
-            }
-            val finalSourceImageUrl = sourceImageUrl.ifBlank { sceneFallbackImageUrl }
-
-            val entity = NotificationEntity(
-                id = notificationId,
-                sceneId = scene.id.trim(),
-                sceneTitle = scene.title.ifBlank { scene.code ?: "New Scene" },
-                sceneCode = scene.code,
-                sceneCoverUrl = scene.coverUrl.orEmpty(),
-                sceneDate = scene.date,
-                studioId = scene.studioId,
-                studioName = scene.studioName ?: if (sourceType == "STUDIO") sourceName else null,
-                studioLogo = scene.studioLogo ?: if (sourceType == "STUDIO") finalSourceImageUrl.ifBlank { null } else null,
-                durationSeconds = scene.durationSeconds,
-                sourceType = sourceType,
-                sourceId = sourceId,
-                sourceName = sourceName,
-                sourceImageUrl = finalSourceImageUrl,
-                isJavStash = scene.isJavStash || isJavStash,
-                isRead = false,
-                createdAt = System.currentTimeMillis(),
-                sceneJson = serializeStashSceneForNotification(scene)
-            )
-            val rowId = repository.insertNotification(entity)
-            if (rowId != -1L) {
-                insertedCount++
-                com.example.data.util.SceneNotificationHelper.postNewSceneSystemNotification(
-                    context = getApplication(),
-                    notification = entity,
-                    hidePreviewImage = hidePreview,
-                    actorPositionX = actorPositionX,
-                    actorPositionY = actorPositionY,
-                    actorZoom = actorZoom,
-                    studioBgColorHex = studioBgColorHex
-                )
-            }
-        }
-        return insertedCount
-    }
-
     private suspend fun fetchAndSyncSavedActorInternal(actor: ActorEntity): Int {
-        val isJav = actor.isJavStash
-        val stashKey = settings.value.stashDbApiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
-        val apiKey = if (isJav) {
-            settings.value.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
-        } else {
-            stashKey
-        }
         _loadingCatalogIds.value = _loadingCatalogIds.value + actor.name
-        try {
-            var targetId = actor.stashDbId.takeIf { isStashUuidFormat(it) }.orEmpty()
-            var resolvedImageUrl = actor.imageUrl.trim()
-            val cleanName = com.example.ui.screens.cleanPerformerName(actor.name).ifBlank { actor.name.trim() }
-            if ((targetId.isBlank() || resolvedImageUrl.isBlank()) && actor.name.isNotBlank()) {
-                val searchRes = StashDbApiService.searchPerformers(
-                    query = cleanName,
-                    apiKey = apiKey,
-                    blockMalePerformers = false,
-                    isJavStash = isJav
-                ).getOrNull()
-                val matched = searchRes?.firstOrNull {
-                    (targetId.isNotBlank() && it.id == targetId) ||
-                        it.name.equals(cleanName, ignoreCase = true) ||
-                        it.aliases.any { al -> al.equals(cleanName, ignoreCase = true) }
-                } ?: searchRes?.firstOrNull()
-                if (matched != null) {
-                    if (targetId.isBlank()) targetId = matched.id
-                    if (resolvedImageUrl.isBlank()) resolvedImageUrl = matched.imageUrl.orEmpty().trim()
-                    if (targetId != actor.stashDbId || resolvedImageUrl != actor.imageUrl) {
-                        repository.insertActor(
-                            actor.copy(
-                                stashDbId = targetId.ifBlank { actor.stashDbId },
-                                imageUrl = resolvedImageUrl.ifBlank { actor.imageUrl }
-                            )
-                        )
-                    }
-                }
+        return try {
+            val (delta, fetched) = NotificationSyncEngine.syncSingleActor(getApplication(), actor)
+            if (fetched.isNotEmpty()) {
+                _savedActorCatalogs.value = _savedActorCatalogs.value + (actor.name to fetched)
             }
-
-            if (targetId.isNotBlank()) {
-                val res = StashDbApiService.queryPerformerScenes(
-                    performerId = targetId,
-                    apiKey = apiKey,
-                    page = 1,
-                    perPage = 20,
-                    blockMalePerformers = settings.value.blockMalePerformers,
-                    isJavStash = isJav
-                ).getOrNull()
-                val fetched = res?.scenes?.filterNot { scene ->
-                    isStudioBlocked(scene.studioId, scene.studioName, settings.value) ||
-                        isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings.value)
-                }?.map { scene ->
-                    StashDbApiService.applyBlockMalePerformersToScene(scene, settings.value.blockMalePerformers)
-                } ?: emptyList()
-
-                if (resolvedImageUrl.isBlank() && fetched.isNotEmpty()) {
-                    val scenePerfImg = fetched.asSequence()
-                        .flatMap { (it.allPerformers + it.femalePerformers).asSequence() }
-                        .firstOrNull { perf ->
-                            perf.id == targetId ||
-                                perf.name.equals(cleanName, ignoreCase = true) ||
-                                com.example.ui.screens.cleanPerformerName(perf.name).equals(cleanName, ignoreCase = true)
-                        }?.imageUrl?.trim().orEmpty()
-                    val fallbackImg = scenePerfImg.ifBlank {
-                        StashDbApiService.resolvePerformerAvatarFromStashDb(
-                            performerName = cleanName,
-                            apiKey = apiKey,
-                            isJavStash = isJav
-                        ).orEmpty().trim()
-                    }
-                    if (fallbackImg.isNotBlank()) {
-                        resolvedImageUrl = fallbackImg
-                        repository.insertActor(actor.copy(stashDbId = targetId, imageUrl = resolvedImageUrl))
-                    }
-                }
-
-                if (fetched.isNotEmpty()) {
-                    _savedActorCatalogs.value = _savedActorCatalogs.value + (actor.name to fetched)
-                    return processFetchedScenesForSavedSource(
-                        sourceKey = actorBaselineKey(actor.name),
-                        sourceType = "ACTOR",
-                        sourceId = targetId,
-                        sourceName = actor.name,
-                        sourceImageUrl = resolvedImageUrl,
-                        isJavStash = isJav,
-                        fetchedScenes = fetched,
-                        actorPositionX = actor.imagePositionX,
-                        actorPositionY = actor.imagePositionY,
-                        actorZoom = actor.imageZoom
-                    )
-                }
-            }
-            return 0
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            return 0
+            delta
         } finally {
             _loadingCatalogIds.value = _loadingCatalogIds.value - actor.name
         }
     }
 
     private suspend fun fetchAndSyncSavedStudioInternal(studio: StudioEntity): Int {
-        val isJav = studio.isJavStash
-        val apiKey = if (isJav) {
-            settings.value.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
-        } else {
-            settings.value.stashDbApiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
-        }
         _loadingCatalogIds.value = _loadingCatalogIds.value + studio.name
-        try {
-            var targetId = studio.stashDbId.takeIf { isStashUuidFormat(it) }.orEmpty()
-            var childIds: List<String>? = null
-            var resolvedLogoUrl = (studio.logoUrl ?: studio.imageUrl)?.trim()?.takeIf { it.isNotEmpty() }
-            if ((targetId.isBlank() || resolvedLogoUrl.isNullOrBlank()) && studio.name.isNotBlank()) {
-                val studiosRes = StashDbApiService.searchStudios(studio.name.trim(), apiKey, isJavStash = isJav).getOrNull()
-                val matched = studiosRes?.firstOrNull {
-                    (targetId.isNotBlank() && it.id == targetId) ||
-                        it.name.equals(studio.name.trim(), ignoreCase = true)
-                } ?: studiosRes?.firstOrNull()
-                if (matched != null) {
-                    if (targetId.isBlank()) targetId = matched.id
-                    childIds = matched.childIds
-                    if (resolvedLogoUrl.isNullOrBlank()) {
-                        resolvedLogoUrl = matched.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
-                    }
-                    if (targetId != studio.stashDbId || resolvedLogoUrl != studio.logoUrl) {
-                        repository.insertStudio(
-                            studio.copy(
-                                stashDbId = targetId.ifBlank { studio.stashDbId },
-                                logoUrl = resolvedLogoUrl ?: studio.logoUrl,
-                                imageUrl = studio.imageUrl ?: resolvedLogoUrl
-                            )
-                        )
-                    }
-                }
+        return try {
+            val (delta, fetched) = NotificationSyncEngine.syncSingleStudio(getApplication(), studio)
+            if (fetched.isNotEmpty()) {
+                _savedStudioCatalogs.value = _savedStudioCatalogs.value + (studio.name to fetched)
             }
-
-            if (targetId.isNotBlank()) {
-                val res = if (!childIds.isNullOrEmpty()) {
-                    StashDbApiService.queryStudioScenesWithPerformerFilter(
-                        studioId = targetId,
-                        performerQuery = "",
-                        apiKey = apiKey,
-                        page = 1,
-                        perPage = 20,
-                        providedChildIds = childIds,
-                        blockMalePerformers = settings.value.blockMalePerformers,
-                        isJavStash = isJav
-                    ).getOrNull()
-                } else {
-                    StashDbApiService.queryStudioScenes(
-                        studioId = targetId,
-                        apiKey = apiKey,
-                        page = 1,
-                        perPage = 20,
-                        blockMalePerformers = settings.value.blockMalePerformers,
-                        isJavStash = isJav
-                    ).getOrNull()
-                }
-                val fetched = res?.scenes?.filterNot { scene ->
-                    isStudioBlocked(scene.studioId, scene.studioName, settings.value) ||
-                        isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings.value)
-                }?.map { scene ->
-                    StashDbApiService.applyBlockMalePerformersToScene(scene, settings.value.blockMalePerformers)
-                } ?: emptyList()
-
-                if (resolvedLogoUrl.isNullOrBlank()) {
-                    val sceneStudioLogo = fetched.firstNotNullOfOrNull { s ->
-                        s.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
-                    }
-                    val fallbackLogo = sceneStudioLogo
-                        ?: StashDbApiService.getCachedStudioLogo(studio.name)
-                        ?: StashDbApiService.findStudio(targetId, apiKey, isJavStash = isJav)?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: StashDbApiService.resolveStudioLogoFromStashDb(studio.name, apiKey, isJavStash = isJav)
-                    if (!fallbackLogo.isNullOrBlank()) {
-                        resolvedLogoUrl = fallbackLogo
-                        repository.insertStudio(
-                            studio.copy(
-                                stashDbId = targetId,
-                                logoUrl = resolvedLogoUrl,
-                                imageUrl = studio.imageUrl ?: resolvedLogoUrl
-                            )
-                        )
-                    }
-                }
-
-                if (fetched.isNotEmpty()) {
-                    _savedStudioCatalogs.value = _savedStudioCatalogs.value + (studio.name to fetched)
-                    return processFetchedScenesForSavedSource(
-                        sourceKey = studioBaselineKey(studio.name),
-                        sourceType = "STUDIO",
-                        sourceId = targetId,
-                        sourceName = studio.name,
-                        sourceImageUrl = resolvedLogoUrl.orEmpty(),
-                        isJavStash = isJav,
-                        fetchedScenes = fetched,
-                        studioBgColorHex = studio.logoBgColor
-                    )
-                }
-            }
-            return 0
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            return 0
+            delta
         } finally {
             _loadingCatalogIds.value = _loadingCatalogIds.value - studio.name
         }
@@ -8075,16 +7306,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isCheckingNotifications.value = true
             var totalNewFound = 0
             try {
-                val actors = repository.allActors.first()
-                val studios = repository.allStudios.first()
-                for (actor in actors) {
-                    totalNewFound += fetchAndSyncSavedActorInternal(actor)
+                val result = NotificationSyncEngine.runFullSync(
+                    context = getApplication(),
+                    triggerSource = if (onComplete != null) "MANUAL" else "FOREGROUND",
+                    force = true,
+                    activeLiveFeed = _rawChaturbateRooms.value,
+                    onSourceStarted = { name -> _loadingCatalogIds.value = _loadingCatalogIds.value + name },
+                    onSourceFinished = { name -> _loadingCatalogIds.value = _loadingCatalogIds.value - name }
+                )
+                totalNewFound = result.newNotificationsCount
+                if (result.actorCatalogUpdates.isNotEmpty()) {
+                    _savedActorCatalogs.value = _savedActorCatalogs.value + result.actorCatalogUpdates
                 }
-                for (studio in studios) {
-                    totalNewFound += fetchAndSyncSavedStudioInternal(studio)
+                if (result.studioCatalogUpdates.isNotEmpty()) {
+                    _savedStudioCatalogs.value = _savedStudioCatalogs.value + result.studioCatalogUpdates
                 }
-                totalNewFound += checkSavedLiveModelsForNotifications()
-                _lastNotificationCheckTime.value = System.currentTimeMillis()
+                result.updatedLiveModels?.let { updated ->
+                    _savedChaturbateModels.value = updated
+                    lastSavedChaturbateRefreshMs = result.timestampMs
+                    updated.filter { it.avatarUrl.isBlank() && enrichedLiveAvatarAttempts.add(it.username.lowercase()) }
+                        .forEach { enrichSavedChaturbateModelAvatar(it) }
+                }
+                _lastNotificationCheckTime.value = result.timestampMs
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             } finally {
@@ -8099,21 +7342,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startPeriodicNotificationMonitor() {
+        NotificationSyncMetadata.initialize(getApplication())
+        val persistedLastSync = NotificationSyncMetadata.state.value.lastSyncAtMs
+        if (persistedLastSync > 0L) {
+            _lastNotificationCheckTime.value = persistedLastSync
+        }
+        NotificationSyncScheduler.ensurePeriodicSyncScheduled(getApplication())
+
         viewModelScope.launch(Dispatchers.IO) {
             com.example.data.util.SceneNotificationHelper.ensureChannelCreated(getApplication())
-            // Initial check shortly after startup so saved actors/studios/live models are monitored even if user starts on another tab
+            // Initial check shortly after startup while app is active in foreground
             kotlinx.coroutines.delay(8_000L)
+            _isAppInForeground.first { it }
             checkNewScenesForNotifications()
             while (true) {
-                // Periodic background check every 15 minutes
+                // Pause foreground timer cleanly when backgrounded so WorkManager owns background delivery
                 kotlinx.coroutines.delay(15 * 60 * 1000L)
+                _isAppInForeground.first { it }
                 checkNewScenesForNotifications()
             }
         }
-        // Fast live broadcast polling for saved models (every 3 minutes)
+        // Fast live broadcast polling runs only while app is open in foreground (every 3 minutes)
         viewModelScope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(3 * 60 * 1000L)
             while (true) {
+                _isAppInForeground.first { it }
                 if (_savedChaturbateModels.value.isNotEmpty() && !_isCheckingNotifications.value) {
                     runCatching { checkSavedLiveModelsForNotifications() }
                 }

@@ -97,6 +97,21 @@ class MainActivity : ComponentActivity() {
             val safeSettings = settings ?: com.example.data.local.entity.SettingsEntity()
             val latestIntent by currentIntentState
 
+            val activityLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            androidx.compose.runtime.DisposableEffect(activityLifecycleOwner, viewModel) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    when (event) {
+                        androidx.lifecycle.Lifecycle.Event.ON_START -> viewModel.setAppInForeground(true)
+                        androidx.lifecycle.Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
+                        else -> Unit
+                    }
+                }
+                activityLifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    activityLifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
+
             LaunchedEffect(latestIntent) {
                 val activeIntent = latestIntent ?: return@LaunchedEffect
                 val startScreen = activeIntent.getStringExtra("start_screen")
@@ -195,7 +210,7 @@ class MainActivity : ComponentActivity() {
  * `inSampleSize = 1` and `inScaled = false` and scaling the resulting Bitmap in Kotlin,
  * `HeifDecoderImpl::getSize()` is never called.
  */
-private class HeifAvifGuardDecoderFactory : coil.decode.Decoder.Factory {
+internal class HeifAvifGuardDecoderFactory : coil.decode.Decoder.Factory {
     override fun create(
         result: coil.fetch.SourceResult,
         options: coil.request.Options,
