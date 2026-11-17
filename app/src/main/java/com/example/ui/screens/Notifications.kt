@@ -93,6 +93,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.AppTophead
 import com.example.ui.components.NavIconType
 import com.example.ui.components.VaultDialogShape
+import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -172,18 +173,8 @@ fun NotificationsScreen(
         }
     }
 
-    val actorsByLookupKey = remember(allActors) {
-        buildMap<String, ActorEntity> {
-            allActors.forEach { actor ->
-                if (actor.id.isNotBlank()) put("id:${actor.id.trim().lowercase()}", actor)
-                if (!actor.stashDbId.isNullOrBlank()) put("stash:${actor.stashDbId.trim().lowercase()}", actor)
-                if (actor.name.isNotBlank()) {
-                    put("name:${actor.name.trim().lowercase()}", actor)
-                    val cleaned = cleanPerformerName(actor.name).trim().lowercase()
-                    if (cleaned.isNotBlank()) put("clean:$cleaned", actor)
-                }
-            }
-        }
+    val savedActorIndex = remember(allActors) {
+        com.example.data.util.ActorLookupIndex(allActors)
     }
 
     val studiosByLookupKey = remember(allStudios) {
@@ -523,10 +514,7 @@ fun NotificationsScreen(
                         val srcIdKey = notification.sourceId.trim().lowercase()
                         val srcNameKey = notification.sourceName.trim().lowercase()
                         val matchedActor = if (isActor) {
-                            actorsByLookupKey["id:$srcIdKey"]
-                                ?: actorsByLookupKey["stash:$srcIdKey"]
-                                ?: actorsByLookupKey["name:$srcNameKey"]
-                                ?: actorsByLookupKey["clean:${cleanPerformerName(notification.sourceName).trim().lowercase()}"]
+                            savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
                         } else null
                         val matchedStudio = if (!isActor && !isLiveModel) {
                             studiosByLookupKey["id:$srcIdKey"]
@@ -858,9 +846,10 @@ private fun NotificationFlatRow(
             ) {
                 if (isPortraitAvatar) {
                     if (!effectiveImageUrl.isNullOrBlank()) {
-                        val z = (matchedActor?.imageZoom ?: 1.0f).coerceIn(1f, 3f)
-                        val biasX = ((matchedActor?.imagePositionX ?: 50f).coerceIn(0f, 100f) - 50f) / 50f
-                        val biasY = ((matchedActor?.imagePositionY ?: 0f).coerceIn(0f, 100f) - 50f) / 50f
+                        val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
+                            savedActor = matchedActor,
+                            fallbackImageUrl = effectiveImageUrl
+                        )
                         AsyncImage(
                             model = remember(effectiveImageUrl) {
                                 ImageRequest.Builder(context)
@@ -871,7 +860,7 @@ private fun NotificationFlatRow(
                             },
                             contentDescription = notification.sourceName,
                             contentScale = ContentScale.Crop,
-                            alignment = BiasAlignment(biasX, biasY),
+                            alignment = BiasAlignment(framing.biasX, framing.biasY),
                             onError = {
                                 if (effectiveImageUrl == primaryImageUrl) {
                                     isImageLoadError = true
@@ -880,20 +869,7 @@ private fun NotificationFlatRow(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
-                                .then(
-                                    if (z > 1.02f) {
-                                        Modifier.graphicsLayer {
-                                            val maxX = size.width * (z - 1f) / 2f
-                                            val maxY = size.height * (z - 1f) / 2f
-                                            scaleX = z
-                                            scaleY = z
-                                            translationX = -biasX * maxX
-                                            translationY = -biasY * maxY
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                         )
                     } else {
                         Text(

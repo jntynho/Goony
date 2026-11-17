@@ -71,40 +71,27 @@ fun ActorStudioHeaderBanner(
                     .clickable(onClick = onAvatarClick)
                     .testTag("stash_search_actor_button")
             ) {
-                if (actor.imageUrl.isNotBlank()) {
-                    val actorImageRequest = remember(actor.imageUrl) {
+                val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                if (framing.imageUrl.isNotBlank()) {
+                    val actorImageRequest = remember(framing.imageUrl) {
                         ImageRequest.Builder(context)
-                            .data(actor.imageUrl)
+                            .data(framing.imageUrl)
                             .size(240, 240)
                             .crossfade(150)
                             .allowHardware(true)
-                            .memoryCacheKey(actor.imageUrl)
-                            .diskCacheKey(actor.imageUrl)
+                            .memoryCacheKey(framing.imageUrl)
+                            .diskCacheKey(framing.imageUrl)
                             .build()
                     }
-                    val z = actor.imageZoom.coerceIn(1f, 3f)
-                    val biasX = (actor.imagePositionX.coerceIn(0f, 100f) - 50f) / 50f
-                    val biasY = (actor.imagePositionY.coerceIn(0f, 100f) - 50f) / 50f
                     AsyncImage(
                         model = actorImageRequest,
                         contentDescription = actor.name,
                         contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(biasX, biasY),
+                        alignment = BiasAlignment(framing.biasX, framing.biasY),
                         modifier = Modifier
                             .fillMaxSize()
                             .privacyImageBlur(isBetaTest)
-                            .then(
-                                if (z > 1.02f) {
-                                    Modifier.graphicsLayer {
-                                        val maxX = size.width * (z - 1f) / 2f
-                                        val maxY = size.height * (z - 1f) / 2f
-                                        scaleX = z
-                                        scaleY = z
-                                        translationX = -biasX * maxX
-                                        translationY = -biasY * maxY
-                                    }
-                                } else Modifier
-                            )
+                            .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                     )
                     if (isBetaTest) {
                         Box(

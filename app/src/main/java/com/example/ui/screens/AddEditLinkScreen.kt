@@ -341,7 +341,9 @@ fun AddEditLinkScreen(
                                 if (!captured.firstActorId.isNullOrBlank()) {
                                     selectedActorIds = (listOf(captured.firstActorId) + selectedActorIds).distinct()
                                 }
-                                selectedStudioIds = listOf(captured.studioId)
+                                if (!captured.studioId.isNullOrBlank()) {
+                                    selectedStudioIds = listOf(captured.studioId)
+                                }
 
                                 Toast.makeText(
                                     context,

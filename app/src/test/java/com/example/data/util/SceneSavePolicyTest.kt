@@ -374,6 +374,805 @@ class SceneSavePolicyTest {
         assertEquals("https://example.com/avatar.png", syncState.avatarUrl)
     }
 
+    @Test
+    fun watchHistory_recordsOnPlayback_deduplicatesAndRoundTripsInCloudBackup() = runBlocking {
+        val viewModel = MainViewModel(app)
+        waitUntil { viewModel.isInitialDataLoaded.value && !viewModel.isAppResourcesLoading.value }
+
+        val catalogScene = StashScene(
+            id = "stash-hist-1",
+            title = "Catalog Scene One",
+            studioName = "Vixen",
+            coverUrl = "https://stashdb.org/images/1.jpg"
+        )
+        val javScene = StashScene(
+            id = "jav-hist-2",
+            title = "SONE-123 Special",
+            code = "SONE-123",
+            isJavStash = true,
+            coverUrl = "https://javstash.org/images/2.jpg"
+        )
+        val pornhubScene = StashScene(
+            id = "ph_viewkey999",
+            title = "PornHub Watched Video",
+            studioId = "pornhub",
+            studioName = "PornHub",
+            studioUrl = "https://www.pornhub.com/view_video.php?viewkey=viewkey999",
+            coverUrl = "https://example.com/ph.jpg"
+        )
+
+        viewModel.recordWatchedScene(catalogScene)
+        viewModel.recordWatchedScene(javScene)
+        viewModel.recordWatchedScene(pornhubScene)
+        // Re-watching catalogScene moves it to the top without duplicating
+        viewModel.recordWatchedScene(catalogScene)
+
+        val history = viewModel.historyScenes.value
+        assertEquals(3, history.size)
+        assertEquals("stash-hist-1", history[0].id)
+        assertEquals("ph_viewkey999", history[1].id)
+        assertEquals("jav-hist-2", history[2].id)
+
+        // Verify CloudBackupCodec round-trip includes historyScenes ("hs")
+        val encoded = com.example.util.CloudBackupCodec.encode(
+            links = emptyList(),
+            actors = emptyList(),
+            studios = emptyList(),
+            bookmarkedIds = emptySet(),
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            historyScenes = history
+        )
+        assertEquals(3, encoded.historyScenesCount)
+
+        val decoded = com.example.util.CloudBackupCodec.decode(encoded.payload).getOrThrow()
+        assertEquals(3, decoded.historyScenes.size)
+        assertEquals("stash-hist-1", decoded.historyScenes[0].id)
+        assertEquals("ph_viewkey999", decoded.historyScenes[1].id)
+        assertEquals("jav-hist-2", decoded.historyScenes[2].id)
+        assertTrue(decoded.historyScenes[2].isJavStash)
+
+        // Verify clearWatchHistory empties the list
+        viewModel.clearWatchHistory()
+        assertTrue(viewModel.historyScenes.value.isEmpty())
+    }
+
+    @Test
+    fun savedSceneSortEngine_javOnly_includesAllGenuineJavAndRejectsWesternPornhubSexMexFalsePositives() {
+        val javStashScene = StashScene(
+            id = "jav-1",
+            title = "Remu Special",
+            code = "ABW-123",
+            isJavStash = true
+        )
+        val stashDbJavByCode = StashScene(
+            id = "jav-2",
+            title = "[SONE-456] Midnight Flight",
+            isJavStash = false
+        )
+        val manualJavCompact = StashScene(
+            id = "jav-3",
+            title = "sone00789",
+            isJavStash = false
+        )
+        val fc2Scene = StashScene(
+            id = "jav-4",
+            title = "FC2-PPV-1234567 Amateur",
+            isJavStash = false
+        )
+        val manualJavByLinkAspect = StashScene(
+            id = "jav-5",
+            title = "Custom Manual Japanese Title",
+            isJavStash = false
+        )
+        val manualJavLink = LinkEntity(
+            id = "jav-5",
+            stashDbId = null,
+            title = "Custom Manual Japanese Title",
+            coverImage = "",
+            aspectRatio = "JAV"
+        )
+
+        // False-positive traps that previously leaked into Jav Only:
+        val westernWithNumericCode = StashScene(
+            id = "west-1",
+            title = "Luxury Getaway",
+            code = "89412",
+            studioName = "Vixen",
+            isJavStash = false
+        )
+        val westernWithEnglishNumberTitle = StashScene(
+            id = "west-2",
+            title = "Hotel Room 101 Episode 12 Scene 10",
+            studioName = "Brazzers Premium",
+            isJavStash = false
+        )
+        val pornhubScene = StashScene(
+            id = "ph_viewkey123",
+            title = "Girl 18 in Room 202 SONE-999",
+            studioId = "pornhub",
+            studioName = "PornHub",
+            isJavStash = false
+        )
+        val sexMexScene = StashScene(
+            id = "sexmex:scene-55",
+            title = "Summer 24 Fiesta",
+            studioId = "sexmex",
+            studioName = "SexMex",
+            isJavStash = false
+        )
+
+        val allScenes = listOf(
+            javStashScene,
+            westernWithNumericCode,
+            stashDbJavByCode,
+            westernWithEnglishNumberTitle,
+            manualJavCompact,
+            pornhubScene,
+            fc2Scene,
+            sexMexScene,
+            manualJavByLinkAspect
+        )
+
+        val javOnlyResult = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = allScenes,
+            allLinks = listOf(manualJavLink),
+            sortOption = com.example.ui.screens.SavedSceneSortOption.JAV_ONLY
+        )
+
+        assertEquals(
+            listOf("jav-1", "jav-2", "jav-3", "jav-4", "jav-5"),
+            javOnlyResult.map { it.id }
+        )
+        // Ensure all returned JAV scenes are normalized with isJavStash = true and canonical code
+        assertTrue(javOnlyResult.all { it.isJavStash })
+        assertEquals("SONE-456", javOnlyResult.first { it.id == "jav-2" }.code)
+        assertEquals("SONE-789", javOnlyResult.first { it.id == "jav-3" }.code)
+        assertEquals("FC2-PPV-1234567", javOnlyResult.first { it.id == "jav-4" }.code)
+    }
+
+    @Test
+    fun savedSceneSortEngine_allSortOptions_sortAndFilterAccurately() {
+        val sceneAlpha = StashScene(
+            id = "s-alpha",
+            title = "[Alpha] First Title",
+            date = "2024-05-10",
+            durationSeconds = 1200
+        )
+        val sceneJav = StashScene(
+            id = "s-jav",
+            title = "Japanese Long Title Starting With J",
+            code = "BMS-002",
+            date = "2025-01-15",
+            durationSeconds = 7200,
+            isJavStash = true
+        )
+        val sceneZetaManual = StashScene(
+            id = "manual-zeta",
+            title = "\"Zeta Manual Scene\"",
+            date = null,
+            durationSeconds = null
+        )
+        val sceneBetaManual = StashScene(
+            id = "manual-beta",
+            title = "Beta Manual Scene",
+            date = "2023-02-01",
+            durationSeconds = 300
+        )
+
+        val links = listOf(
+            LinkEntity(
+                id = "manual-zeta",
+                stashDbId = null,
+                title = "\"Zeta Manual Scene\"",
+                coverImage = "",
+                createdAt = 1000L,
+                assignedDate = null
+            ),
+            LinkEntity(
+                id = "manual-beta",
+                stashDbId = null,
+                title = "Beta Manual Scene",
+                coverImage = "",
+                createdAt = 5000L,
+                assignedDate = null
+            )
+        )
+
+        val savedList = listOf(sceneAlpha, sceneJav, sceneZetaManual, sceneBetaManual)
+
+        // 1. RECENTLY_SAVED preserves saved order
+        val recentlySaved = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.RECENTLY_SAVED
+        )
+        assertEquals(listOf("s-alpha", "s-jav", "manual-zeta", "manual-beta"), recentlySaved.map { it.id })
+
+        // 2. ADD_SCENE filters to manual links only and sorts by createdAt descending
+        val addSceneOnly = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.ADD_SCENE
+        )
+        assertEquals(listOf("manual-beta", "manual-zeta"), addSceneOnly.map { it.id })
+
+        // 3. RELEASE_DATE_NEWEST sorts newest to oldest and places null date at bottom
+        val newestFirst = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.RELEASE_DATE_NEWEST
+        )
+        assertEquals(listOf("s-jav", "s-alpha", "manual-beta", "manual-zeta"), newestFirst.map { it.id })
+
+        // 4. RELEASE_DATE_OLDEST sorts oldest to newest and places null date at bottom
+        val oldestFirst = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.RELEASE_DATE_OLDEST
+        )
+        assertEquals(listOf("manual-beta", "s-alpha", "s-jav", "manual-zeta"), oldestFirst.map { it.id })
+
+        // 5. TITLE_AZ sorts by displayed card title ("Alpha...", "Beta...", "BMS-002", "Zeta...") ignoring leading brackets/quotes
+        val titleAz = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.TITLE_AZ
+        )
+        assertEquals(listOf("s-alpha", "manual-beta", "s-jav", "manual-zeta"), titleAz.map { it.id })
+
+        // 6. TITLE_ZA reverses displayed card title order ("Zeta...", "BMS-002", "Beta...", "Alpha...")
+        val titleZa = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.TITLE_ZA
+        )
+        assertEquals(listOf("manual-zeta", "s-jav", "manual-beta", "s-alpha"), titleZa.map { it.id })
+
+        // 7. DURATION sorts longest to shortest and places null duration at bottom
+        val durationSorted = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedList,
+            allLinks = links,
+            sortOption = com.example.ui.screens.SavedSceneSortOption.DURATION
+        )
+        assertEquals(listOf("s-jav", "s-alpha", "manual-beta", "manual-zeta"), durationSorted.map { it.id })
+    }
+
+    @Test
+    fun performerGalleryMatching_supportsAliasesAndFlippedJapaneseOrder() {
+        val targets = com.example.network.StashDbApiService.buildPerformerMatchTargets(
+            primaryName = "Haru Minami",
+            extraNames = listOf("みなみはる")
+        )
+        assertTrue(targets.contains("Haru Minami"))
+        assertTrue(targets.contains("Minami Haru"))
+        assertTrue(targets.contains("みなみはる"))
+
+        val flippedPerformer = StashPerformer(
+            id = "stash-uuid-1",
+            name = "Minami Haru",
+            aliases = emptyList(),
+            images = listOf("https://stashdb.org/img1.jpg", "https://stashdb.org/img2.jpg")
+        )
+        assertTrue(
+            com.example.network.StashDbApiService.doesPerformerMatchAnyTarget(
+                performer = flippedPerformer,
+                stashDbId = null,
+                targetVariants = targets
+            )
+        )
+
+        val aliasPerformer = StashPerformer(
+            id = "stash-uuid-2",
+            name = "Minami Haru (JAV)",
+            aliases = listOf("みなみはる"),
+            images = listOf("https://stashdb.org/img3.jpg")
+        )
+        assertTrue(
+            com.example.network.StashDbApiService.doesPerformerMatchAnyTarget(
+                performer = aliasPerformer,
+                stashDbId = null,
+                targetVariants = targets
+            )
+        )
+
+        val unrelatedPerformer = StashPerformer(
+            id = "stash-uuid-3",
+            name = "Yua Mikami",
+            aliases = listOf("三上悠亜")
+        )
+        assertFalse(
+            com.example.network.StashDbApiService.doesPerformerMatchAnyTarget(
+                performer = unrelatedPerformer,
+                stashDbId = null,
+                targetVariants = targets
+            )
+        )
+    }
+
+    @Test
+    fun sceneReleasePolicy_classifiesDatesAndOrdersReleasedBeforeUpcoming() {
+        val todayKey = 20261117
+        assertEquals(20261124, SceneReleasePolicy.parseDateKey("2026-11-24"))
+        assertEquals(20261124, SceneReleasePolicy.parseDateKey("Nov 24, 2026"))
+        assertEquals(20261117, SceneReleasePolicy.parseDateKey("2026-11-17T18:45:00Z"))
+        assertEquals(20270101, SceneReleasePolicy.parseDateKey("2027"))
+        assertNull(SceneReleasePolicy.parseDateKey("null"))
+        assertNull(SceneReleasePolicy.parseDateKey(""))
+
+        assertEquals(ReleaseStatus.RELEASED, SceneReleasePolicy.classifyDate("2026-11-17", todayKey))
+        assertEquals(ReleaseStatus.RELEASED, SceneReleasePolicy.classifyDate("2026-11-10", todayKey))
+        assertEquals(ReleaseStatus.UPCOMING, SceneReleasePolicy.classifyDate("2026-11-18", todayKey))
+        assertEquals(ReleaseStatus.UPCOMING, SceneReleasePolicy.classifyDate("Nov 24, 2026", todayKey))
+        assertEquals(ReleaseStatus.UNKNOWN, SceneReleasePolicy.classifyDate(null, todayKey))
+
+        val sceneFutureLate = StashScene(id = "up-late", title = "Future Late", date = "2026-11-24")
+        val sceneFutureSoon = StashScene(id = "up-soon", title = "Future Soon", date = "2026-11-20")
+        val sceneToday = StashScene(id = "rel-today", title = "Released Today", date = "2026-11-17")
+        val scenePast = StashScene(id = "rel-past", title = "Released Past", date = "2026-11-12")
+        val sceneNoDate = StashScene(id = "no-date", title = "Unknown Date", date = null)
+
+        val sortedLatest = SceneReleasePolicy.sortWithReleasedFirst(
+            listOf(sceneFutureLate, sceneNoDate, scenePast, sceneFutureSoon, sceneToday),
+            todayDateKey = todayKey
+        )
+        assertEquals(
+            listOf("rel-today", "rel-past", "up-soon", "up-late", "no-date"),
+            sortedLatest.map { it.id }
+        )
+
+        val trendingOrderPreserved = SceneReleasePolicy.demoteUpcomingAfterReleased(
+            listOf(sceneFutureLate, scenePast, sceneNoDate, sceneFutureSoon, sceneToday),
+            todayDateKey = todayKey
+        )
+        assertEquals(
+            listOf("rel-past", "no-date", "rel-today", "up-soon", "up-late"),
+            trendingOrderPreserved.map { it.id }
+        )
+    }
+
+    @Test
+    fun notificationSyncEngine_defersUpcomingReleaseAndFiresOnReleaseDay() = runBlocking(Dispatchers.IO) {
+        val repository = com.example.data.repository.GoonyRepository(db)
+        val actor = ActorEntity(
+            id = "actor-jav-1",
+            stashDbId = "stash-actor-jav-1",
+            name = "Haru Minami",
+            isJavStash = true
+        )
+        repository.insertActor(actor)
+
+        val sourceKey = com.example.notifications.NotificationSyncEngine.actorBaselineKey(actor.name)
+        val settings = com.example.data.local.entity.SettingsEntity()
+        val alerts = mutableListOf<PendingSystemNotification>()
+
+        val releasedBaseline = StashScene(
+            id = "jav-rel-1",
+            title = "Released Scene",
+            code = "ABF-101",
+            date = "2026-11-15",
+            isJavStash = true
+        )
+        val upcomingBaseline = StashScene(
+            id = "jav-up-0",
+            title = "Baseline Upcoming",
+            code = "ABF-102",
+            date = "2026-11-20",
+            isJavStash = true
+        )
+
+        // 1. Baseline sync on 2026-11-17: 0 notifications, released -> baseline, upcoming -> pending queue
+        val baselineDelta = com.example.notifications.NotificationSyncEngine.processFetchedScenesForSavedSource(
+            context = app,
+            repository = repository,
+            settings = settings,
+            sourceKey = sourceKey,
+            sourceType = "ACTOR",
+            sourceId = actor.stashDbId.orEmpty(),
+            sourceName = actor.name,
+            sourceImageUrl = "",
+            isJavStash = true,
+            fetchedScenes = listOf(upcomingBaseline, releasedBaseline),
+            pendingAlertsOut = alerts,
+            todayDateKey = 20261117
+        )
+        assertEquals(0, baselineDelta)
+        assertEquals(0, repository.allNotifications.first().size)
+
+        val baselineAfterInit = repository.getBaselineByKey(sourceKey)
+        assertNotNull(baselineAfterInit)
+        assertTrue(baselineAfterInit!!.knownSceneIds.contains("jav-rel-1"))
+        assertFalse(baselineAfterInit.knownSceneIds.contains("jav-up-0"))
+        assertEquals(listOf("jav-up-0"), repository.getPendingUpcomingBySourceKey(sourceKey).map { it.sceneId })
+
+        // 2. Incremental sync on 2026-11-17 discovers new future scene (Nov 24, 2026) -> deferred, not notified
+        val newUpcoming = StashScene(
+            id = "jav-up-1",
+            title = "Future Release Scene",
+            code = "ABF-103",
+            date = "2026-11-24",
+            isJavStash = true
+        )
+        val incrementalDelta = com.example.notifications.NotificationSyncEngine.processFetchedScenesForSavedSource(
+            context = app,
+            repository = repository,
+            settings = settings,
+            sourceKey = sourceKey,
+            sourceType = "ACTOR",
+            sourceId = actor.stashDbId.orEmpty(),
+            sourceName = actor.name,
+            sourceImageUrl = "",
+            isJavStash = true,
+            fetchedScenes = listOf(newUpcoming, upcomingBaseline, releasedBaseline),
+            pendingAlertsOut = alerts,
+            todayDateKey = 20261117
+        )
+        assertEquals(0, incrementalDelta)
+        assertEquals(0, alerts.size)
+        assertEquals(0, repository.allNotifications.first().size)
+
+        val pendingList = repository.getPendingUpcomingBySourceKey(sourceKey)
+        assertEquals(setOf("jav-up-0", "jav-up-1"), pendingList.map { it.sceneId }.toSet())
+
+        // Micro-probe must treat queued upcoming IDs as already seen before their release day
+        val baselineAfterInc = repository.getBaselineByKey(sourceKey)
+        assertFalse(
+            com.example.notifications.NotificationSyncEngine.hasUnseenProbeIds(
+                probeIds = listOf("jav-up-1", "jav-up-0", "jav-rel-1"),
+                existingBaseline = baselineAfterInc,
+                pendingUpcomingSceneIds = pendingList.map { it.sceneId }.toSet()
+            )
+        )
+
+        // Too early on 2026-11-18 -> no due promotions
+        val earlyPromoted = com.example.notifications.NotificationSyncEngine.promoteDueUpcomingReleases(
+            context = app,
+            repository = repository,
+            settings = settings,
+            todayDateKey = 20261118,
+            pendingAlertsOut = alerts
+        )
+        assertEquals(0, earlyPromoted)
+
+        // 3. Rescheduled scene updates existing pending record cleanly (Nov 24 -> Nov 28)
+        val rescheduledUpcoming = newUpcoming.copy(date = "2026-11-28")
+        com.example.notifications.NotificationSyncEngine.processFetchedScenesForSavedSource(
+            context = app,
+            repository = repository,
+            settings = settings,
+            sourceKey = sourceKey,
+            sourceType = "ACTOR",
+            sourceId = actor.stashDbId.orEmpty(),
+            sourceName = actor.name,
+            sourceImageUrl = "",
+            isJavStash = true,
+            fetchedScenes = listOf(rescheduledUpcoming, upcomingBaseline, releasedBaseline),
+            pendingAlertsOut = alerts,
+            todayDateKey = 20261119
+        )
+        val rescheduledPending = repository.getPendingUpcomingBySourceKey(sourceKey)
+            .first { it.sceneId == "jav-up-1" }
+        assertEquals(20261128, rescheduledPending.releaseDateKey)
+
+        // 4. On 2026-11-20, only jav-up-0 becomes due and emits notification + moves into knownSceneIds
+        val dueNov20 = com.example.notifications.NotificationSyncEngine.promoteDueUpcomingReleases(
+            context = app,
+            repository = repository,
+            settings = settings,
+            todayDateKey = 20261120,
+            pendingAlertsOut = alerts
+        )
+        assertEquals(1, dueNov20)
+        assertEquals(listOf("jav-up-0"), repository.allNotifications.first().map { it.sceneId })
+        assertEquals(listOf("jav-up-1"), repository.getPendingUpcomingBySourceKey(sourceKey).map { it.sceneId })
+        assertTrue(repository.getBaselineByKey(sourceKey)!!.knownSceneIds.contains("jav-up-0"))
+
+        // On 2026-11-24 (old date before reschedule), jav-up-1 is still held back
+        val dueNov24 = com.example.notifications.NotificationSyncEngine.promoteDueUpcomingReleases(
+            context = app,
+            repository = repository,
+            settings = settings,
+            todayDateKey = 20261124,
+            pendingAlertsOut = alerts
+        )
+        assertEquals(0, dueNov24)
+
+        // On 2026-11-28 (rescheduled release day), jav-up-1 fires automatically
+        val dueNov28 = com.example.notifications.NotificationSyncEngine.promoteDueUpcomingReleases(
+            context = app,
+            repository = repository,
+            settings = settings,
+            todayDateKey = 20261128,
+            pendingAlertsOut = alerts
+        )
+        assertEquals(1, dueNov28)
+        assertEquals(setOf("jav-up-0", "jav-up-1"), repository.allNotifications.first().map { it.sceneId }.toSet())
+        assertTrue(repository.getPendingUpcomingBySourceKey(sourceKey).isEmpty())
+    }
+
+    @Test
+    fun notificationSyncEngine_skipsPromotionAndCleansQueueWhenSourceUnsaved() = runBlocking(Dispatchers.IO) {
+        val repository = com.example.data.repository.GoonyRepository(db)
+        val actor = ActorEntity(
+            id = "actor-unsaved-1",
+            stashDbId = "stash-unsaved-1",
+            name = "Unsaved Actor",
+            isJavStash = true
+        )
+        repository.insertActor(actor)
+        val sourceKey = com.example.notifications.NotificationSyncEngine.actorBaselineKey(actor.name)
+        val settings = com.example.data.local.entity.SettingsEntity()
+        val alerts = mutableListOf<PendingSystemNotification>()
+
+        com.example.notifications.NotificationSyncEngine.processFetchedScenesForSavedSource(
+            context = app,
+            repository = repository,
+            settings = settings,
+            sourceKey = sourceKey,
+            sourceType = "ACTOR",
+            sourceId = actor.stashDbId.orEmpty(),
+            sourceName = actor.name,
+            sourceImageUrl = "",
+            isJavStash = true,
+            fetchedScenes = listOf(
+                StashScene(id = "orphan-up-1", title = "Orphan Future", date = "2026-11-25", isJavStash = true)
+            ),
+            pendingAlertsOut = alerts,
+            todayDateKey = 20261117
+        )
+        assertEquals(1, repository.getPendingUpcomingBySourceKey(sourceKey).size)
+
+        // User removes actor before release date
+        repository.deleteActorById(actor.id)
+
+        val promoted = com.example.notifications.NotificationSyncEngine.promoteDueUpcomingReleases(
+            context = app,
+            repository = repository,
+            settings = settings,
+            todayDateKey = 20261125,
+            pendingAlertsOut = alerts
+        )
+        assertEquals(0, promoted)
+        assertEquals(0, repository.allNotifications.first().size)
+        assertTrue(repository.getPendingUpcomingBySourceKey(sourceKey).isEmpty())
+    }
+
+    @Test
+    fun savedSceneSort_releaseDateNewestPlacesReleasedAboveUpcoming() {
+        val past = StashScene(id = "rel-past", title = "Released Scene", date = "2024-05-01", isJavStash = true)
+        val nearFuture = StashScene(id = "up-near", title = "Near Future", date = "2099-11-20", isJavStash = true)
+        val farFuture = StashScene(id = "up-far", title = "Far Future", date = "2099-11-24", isJavStash = true)
+        val noDate = StashScene(id = "no-date", title = "Dateless", date = null, isJavStash = true)
+
+        val sorted = com.example.ui.screens.SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = listOf(farFuture, noDate, nearFuture, past),
+            allLinks = emptyList(),
+            sortOption = com.example.ui.screens.SavedSceneSortOption.RELEASE_DATE_NEWEST
+        )
+        assertEquals(listOf("rel-past", "up-near", "up-far", "no-date"), sorted.map { it.id })
+    }
+
+    @Test
+    fun homeSearchRouting_includesJavActorsAndStudiosForGeneralQueriesAndIsolatesJavSceneForJavCodes() {
+        val viewModel = MainViewModel(app)
+        val defaultSettings = com.example.data.local.entity.SettingsEntity()
+
+        // 1. General performer/studio/title search -> enables both StashDB and JAVStash (Actors + Studios + Scenes)
+        val actorSearch = viewModel.resolveHomeSearchRouting("Haru Minami", defaultSettings)
+        assertFalse(actorSearch.isJavCodeQuery)
+        assertTrue(actorSearch.isStashEnabled)
+        assertTrue(actorSearch.isJavEnabled)
+        assertTrue(actorSearch.includeStashStudios)
+        assertTrue(actorSearch.includeJavActors)
+        assertTrue(actorSearch.includeJavStudios)
+
+        // 2. Pasted JAV code -> isolates strictly to JAVStash Scenes (disables StashDB and skips JAVStash Actors & Studios)
+        val javCodeSearch = viewModel.resolveHomeSearchRouting("SONE-123", defaultSettings)
+        assertTrue(javCodeSearch.isJavCodeQuery)
+        assertFalse(javCodeSearch.isStashEnabled)
+        assertTrue(javCodeSearch.isJavEnabled)
+        assertFalse(javCodeSearch.includeStashStudios)
+        assertFalse(javCodeSearch.includeJavActors)
+        assertFalse(javCodeSearch.includeJavStudios)
+
+        // 3. Pasted filename/title containing a JAV code -> still isolates strictly to JAVStash Scenes
+        val pastedTitleWithCode = viewModel.resolveHomeSearchRouting("[ABF-101] Title 1080p.mp4", defaultSettings)
+        assertTrue(pastedTitleWithCode.isJavCodeQuery)
+        assertFalse(pastedTitleWithCode.isStashEnabled)
+        assertTrue(pastedTitleWithCode.isJavEnabled)
+        assertFalse(pastedTitleWithCode.includeStashStudios)
+        assertFalse(pastedTitleWithCode.includeJavActors)
+        assertFalse(pastedTitleWithCode.includeJavStudios)
+
+        // 4. Even if JAVStash Trending catalog is disabled on Home, pasting a JAV code still searches JAVStash Scenes only
+        val javDisabledSettings = defaultSettings.copy(disabledCatalogIds = listOf("JAVSTASH_TRENDING"))
+        val generalWhenJavDisabled = viewModel.resolveHomeSearchRouting("Haru Minami", javDisabledSettings)
+        assertTrue(generalWhenJavDisabled.isStashEnabled)
+        assertFalse(generalWhenJavDisabled.isJavEnabled)
+        assertTrue(generalWhenJavDisabled.includeStashStudios)
+        assertFalse(generalWhenJavDisabled.includeJavActors)
+        assertFalse(generalWhenJavDisabled.includeJavStudios)
+
+        val codeWhenJavDisabled = viewModel.resolveHomeSearchRouting("sone00123", javDisabledSettings)
+        assertTrue(codeWhenJavDisabled.isJavCodeQuery)
+        assertFalse(codeWhenJavDisabled.isStashEnabled)
+        assertTrue(codeWhenJavDisabled.isJavEnabled)
+        assertFalse(codeWhenJavDisabled.includeStashStudios)
+        assertFalse(codeWhenJavDisabled.includeJavActors)
+        assertFalse(codeWhenJavDisabled.includeJavStudios)
+    }
+
+    @Test
+    fun actorLookupIndex_matchesByIdsExactCleanAndFlippedJapaneseName() {
+        val haru = ActorEntity(
+            id = "local-haru-1",
+            stashDbId = "STASH-UUID-HARU",
+            name = "Haru Minami (JAV)",
+            imageUrl = "https://custom.example/haru.jpg",
+            imagePositionX = 32f,
+            imagePositionY = 18f,
+            imageZoom = 1.75f,
+            isJavStash = true
+        )
+        val index = ActorLookupIndex(listOf(haru))
+
+        // Match by local ID and case-insensitive StashDB ID
+        assertEquals(haru.id, index.find(id = "local-haru-1")?.id)
+        assertEquals(haru.id, index.find(id = "stash-uuid-haru")?.id)
+
+        // Match by exact name, parenthetical-cleaned name, and flipped 2-word Japanese order
+        assertEquals(haru.id, index.find(name = "Haru Minami (JAV)")?.id)
+        assertEquals(haru.id, index.find(name = "haru minami")?.id)
+        assertEquals(haru.id, index.find(name = "Minami Haru")?.id)
+
+        // Ignore synthetic sexmex/url IDs and fall back to name
+        assertEquals(haru.id, index.find(id = "sexmex:123", name = "Minami Haru")?.id)
+        assertEquals(haru.id, index.find(id = "https://example.com/actor", name = "Haru Minami")?.id)
+        assertNull(index.find(id = "unknown-id", name = "Non Existent"))
+    }
+
+    @Test
+    fun actorPhotoFraming_resolvesCustomUrlCoordinatesAndDefaults() {
+        val savedCustom = ActorEntity(
+            id = "a1",
+            name = "Test Actress",
+            imageUrl = "https://custom.example/selected.jpg",
+            imagePositionX = 75f,
+            imagePositionY = 25f,
+            imageZoom = 2.1f
+        )
+        val customFraming = ActorPhotoFraming.resolveFraming(
+            savedActor = savedCustom,
+            fallbackImageUrl = "https://api.example/default.jpg"
+        )
+        assertEquals("https://custom.example/selected.jpg", customFraming.imageUrl)
+        assertEquals(75f, customFraming.posX, 0.001f)
+        assertEquals(25f, customFraming.posY, 0.001f)
+        assertEquals(2.1f, customFraming.zoom, 0.001f)
+        assertEquals(0.5f, customFraming.biasX, 0.001f)
+        assertEquals(-0.5f, customFraming.biasY, 0.001f)
+
+        val defaultFraming = ActorPhotoFraming.resolveFraming(
+            savedActor = null,
+            fallbackImageUrl = "https://api.example/default.jpg"
+        )
+        assertEquals("https://api.example/default.jpg", defaultFraming.imageUrl)
+        assertEquals(ActorPhotoFraming.DEFAULT_POS_X, defaultFraming.posX, 0.001f)
+        assertEquals(ActorPhotoFraming.DEFAULT_POS_Y, defaultFraming.posY, 0.001f)
+        assertEquals(ActorPhotoFraming.DEFAULT_ZOOM, defaultFraming.zoom, 0.001f)
+        assertEquals(0f, defaultFraming.biasX, 0.001f)
+        assertEquals(-1f, defaultFraming.biasY, 0.001f)
+    }
+
+    @Test
+    fun notificationSyncEngine_promoteDueUpcomingUsesLatestActorPhotoAndFraming() = runBlocking(Dispatchers.IO) {
+        val repository = com.example.data.repository.GoonyRepository(db)
+        val initialActor = ActorEntity(
+            id = "actor-frame-1",
+            stashDbId = "stash-frame-1",
+            name = "Remu Suzumori",
+            imageUrl = "https://api.example/initial.jpg",
+            imagePositionX = 50f,
+            imagePositionY = 0f,
+            imageZoom = 1.0f,
+            isJavStash = true
+        )
+        repository.insertActor(initialActor)
+        val sourceKey = com.example.notifications.NotificationSyncEngine.actorBaselineKey(initialActor.name)
+        val settings = com.example.data.local.entity.SettingsEntity()
+        val alerts = mutableListOf<PendingSystemNotification>()
+
+        com.example.notifications.NotificationSyncEngine.processFetchedScenesForSavedSource(
+            context = app,
+            repository = repository,
+            settings = settings,
+            sourceKey = sourceKey,
+            sourceType = "ACTOR",
+            sourceId = initialActor.stashDbId.orEmpty(),
+            sourceName = initialActor.name,
+            sourceImageUrl = initialActor.imageUrl,
+            isJavStash = true,
+            fetchedScenes = listOf(
+                StashScene(id = "up-frame-1", title = "Future Scene", date = "2026-11-24", isJavStash = true)
+            ),
+            pendingAlertsOut = alerts,
+            todayDateKey = 20261117
+        )
+
+        // User adjusts photo and framing before release day
+        repository.updateActor(
+            initialActor.copy(
+                imageUrl = "https://custom.example/adjusted.jpg",
+                imagePositionX = 40f,
+                imagePositionY = 30f,
+                imageZoom = 1.85f
+            )
+        )
+
+        val promoted = com.example.notifications.NotificationSyncEngine.promoteDueUpcomingReleases(
+            context = app,
+            repository = repository,
+            settings = settings,
+            todayDateKey = 20261124,
+            pendingAlertsOut = alerts
+        )
+        assertEquals(1, promoted)
+        assertEquals(1, alerts.size)
+        assertEquals("https://custom.example/adjusted.jpg", alerts.first().notification.sourceImageUrl)
+        assertEquals(40f, alerts.first().actorPositionX, 0.001f)
+        assertEquals(30f, alerts.first().actorPositionY, 0.001f)
+        assertEquals(1.85f, alerts.first().actorZoom, 0.001f)
+    }
+
+    @Test
+    fun captureMetadataAndQuickSave_neverAutoInsertUnsavedStudioOrActor() = runBlocking {
+        val savedStudio = StudioEntity(id = "st-saved-1", name = "PornHub")
+        val savedActor = ActorEntity(id = "ac-saved-1", name = "Alice Wonderland")
+
+        val unsavedResolution = SceneSavePolicy.resolveExistingActorAndStudioForCapture(
+            targetStudioName = "xHamster",
+            firstPerformerName = "Unsaved Creator",
+            existingStudios = listOf(savedStudio),
+            existingActors = listOf(savedActor)
+        )
+        assertNull(unsavedResolution.existingStudioId)
+        assertNull(unsavedResolution.existingActorId)
+
+        val savedResolution = SceneSavePolicy.resolveExistingActorAndStudioForCapture(
+            targetStudioName = "pornhub",
+            firstPerformerName = "alice wonderland",
+            existingStudios = listOf(savedStudio),
+            existingActors = listOf(savedActor)
+        )
+        assertEquals("st-saved-1", savedResolution.existingStudioId)
+        assertEquals("ac-saved-1", savedResolution.existingActorId)
+
+        val viewModel = MainViewModel(app)
+        waitUntil { viewModel.isInitialDataLoaded.value && !viewModel.isAppResourcesLoading.value }
+        withContext(Dispatchers.IO) {
+            db.clearAllTables()
+        }
+
+        val catalogScene = StashScene(
+            id = "quick-save-isolated-99",
+            title = "Catalog Scene Without Auto-Save",
+            date = "2026-10-10",
+            studioId = "st-unsaved-99",
+            studioName = "NeverAutoSavedStudio",
+            femalePerformers = listOf(
+                StashPerformer(id = "perf-unsaved-99", name = "NeverAutoSavedActor")
+            )
+        )
+        viewModel.quickSaveHomeCatalogScene(catalogScene)
+        waitUntil {
+            viewModel.savedCatalogScenes.value.any { it.id == "quick-save-isolated-99" }
+        }
+        val actorsCount = db.actorDao().getAllActors().first().size
+        val studiosCount = db.studioDao().getAllStudios().first().size
+        assertEquals(0, actorsCount)
+        assertEquals(0, studiosCount)
+    }
+
     private suspend fun waitUntil(timeoutMs: Long = 8000L, condition: suspend () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

@@ -196,4 +196,42 @@ object SceneSavePolicy {
         if (!trimmed.startsWith("ph_", ignoreCase = true)) return null
         return trimmed.substring(3).lowercase().takeIf { it.isNotEmpty() }
     }
+
+    data class CapturedMetadataLinkResolution(
+        val existingStudioId: String?,
+        val existingActorId: String?
+    )
+
+    /**
+     * Resolves already-saved Studio/Actor IDs for captured link metadata without auto-inserting
+     * new actors or studios into the user's library.
+     */
+    fun resolveExistingActorAndStudioForCapture(
+        targetStudioName: String?,
+        firstPerformerName: String?,
+        existingStudios: List<com.example.data.local.entity.StudioEntity>,
+        existingActors: List<ActorEntity>
+    ): CapturedMetadataLinkResolution {
+        val cleanStudio = targetStudioName?.trim().orEmpty()
+        val matchedStudioId = if (cleanStudio.isNotEmpty()) {
+            existingStudios.firstOrNull {
+                it.name.trim().equals(cleanStudio, ignoreCase = true)
+            }?.id
+        } else {
+            null
+        }
+        val cleanPerf = firstPerformerName?.trim().orEmpty()
+        val matchedActorId = if (cleanPerf.isNotEmpty()) {
+            ActorPhotoFraming.findMatchingSavedActor(
+                actors = existingActors,
+                name = cleanPerf
+            )?.id
+        } else {
+            null
+        }
+        return CapturedMetadataLinkResolution(
+            existingStudioId = matchedStudioId,
+            existingActorId = matchedActorId
+        )
+    }
 }

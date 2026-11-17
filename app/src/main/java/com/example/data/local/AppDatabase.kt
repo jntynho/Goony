@@ -16,9 +16,10 @@ import com.example.data.local.entity.*
         StudioEntity::class,
         SettingsEntity::class,
         NotificationEntity::class,
-        SavedCatalogBaselineEntity::class
+        SavedCatalogBaselineEntity::class,
+        PendingUpcomingReleaseEntity::class
     ],
-    version = 33,
+    version = 34,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -29,6 +30,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun settingsDao(): SettingsDao
     abstract fun notificationDao(): NotificationDao
     abstract fun savedCatalogBaselineDao(): SavedCatalogBaselineDao
+    abstract fun pendingUpcomingReleaseDao(): PendingUpcomingReleaseDao
 
     companion object {
         @Volatile
@@ -274,6 +276,43 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_33_34 = object : androidx.room.migration.Migration(33, 34) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN hideUpcomingJavScenes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_upcoming_releases` (
+                        `id` TEXT NOT NULL,
+                        `sourceKey` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `sourceId` TEXT NOT NULL,
+                        `sourceName` TEXT NOT NULL,
+                        `sourceImageUrl` TEXT NOT NULL DEFAULT '',
+                        `sceneId` TEXT NOT NULL,
+                        `sceneTitle` TEXT NOT NULL,
+                        `sceneCode` TEXT,
+                        `sceneCoverUrl` TEXT NOT NULL DEFAULT '',
+                        `sceneDate` TEXT,
+                        `releaseDateKey` INTEGER NOT NULL,
+                        `studioId` TEXT,
+                        `studioName` TEXT,
+                        `studioLogo` TEXT,
+                        `durationSeconds` INTEGER,
+                        `isJavStash` INTEGER NOT NULL DEFAULT 0,
+                        `actorPositionX` REAL NOT NULL DEFAULT 50.0,
+                        `actorPositionY` REAL NOT NULL DEFAULT 0.0,
+                        `actorZoom` REAL NOT NULL DEFAULT 1.0,
+                        `studioBgColorHex` TEXT,
+                        `discoveredAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `sceneJson` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -303,7 +342,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_29_30,
                         MIGRATION_30_31,
                         MIGRATION_31_32,
-                        MIGRATION_32_33
+                        MIGRATION_32_33,
+                        MIGRATION_33_34
                     )
                     .fallbackToDestructiveMigration(true)
                     .build()

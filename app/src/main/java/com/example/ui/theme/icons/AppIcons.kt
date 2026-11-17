@@ -38,6 +38,7 @@ enum class AppIconRole {
     SEARCH,
     SEARCH_OFF,
     SORT,
+    HISTORY,
     ADD,
     ADD_CIRCLE,
     EDIT,
@@ -197,6 +198,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.Sort
                 AppIconStyle.BROKEN -> Iconsax.Broken.Sort
                 AppIconStyle.SOLID -> Iconsax.Bold.Sort
+            }
+            AppIconRole.HISTORY -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> HistoryClockOutlineIcon
+                AppIconStyle.BROKEN -> HistoryClockBrokenIcon
+                AppIconStyle.SOLID -> HistoryClockSolidIcon
             }
             AppIconRole.ADD -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> BalancedAddOutlineIcon
@@ -722,6 +728,97 @@ private val BalancedAddSolidIcon: ImageVector by lazy {
             lineTo(20f, 12f)
             moveTo(12f, 4f)
             lineTo(12f, 20f)
+        }
+    }.build()
+}
+
+private val HistoryClockOutlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HistoryClockOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.65f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Counter-clockwise arc around 12,12 (r = 8.5)
+            moveTo(3.8f, 9.5f)
+            curveTo(4.9f, 5.9f, 8.2f, 3.5f, 12f, 3.5f)
+            curveTo(16.7f, 3.5f, 20.5f, 7.3f, 20.5f, 12f)
+            curveTo(20.5f, 16.7f, 16.7f, 20.5f, 12f, 20.5f)
+            curveTo(7.9f, 20.5f, 4.4f, 17.6f, 3.65f, 13.7f)
+            // Counter-clockwise arrow head at top-left
+            moveTo(3.4f, 5.8f)
+            lineTo(3.6f, 9.8f)
+            lineTo(7.6f, 9.4f)
+            // Clock hands
+            moveTo(12f, 7.8f)
+            lineTo(12f, 12.2f)
+            lineTo(15.2f, 14.1f)
+        }
+    }.build()
+}
+
+private val HistoryClockBrokenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HistoryClockBroken",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.65f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(3.8f, 9.5f)
+            curveTo(4.9f, 5.9f, 8.2f, 3.5f, 12f, 3.5f)
+            curveTo(16.7f, 3.5f, 20.5f, 7.3f, 20.5f, 12f)
+            moveTo(19.6f, 15.8f)
+            curveTo(18.2f, 18.6f, 15.3f, 20.5f, 12f, 20.5f)
+            curveTo(7.9f, 20.5f, 4.4f, 17.6f, 3.65f, 13.7f)
+            moveTo(3.4f, 5.8f)
+            lineTo(3.6f, 9.8f)
+            lineTo(7.6f, 9.4f)
+            moveTo(12f, 7.8f)
+            lineTo(12f, 12.2f)
+            lineTo(15.2f, 14.1f)
+        }
+    }.build()
+}
+
+private val HistoryClockSolidIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HistoryClockSolid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.15f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(3.8f, 9.5f)
+            curveTo(4.9f, 5.9f, 8.2f, 3.5f, 12f, 3.5f)
+            curveTo(16.7f, 3.5f, 20.5f, 7.3f, 20.5f, 12f)
+            curveTo(20.5f, 16.7f, 16.7f, 20.5f, 12f, 20.5f)
+            curveTo(7.9f, 20.5f, 4.4f, 17.6f, 3.65f, 13.7f)
+            moveTo(3.4f, 5.8f)
+            lineTo(3.6f, 9.8f)
+            lineTo(7.6f, 9.4f)
+            moveTo(12f, 7.8f)
+            lineTo(12f, 12.2f)
+            lineTo(15.2f, 14.1f)
         }
     }.build()
 }

@@ -51,6 +51,8 @@ import java.util.Locale
 fun ActorDetailsDialog(
     actor: ActorEntity,
     stashDbApiKey: String,
+    secondaryApiKey: String = "",
+    extraCandidateImages: List<String> = emptyList(),
     existingNames: List<String> = emptyList(),
     showDeleteOption: Boolean = true,
     onDismiss: () -> Unit,
@@ -65,21 +67,23 @@ fun ActorDetailsDialog(
     var posY by remember(actor.id) { mutableFloatStateOf(actor.imagePositionY.coerceIn(0f, 100f)) }
     var zoom by remember(actor.id) { mutableFloatStateOf(actor.imageZoom.coerceIn(1.0f, 3.0f)) }
 
-    val initialActorImages: List<String> = remember(actor.id) {
-        val list = mutableListOf<String>()
-        if (actor.imageUrl.isNotBlank()) list.add(actor.imageUrl)
-        if (!actor.originalImageUrl.isNullOrBlank() && !list.contains(actor.originalImageUrl)) {
-            list.add(actor.originalImageUrl!!)
+    val initialActorImages: List<String> = remember(actor.id, actor.imageUrl, actor.originalImageUrl, extraCandidateImages) {
+        val list = LinkedHashSet<String>()
+        if (actor.imageUrl.isNotBlank()) list.add(actor.imageUrl.trim())
+        if (!actor.originalImageUrl.isNullOrBlank()) list.add(actor.originalImageUrl!!.trim())
+        extraCandidateImages.forEach { url ->
+            val clean = url.trim()
+            if (clean.isNotEmpty()) list.add(clean)
         }
-        list
+        list.toList()
     }
     var editedName by remember(actor.id) { mutableStateOf(actor.name) }
     var editedImageUrl by remember(actor.id) { mutableStateOf(actor.imageUrl) }
     var selectedImageUrl by remember(actor.id) { mutableStateOf(actor.imageUrl) }
     var pendingPastedImageUrl by remember(actor.id) { mutableStateOf<String?>(null) }
-    var fetchedImages by remember(actor.id) { mutableStateOf<List<String>>(initialActorImages) }
-    var hasFetchedRemoteImages by remember(actor.id) { mutableStateOf(false) }
-    var isFetchingImages by remember(actor.id) { mutableStateOf(false) }
+    var fetchedImages by remember(actor.id, actor.isJavStash) { mutableStateOf<List<String>>(initialActorImages) }
+    var hasFetchedRemoteImages by remember(actor.id, actor.isJavStash) { mutableStateOf(false) }
+    var isFetchingImages by remember(actor.id, actor.isJavStash) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     var resetRotationTarget by remember { mutableFloatStateOf(0f) }
     val resetRotation by animateFloatAsState(
@@ -127,9 +131,9 @@ fun ActorDetailsDialog(
             if (!fetchedImages.contains(candidateUrl)) {
                 fetchedImages = listOf(candidateUrl) + fetchedImages
             }
-            posX = 50f
-            posY = 0f
-            zoom = 1.0f
+            posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
+            posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
+            zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
             pendingPastedImageUrl = null
             isAdjustMode = true
         } else {
@@ -137,27 +141,30 @@ fun ActorDetailsDialog(
         }
     }
 
-    LaunchedEffect(actor.id, isAdjustMode) {
-        if (isAdjustMode && !hasFetchedRemoteImages && stashDbApiKey.isNotBlank()) {
+    LaunchedEffect(actor.id, actor.isJavStash, isAdjustMode) {
+        if (isAdjustMode && !hasFetchedRemoteImages && (stashDbApiKey.isNotBlank() || secondaryApiKey.isNotBlank())) {
             isFetchingImages = true
             try {
                 val imgs = StashDbApiService.fetchPerformerAllImages(
                     stashDbId = actor.stashDbId,
                     performerName = actor.name,
                     apiKey = stashDbApiKey,
-                    isJavStash = actor.isJavStash
+                    isJavStash = actor.isJavStash,
+                    secondaryApiKey = secondaryApiKey
                 )
-                val combined = mutableListOf<String>()
-                if (actor.imageUrl.isNotBlank()) combined.add(actor.imageUrl)
-                if (!actor.originalImageUrl.isNullOrBlank() && !combined.contains(actor.originalImageUrl)) {
-                    combined.add(actor.originalImageUrl!!)
+                val combined = LinkedHashSet<String>()
+                if (selectedImageUrl.isNotBlank()) combined.add(selectedImageUrl.trim())
+                if (actor.imageUrl.isNotBlank()) combined.add(actor.imageUrl.trim())
+                if (!actor.originalImageUrl.isNullOrBlank()) combined.add(actor.originalImageUrl!!.trim())
+                extraCandidateImages.forEach { url ->
+                    val clean = url.trim()
+                    if (clean.isNotEmpty()) combined.add(clean)
                 }
                 imgs.forEach { url ->
-                    if (url.isNotBlank() && !combined.contains(url)) {
-                        combined.add(url)
-                    }
+                    val clean = url.trim()
+                    if (clean.isNotEmpty()) combined.add(clean)
                 }
-                fetchedImages = combined.distinct()
+                fetchedImages = combined.distinctBy { it.substringBefore('#').trim() }
                 hasFetchedRemoteImages = true
             } catch (_: Exception) {
                 // Graceful fallback on network or parsing failure
@@ -244,9 +251,9 @@ fun ActorDetailsDialog(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             resetRotationTarget -= 360f
-                            posX = 50f
-                            posY = 0f
-                            zoom = 1.0f
+                            posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
+                            posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
+                            zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
                             selectedImageUrl = editedImageUrl.ifBlank { actor.imageUrl }
                         },
                         modifier = Modifier.testTag("adjust_photo_reset_button")
@@ -424,18 +431,7 @@ fun ActorDetailsDialog(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .privacyImageBlur(isBetaTest)
-                                    .then(
-                                        if (z > 1.02f) {
-                                            Modifier.graphicsLayer {
-                                                val maxX = size.width * (z - 1f) / 2f
-                                                val maxY = size.height * (z - 1f) / 2f
-                                                scaleX = z
-                                                scaleY = z
-                                                translationX = -biasX * maxX
-                                                translationY = -biasY * maxY
-                                            }
-                                        } else Modifier
-                                    )
+                                    .applyActorZoomAndPan(z, biasX, biasY)
                             )
                             if (isBetaTest) {
                                 Box(
@@ -586,6 +582,11 @@ fun ActorDetailsDialog(
                                         skeletonBorder = skeletonBorder,
                                         isBetaTest = isBetaTest,
                                         onSelect = {
+                                            if (imgUrl != selectedImageUrl) {
+                                                posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
+                                                posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
+                                                zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
+                                            }
                                             selectedImageUrl = imgUrl
                                             editedImageUrl = imgUrl
                                         }
@@ -609,6 +610,14 @@ fun ActorDetailsDialog(
                                 }
                             }
                         }
+                    } else if (hasFetchedRemoteImages && fetchedImages.size <= 1) {
+                        Text(
+                            text = "No extra performer photos found on JAVStash or StashDB",
+                            fontSize = 11.sp,
+                            color = palette.textMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }

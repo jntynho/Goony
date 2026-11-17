@@ -137,6 +137,14 @@ fun StudioScreen(
     val hideJavVr by viewModel.hideJavVr.collectAsStateWithLifecycle()
     val effectiveHideCompilations = effectiveIsJavStash && hideJavCompilations
     val effectiveHideVr = effectiveIsJavStash && hideJavVr
+    val effectiveHideUpcoming = settings.hideUpcomingJavScenes
+    val currentStudioFilterSignature = remember(
+        settings.enableStudioFilter,
+        settings.blockedStudioNames,
+        settings.blockedStudioIds
+    ) {
+        viewModel.buildStudioFilterSignature(settings)
+    }
 
     val screenKey = remember(studioId, studioName, effectiveIsJavStash) {
         "${if (effectiveIsJavStash) "jav" else "stash"}_${studioId.orEmpty().trim()}_${studioName.trim().lowercase()}"
@@ -238,11 +246,19 @@ fun StudioScreen(
         }
     }
 
-    var lastRequestedNextPage by remember(screenKey, currentSort, debouncedPerformerQuery) {
+    var lastRequestedNextPage by remember(
+        screenKey,
+        currentSort,
+        debouncedPerformerQuery,
+        effectiveHideCompilations,
+        effectiveHideVr,
+        effectiveHideUpcoming,
+        currentStudioFilterSignature
+    ) {
         mutableIntStateOf(initialCache?.currentPage ?: 1)
     }
 
-    suspend fun loadPage(page: Int, append: Boolean) {
+    suspend fun loadPage(startPage: Int, append: Boolean) {
         if (isFetchingPage) return
         val apiKey = if (effectiveIsJavStash) {
             settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
@@ -277,49 +293,108 @@ fun StudioScreen(
             }
 
             if (targetId.isNotBlank()) {
-                val res = StashDbApiService.queryStudioScenesWithPerformerFilter(
-                    studioId = targetId,
-                    performerQuery = debouncedPerformerQuery,
-                    apiKey = apiKey,
-                    page = page,
-                    perPage = 24,
-                    providedChildIds = resolvedChildIds,
-                    blockMalePerformers = settings.blockMalePerformers,
-                    sortMode = currentSort,
-                    isJavStash = effectiveIsJavStash
-                )
-                val queryResult = res.getOrNull()
-                if (queryResult != null) {
-                    val fetched = queryResult.scenes
-                    val updatedScenes = if (append) {
-                        (scenes + fetched).distinctBy { it.id }
-                    } else {
-                        fetched
-                    }
-                    val updatedCanLoadMore = queryResult.scenes.isNotEmpty() &&
-                        (page * 24 < queryResult.count || queryResult.scenes.size >= 24)
-                    scenes = updatedScenes
-                    currentPage = page
-                    lastRequestedNextPage = page
-                    canLoadMore = updatedCanLoadMore
-                    viewModel.putStudioScreenCache(
-                        screenKey,
-                        MainViewModel.StudioScreenCacheEntry(
-                            resolvedStudioId = targetId,
-                            resolvedChildIds = resolvedChildIds,
-                            scenes = updatedScenes,
-                            currentPage = page,
-                            canLoadMore = updatedCanLoadMore,
-                            sexMexNextPageUrl = sexMexNextPageUrl,
-                            sortMode = currentSort,
-                            performerQuery = debouncedPerformerQuery,
-                            blockMalePerformers = settings.blockMalePerformers
-                        )
+                var pageToFetch = startPage
+                var accumulatedScenes = if (append) scenes else emptyList()
+                var extraPagesFetched = 0
+                val hasStudioFilter = settings.enableStudioFilter &&
+                    (settings.blockedStudioNames.isNotEmpty() || settings.blockedStudioIds.isNotEmpty())
+                val maxExtraAutoPages = if (
+                    effectiveHideCompilations ||
+                    effectiveHideVr ||
+                    effectiveHideUpcoming ||
+                    hasStudioFilter
+                ) 4 else 0
+                val localPerfQuery = performerSearchQuery.trim().lowercase()
+
+                while (true) {
+                    val res = StashDbApiService.queryStudioScenesWithPerformerFilter(
+                        studioId = targetId,
+                        performerQuery = debouncedPerformerQuery,
+                        apiKey = apiKey,
+                        page = pageToFetch,
+                        perPage = 24,
+                        providedChildIds = resolvedChildIds,
+                        blockMalePerformers = settings.blockMalePerformers,
+                        sortMode = currentSort,
+                        isJavStash = effectiveIsJavStash
                     )
-                } else if (!append) {
-                    errorMessage = res.exceptionOrNull()?.message ?: "Failed to load studio scenes"
-                    scenes = emptyList()
-                    canLoadMore = false
+                    val queryResult = res.getOrNull()
+                    if (queryResult != null) {
+                        val fetched = queryResult.scenes.filterNot { scene ->
+                            viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) ||
+                                viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                        }
+                        val beforeIds = if (append || extraPagesFetched > 0) {
+                            accumulatedScenes.mapTo(HashSet(accumulatedScenes.size)) { it.id }
+                        } else {
+                            emptySet()
+                        }
+                        val newlyAddedScenes = if (beforeIds.isEmpty()) fetched else fetched.filter { it.id !in beforeIds }
+                        accumulatedScenes = if (append || extraPagesFetched > 0) {
+                            (accumulatedScenes + fetched).distinctBy { it.id }
+                        } else {
+                            fetched
+                        }
+                        val updatedCanLoadMore = queryResult.scenes.isNotEmpty() &&
+                            (pageToFetch * 24 < queryResult.count || queryResult.scenes.size >= 24)
+                        scenes = accumulatedScenes
+                        currentPage = pageToFetch
+                        lastRequestedNextPage = pageToFetch
+                        canLoadMore = updatedCanLoadMore
+                        viewModel.putStudioScreenCache(
+                            screenKey,
+                            MainViewModel.StudioScreenCacheEntry(
+                                resolvedStudioId = targetId,
+                                resolvedChildIds = resolvedChildIds,
+                                scenes = accumulatedScenes,
+                                currentPage = pageToFetch,
+                                canLoadMore = updatedCanLoadMore,
+                                sexMexNextPageUrl = sexMexNextPageUrl,
+                                sortMode = currentSort,
+                                performerQuery = debouncedPerformerQuery,
+                                blockMalePerformers = settings.blockMalePerformers,
+                                hideCompilations = effectiveHideCompilations,
+                                hideVr = effectiveHideVr,
+                                hideUpcoming = effectiveHideUpcoming,
+                                studioFilterSignature = currentStudioFilterSignature
+                            )
+                        )
+
+                        val visibleAccumulatedCount = accumulatedScenes.count { scene ->
+                            val matchesPerf = localPerfQuery.isEmpty() ||
+                                (if (settings.blockMalePerformers) scene.femalePerformers else scene.allPerformers.ifEmpty { scene.femalePerformers })
+                                    .any { it.name.lowercase().contains(localPerfQuery) } ||
+                                scene.title.lowercase().contains(localPerfQuery)
+                            val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
+                            val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
+                            val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
+                            matchesPerf && matchesComp && matchesVr && matchesUpcoming
+                        }
+
+                        val shouldAutoFetchMore = (
+                            effectiveHideCompilations ||
+                                effectiveHideVr ||
+                                effectiveHideUpcoming ||
+                                hasStudioFilter
+                            ) &&
+                            updatedCanLoadMore &&
+                            extraPagesFetched < maxExtraAutoPages &&
+                            ((!append && visibleAccumulatedCount < 10) || (append && newlyAddedScenes.isEmpty()))
+
+                        if (shouldAutoFetchMore) {
+                            extraPagesFetched++
+                            pageToFetch++
+                        } else {
+                            break
+                        }
+                    } else {
+                        if (!append && extraPagesFetched == 0) {
+                            errorMessage = res.exceptionOrNull()?.message ?: "Failed to load studio scenes"
+                            scenes = emptyList()
+                            canLoadMore = false
+                        }
+                        break
+                    }
                 }
             } else {
                 if (!append) {
@@ -343,13 +418,26 @@ fun StudioScreen(
         }
     }
 
-    LaunchedEffect(screenKey, currentSort, debouncedPerformerQuery, settings.blockMalePerformers) {
+    LaunchedEffect(
+        screenKey,
+        currentSort,
+        debouncedPerformerQuery,
+        settings.blockMalePerformers,
+        effectiveHideCompilations,
+        effectiveHideVr,
+        effectiveHideUpcoming,
+        currentStudioFilterSignature
+    ) {
         val latestCache = viewModel.getStudioScreenCache(screenKey)
         val isCacheValid = latestCache != null &&
             latestCache.scenes.isNotEmpty() &&
             latestCache.sortMode == currentSort &&
             latestCache.performerQuery == debouncedPerformerQuery &&
-            latestCache.blockMalePerformers == settings.blockMalePerformers
+            latestCache.blockMalePerformers == settings.blockMalePerformers &&
+            latestCache.hideCompilations == effectiveHideCompilations &&
+            latestCache.hideVr == effectiveHideVr &&
+            latestCache.hideUpcoming == effectiveHideUpcoming &&
+            latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
             activeOverlayCardId = null
             viewModel.saveScrollPosition(scrollKey, 0, 0)
@@ -357,32 +445,32 @@ fun StudioScreen(
                 gridState.scrollToItem(0)
             }
             coroutineScope.launch {
-                loadPage(page = 1, append = false)
+                loadPage(startPage = 1, append = false)
             }
         }
     }
 
-    // Instant client-side performer & JAVStash filtering while typing or alongside remote results
+    // Instant client-side performer, release-visibility & JAVStash filtering + released-first ordering
     val displayedScenes = remember(
         scenes,
         performerSearchQuery,
+        currentSort,
         settings.blockMalePerformers,
         effectiveHideCompilations,
-        effectiveHideVr
+        effectiveHideVr,
+        effectiveHideUpcoming,
+        settings.enableStudioFilter,
+        settings.blockedStudioNames,
+        settings.blockedStudioIds
     ) {
         val q = performerSearchQuery.trim().lowercase()
-        val filteredByJav = if (effectiveHideCompilations || effectiveHideVr) {
-            scenes.filter { scene ->
-                (!effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)) &&
-                    (!effectiveHideVr || !StashDbApiService.isVrScene(scene))
-            }
-        } else {
-            scenes
-        }
-        if (q.isEmpty()) {
-            filteredByJav
-        } else {
-            filteredByJav.filter { scene ->
+        val filtered = scenes.filter { scene ->
+            val isAllowedStudio = !viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) &&
+                !viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+            val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
+            val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
+            val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
+            val matchesPerformer = q.isEmpty() || run {
                 val searchablePerformers = if (settings.blockMalePerformers) {
                     scene.femalePerformers
                 } else {
@@ -391,6 +479,13 @@ fun StudioScreen(
                 searchablePerformers.any { it.name.lowercase().contains(q) } ||
                     scene.title.lowercase().contains(q)
             }
+            isAllowedStudio && matchesComp && matchesVr && matchesUpcoming && matchesPerformer
+        }
+        when (currentSort) {
+            StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
+            StashSceneSortMode.TRENDING,
+            StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
+            else -> filtered
         }
     }
 
@@ -408,7 +503,15 @@ fun StudioScreen(
 
     // Smart infinite scroll: observe layout + updated displayedScenes state inside snapshotFlow and launch loadPage
     // in coroutineScope so setting isLoadingMore/isFetchingPage never cancels the in-flight request.
-    LaunchedEffect(gridState, screenKey, currentSort, debouncedPerformerQuery) {
+    LaunchedEffect(
+        gridState,
+        screenKey,
+        currentSort,
+        debouncedPerformerQuery,
+        effectiveHideCompilations,
+        effectiveHideVr,
+        effectiveHideUpcoming
+    ) {
         snapshotFlow {
             val visibleSceneItems = gridState.layoutInfo.visibleItemsInfo.filter { info ->
                 val k = info.key.toString()
@@ -433,7 +536,7 @@ fun StudioScreen(
             if (nextPageToLoad != null && !isFetchingPage && lastRequestedNextPage < nextPageToLoad) {
                 lastRequestedNextPage = nextPageToLoad
                 coroutineScope.launch {
-                    loadPage(page = nextPageToLoad, append = true)
+                    loadPage(startPage = nextPageToLoad, append = true)
                 }
             }
         }
@@ -604,7 +707,7 @@ fun StudioScreen(
                                 contentDescription = "Sort Scenes",
                                 tint = palette.textPrimary
                             )
-                            if (effectiveHideCompilations || effectiveHideVr) {
+                            if (effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -688,7 +791,7 @@ fun StudioScreen(
                             } else {
                                 TextButton(
                                     onClick = {
-                                        coroutineScope.launch { loadPage(page = 1, append = false) }
+                                        coroutineScope.launch { loadPage(startPage = 1, append = false) }
                                     }
                                 ) {
                                     Text("Retry", color = accent, fontWeight = FontWeight.Bold)
@@ -962,13 +1065,13 @@ fun StudioScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (effectiveIsJavStash) "Sort & Filter" else "Sort by",
+                        text = "Sort & Filter",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
                     )
                     AnimatedVisibility(
-                        visible = effectiveIsJavStash && (effectiveHideCompilations || effectiveHideVr),
+                        visible = (effectiveIsJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150))
                     ) {
@@ -980,6 +1083,7 @@ fun StudioScreen(
                                 .clickable {
                                     viewModel.setJavHideCompilations(false)
                                     viewModel.setJavHideVr(false)
+                                    viewModel.setHideUpcomingJavScenes(false)
                                 }
                                 .padding(horizontal = 12.dp)
                                 .testTag("studio_javstash_reset_filters_button"),
@@ -1039,27 +1143,27 @@ fun StudioScreen(
                     }
                 }
 
-                if (effectiveIsJavStash) {
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(vertical = 14.dp)
-                    )
+                HorizontalDivider(
+                    color = palette.border.copy(alpha = 0.4f),
+                    modifier = Modifier.padding(vertical = 14.dp)
+                )
 
-                    Text(
-                        text = "JAVStash Filters",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textMuted,
-                        letterSpacing = 0.4.sp,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
+                Text(
+                    text = if (effectiveIsJavStash) "JAVStash Filters" else "Release Filters",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textMuted,
+                    letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (effectiveIsJavStash) {
                         StudioSheetToggleRow(
                             label = "Hide Compilations",
                             checked = hideJavCompilations,
@@ -1082,6 +1186,17 @@ fun StudioScreen(
                             testTag = "studio_javstash_toggle_hide_vr"
                         )
                     }
+
+                    StudioSheetToggleRow(
+                        label = "Hide Upcoming",
+                        checked = effectiveHideUpcoming,
+                        onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                        accent = accent,
+                        textColor = palette.textPrimary,
+                        trackOffColor = palette.surface,
+                        borderOffColor = palette.border,
+                        testTag = "studio_javstash_toggle_hide_upcoming"
+                    )
                 }
             }
         }

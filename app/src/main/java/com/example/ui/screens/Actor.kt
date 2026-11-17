@@ -66,6 +66,7 @@ import com.example.ui.components.AppTophead
 import com.example.ui.components.NavIconType
 import com.example.ui.components.PrivacyScrim
 import com.example.ui.components.ShimmerBrush
+import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -120,6 +121,7 @@ fun ActorScreen(
     val hideJavVr by viewModel.hideJavVr.collectAsStateWithLifecycle()
     val effectiveHideCompilations = isJavStash && hideJavCompilations
     val effectiveHideVr = isJavStash && hideJavVr
+    val effectiveHideUpcoming = settings.hideUpcomingJavScenes
 
     val actorCacheKey = remember(performer.id, cleanDisplayName, isJavStash) {
         "${if (isJavStash) "jav" else "stash"}_${performer.id.trim()}_${cleanDisplayName.lowercase()}"
@@ -131,18 +133,12 @@ fun ActorScreen(
 
     val matchedActorEntity by remember(allActors, cleanDisplayName, performer.id, performer.name, customEditedActorId) {
         derivedStateOf {
-            val perfId = performer.id.trim()
-            val rawName = performer.name.trim()
-            allActors.firstOrNull { actor ->
-                (customEditedActorId != null && actor.id == customEditedActorId) ||
-                    (perfId.isNotBlank() &&
-                        !perfId.startsWith("sexmex:", ignoreCase = true) &&
-                        !actor.stashDbId.isNullOrBlank() &&
-                        actor.stashDbId == perfId) ||
-                    (perfId.isNotBlank() && actor.id.isNotBlank() && actor.id == perfId) ||
-                    actor.name.trim().equals(cleanDisplayName.trim(), ignoreCase = true) ||
-                    actor.name.trim().equals(rawName, ignoreCase = true)
-            }
+            customEditedActorId?.let { id -> allActors.firstOrNull { it.id == id } }
+                ?: com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
+                    actors = allActors,
+                    id = performer.id,
+                    name = cleanDisplayName.ifBlank { performer.name }
+                )
         }
     }
     val isFavorited = matchedActorEntity != null
@@ -239,7 +235,8 @@ fun ActorScreen(
         currentSort,
         debouncedStudioQuery,
         effectiveHideCompilations,
-        effectiveHideVr
+        effectiveHideVr,
+        effectiveHideUpcoming
     ) {
         mutableIntStateOf(initialCache?.currentPage ?: 1)
     }
@@ -287,7 +284,12 @@ fun ActorScreen(
                 var extraPagesFetched = 0
                 val hasStudioFilter = settings.enableStudioFilter &&
                     (settings.blockedStudioNames.isNotEmpty() || settings.blockedStudioIds.isNotEmpty())
-                val maxExtraAutoPages = if (effectiveHideCompilations || effectiveHideVr || hasStudioFilter) 4 else 0
+                val maxExtraAutoPages = if (
+                    effectiveHideCompilations ||
+                    effectiveHideVr ||
+                    effectiveHideUpcoming ||
+                    hasStudioFilter
+                ) 4 else 0
                 val localStudioQuery = studioSearchQuery.trim().lowercase()
 
                 while (true) {
@@ -356,6 +358,7 @@ fun ActorScreen(
                                 blockMalePerformers = settings.blockMalePerformers,
                                 hideCompilations = effectiveHideCompilations,
                                 hideVr = effectiveHideVr,
+                                hideUpcoming = effectiveHideUpcoming,
                                 studioFilterSignature = currentStudioFilterSignature
                             )
                         )
@@ -367,10 +370,16 @@ fun ActorScreen(
                                 scene.title.lowercase().contains(localStudioQuery)
                             val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
                             val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
-                            matchesStudio && matchesComp && matchesVr
+                            val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
+                            matchesStudio && matchesComp && matchesVr && matchesUpcoming
                         }
 
-                        val shouldAutoFetchMore = (effectiveHideCompilations || effectiveHideVr || hasStudioFilter) &&
+                        val shouldAutoFetchMore = (
+                            effectiveHideCompilations ||
+                                effectiveHideVr ||
+                                effectiveHideUpcoming ||
+                                hasStudioFilter
+                            ) &&
                             updatedCanLoadMore &&
                             extraPagesFetched < maxExtraAutoPages &&
                             ((!append && visibleAccumulatedCount < 10) || (append && newlyAddedScenes.isEmpty()))
@@ -444,6 +453,7 @@ fun ActorScreen(
         settings.blockMalePerformers,
         effectiveHideCompilations,
         effectiveHideVr,
+        effectiveHideUpcoming,
         currentStudioFilterSignature
     ) {
         val latestCache = viewModel.getActorScreenCache(actorCacheKey)
@@ -454,6 +464,7 @@ fun ActorScreen(
             latestCache.blockMalePerformers == settings.blockMalePerformers &&
             latestCache.hideCompilations == effectiveHideCompilations &&
             latestCache.hideVr == effectiveHideVr &&
+            latestCache.hideUpcoming == effectiveHideUpcoming &&
             latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
             activeOverlayCardId = null
@@ -465,18 +476,20 @@ fun ActorScreen(
         }
     }
 
-    // Instant client-side studio block + search + JAVStash compilation/VR filtering alongside remote results
+    // Instant client-side studio block + search + release/JAVStash filtering & released-first ordering
     val displayedScenes = remember(
         scenes,
         studioSearchQuery,
+        currentSort,
         effectiveHideCompilations,
         effectiveHideVr,
+        effectiveHideUpcoming,
         settings.enableStudioFilter,
         settings.blockedStudioNames,
         settings.blockedStudioIds
     ) {
         val q = studioSearchQuery.trim().lowercase()
-        scenes.filter { scene ->
+        val filtered = scenes.filter { scene ->
             val isAllowedStudio = !viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) &&
                 !viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
             val matchesStudio = q.isEmpty() ||
@@ -485,7 +498,14 @@ fun ActorScreen(
                 scene.title.lowercase().contains(q)
             val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
             val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
-            isAllowedStudio && matchesStudio && matchesComp && matchesVr
+            val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
+            isAllowedStudio && matchesStudio && matchesComp && matchesVr && matchesUpcoming
+        }
+        when (currentSort) {
+            StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
+            StashSceneSortMode.TRENDING,
+            StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
+            else -> filtered
         }
     }
 
@@ -509,7 +529,8 @@ fun ActorScreen(
         currentSort,
         debouncedStudioQuery,
         effectiveHideCompilations,
-        effectiveHideVr
+        effectiveHideVr,
+        effectiveHideUpcoming
     ) {
         snapshotFlow {
             val visibleSceneItems = gridState.layoutInfo.visibleItemsInfo.filter { info ->
@@ -583,10 +604,16 @@ fun ActorScreen(
         }
     }
 
-    val effectiveAvatarUrl = immediateAvatarUrl ?: resolvedAvatarUrl.orEmpty()
-    val effectivePosX = matchedActorEntity?.imagePositionX ?: 50f
-    val effectivePosY = matchedActorEntity?.imagePositionY ?: 0f
-    val effectiveZoom = matchedActorEntity?.imageZoom ?: 1.0f
+    val resolvedFraming = remember(matchedActorEntity, immediateAvatarUrl, resolvedAvatarUrl) {
+        com.example.data.util.ActorPhotoFraming.resolveFraming(
+            savedActor = matchedActorEntity,
+            fallbackImageUrl = immediateAvatarUrl ?: resolvedAvatarUrl
+        )
+    }
+    val effectiveAvatarUrl = resolvedFraming.imageUrl
+    val effectivePosX = resolvedFraming.posX
+    val effectivePosY = resolvedFraming.posY
+    val effectiveZoom = resolvedFraming.zoom
 
     val onToggleFavoriteActor: () -> Unit = {
         viewModel.toggleSaveActor(
@@ -629,16 +656,18 @@ fun ActorScreen(
                 },
                 showBorder = false,
                 actions = {
-                    // Edit Button (Opens ActorDetailsDialog for photo/framing/name customization)
-                    IconButton(
-                        onClick = { showEditDialog = true },
-                        modifier = Modifier.testTag("actor_screen_edit_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.EDIT),
-                            contentDescription = "Edit Actor",
-                            tint = palette.textPrimary
-                        )
+                    // Edit Button (Opens ActorDetailsDialog for favorited actors only)
+                    if (isFavorited) {
+                        IconButton(
+                            onClick = { showEditDialog = true },
+                            modifier = Modifier.testTag("actor_screen_edit_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.EDIT),
+                                contentDescription = "Edit Actor",
+                                tint = palette.textPrimary
+                            )
+                        }
                     }
 
                     // Sort & Filter Button (Opens clean BottomSheet)
@@ -652,7 +681,7 @@ fun ActorScreen(
                                 contentDescription = "Sort Scenes",
                                 tint = palette.textPrimary
                             )
-                            if (effectiveHideCompilations || effectiveHideVr) {
+                            if (effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -894,13 +923,13 @@ fun ActorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (isJavStash) "Sort & Filter" else "Sort by",
+                        text = "Sort & Filter",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
                     )
                     AnimatedVisibility(
-                        visible = isJavStash && (effectiveHideCompilations || effectiveHideVr),
+                        visible = (isJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150))
                     ) {
@@ -912,6 +941,7 @@ fun ActorScreen(
                                 .clickable {
                                     viewModel.setJavHideCompilations(false)
                                     viewModel.setJavHideVr(false)
+                                    viewModel.setHideUpcomingJavScenes(false)
                                 }
                                 .padding(horizontal = 12.dp)
                                 .testTag("javstash_reset_filters_button"),
@@ -971,27 +1001,27 @@ fun ActorScreen(
                     }
                 }
 
-                if (isJavStash) {
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(vertical = 14.dp)
-                    )
+                HorizontalDivider(
+                    color = palette.border.copy(alpha = 0.4f),
+                    modifier = Modifier.padding(vertical = 14.dp)
+                )
 
-                    Text(
-                        text = "JAVStash Filters",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textMuted,
-                        letterSpacing = 0.4.sp,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
+                Text(
+                    text = if (isJavStash) "JAVStash Filters" else "Release Filters",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textMuted,
+                    letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isJavStash) {
                         ActorSheetToggleRow(
                             label = "Hide Compilations",
                             checked = hideJavCompilations,
@@ -1014,46 +1044,69 @@ fun ActorScreen(
                             testTag = "javstash_toggle_hide_vr"
                         )
                     }
+
+                    ActorSheetToggleRow(
+                        label = "Hide Upcoming",
+                        checked = effectiveHideUpcoming,
+                        onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                        accent = accent,
+                        textColor = palette.textPrimary,
+                        trackOffColor = palette.surface,
+                        borderOffColor = palette.border,
+                        testTag = "javstash_toggle_hide_upcoming"
+                    )
                 }
             }
         }
     }
 
-    if (showEditDialog) {
-        val currentSavedEntity = matchedActorEntity
-        val targetEntity = currentSavedEntity ?: remember(
-            performer.id,
-            resolvedPerformerId,
-            cleanDisplayName,
-            effectiveAvatarUrl,
-            isJavStash
-        ) {
-            val cleanStashDbId = resolvedPerformerId.ifBlank {
-                performer.id.takeIf {
-                    it.isNotBlank() &&
-                        !it.startsWith("sexmex:", ignoreCase = true) &&
-                        !it.startsWith("http", ignoreCase = true)
-                }.orEmpty()
-            }.ifBlank { null }
-            ActorEntity(
-                id = UUID.randomUUID().toString(),
-                stashDbId = cleanStashDbId,
-                name = cleanDisplayName,
-                imageUrl = effectiveAvatarUrl,
-                originalImageUrl = performer.imageUrl ?: effectiveAvatarUrl.ifBlank { null },
-                isJavStash = isJavStash
+    if (showEditDialog && matchedActorEntity != null) {
+        val currentSavedEntity = matchedActorEntity!!
+        val effectiveIsJavStash = isJavStash || currentSavedEntity.isJavStash
+        val cleanFallbackStashDbId = resolvedPerformerId.ifBlank {
+            performer.id.takeIf {
+                it.isNotBlank() &&
+                    !it.startsWith("sexmex:", ignoreCase = true) &&
+                    !it.startsWith("http", ignoreCase = true) &&
+                    !it.startsWith("actor_", ignoreCase = true)
+            }.orEmpty()
+        }.ifBlank { null }
+
+        val targetEntity = currentSavedEntity.copy(
+            stashDbId = currentSavedEntity.stashDbId?.takeIf { it.isNotBlank() } ?: cleanFallbackStashDbId,
+            isJavStash = effectiveIsJavStash
+        )
+
+        val javApiKey = settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
+        val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
+        val activeApiKey = if (effectiveIsJavStash) javApiKey else stashApiKey
+        val secondaryApiKey = if (effectiveIsJavStash) stashApiKey else javApiKey
+
+        val extraPerformerPortraits = remember(scenes, cleanDisplayName, resolvedPerformerId, performer.id) {
+            val targetIds = setOfNotNull(
+                resolvedPerformerId.takeIf { it.isNotBlank() },
+                performer.id.takeIf { it.isNotBlank() }
             )
+            scenes.asSequence()
+                .flatMap { (it.allPerformers + it.femalePerformers).asSequence() }
+                .filter { p ->
+                    (p.id.isNotBlank() && p.id in targetIds) ||
+                        cleanPerformerName(p.name).equals(cleanDisplayName, ignoreCase = true)
+                }
+                .flatMap { p -> (listOfNotNull(p.imageUrl) + p.images).asSequence() }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.contains("sexmex", ignoreCase = true) }
+                .distinct()
+                .toList()
         }
-        val activeApiKey = if (isJavStash) {
-            settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
-        } else {
-            settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
-        }
+
         ActorDetailsDialog(
             actor = targetEntity,
             stashDbApiKey = activeApiKey,
+            secondaryApiKey = secondaryApiKey,
+            extraCandidateImages = extraPerformerPortraits,
             existingNames = allActors.map { it.name },
-            showDeleteOption = currentSavedEntity != null,
+            showDeleteOption = true,
             onDismiss = { showEditDialog = false },
             onSave = { updated ->
                 customEditedActorId = updated.id
@@ -1146,20 +1199,7 @@ private fun ActorProfileHeader(
                                 .fillMaxSize()
                                 .graphicsLayer { alpha = imageAlpha }
                                 .privacyImageBlur(isBetaTest)
-                                .then(
-                                    if (z > 1.02f) {
-                                        Modifier.graphicsLayer {
-                                            val maxX = size.width * (z - 1f) / 2f
-                                            val maxY = size.height * (z - 1f) / 2f
-                                            scaleX = z
-                                            scaleY = z
-                                            translationX = -biasX * maxX
-                                            translationY = -biasY * maxY
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                .applyActorZoomAndPan(z, biasX, biasY)
                         )
 
                         if (isBetaTest && !isPainterLoading) {

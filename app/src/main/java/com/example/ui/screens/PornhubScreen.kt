@@ -1193,16 +1193,22 @@ private fun PornhubVideoCard(
     }
 
     val primaryActor = namedPerformers.firstOrNull()
+    val savedActorIndex = com.example.ui.components.LocalSavedActorIndex.current
 
-    val preparedActors = remember(namedPerformers) {
+    val preparedActors = remember(namedPerformers, savedActorIndex) {
         namedPerformers.mapIndexed { idx, chip ->
+            val savedEntity = savedActorIndex.find(name = chip.name)
+            val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
+                savedActor = savedEntity,
+                fallbackImageUrl = chip.avatarUrl
+            )
             PreparedCardActor(
                 realId = "$idx:${chip.name}",
                 name = chip.name,
-                img = chip.avatarUrl.orEmpty(),
-                zoom = 1.0f,
-                biasX = 0f,
-                biasY = 0f
+                img = framing.imageUrl,
+                zoom = framing.zoom,
+                biasX = framing.biasX,
+                biasY = framing.biasY
             )
         }
     }

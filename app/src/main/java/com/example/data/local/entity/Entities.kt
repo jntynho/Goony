@@ -110,7 +110,8 @@ data class SettingsEntity(
     val preferredCaptionLang: String = "en",
     val enableAiCaptionFallback: Boolean = true,
     val translateDescriptions: Boolean = true,
-    val descriptionTargetLang: String = "ar"
+    val descriptionTargetLang: String = "ar",
+    val hideUpcomingJavScenes: Boolean = false
 )
 
 enum class StudioLogoCorner(val label: String, val defaultX: Float, val defaultY: Float) {
@@ -273,6 +274,34 @@ data class SavedCatalogBaselineEntity(
     val knownSceneIds: List<String> = emptyList(),
     val isBaselineInitialized: Boolean = true,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "pending_upcoming_releases")
+data class PendingUpcomingReleaseEntity(
+    @PrimaryKey val id: String, // "${sourceType}_${cleanSourceKey}_${sceneId}"
+    val sourceKey: String,
+    val sourceType: String, // "ACTOR" or "STUDIO"
+    val sourceId: String,
+    val sourceName: String,
+    val sourceImageUrl: String = "",
+    val sceneId: String,
+    val sceneTitle: String,
+    val sceneCode: String? = null,
+    val sceneCoverUrl: String = "",
+    val sceneDate: String? = null,
+    val releaseDateKey: Int, // YYYYMMDD local/catalog calendar date key
+    val studioId: String? = null,
+    val studioName: String? = null,
+    val studioLogo: String? = null,
+    val durationSeconds: Int? = null,
+    val isJavStash: Boolean = false,
+    val actorPositionX: Float = 50f,
+    val actorPositionY: Float = 0f,
+    val actorZoom: Float = 1.0f,
+    val studioBgColorHex: String? = null,
+    val discoveredAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val sceneJson: String = ""
 )
 
 fun serializeStashSceneForNotification(scene: com.example.network.StashScene): String {

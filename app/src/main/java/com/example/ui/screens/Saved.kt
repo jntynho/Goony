@@ -42,8 +42,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.entity.LinkEntity
 import com.example.network.StashDbApiService
-import com.example.network.SubtitleCatScraper
+import com.example.network.StashScene
+import com.example.network.VideoResolvers
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
@@ -52,6 +54,9 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val SavedModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
@@ -68,6 +73,276 @@ enum class SavedSceneSortOption(
     TITLE_AZ("Title (A - Z)", "Alphabetical order from A to Z", AppIconRole.SORT),
     TITLE_ZA("Title (Z - A)", "Alphabetical order from Z to A", AppIconRole.SORT),
     DURATION("Duration", "Longest scene duration first", AppIconRole.MOVIE)
+}
+
+object SavedSceneSortEngine {
+    private val LEADING_TITLE_NOISE_REGEX = Regex("""^[\s\[\]()【】（）［］{}""''“”‘’\-_:.•·|]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+
+    fun isStrictJavScene(scene: StashScene, link: LinkEntity? = null): Boolean {
+        if (StashDbApiService.isExplicitlyNonJavSource(scene)) return false
+        if (scene.isJavStash) return true
+        if (link?.aspectRatio?.equals("JAV", ignoreCase = true) == true) return true
+        return StashDbApiService.isJavScene(scene)
+    }
+
+    fun normalizeSavedScene(scene: StashScene, link: LinkEntity? = null): StashScene {
+        val isJav = isStrictJavScene(scene, link)
+        val strictCode = if (isJav) {
+            StashDbApiService.extractStrictJavCode(scene) ?: scene.code?.takeIf { it.isNotBlank() }
+        } else {
+            scene.code
+        }
+        val resolvedDate = scene.date?.takeIf { it.isNotBlank() } ?: link?.assignedDate?.takeIf { it > 0L }?.let {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it))
+        }
+        return if (scene.isJavStash != isJav || scene.code != strictCode || scene.date != resolvedDate) {
+            scene.copy(
+                isJavStash = isJav,
+                code = strictCode,
+                date = resolvedDate
+            )
+        } else {
+            scene
+        }
+    }
+
+    fun resolveDisplayedCardTitle(scene: StashScene): String {
+        return if (scene.isJavStash) {
+            StashDbApiService.extractStrictJavCode(scene)
+                ?: StashDbApiService.extractJavCode(scene.code, scene.title)?.takeIf { it.isNotBlank() }
+                ?: scene.title
+        } else {
+            scene.title
+        }
+    }
+
+    fun normalizeTitleSortKey(rawTitle: String?): String {
+        val trimmed = rawTitle?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val stripped = trimmed.replace(LEADING_TITLE_NOISE_REGEX, "").trim()
+        val effective = stripped.ifEmpty { trimmed }
+        return effective.replace(WHITESPACE_REGEX, " ").lowercase(Locale.US)
+    }
+
+    fun compareNaturalStrings(a: String, b: String): Int {
+        var ia = 0
+        var ib = 0
+        val na = a.length
+        val nb = b.length
+        while (ia < na && ib < nb) {
+            val ca = a[ia]
+            val cb = b[ib]
+            if (ca.isDigit() && cb.isDigit()) {
+                var za = ia
+                while (za < na && a[za] == '0') za++
+                var zb = ib
+                while (zb < nb && b[zb] == '0') zb++
+
+                var ea = za
+                while (ea < na && a[ea].isDigit()) ea++
+                var eb = zb
+                while (eb < nb && b[eb].isDigit()) eb++
+
+                val lenA = ea - za
+                val lenB = eb - zb
+                if (lenA != lenB) return lenA.compareTo(lenB)
+
+                for (k in 0 until lenA) {
+                    val diff = a[za + k].compareTo(b[zb + k])
+                    if (diff != 0) return diff
+                }
+
+                val rawLenA = ea - ia
+                val rawLenB = eb - ib
+                if (rawLenA != rawLenB) return rawLenA.compareTo(rawLenB)
+
+                ia = ea
+                ib = eb
+            } else {
+                if (ca != cb) return ca.compareTo(cb)
+                ia++
+                ib++
+            }
+        }
+        return (na - ia).compareTo(nb - ib)
+    }
+
+    fun resolveReleaseDateMillis(scene: StashScene, link: LinkEntity? = null): Long? {
+        val rawDate = scene.date?.trim().orEmpty()
+        if (rawDate.isNotEmpty()) {
+            StashDbApiService.parseDateToMillis(rawDate)?.takeIf { it > 0L }?.let { return it }
+            VideoResolvers.parsePornhubDateToMillis(rawDate)?.takeIf { it > 0L }?.let { return it }
+        }
+        return link?.assignedDate?.takeIf { it > 0L }
+    }
+
+    fun sortAndFilterSavedScenes(
+        savedScenes: List<StashScene>,
+        allLinks: List<LinkEntity>,
+        sortOption: SavedSceneSortOption,
+        searchQuery: String = "",
+        blockMalePerformers: Boolean = false
+    ): List<StashScene> {
+        val linksByKey = HashMap<String, LinkEntity>(allLinks.size * 2)
+        val manualCreatedAtByKey = HashMap<String, Long>()
+        for (link in allLinks) {
+            val idKey = link.id.trim().lowercase(Locale.US)
+            if (idKey.isNotEmpty()) {
+                linksByKey[idKey] = link
+            }
+            val stashKey = link.stashDbId?.trim()?.lowercase(Locale.US).orEmpty()
+            if (stashKey.isNotEmpty()) {
+                linksByKey[stashKey] = link
+            } else if (idKey.isNotEmpty()) {
+                manualCreatedAtByKey[idKey] = link.createdAt
+            }
+        }
+
+        val normalizedScenes = savedScenes.map { scene ->
+            val key = scene.id.trim().lowercase(Locale.US)
+            normalizeSavedScene(scene, linksByKey[key])
+        }
+
+        val q = searchQuery.trim().lowercase(Locale.US)
+        val searchFiltered = if (q.isEmpty()) {
+            normalizedScenes
+        } else {
+            normalizedScenes.filter { scene ->
+                val searchablePerformers = if (blockMalePerformers) {
+                    scene.femalePerformers
+                } else {
+                    scene.allPerformers.ifEmpty { scene.femalePerformers }
+                }
+                val displayedTitle = resolveDisplayedCardTitle(scene).lowercase(Locale.US)
+                scene.title.lowercase(Locale.US).contains(q) ||
+                    displayedTitle.contains(q) ||
+                    scene.rawTitle?.lowercase(Locale.US)?.contains(q) == true ||
+                    scene.code?.lowercase(Locale.US)?.contains(q) == true ||
+                    scene.studioName?.lowercase(Locale.US)?.contains(q) == true ||
+                    scene.parentStudioName?.lowercase(Locale.US)?.contains(q) == true ||
+                    searchablePerformers.any { it.name.lowercase(Locale.US).contains(q) }
+            }
+        }
+
+        val indexedScenes = searchFiltered.withIndex().toList()
+
+        return when (sortOption) {
+            SavedSceneSortOption.RECENTLY_SAVED -> searchFiltered
+
+            SavedSceneSortOption.JAV_ONLY -> searchFiltered.filter { scene ->
+                val key = scene.id.trim().lowercase(Locale.US)
+                isStrictJavScene(scene, linksByKey[key])
+            }
+
+            SavedSceneSortOption.ADD_SCENE -> indexedScenes
+                .filter { (_, scene) ->
+                    scene.id.trim().lowercase(Locale.US) in manualCreatedAtByKey
+                }
+                .sortedWith { a, b ->
+                    val timeA = manualCreatedAtByKey[a.value.id.trim().lowercase(Locale.US)] ?: 0L
+                    val timeB = manualCreatedAtByKey[b.value.id.trim().lowercase(Locale.US)] ?: 0L
+                    val cmp = timeB.compareTo(timeA)
+                    if (cmp != 0) cmp else a.index.compareTo(b.index)
+                }
+                .map { it.value }
+
+            SavedSceneSortOption.RELEASE_DATE_NEWEST -> {
+                val todayDateKey = com.example.data.util.SceneReleasePolicy.currentLocalDateKey()
+                val utcTz = java.util.TimeZone.getTimeZone("UTC")
+                indexedScenes
+                    .sortedWith { a, b ->
+                        val linkA = linksByKey[a.value.id.trim().lowercase(Locale.US)]
+                        val linkB = linksByKey[b.value.id.trim().lowercase(Locale.US)]
+                        val dateA = resolveReleaseDateMillis(a.value, linkA)
+                        val dateB = resolveReleaseDateMillis(b.value, linkB)
+                        val keyA = com.example.data.util.SceneReleasePolicy.parseDateKey(a.value.date)
+                            ?: dateA?.let { com.example.data.util.SceneReleasePolicy.currentLocalDateKey(utcTz, it) }
+                        val keyB = com.example.data.util.SceneReleasePolicy.parseDateKey(b.value.date)
+                            ?: dateB?.let { com.example.data.util.SceneReleasePolicy.currentLocalDateKey(utcTz, it) }
+                        val bucketA = when {
+                            keyA == null -> 2
+                            keyA > todayDateKey -> 1
+                            else -> 0
+                        }
+                        val bucketB = when {
+                            keyB == null -> 2
+                            keyB > todayDateKey -> 1
+                            else -> 0
+                        }
+                        when {
+                            bucketA != bucketB -> bucketA.compareTo(bucketB)
+                            bucketA == 0 && dateA != null && dateB != null && dateA != dateB -> dateB.compareTo(dateA)
+                            bucketA == 1 && dateA != null && dateB != null && dateA != dateB -> dateA.compareTo(dateB)
+                            else -> a.index.compareTo(b.index)
+                        }
+                    }
+                    .map { it.value }
+            }
+
+            SavedSceneSortOption.RELEASE_DATE_OLDEST -> indexedScenes
+                .sortedWith { a, b ->
+                    val linkA = linksByKey[a.value.id.trim().lowercase(Locale.US)]
+                    val linkB = linksByKey[b.value.id.trim().lowercase(Locale.US)]
+                    val dateA = resolveReleaseDateMillis(a.value, linkA)
+                    val dateB = resolveReleaseDateMillis(b.value, linkB)
+                    when {
+                        dateA == null && dateB == null -> a.index.compareTo(b.index)
+                        dateA == null -> 1
+                        dateB == null -> -1
+                        dateA != dateB -> dateA.compareTo(dateB)
+                        else -> a.index.compareTo(b.index)
+                    }
+                }
+                .map { it.value }
+
+            SavedSceneSortOption.TITLE_AZ -> indexedScenes
+                .sortedWith { a, b ->
+                    val keyA = normalizeTitleSortKey(resolveDisplayedCardTitle(a.value))
+                    val keyB = normalizeTitleSortKey(resolveDisplayedCardTitle(b.value))
+                    when {
+                        keyA.isEmpty() && keyB.isEmpty() -> a.index.compareTo(b.index)
+                        keyA.isEmpty() -> 1
+                        keyB.isEmpty() -> -1
+                        else -> {
+                            val cmp = compareNaturalStrings(keyA, keyB)
+                            if (cmp != 0) cmp else a.index.compareTo(b.index)
+                        }
+                    }
+                }
+                .map { it.value }
+
+            SavedSceneSortOption.TITLE_ZA -> indexedScenes
+                .sortedWith { a, b ->
+                    val keyA = normalizeTitleSortKey(resolveDisplayedCardTitle(a.value))
+                    val keyB = normalizeTitleSortKey(resolveDisplayedCardTitle(b.value))
+                    when {
+                        keyA.isEmpty() && keyB.isEmpty() -> a.index.compareTo(b.index)
+                        keyA.isEmpty() -> 1
+                        keyB.isEmpty() -> -1
+                        else -> {
+                            val cmp = compareNaturalStrings(keyB, keyA)
+                            if (cmp != 0) cmp else a.index.compareTo(b.index)
+                        }
+                    }
+                }
+                .map { it.value }
+
+            SavedSceneSortOption.DURATION -> indexedScenes
+                .sortedWith { a, b ->
+                    val durA = a.value.durationSeconds?.takeIf { it > 0 }
+                    val durB = b.value.durationSeconds?.takeIf { it > 0 }
+                    when {
+                        durA == null && durB == null -> a.index.compareTo(b.index)
+                        durA == null -> 1
+                        durB == null -> -1
+                        durA != durB -> durB.compareTo(durA)
+                        else -> a.index.compareTo(b.index)
+                    }
+                }
+                .map { it.value }
+        }
+    }
 }
 
 /**
@@ -135,47 +410,6 @@ fun SavedScreen(
             }
     }
 
-    val manualAddSceneMap = remember(allLinks) {
-        buildMap<String, Long> {
-            for (link in allLinks) {
-                if (link.stashDbId.isNullOrBlank()) {
-                    put(link.id.trim().lowercase(), link.createdAt)
-                }
-            }
-        }
-    }
-
-    val searchFilteredScenes = remember(savedCatalogScenes, searchQuery, settings.blockMalePerformers) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) {
-            savedCatalogScenes
-        } else {
-            savedCatalogScenes.filter { scene ->
-                val searchablePerformers = if (settings.blockMalePerformers) {
-                    scene.femalePerformers
-                } else {
-                    scene.allPerformers.ifEmpty { scene.femalePerformers }
-                }
-                scene.title.lowercase().contains(q) ||
-                    scene.code?.lowercase()?.contains(q) == true ||
-                    scene.studioName?.lowercase()?.contains(q) == true ||
-                    scene.parentStudioName?.lowercase()?.contains(q) == true ||
-                    searchablePerformers.any { it.name.lowercase().contains(q) }
-            }
-        }
-    }
-
-    fun isSceneJav(scene: com.example.network.StashScene): Boolean {
-        if (scene.isJavStash) return true
-        if (!StashDbApiService.extractJavCode(scene.code, scene.title).isNullOrBlank()) return true
-        if (!SubtitleCatScraper.extractFirstJavCode(scene.code, scene.title).isNullOrBlank()) return true
-        return false
-    }
-
-    val javScenesCount = remember(savedCatalogScenes) {
-        savedCatalogScenes.count { isSceneJav(it) }
-    }
-
     var previousSort by rememberSaveable { mutableStateOf(currentSort.name) }
     LaunchedEffect(currentSort) {
         if (previousSort != currentSort.name) {
@@ -207,7 +441,7 @@ fun SavedScreen(
         topBar = {
             AppTophead(
                 title = "Saved",
-                subtitle = if (currentSort == SavedSceneSortOption.JAV_ONLY) "Jav Only" else null,
+                subtitle = null,
                 navIconType = NavIconType.BACK,
                 onNavClick = {
                     if (isSearchExpanded) {
@@ -309,23 +543,20 @@ fun SavedScreen(
             },
             label = "saved_scenes_mode_transition"
         ) { activeSortMode ->
-            val modeScenes = remember(searchFilteredScenes, manualAddSceneMap, activeSortMode) {
-                when (activeSortMode) {
-                    SavedSceneSortOption.RECENTLY_SAVED -> searchFilteredScenes
-                    SavedSceneSortOption.JAV_ONLY -> searchFilteredScenes.filter { scene -> isSceneJav(scene) }
-                    SavedSceneSortOption.ADD_SCENE -> searchFilteredScenes
-                        .filter { scene -> scene.id.trim().lowercase() in manualAddSceneMap }
-                        .sortedByDescending { scene -> manualAddSceneMap[scene.id.trim().lowercase()] ?: 0L }
-                    SavedSceneSortOption.RELEASE_DATE_NEWEST -> searchFilteredScenes.sortedByDescending {
-                        StashDbApiService.parseDateToMillis(it.date) ?: 0L
-                    }
-                    SavedSceneSortOption.RELEASE_DATE_OLDEST -> searchFilteredScenes.sortedBy {
-                        StashDbApiService.parseDateToMillis(it.date) ?: Long.MAX_VALUE
-                    }
-                    SavedSceneSortOption.TITLE_AZ -> searchFilteredScenes.sortedBy { it.title.lowercase() }
-                    SavedSceneSortOption.TITLE_ZA -> searchFilteredScenes.sortedByDescending { it.title.lowercase() }
-                    SavedSceneSortOption.DURATION -> searchFilteredScenes.sortedByDescending { it.durationSeconds ?: 0 }
-                }
+            val modeScenes = remember(
+                savedCatalogScenes,
+                allLinks,
+                activeSortMode,
+                searchQuery,
+                settings.blockMalePerformers
+            ) {
+                SavedSceneSortEngine.sortAndFilterSavedScenes(
+                    savedScenes = savedCatalogScenes,
+                    allLinks = allLinks,
+                    sortOption = activeSortMode,
+                    searchQuery = searchQuery,
+                    blockMalePerformers = settings.blockMalePerformers
+                )
             }
 
             if (modeScenes.isEmpty()) {

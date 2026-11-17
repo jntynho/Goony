@@ -33,10 +33,11 @@ data class BackupEncodingResult(
     val bookmarksCount: Int,
     val savedScenesCount: Int,
     val liveModelsCount: Int,
+    val historyScenesCount: Int = 0,
     val includesSettings: Boolean = false
 ) {
     val totalItemsCount: Int
-        get() = linksCount + actorsCount + studiosCount + savedScenesCount + liveModelsCount + bookmarksCount
+        get() = linksCount + actorsCount + studiosCount + savedScenesCount + liveModelsCount + bookmarksCount + historyScenesCount
 }
 
 data class DecodedBackupData(
@@ -46,10 +47,11 @@ data class DecodedBackupData(
     val bookmarkedIds: Set<String>,
     val savedCatalogScenes: List<StashScene>,
     val savedChaturbateModels: List<ChaturbateRoomItem>,
+    val historyScenes: List<StashScene> = emptyList(),
     val settings: SettingsEntity? = null
 ) {
     val totalItemCount: Int
-        get() = links.size + actors.size + studios.size + savedCatalogScenes.size + savedChaturbateModels.size
+        get() = links.size + actors.size + studios.size + savedCatalogScenes.size + savedChaturbateModels.size + historyScenes.size
 }
 
 /**
@@ -161,7 +163,8 @@ object CloudBackupCodec {
         savedCatalogScenes: List<StashScene>,
         savedChaturbateModels: List<ChaturbateRoomItem>,
         settings: SettingsEntity? = null,
-        compress: Boolean = true
+        compress: Boolean = true,
+        historyScenes: List<StashScene> = emptyList()
     ): BackupEncodingResult {
         var strippedImages = 0
         val onStrip: () -> Unit = { strippedImages++ }
@@ -273,10 +276,9 @@ object CloudBackupCodec {
             compactRoot.put("s", studiosArr)
         }
 
-        // 5. Saved Catalog Scenes (compact URL-only metadata + prefix compression)
-        if (savedCatalogScenes.isNotEmpty()) {
+        fun encodeStashSceneArray(scenes: List<StashScene>): JSONArray {
             val scArr = JSONArray()
-            for (sc in savedCatalogScenes) {
+            for (sc in scenes) {
                 val obj = JSONObject()
                 obj.put("i", sc.id)
                 obj.put("t", sc.title)
@@ -290,7 +292,9 @@ object CloudBackupCodec {
                 compressUrlToken(sanitizeExternalUrl(sc.coverUrl, onStrip), prefixes)?.let { obj.put("c", it) }
                 sc.durationSeconds?.takeIf { it > 0 }?.let { obj.put("dur", it) }
                 sc.director?.takeIf { it.isNotBlank() }?.let { obj.put("dir", it) }
-                compressUrlToken(sc.studioUrl?.takeIf { it.isNotBlank() }, prefixes)?.let { obj.put("su", it) }
+                val primaryUrl = sc.studioUrl?.takeIf { it.isNotBlank() }
+                    ?: sc.sceneUrls.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+                compressUrlToken(primaryUrl, prefixes)?.let { obj.put("su", it) }
                 if (sc.isJavStash) obj.put("j", true)
 
                 val perfs = if (sc.femalePerformers.isNotEmpty()) sc.femalePerformers else sc.allPerformers
@@ -309,7 +313,17 @@ object CloudBackupCodec {
                 }
                 scArr.put(obj)
             }
-            compactRoot.put("sc", scArr)
+            return scArr
+        }
+
+        // 5. Saved Catalog Scenes (compact URL-only metadata + prefix compression)
+        if (savedCatalogScenes.isNotEmpty()) {
+            compactRoot.put("sc", encodeStashSceneArray(savedCatalogScenes))
+        }
+
+        // 5b. Watch History Scenes (compact URL-only metadata + prefix compression)
+        if (historyScenes.isNotEmpty()) {
+            compactRoot.put("hs", encodeStashSceneArray(historyScenes))
         }
 
         // 6. Saved Chaturbate Models (compact URL-only metadata)
@@ -346,6 +360,7 @@ object CloudBackupCodec {
             if (settings.enableAiCaptionFallback != def.enableAiCaptionFallback) stObj.put("af", settings.enableAiCaptionFallback)
             if (settings.translateDescriptions != def.translateDescriptions) stObj.put("td", settings.translateDescriptions)
             if (settings.descriptionTargetLang != def.descriptionTargetLang) stObj.put("dl", settings.descriptionTargetLang)
+            if (settings.hideUpcomingJavScenes != def.hideUpcomingJavScenes) stObj.put("hu", settings.hideUpcomingJavScenes)
             if (settings.adaptiveCoverAspectRatio != def.adaptiveCoverAspectRatio) stObj.put("ar", settings.adaptiveCoverAspectRatio)
             if (settings.showManagementCards != def.showManagementCards) stObj.put("mc", settings.showManagementCards)
             if (settings.enableVideoPlayerGestures != def.enableVideoPlayerGestures) stObj.put("vg", settings.enableVideoPlayerGestures)
@@ -441,6 +456,7 @@ object CloudBackupCodec {
             bookmarksCount = bookmarkedIds.size,
             savedScenesCount = savedCatalogScenes.size,
             liveModelsCount = savedChaturbateModels.size,
+            historyScenesCount = historyScenes.size,
             includesSettings = settings != null
         )
     }
@@ -471,7 +487,7 @@ object CloudBackupCodec {
 
             val root = JSONObject(jsonText)
             val version = root.optInt("v", 1)
-            val decoded = if (version >= 2 && (root.has("l") || root.has("a") || root.has("s") || root.has("sc") || root.has("cb") || root.has("bm") || root.has("st"))) {
+            val decoded = if (version >= 2 && (root.has("l") || root.has("a") || root.has("s") || root.has("sc") || root.has("hs") || root.has("cb") || root.has("bm") || root.has("st"))) {
                 parseCompactV2OrV3(root, baseSettings)
             } else {
                 parseLegacyV1(root)
@@ -589,8 +605,9 @@ object CloudBackupCodec {
 
         val bookmarks = readStringList(root.optJSONArray("bm")).toSet()
 
-        val savedScenes = mutableListOf<StashScene>()
-        root.optJSONArray("sc")?.let { arr ->
+        fun parseStashSceneArray(arr: JSONArray?): List<StashScene> {
+            if (arr == null) return emptyList()
+            val list = mutableListOf<StashScene>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("i").trim()
@@ -615,7 +632,8 @@ object CloudBackupCodec {
                         }
                     }
                 }
-                savedScenes.add(
+                val studioUrlVal = readAnyUri(obj.optString("su"))
+                list.add(
                     StashScene(
                         id = id,
                         title = title,
@@ -631,12 +649,16 @@ object CloudBackupCodec {
                         allPerformers = perfs,
                         durationSeconds = obj.optInt("dur", -1).takeIf { it > 0 },
                         director = obj.optString("dir").takeIf { it.isNotBlank() },
-                        studioUrl = readAnyUri(obj.optString("su")),
+                        studioUrl = studioUrlVal,
                         isJavStash = isJav
                     )
                 )
             }
+            return list
         }
+
+        val savedScenes = parseStashSceneArray(root.optJSONArray("sc"))
+        val historyScenes = parseStashSceneArray(root.optJSONArray("hs"))
 
         val liveModels = mutableListOf<ChaturbateRoomItem>()
         root.optJSONArray("cb")?.let { arr ->
@@ -685,6 +707,7 @@ object CloudBackupCodec {
                 enableAiCaptionFallback = if (stObj.has("af")) stObj.optBoolean("af", base.enableAiCaptionFallback) else base.enableAiCaptionFallback,
                 translateDescriptions = if (stObj.has("td")) stObj.optBoolean("td", base.translateDescriptions) else base.translateDescriptions,
                 descriptionTargetLang = stObj.optString("dl", base.descriptionTargetLang).ifBlank { base.descriptionTargetLang },
+                hideUpcomingJavScenes = if (stObj.has("hu")) stObj.optBoolean("hu", base.hideUpcomingJavScenes) else base.hideUpcomingJavScenes,
                 adaptiveCoverAspectRatio = if (stObj.has("ar")) stObj.optBoolean("ar", base.adaptiveCoverAspectRatio) else base.adaptiveCoverAspectRatio,
                 showManagementCards = if (stObj.has("mc")) stObj.optBoolean("mc", base.showManagementCards) else base.showManagementCards,
                 enableVideoPlayerGestures = if (stObj.has("vg")) stObj.optBoolean("vg", base.enableVideoPlayerGestures) else base.enableVideoPlayerGestures,
@@ -725,6 +748,7 @@ object CloudBackupCodec {
             bookmarkedIds = bookmarks,
             savedCatalogScenes = savedScenes,
             savedChaturbateModels = liveModels,
+            historyScenes = historyScenes,
             settings = restoredSettings
         )
     }

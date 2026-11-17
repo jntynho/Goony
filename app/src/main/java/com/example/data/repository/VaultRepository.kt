@@ -63,6 +63,28 @@ class GoonyRepository(private val db: AppDatabase) {
         db.savedCatalogBaselineDao().deleteBaselineByKey(sourceKey)
     suspend fun deleteAllBaselines() =
         db.savedCatalogBaselineDao().deleteAllBaselines()
+
+    // Pending Upcoming Pre-Release Notifications Queue
+    val allPendingUpcomingReleases: Flow<List<PendingUpcomingReleaseEntity>> =
+        db.pendingUpcomingReleaseDao().getAllFlow()
+    suspend fun getAllPendingUpcomingOnce(): List<PendingUpcomingReleaseEntity> =
+        db.pendingUpcomingReleaseDao().getAllOnce()
+    suspend fun getPendingUpcomingBySourceKey(sourceKey: String): List<PendingUpcomingReleaseEntity> =
+        db.pendingUpcomingReleaseDao().getBySourceKey(sourceKey)
+    suspend fun getPendingUpcomingSceneIdsForSourceKey(sourceKey: String): List<String> =
+        db.pendingUpcomingReleaseDao().getSceneIdsForSourceKey(sourceKey)
+    suspend fun getDueUpcomingReleases(todayDateKey: Int): List<PendingUpcomingReleaseEntity> =
+        db.pendingUpcomingReleaseDao().getDueReleases(todayDateKey)
+    suspend fun upsertPendingUpcoming(item: PendingUpcomingReleaseEntity) =
+        db.pendingUpcomingReleaseDao().upsert(item)
+    suspend fun upsertAllPendingUpcoming(items: List<PendingUpcomingReleaseEntity>) =
+        db.pendingUpcomingReleaseDao().upsertAll(items)
+    suspend fun deletePendingUpcomingById(id: String) =
+        db.pendingUpcomingReleaseDao().deleteById(id)
+    suspend fun deletePendingUpcomingBySourceKey(sourceKey: String) =
+        db.pendingUpcomingReleaseDao().deleteBySourceKey(sourceKey)
+    suspend fun deleteAllPendingUpcoming() =
+        db.pendingUpcomingReleaseDao().deleteAll()
 }
 
 // Backward-compatible alias for existing components

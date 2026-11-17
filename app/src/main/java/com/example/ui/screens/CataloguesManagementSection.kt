@@ -696,6 +696,57 @@ fun CataloguesManagementSection(
                 }
             }
 
+            // 1.5 Release Visibility (Pre-Release / Upcoming Scenes)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsSectionHeader(text = "Release Visibility")
+
+                GroupedCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable {
+                                viewModel.setHideUpcomingJavScenes(!currentSettingsUpdated.hideUpcomingJavScenes)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .testTag("hide_upcoming_scenes_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 16.dp)
+                        ) {
+                            Text(
+                                text = "Hide Upcoming Releases",
+                                color = palette.textPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Hide scenes scheduled for future release dates across feeds and saved catalogs",
+                                color = palette.textSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+                        Switch(
+                            checked = currentSettingsUpdated.hideUpcomingJavScenes,
+                            onCheckedChange = { enabled ->
+                                viewModel.setHideUpcomingJavScenes(enabled)
+                            },
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("hide_upcoming_scenes_switch")
+                        )
+                    }
+                }
+            }
+
             // 2. Logo on Landscape & Details Show Options + Per-Studio Placement/Size Customization
             Column(
                 modifier = Modifier

@@ -158,6 +158,7 @@ object StashDbApiService {
     private const val SEARCH_CACHE_TTL_MS = 180_000L
     private const val MAX_SEARCH_CACHE_ENTRIES = 120
     private val performerSearchCache = ConcurrentHashMap<String, CachedSearchValue<List<StashPerformer>>>()
+    private val performerImagesGalleryCache = ConcurrentHashMap<String, CachedSearchValue<List<String>>>()
     private val studioSearchCache = ConcurrentHashMap<String, CachedSearchValue<List<StashStudio>>>()
     private val sceneTermSearchCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
     private val performerScenesPreviewCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
@@ -225,14 +226,29 @@ object StashDbApiService {
     private val STANDALONE_VR_REGEX = Regex("""(?i)(?:^|[\s\[(\-【（［])(?:VR|8K\s*VR|3D\s*VR|VR\s*180|VR180|HQ\s*VR|VR専用|Virtual\s+Reality)(?:$|[\s\])\-:】）］！!])""")
 
     val JAV_STUDIO_KEYWORDS = listOf(
-        "s1 no.1 style", "moodyz", "idea pocket", "sod", "soft on demand", "faleno", "attackers", "madonna",
-        "premium", "fanza", "dmm", "prestige", "kawaii*", "kawaii", "wanz", "honnaka", "das!", "muteki",
-        "e-body", "oppai", "beast", "dogma", "glory quest", "caribbeancom", "1pondo", "pacopacomama",
+        "s1 no.1 style", "moodyz", "idea pocket", "soft on demand", "faleno", "attackers", "madonna",
+        "fanza", "dmm", "prestige", "kawaii*", "wanz", "honnaka", "das!", "muteki",
+        "e-body", "oppai", "dogma", "glory quest", "caribbeancom", "1pondo", "pacopacomama",
         "heyzo", "tokyohot", "tokyo-hot", "fc2", "alice japan", "max-a", "km produce", "h.m.p",
-        "tameike goro", "fitch", "ippai", "rookie", "aroma planning", "crystal-eizou", "waap entertainment",
+        "tameike goro", "fitch", "ippai", "aroma planning", "crystal-eizou", "waap entertainment",
         "natural high", "hibino", "deep's", "hajime-kikaku", "sod create", "planetplus", "nanpa japan",
-        "mgstage", "shirouto"
+        "mgstage", "shirouto", "mousouzoku", "kirakira", "takara visual", "center village", "s-cute"
     )
+
+    private val JAV_EXACT_STUDIO_NAMES = setOf(
+        "sod", "premium", "kawaii", "rookie", "beast", "venus", "hunter", "bazooka", "doc", "muku"
+    )
+
+    fun isKnownJavStudioName(studioName: String?, parentStudioName: String? = null): Boolean {
+        val studioLower = studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        val parentLower = parentStudioName?.trim()?.lowercase(Locale.US).orEmpty()
+        if (studioLower.isEmpty() && parentLower.isEmpty()) return false
+        if (studioLower in JAV_EXACT_STUDIO_NAMES || parentLower in JAV_EXACT_STUDIO_NAMES) return true
+        return JAV_STUDIO_KEYWORDS.any { k ->
+            (studioLower.isNotEmpty() && studioLower.contains(k)) ||
+                (parentLower.isNotEmpty() && parentLower.contains(k))
+        }
+    }
 
     private val NON_JAV_ENGLISH_PREFIXES = setOf(
         "PART", "SCENE", "EPISODE", "VOL", "VOLUME", "CHAPTER", "DAY", "ROOM", "CLUB", "AREA", "CASE",
@@ -245,8 +261,34 @@ object StashDbApiService {
         "TEAM", "PASS", "SIZE", "RATE", "DATE", "WEEK", "HOUR", "MALE", "MAID", "BOSS", "COCK", "DICK",
         "SLUT", "PORN", "XXX", "HTTP", "HTTPS", "HTML", "MPEG", "X264", "X265", "HEVC", "H264", "H265",
         "UTF", "WIN", "IOS", "APK", "APP", "WEB", "NET", "ORG", "COM", "PORNHUB", "XHAMSTER", "STASH",
-        "STASHDB", "YEAR", "MONTH", "SEASON", "SERIES", "MOVIE", "VIDEO", "AUDIO", "TRACK", "DISC", "DISK"
+        "STASHDB", "MONTH", "SEASON", "SERIES", "MOVIE", "VIDEO", "AUDIO", "TRACK", "DISC", "DISK",
+        "COVID", "STUDIO", "HOTEL", "MODEL", "AGENT", "LEVEL", "STAGE", "ROUND", "MATCH", "GROUP",
+        "CLASS", "GRADE", "FLOOR", "BLOCK", "SUITE", "HOUSE", "PARTY", "NIGHT", "SUMMER", "WINTER",
+        "SPRING", "AUTUMN", "FALL", "NORTH", "SOUTH", "EAST", "WEST", "SUPER", "ULTRA", "EXTRA",
+        "HYPER", "CYBER", "ALPHA", "BETA", "DELTA", "OMEGA", "PRIME", "TOTAL", "FINAL", "FIRST",
+        "THIRD", "SEVEN", "EIGHT", "THREE", "BLACK", "WHITE", "GREEN", "SWEET", "DIRTY", "NASTY",
+        "HORNY", "BUSTY", "CURVY", "PETITE", "BLONDE", "LATINA", "EBONY", "ASIAN", "XVIDEOS", "XNXX",
+        "BRAZZERS", "BANG", "VIXEN", "TUSHY", "BLACKED", "NUBILES", "SEXMEX", "REALITY", "KINGS",
+        "MOFO", "MOFOS", "BABES", "TWISTYS", "DORCEL", "PRIVATE", "EVIL", "ANGEL", "WICKED", "VIVID",
+        "HUSTLER", "PLAYBOY", "PENTHOUSE", "KINK", "METART", "HEGRE", "FEMJOY", "WOWGIRLS", "ATK",
+        "ATKGIRLS", "PASSION", "FANTASY", "DREAM", "SECRET", "HIDDEN", "PUBLIC", "STREET", "BEACH",
+        "POOL", "SHOWER", "OFFICE", "SCHOOL", "NURSE", "DOCTOR", "TEACHER", "COACH", "SISTER",
+        "MOTHER", "MOMMY", "DADDY", "FAMILY", "COUPLE", "CASTING", "COUCH", "MASSAGE", "FITNESS",
+        "YOGA", "GYM", "CATCH", "BLINK", "APOLLO", "SECTOR", "UNIT"
     )
+
+    fun parseDurationToSeconds(rawDuration: String?): Int? {
+        val trimmed = rawDuration?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        trimmed.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+        val parts = trimmed.split(":").mapNotNull { it.trim().toIntOrNull() }
+        val total = when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> 0
+        }
+        return total.takeIf { it > 0 }
+    }
 
     data class JavSearchCodeSpec(
         val canonicalCode: String,
@@ -490,16 +532,28 @@ object StashDbApiService {
         return null
     }
 
+    fun isExplicitlyNonJavSource(scene: StashScene): Boolean {
+        if (scene.isJavStash) return false
+        val idLower = scene.id.trim().lowercase(Locale.US)
+        val studioIdLower = scene.studioId?.trim()?.lowercase(Locale.US).orEmpty()
+        val studioNameLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        if (idLower.startsWith("ph_") || studioIdLower == "pornhub" || studioNameLower == "pornhub") {
+            return true
+        }
+        if (idLower.startsWith("sexmex:") || studioIdLower == "sexmex" || studioNameLower == "sexmex") {
+            return true
+        }
+        return false
+    }
+
     /**
-     * Strictly extracts a valid JAV studio code from a scene (works on both JAVStash and StashDB scenes)
-     * without misidentifying numeric Western StashDB scene codes (like "12345").
+     * Strictly extracts a valid JAV studio code from a scene (works on JAVStash, StashDB, and manual scenes)
+     * without misidentifying numeric Western StashDB scene codes (like "12345") or English title words with numbers.
      */
     fun extractStrictJavCode(scene: StashScene): String? {
-        val studioLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
-        val parentLower = scene.parentStudioName?.trim()?.lowercase(Locale.US).orEmpty()
-        val hasKnownJavStudio = JAV_STUDIO_KEYWORDS.any { k ->
-            studioLower.contains(k) || parentLower.contains(k)
-        }
+        if (isExplicitlyNonJavSource(scene)) return null
+
+        val hasKnownJavStudio = isKnownJavStudioName(scene.studioName, scene.parentStudioName)
 
         val cleanCode = scene.code?.trim().orEmpty()
         if (cleanCode.isNotEmpty()) {
@@ -507,16 +561,37 @@ object StashDbApiService {
             if (fc2Match != null) {
                 return "FC2-PPV-${fc2Match.groupValues[1]}"
             }
-            if (STRICT_JAV_CODE_EXACT_REGEX.matches(cleanCode)) {
-                val normalized = cleanCode.replace(Regex("[_\\s]+"), "-").uppercase(Locale.US)
-                val prefix = normalized.substringBefore('-')
-                if (prefix.any { it.isLetter() } && prefix !in NON_JAV_ENGLISH_PREFIXES) {
-                    return normalized
-                }
+            val heyzoMatch = HEYZO_CODE_REGEX.find(cleanCode)
+            if (heyzoMatch != null) {
+                return "HEYZO-${heyzoMatch.groupValues[1]}"
+            }
+            val tokyoHotMatch = TOKYOHOT_CODE_REGEX.find(cleanCode)
+            if (tokyoHotMatch != null) {
+                return tokyoHotMatch.groupValues[1].uppercase(Locale.US)
             }
             val caribCode = CARIB_CODE_IN_TEXT_REGEX.find(cleanCode)
             if (caribCode != null) {
                 return caribCode.groupValues[1].replace('_', '-')
+            }
+            val compactMatch = COMPACT_SINGLE_TOKEN_JAV_CODE_REGEX.matchEntire(cleanCode)
+            if (compactMatch != null) {
+                val leadingDigits = compactMatch.groupValues[1]
+                val alphaPrefix = compactMatch.groupValues[2]
+                val numberPart = compactMatch.groupValues[3]
+                buildStandardJavCodeCandidates(leadingDigits, alphaPrefix, numberPart)?.let {
+                    return it.canonicalCode
+                }
+            }
+            if (STRICT_JAV_CODE_EXACT_REGEX.matches(cleanCode)) {
+                val normalized = cleanCode.replace(Regex("[_\\s]+"), "-").uppercase(Locale.US)
+                val prefix = normalized.substringBefore('-')
+                val alphaOnly = prefix.dropWhile { it.isDigit() }
+                if (alphaOnly.length >= 2 &&
+                    prefix !in NON_JAV_ENGLISH_PREFIXES &&
+                    alphaOnly !in NON_JAV_ENGLISH_PREFIXES
+                ) {
+                    return normalized
+                }
             }
         }
 
@@ -530,13 +605,50 @@ object StashDbApiService {
                 return "FC2-PPV-${fc2Match.groupValues[1]}"
             }
 
+            val heyzoMatch = HEYZO_CODE_REGEX.find(trimmed)
+            if (heyzoMatch != null) {
+                return "HEYZO-${heyzoMatch.groupValues[1]}"
+            }
+
+            val tokyoHotMatch = TOKYOHOT_CODE_REGEX.find(trimmed)
+            if (tokyoHotMatch != null) {
+                return tokyoHotMatch.groupValues[1].uppercase(Locale.US)
+            }
+
+            val carib = CARIB_CODE_IN_TEXT_REGEX.find(trimmed)
+            if (carib != null) {
+                return carib.groupValues[1].replace('_', '-')
+            }
+
+            // Single-token title/code (e.g. user manually added a scene titled "sone123" or "118abp123" or "SONE 123")
+            val cleanedToken = trimmed
+                .replace(JAV_FILENAME_NOISE_REGEX, " ")
+                .trim()
+                .trim('[', ']', '(', ')', '【', '】', '（', '）', '［', '］', '"', '\'')
+                .trim()
+            val compactMatch = COMPACT_SINGLE_TOKEN_JAV_CODE_REGEX.matchEntire(cleanedToken)
+            if (compactMatch != null) {
+                val leadingDigits = compactMatch.groupValues[1]
+                val alphaPrefix = compactMatch.groupValues[2]
+                val numberPart = compactMatch.groupValues[3]
+                buildStandardJavCodeCandidates(leadingDigits, alphaPrefix, numberPart)?.let {
+                    return it.canonicalCode
+                }
+            }
+
             for (m in STRICT_JAV_TITLE_CODE_REGEX.findAll(trimmed)) {
                 val raw = m.groupValues[1].replace('_', '-').uppercase(Locale.US)
                 val prefix = raw.substringBefore('-')
+                val alphaOnly = prefix.dropWhile { it.isDigit() }
                 val suffix = raw.substringAfter('-', "")
-                if (prefix.any { it.isLetter() } &&
-                    suffix.any { it.isDigit() } &&
-                    prefix !in NON_JAV_ENGLISH_PREFIXES
+                val digitCount = suffix.count { it.isDigit() }
+                val isSpecialPrefix = prefix == "3DSVR" || prefix.matches(Regex("""^T\d{2}$"""))
+                val minDigitsRequired = if (scene.isJavStash || hasKnownJavStudio || isSpecialPrefix) 2 else 3
+
+                if (alphaOnly.length >= 2 &&
+                    digitCount >= minDigitsRequired &&
+                    prefix !in NON_JAV_ENGLISH_PREFIXES &&
+                    alphaOnly !in NON_JAV_ENGLISH_PREFIXES
                 ) {
                     return raw
                 }
@@ -552,30 +664,19 @@ object StashDbApiService {
                     }
                 }
             }
-
-            val carib = CARIB_CODE_IN_TEXT_REGEX.find(trimmed)
-            if (carib != null) {
-                return carib.groupValues[1].replace('_', '-')
-            }
         }
         return null
     }
 
     /**
-     * Determines whether a StashScene is a JAV scene (whether from JAVStash or StashDB),
-     * matching Webt's `isJavScene` logic (studio code, JAV studio keywords, or DMM/R18 URLs).
+     * Determines whether a StashScene is a JAV scene (whether from JAVStash, StashDB, or manual entry),
+     * while strictly rejecting PornHub, SexMex, and Western StashDB scenes with numeric codes.
      */
     fun isJavScene(scene: StashScene): Boolean {
         if (scene.isJavStash) return true
+        if (isExplicitlyNonJavSource(scene)) return false
         if (extractStrictJavCode(scene) != null) return true
-
-        val studioLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
-        val parentLower = scene.parentStudioName?.trim()?.lowercase(Locale.US).orEmpty()
-        if (studioLower.isNotEmpty() || parentLower.isNotEmpty()) {
-            if (JAV_STUDIO_KEYWORDS.any { k -> studioLower.contains(k) || parentLower.contains(k) }) {
-                return true
-            }
-        }
+        if (isKnownJavStudioName(scene.studioName, scene.parentStudioName)) return true
 
         val allUrls = scene.sceneUrls.map { it.url } + listOfNotNull(scene.studioUrl, scene.coverUrl)
         if (allUrls.any { url ->
@@ -897,6 +998,9 @@ object StashDbApiService {
         query FindPerformer(${'$'}id: ID!) {
           findPerformer(id: ${'$'}id) {
             id
+            name
+            disambiguation
+            aliases
             images { url }
           }
         }
@@ -1239,33 +1343,201 @@ object StashDbApiService {
         }
     }
 
+    internal fun buildPerformerMatchTargets(
+        primaryName: String,
+        extraNames: Collection<String> = emptyList()
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        fun addVariant(raw: String) {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return
+            ordered.add(trimmed)
+            val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (tokens.size == 2) {
+                ordered.add("${tokens[1]} ${tokens[0]}")
+            }
+        }
+        addVariant(primaryName)
+        extraNames.forEach { addVariant(it) }
+        return ordered.toList()
+    }
+
+    internal fun doesPerformerMatchAnyTarget(
+        performer: StashPerformer,
+        stashDbId: String?,
+        targetVariants: List<String>
+    ): Boolean {
+        if (!stashDbId.isNullOrBlank() && performer.id.equals(stashDbId.trim(), ignoreCase = true)) {
+            return true
+        }
+        val normalizedTargets = targetVariants.mapNotNull { variant ->
+            variant.trim().lowercase(Locale.US).takeIf { it.isNotEmpty() }
+        }.toSet()
+        val collapsedTargets = targetVariants.mapNotNull { variant ->
+            variant.lowercase(Locale.US).replace(Regex("[^a-z0-9\\p{L}]"), "").takeIf { it.length >= 2 }
+        }.toSet()
+
+        val candidateStrings = listOf(performer.name) + performer.aliases
+        for (candidate in candidateStrings) {
+            val lower = candidate.trim().lowercase(Locale.US)
+            if (lower in normalizedTargets) return true
+            val collapsed = lower.replace(Regex("[^a-z0-9\\p{L}]"), "")
+            if (collapsed.length >= 2 && collapsed in collapsedTargets) return true
+        }
+        return false
+    }
+
     suspend fun fetchPerformerAllImages(
         stashDbId: String?,
         performerName: String,
         apiKey: String,
-        isJavStash: Boolean = false
-    ): List<String> {
+        isJavStash: Boolean = false,
+        secondaryApiKey: String = ""
+    ): List<String> = coroutineScope {
+        val cleanId = stashDbId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanName = performerName.trim()
+        val cacheKey = "gallery:$isJavStash:${cleanId.orEmpty().lowercase(Locale.US)}:${cleanName.lowercase(Locale.US)}"
+        getCachedSearchValue(performerImagesGalleryCache, cacheKey)?.let { cached ->
+            if (cached.isNotEmpty()) return@coroutineScope cached
+        }
+
         val imagesSet = LinkedHashSet<String>()
-        if (apiKey.isNotBlank() && !stashDbId.isNullOrBlank()) {
-            val vars = JSONObject().apply { put("id", stashDbId) }
+        val discoveredAliases = LinkedHashSet<String>()
+        if (cleanName.isNotEmpty()) {
+            discoveredAliases.add(cleanName)
+        }
+
+        // 1. Direct lookup on primary endpoint (JAVStash or StashDB) using performer ID
+        if (apiKey.isNotBlank() && cleanId != null) {
+            val vars = JSONObject().apply { put("id", cleanId) }
             executeGraphQL(FIND_PERFORMER_QUERY, vars, apiKey, isJavStash).onSuccess { dataObj ->
-                val imagesArr = dataObj.optJSONObject("findPerformer")?.optJSONArray("images")
-                if (imagesArr != null) {
-                    for (i in 0 until imagesArr.length()) {
-                        val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
-                        if (!url.isNullOrBlank()) imagesSet.add(url)
+                val perfObj = dataObj.optJSONObject("findPerformer")
+                if (perfObj != null) {
+                    val foundName = perfObj.optString("name").trim()
+                    if (foundName.isNotEmpty()) {
+                        discoveredAliases.add(foundName)
+                        if (isJavStash) {
+                            val resolvedEng = resolveEnglishPerformerName(foundName, emptyList())
+                            if (resolvedEng.isNotBlank()) discoveredAliases.add(resolvedEng)
+                        }
+                    }
+                    val aliasesArr = perfObj.optJSONArray("aliases")
+                    if (aliasesArr != null) {
+                        for (i in 0 until aliasesArr.length()) {
+                            val alias = aliasesArr.optString(i).trim()
+                            if (alias.isNotEmpty()) discoveredAliases.add(alias)
+                        }
+                    }
+                    val imagesArr = perfObj.optJSONArray("images")
+                    if (imagesArr != null) {
+                        for (i in 0 until imagesArr.length()) {
+                            val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
+                            if (!url.isNullOrBlank()) imagesSet.add(url)
+                        }
                     }
                 }
             }
         }
 
-        if (imagesSet.isEmpty() && apiKey.isNotBlank() && performerName.isNotBlank()) {
-            val searchRes = searchPerformers(performerName, apiKey, isJavStash = isJavStash).getOrNull()
-            val match = searchRes?.firstOrNull { it.id == stashDbId } ?: searchRes?.firstOrNull()
-            match?.images?.let { imagesSet.addAll(it) }
+        // 2. Search primary endpoint with blockMalePerformers = false (essential for JAVStash performers
+        // whose gender field may be null/missing or when stashDbId is absent/mismatched)
+        val primaryTargets = buildPerformerMatchTargets(cleanName, discoveredAliases)
+        if (apiKey.isNotBlank() && primaryTargets.isNotEmpty()) {
+            val queriesToTry = primaryTargets.take(3)
+            val searchDeferreds = queriesToTry.map { term ->
+                async(Dispatchers.IO) {
+                    searchPerformers(
+                        query = term,
+                        apiKey = apiKey,
+                        blockMalePerformers = false,
+                        isJavStash = isJavStash
+                    ).getOrNull().orEmpty()
+                }
+            }
+            val primarySearchResults = searchDeferreds.awaitAll().flatten().distinctBy { it.id }
+            val matchedPrimary = primarySearchResults.filter { candidate ->
+                doesPerformerMatchAnyTarget(candidate, cleanId, primaryTargets)
+            }
+            val effectiveMatches = if (matchedPrimary.isNotEmpty()) {
+                matchedPrimary
+            } else if (imagesSet.isEmpty()) {
+                listOfNotNull(primarySearchResults.firstOrNull())
+            } else {
+                emptyList()
+            }
+            for (match in effectiveMatches) {
+                discoveredAliases.add(match.name)
+                discoveredAliases.addAll(match.aliases)
+                match.images.forEach { url ->
+                    if (url.isNotBlank()) imagesSet.add(url)
+                }
+                if (!match.imageUrl.isNullOrBlank()) {
+                    imagesSet.add(match.imageUrl)
+                }
+            }
         }
 
-        return imagesSet.toList()
+        // 3. Cross-source enrichment: JAVStash performer profiles frequently have only 1 portrait,
+        // whereas StashDB (secondary endpoint) often holds a rich multi-photo gallery for the same actress.
+        val resolvedSecondaryKey = secondaryApiKey.trim().ifBlank {
+            if (isJavStash) com.example.data.TestDefaults.STASHDB_KEY else ""
+        }
+        if (resolvedSecondaryKey.isNotBlank() && imagesSet.size <= 3) {
+            val crossTargets = buildPerformerMatchTargets(cleanName, discoveredAliases)
+            // Prefer Latin/English queries first for StashDB, then any remaining aliases
+            val sortedQueries = (
+                crossTargets.filter { isLatinAsciiName(it) } +
+                    crossTargets.filterNot { isLatinAsciiName(it) }
+                ).distinct().take(4)
+
+            if (sortedQueries.isNotEmpty()) {
+                val crossDeferreds = sortedQueries.map { term ->
+                    async(Dispatchers.IO) {
+                        searchPerformers(
+                            query = term,
+                            apiKey = resolvedSecondaryKey,
+                            blockMalePerformers = false,
+                            isJavStash = !isJavStash
+                        ).getOrNull().orEmpty()
+                    }
+                }
+                val crossResults = crossDeferreds.awaitAll().flatten().distinctBy { it.id }
+                val matchedCross = crossResults.filter { candidate ->
+                    doesPerformerMatchAnyTarget(candidate, stashDbId = null, targetVariants = crossTargets)
+                }
+                for (match in matchedCross) {
+                    match.images.forEach { url ->
+                        if (url.isNotBlank()) imagesSet.add(url)
+                    }
+                    if (!match.imageUrl.isNullOrBlank()) {
+                        imagesSet.add(match.imageUrl)
+                    }
+                    // Also fetch full images from findPerformer on secondary endpoint if needed
+                    if (match.images.size <= 1 && match.id.isNotBlank()) {
+                        val vars = JSONObject().apply { put("id", match.id) }
+                        executeGraphQL(FIND_PERFORMER_QUERY, vars, resolvedSecondaryKey, !isJavStash)
+                            .onSuccess { dataObj ->
+                                val imagesArr = dataObj.optJSONObject("findPerformer")?.optJSONArray("images")
+                                if (imagesArr != null) {
+                                    for (i in 0 until imagesArr.length()) {
+                                        val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
+                                        if (!url.isNullOrBlank()) imagesSet.add(url)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        val finalImages = imagesSet
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.substringBefore('#').trim() }
+        if (finalImages.isNotEmpty()) {
+            putCachedSearchValue(performerImagesGalleryCache, cacheKey, finalImages)
+        }
+        finalImages
     }
 
     private fun hierarchyCacheKey(studioId: String, isJavStash: Boolean): String {

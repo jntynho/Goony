@@ -60,10 +60,18 @@ fun HorizontalActorCircleItem(
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val context = LocalContext.current
+    val savedActorIndex = LocalSavedActorIndex.current
 
-    val posX = actorEntity?.imagePositionX ?: 50f
-    val posY = actorEntity?.imagePositionY ?: 0f
-    val zoom = actorEntity?.imageZoom ?: 1.0f
+    val effectiveActorEntity = remember(actorEntity, savedActorIndex, performer.id, performer.name) {
+        actorEntity ?: savedActorIndex.find(id = performer.id, name = performer.name)
+    }
+    val framing = remember(effectiveActorEntity, performer.imageUrl) {
+        com.example.data.util.ActorPhotoFraming.resolveFraming(
+            savedActor = effectiveActorEntity,
+            fallbackImageUrl = performer.imageUrl
+        )
+    }
+    val effectiveImageUrl = framing.imageUrl
 
     val circleScale by animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1.0f,
@@ -76,12 +84,12 @@ fun HorizontalActorCircleItem(
 
     val isBetaTest = LocalBetaTestPrivacy.current
 
-    val imageRequest = remember(performer.imageUrl) {
-        if (!performer.imageUrl.isNullOrBlank()) {
+    val imageRequest = remember(effectiveImageUrl) {
+        if (effectiveImageUrl.isNotBlank()) {
             ImageRequest.Builder(context)
-                .data(performer.imageUrl)
-                .memoryCacheKey(performer.imageUrl)
-                .diskCacheKey(performer.imageUrl)
+                .data(effectiveImageUrl)
+                .memoryCacheKey(effectiveImageUrl)
+                .diskCacheKey(effectiveImageUrl)
                 .size(200, 200)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -121,25 +129,15 @@ fun HorizontalActorCircleItem(
             contentAlignment = Alignment.Center
         ) {
             if (imageRequest != null) {
-                val z = zoom.coerceIn(1f, 3f)
-                val biasX = (posX.coerceIn(0f, 100f) - 50f) / 50f
-                val biasY = (posY.coerceIn(0f, 100f) - 50f) / 50f
                 AsyncImage(
                     model = imageRequest,
-                    contentDescription = performer.name,
+                    contentDescription = effectiveActorEntity?.name?.takeIf { it.isNotBlank() } ?: performer.name,
                     contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(biasX, biasY),
+                    alignment = BiasAlignment(framing.biasX, framing.biasY),
                     modifier = Modifier
                         .fillMaxSize()
                         .privacyImageBlur(isBetaTest)
-                        .graphicsLayer {
-                            val maxX = size.width * (z - 1f) / 2f
-                            val maxY = size.height * (z - 1f) / 2f
-                            scaleX = z
-                            scaleY = z
-                            translationX = -biasX * maxX
-                            translationY = -biasY * maxY
-                        }
+                        .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                 )
                 if (isBetaTest) {
                     Box(

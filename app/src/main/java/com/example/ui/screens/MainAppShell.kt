@@ -121,6 +121,8 @@ fun MainAppShell(viewModel: MainViewModel) {
     val activeChaturbateLiveRoom by viewModel.activeChaturbateLiveRoom.collectAsStateWithLifecycle()
     val isChaturbateShowingSavedOnly by viewModel.isChaturbateShowingSavedOnly.collectAsStateWithLifecycle()
     val activeSettingsSection by viewModel.activeSettingsSection.collectAsStateWithLifecycle()
+    val allActors by viewModel.allActors.collectAsStateWithLifecycle()
+    val savedActorIndex = remember(allActors) { com.example.data.util.ActorLookupIndex(allActors) }
 
     val context = LocalContext.current
     val activity = context as? ComponentActivity
@@ -283,7 +285,8 @@ fun MainAppShell(viewModel: MainViewModel) {
     CompositionLocalProvider(
         LocalHazeState provides hazeState,
         LocalLandscapeLogoState provides landscapeLogoState,
-        com.example.ui.components.LocalCardEdgeEffectEnabled provides currentSettings.edgeEffectEnabled
+        com.example.ui.components.LocalCardEdgeEffectEnabled provides currentSettings.edgeEffectEnabled,
+        com.example.ui.components.LocalSavedActorIndex provides savedActorIndex
     ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -369,6 +372,13 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 iconRole = AppIconRole.HOME,
                                 selected = currentScreen is ScreenState.Home,
                                 targetScreen = ScreenState.Home
+                            )
+
+                            VaultDrawerItem(
+                                label = "History",
+                                iconRole = AppIconRole.HISTORY,
+                                selected = currentScreen is ScreenState.History,
+                                targetScreen = ScreenState.History
                             )
 
                             VaultDrawerItem(
@@ -608,6 +618,10 @@ fun MainAppShell(viewModel: MainViewModel) {
                                              viewModel = viewModel,
                                              onBack = { viewModel.navigateBack() }
                                          )
+                                         is ScreenState.History -> HistoryScreen(
+                                             viewModel = viewModel,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
                                          is ScreenState.Notifications -> NotificationsScreen(
                                              viewModel = viewModel,
                                              onBack = { viewModel.navigateBack() }
@@ -627,6 +641,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.HomeStudio,
                                 is ScreenState.HomeSearchScenes,
                                 is ScreenState.Saved,
+                                is ScreenState.History,
                                 is ScreenState.Notifications -> "home"
                                 is ScreenState.Actors, is ScreenState.ActorScenes -> "actor"
                                 is ScreenState.Studios, is ScreenState.StudioScenes -> "studio"
@@ -679,6 +694,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 currentScreen is ScreenState.HomeStudio ||
                                                 currentScreen is ScreenState.HomeSearchScenes ||
                                                 currentScreen is ScreenState.Saved ||
+                                                currentScreen is ScreenState.History ||
                                                 currentScreen is ScreenState.Notifications
                                             ) {
                                                 viewModel.navigateBack()

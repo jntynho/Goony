@@ -36,6 +36,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.SearchableTophead
 import com.example.ui.components.VaultDialogShape
+import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
@@ -334,39 +335,26 @@ fun ActorManagementScreen(
                                         .background(palette.surface),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (actor.imageUrl.isNotEmpty()) {
+                                    val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                                    if (framing.imageUrl.isNotEmpty()) {
                                         val context = LocalContext.current
-                                        val imageRequest = remember(actor.imageUrl, context) {
+                                        val imageRequest = remember(framing.imageUrl, context) {
                                             ImageRequest.Builder(context)
-                                                .data(actor.imageUrl)
+                                                .data(framing.imageUrl)
                                                 .size(200, 200)
                                                 .crossfade(150)
                                                 .build()
                                         }
-                                        val z = actor.imageZoom.coerceIn(1f, 3f)
-                                        val biasX = (actor.imagePositionX.coerceIn(0f, 100f) - 50f) / 50f
-                                        val biasY = (actor.imagePositionY.coerceIn(0f, 100f) - 50f) / 50f
 
                                         AsyncImage(
                                             model = imageRequest,
                                             contentDescription = actor.name,
                                             contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(biasX, biasY),
+                                            alignment = BiasAlignment(framing.biasX, framing.biasY),
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .privacyImageBlur(isBetaTest)
-                                                .then(
-                                                    if (z > 1.02f) {
-                                                        Modifier.graphicsLayer {
-                                                            val maxX = size.width * (z - 1f) / 2f
-                                                            val maxY = size.height * (z - 1f) / 2f
-                                                            scaleX = z
-                                                            scaleY = z
-                                                            translationX = -biasX * maxX
-                                                            translationY = -biasY * maxY
-                                                        }
-                                                    } else Modifier
-                                                )
+                                                .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                                         )
                                         if (isBetaTest) {
                                             Box(

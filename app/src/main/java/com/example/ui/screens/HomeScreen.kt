@@ -181,6 +181,8 @@ fun HomeScreen(
     val homeSearchExecutedQuery by viewModel.homeSearchExecutedQuery.collectAsStateWithLifecycle()
     val homeSearchActors by viewModel.homeSearchActors.collectAsStateWithLifecycle()
     val homeSearchJavActors by viewModel.homeSearchJavActors.collectAsStateWithLifecycle()
+    val homeSearchStudios by viewModel.homeSearchStudios.collectAsStateWithLifecycle()
+    val homeSearchJavStudios by viewModel.homeSearchJavStudios.collectAsStateWithLifecycle()
     val homeSearchScenes by viewModel.homeSearchScenes.collectAsStateWithLifecycle()
     val homeSearchJavScenes by viewModel.homeSearchJavScenes.collectAsStateWithLifecycle()
     val homeSearchScenesTotalCount by viewModel.homeSearchScenesTotalCount.collectAsStateWithLifecycle()
@@ -322,6 +324,18 @@ fun HomeScreen(
                                 }
                             }
                         }
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.navigateTo(ScreenState.History) },
+                        modifier = Modifier.testTag("home_history_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.HISTORY),
+                            contentDescription = "Watch History",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
 
                     IconButton(
@@ -691,6 +705,18 @@ fun HomeScreen(
                     initialFirstVisibleItemScrollOffset = initialJavActorRow.second
                 )
 
+                val initialStudioRow = remember { viewModel.getScrollPosition("home_search_row_studio") }
+                val searchStudioRowState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialStudioRow.first,
+                    initialFirstVisibleItemScrollOffset = initialStudioRow.second
+                )
+
+                val initialJavStudioRow = remember { viewModel.getScrollPosition("home_search_row_jav_studio") }
+                val searchJavStudioRowState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialJavStudioRow.first,
+                    initialFirstVisibleItemScrollOffset = initialJavStudioRow.second
+                )
+
                 val initialSceneRow = remember { viewModel.getScrollPosition("home_search_row_scene") }
                 val searchSceneRowState = rememberLazyListState(
                     initialFirstVisibleItemIndex = initialSceneRow.first,
@@ -721,6 +747,8 @@ fun HomeScreen(
                         searchVerticalListState.scrollToItem(0)
                         searchActorRowState.scrollToItem(0)
                         searchJavActorRowState.scrollToItem(0)
+                        searchStudioRowState.scrollToItem(0)
+                        searchJavStudioRowState.scrollToItem(0)
                         searchSceneRowState.scrollToItem(0)
                         searchJavSceneRowState.scrollToItem(0)
                     } else if (homeSearchExecutedQuery.isEmpty()) {
@@ -757,6 +785,24 @@ fun HomeScreen(
                         snapshotFlow { searchJavActorRowState.firstVisibleItemIndex to searchJavActorRowState.firstVisibleItemScrollOffset }
                             .collect { (idx, off) ->
                                 viewModel.saveScrollPosition("home_search_row_jav_actor", idx, off)
+                            }
+                    }
+                }
+
+                LaunchedEffect(searchStudioRowState, homeSearchStudios.isNotEmpty(), isHomeSearchLoading) {
+                    if (homeSearchStudios.isNotEmpty() && !isHomeSearchLoading) {
+                        snapshotFlow { searchStudioRowState.firstVisibleItemIndex to searchStudioRowState.firstVisibleItemScrollOffset }
+                            .collect { (idx, off) ->
+                                viewModel.saveScrollPosition("home_search_row_studio", idx, off)
+                            }
+                    }
+                }
+
+                LaunchedEffect(searchJavStudioRowState, homeSearchJavStudios.isNotEmpty(), isHomeSearchLoading) {
+                    if (homeSearchJavStudios.isNotEmpty() && !isHomeSearchLoading) {
+                        snapshotFlow { searchJavStudioRowState.firstVisibleItemIndex to searchJavStudioRowState.firstVisibleItemScrollOffset }
+                            .collect { (idx, off) ->
+                                viewModel.saveScrollPosition("home_search_row_jav_studio", idx, off)
                             }
                     }
                 }
@@ -823,20 +869,27 @@ fun HomeScreen(
                     }
                 }
 
-                val hasAnySearchResults = homeSearchActors.isNotEmpty() ||
-                    homeSearchJavActors.isNotEmpty() ||
-                    homeSearchScenes.isNotEmpty() ||
-                    homeSearchJavScenes.isNotEmpty()
-
                 val searchCardWidth = 198.dp
                 val detectedJavCodeSpec = remember(displaySearchQuery) {
                     StashDbApiService.detectJavSearchCode(displaySearchQuery)
                 }
                 val isJavCodeSearch = detectedJavCodeSpec != null
-                val activeProviderLabel = remember(isJavCodeSearch, isStashCatalogEnabled) {
+                val hasAnySearchResults = if (isJavCodeSearch) {
+                    homeSearchJavScenes.isNotEmpty()
+                } else {
+                    homeSearchActors.isNotEmpty() ||
+                        homeSearchJavActors.isNotEmpty() ||
+                        homeSearchStudios.isNotEmpty() ||
+                        homeSearchJavStudios.isNotEmpty() ||
+                        homeSearchScenes.isNotEmpty() ||
+                        homeSearchJavScenes.isNotEmpty()
+                }
+                val activeProviderLabel = remember(isJavCodeSearch, isStashCatalogEnabled, isJavCatalogEnabled) {
                     when {
                         isJavCodeSearch -> "JAVStash"
+                        isStashCatalogEnabled && isJavCatalogEnabled -> "StashDB & JAVStash"
                         isStashCatalogEnabled -> "StashDB"
+                        isJavCatalogEnabled -> "JAVStash"
                         else -> "catalog"
                     }
                 }
@@ -912,7 +965,7 @@ fun HomeScreen(
                                         text = if (homeSearchError != null) {
                                             "Check your internet connection or API key settings and try again"
                                         } else {
-                                            "Try searching for a different performer or scene"
+                                            "Try searching for a different performer, studio, or scene"
                                         },
                                         color = palette.textSecondary,
                                         fontSize = 13.sp,
@@ -951,8 +1004,8 @@ fun HomeScreen(
                             }
                         }
 
-                        // 1. StashDb Actor
-                        if (homeSearchActors.isNotEmpty()) {
+                        // 1. StashDb Actor (hidden during explicit JAV code search)
+                        if (!isJavCodeSearch && homeSearchActors.isNotEmpty()) {
                             item(key = "search_catalogue_stash_actor") {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
@@ -987,8 +1040,8 @@ fun HomeScreen(
                             }
                         }
 
-                        // 2. JAVStash Actor
-                        if (homeSearchJavActors.isNotEmpty()) {
+                        // 2. JAVStash Actor (hidden during explicit JAV code search)
+                        if (!isJavCodeSearch && homeSearchJavActors.isNotEmpty()) {
                             item(key = "search_catalogue_jav_actor") {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1023,8 +1076,94 @@ fun HomeScreen(
                             }
                         }
 
-                        // 3. StashDb Scene (16:9 cards)
-                        if (homeSearchScenes.isNotEmpty()) {
+                        // 3. StashDb Studio (hidden during explicit JAV code search)
+                        if (!isJavCodeSearch && homeSearchStudios.isNotEmpty()) {
+                            item(key = "search_catalogue_stash_studio") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "StashDb Studio (${homeSearchStudios.size})",
+                                        color = palette.textPrimary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                    LazyRow(
+                                        state = searchStudioRowState,
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalFadeEdge(24.dp)
+                                            .testTag("home_search_stash_studios_row")
+                                    ) {
+                                        items(homeSearchStudios, key = { "stash_studio_${it.id}" }) { studio ->
+                                            HorizontalStudioCircleItem(
+                                                studio = studio,
+                                                isSelected = false,
+                                                onClick = {
+                                                    viewModel.navigateTo(
+                                                        ScreenState.HomeStudio(
+                                                            studioId = studio.id,
+                                                            studioName = studio.name,
+                                                            isJavStash = false
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. JAVStash Studio (hidden during explicit JAV code search)
+                        if (!isJavCodeSearch && homeSearchJavStudios.isNotEmpty()) {
+                            item(key = "search_catalogue_jav_studio") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "JAVStash Studio (${homeSearchJavStudios.size})",
+                                        color = palette.textPrimary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                    LazyRow(
+                                        state = searchJavStudioRowState,
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalFadeEdge(24.dp)
+                                            .testTag("home_search_jav_studios_row")
+                                    ) {
+                                        items(homeSearchJavStudios, key = { "jav_studio_${it.id}" }) { studio ->
+                                            HorizontalStudioCircleItem(
+                                                studio = studio,
+                                                isSelected = false,
+                                                onClick = {
+                                                    viewModel.navigateTo(
+                                                        ScreenState.HomeStudio(
+                                                            studioId = studio.id,
+                                                            studioName = studio.name,
+                                                            isJavStash = true
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 5. StashDb Scene (16:9 cards — hidden during explicit JAV code search)
+                        if (!isJavCodeSearch && homeSearchScenes.isNotEmpty()) {
                             item(key = "search_catalogue_stash_scene") {
                                 val stashScenesDisplayCount = if (homeSearchScenesTotalCount > 0) homeSearchScenesTotalCount else homeSearchScenes.size
                                 val showViewAllArrow = homeSearchScenes.size > 2 || homeSearchScenesCanLoadMore
@@ -1195,13 +1334,14 @@ fun HomeScreen(
                                 isStashCatalogEnabled &&
                                 homeSearchStashError != null &&
                                 homeSearchActors.isEmpty() &&
+                                homeSearchStudios.isEmpty() &&
                                 homeSearchScenes.isEmpty()
                             ) {
                                 add("StashDB: $homeSearchStashError")
                             }
-                            if (isJavCodeSearch &&
+                            if ((isJavCodeSearch || isJavCatalogEnabled) &&
                                 homeSearchJavError != null &&
-                                homeSearchJavActors.isEmpty() &&
+                                (isJavCodeSearch || (homeSearchJavActors.isEmpty() && homeSearchJavStudios.isEmpty())) &&
                                 homeSearchJavScenes.isEmpty()
                             ) {
                                 add("JAVStash: $homeSearchJavError")
@@ -1617,6 +1757,7 @@ fun CompactCatalogLinkCard(
         }
     }
 
+    val savedActorIndex = LocalSavedActorIndex.current
     val performers = scene.femalePerformers
     val primaryActor = performers.firstOrNull()
 
@@ -1624,10 +1765,12 @@ fun CompactCatalogLinkCard(
         mutableStateOf<Map<String, String>>(emptyMap())
     }
 
-    LaunchedEffect(isActiveCard, performers) {
+    LaunchedEffect(isActiveCard, performers, savedActorIndex) {
         if (isActiveCard && performers.isNotEmpty()) {
             val map = mutableMapOf<String, String>()
             for (perf in performers) {
+                val savedEntity = savedActorIndex.find(id = perf.id, name = perf.name)
+                if (!savedEntity?.imageUrl.isNullOrBlank()) continue
                 val rawImg = perf.imageUrl?.trim().orEmpty()
                 if (rawImg.isEmpty() || rawImg.contains("sexmex", ignoreCase = true)) {
                     val stashImg = StashDbApiService.resolvePerformerAvatarFromStashDb(perf.name)
@@ -1642,21 +1785,26 @@ fun CompactCatalogLinkCard(
         }
     }
 
-    val preparedActors = remember(performers, resolvedStashAvatars) {
+    val preparedActors = remember(performers, resolvedStashAvatars, savedActorIndex) {
         performers.mapIndexed { idx, perf ->
+            val savedEntity = savedActorIndex.find(id = perf.id, name = perf.name)
             val rawImg = perf.imageUrl?.trim().orEmpty()
-            val cleanImg = if (rawImg.contains("sexmex", ignoreCase = true)) {
+            val cleanApiImg = if (rawImg.contains("sexmex", ignoreCase = true)) {
                 resolvedStashAvatars[perf.name].orEmpty()
             } else {
                 rawImg.ifEmpty { resolvedStashAvatars[perf.name].orEmpty() }
             }
+            val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
+                savedActor = savedEntity,
+                fallbackImageUrl = cleanApiImg
+            )
             PreparedCardActor(
                 realId = "$idx:${perf.id}",
-                name = perf.name,
-                img = cleanImg,
-                zoom = 1.0f,
-                biasX = 0f,
-                biasY = -0.7f
+                name = savedEntity?.name?.takeIf { it.isNotBlank() } ?: perf.name,
+                img = framing.imageUrl,
+                zoom = framing.zoom,
+                biasX = framing.biasX,
+                biasY = framing.biasY
             )
         }
     }
@@ -1669,6 +1817,9 @@ fun CompactCatalogLinkCard(
             val millis = StashDbApiService.parseDateToMillis(raw)
             formatDisplayDate(millis).ifBlank { raw }
         }
+    }
+    val isUpcoming = remember(scene.date) {
+        com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
     }
 
     val menuProgress by animateFloatAsState(
@@ -1937,22 +2088,51 @@ fun CompactCatalogLinkCard(
                     }
 
                     // Thumbnail Badges (native TopStart position)
-                    if (isDirectVideoSource) {
-                        Box(
+                    if (isDirectVideoSource || isUpcoming) {
+                        val badgeCoverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverImageAlpha
+                        val badgeAlpha = (1f - menuProgress).coerceIn(0f, 1f) * badgeCoverReadyAlpha
+                        Row(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFFE50914))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .graphicsLayer { alpha = badgeAlpha },
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "LIVE",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.5.sp
-                            )
+                            if (isDirectVideoSource) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFFE50914))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "LIVE",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.5.sp
+                                    )
+                                }
+                            }
+                            if (isUpcoming) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .border(1.dp, accent.copy(alpha = 0.78f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        .testTag("upcoming_badge_${scene.id}")
+                                ) {
+                                    Text(
+                                        text = "UPCOMING",
+                                        color = Color.White,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -2146,10 +2326,10 @@ fun CompactCatalogLinkCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = displayDate,
-                        color = palette.textMuted,
+                        color = if (isUpcoming) accent else palette.textMuted,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = if (isUpcoming) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1
                     )
                 }

@@ -325,24 +325,25 @@ fun LinkCard(
         formatDisplayDate(link.assignedDate ?: link.createdAt)
     }
 
-    val preparedActors = remember(link.actorIds, fullActorsMap, actorsMap) {
+    val savedActorIndex = LocalSavedActorIndex.current
+    val preparedActors = remember(link.actorIds, fullActorsMap, actorsMap, savedActorIndex) {
         link.actorIds.map { actorId ->
-            val entity = fullActorsMap[actorId] ?: fullActorsMap[actorId.trim().lowercase()]
+            val entity = fullActorsMap[actorId]
+                ?: fullActorsMap[actorId.trim().lowercase()]
+                ?: savedActorIndex.find(id = actorId, name = actorsMap[actorId])
             val actorName = actorsMap[actorId] ?: entity?.name ?: actorId
-            val actorImg = entity?.imageUrl.orEmpty()
-            val actorZoom = (entity?.imageZoom ?: 1.0f).coerceIn(1f, 3f)
-            val actorPosX = entity?.imagePositionX ?: 50f
-            val actorPosY = entity?.imagePositionY ?: 50f
+            val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
+                savedActor = entity,
+                fallbackImageUrl = entity?.imageUrl
+            )
             val realActorId = entity?.id ?: actorId
-            val biasX = (actorPosX.coerceIn(0f, 100f) - 50f) / 50f
-            val biasY = (actorPosY.coerceIn(0f, 100f) - 50f) / 50f
             PreparedCardActor(
                 realId = realActorId,
                 name = actorName,
-                img = actorImg,
-                zoom = actorZoom,
-                biasX = biasX,
-                biasY = biasY
+                img = framing.imageUrl,
+                zoom = framing.zoom,
+                biasX = framing.biasX,
+                biasY = framing.biasY
             )
         }
     }

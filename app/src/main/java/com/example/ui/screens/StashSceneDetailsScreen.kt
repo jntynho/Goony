@@ -81,6 +81,7 @@ import com.example.ui.components.SceneInputField
 import com.example.ui.components.StudioLogoBackgroundDialog
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.adaptiveSkeleton
+import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberPhotosetShimmerBrush
 import com.example.ui.components.rememberResolvedStudioCircleBackground
@@ -959,6 +960,12 @@ fun StashSceneDetailsScreen(
 
                 // Date on the Left & Time (Duration) on the Right directly below Title
                 val dateText = currentScene.date?.takeIf { it.isNotBlank() }
+                val isUpcomingScene = remember(currentScene.date) {
+                    com.example.data.util.SceneReleasePolicy.isUpcomingScene(currentScene)
+                }
+                val formattedScheduledDate = remember(currentScene.date) {
+                    com.example.data.util.SceneReleasePolicy.formatReleaseDateLabel(currentScene.date)
+                }
                 if (dateText != null || formattedDuration != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
@@ -968,13 +975,36 @@ fun StashSceneDetailsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = dateText ?: "",
-                            color = palette.textSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.testTag("scene_details_date_text")
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = dateText ?: "",
+                                color = if (isUpcomingScene) accent else palette.textSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = if (isUpcomingScene) FontWeight.SemiBold else FontWeight.Medium,
+                                modifier = Modifier.testTag("scene_details_date_text")
+                            )
+                            if (isUpcomingScene) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(accent.copy(alpha = 0.14f))
+                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        .testTag("scene_details_upcoming_badge")
+                                ) {
+                                    Text(
+                                        text = "UPCOMING",
+                                        color = accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.5.sp
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = formattedDuration ?: "",
                             color = palette.textSecondary,
@@ -982,6 +1012,48 @@ fun StashSceneDetailsScreen(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.testTag("scene_details_duration_text")
                         )
+                    }
+                }
+
+                if (isUpcomingScene) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val displayScheduledDate = formattedScheduledDate.ifBlank { dateText.orEmpty() }
+                    Surface(
+                        color = accent.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scene_details_prerelease_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CALENDAR),
+                                contentDescription = "Pre-release scheduled date",
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pre-Release Scene",
+                                    color = palette.textPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Scheduled for release on $displayScheduledDate. Torrents and streams may not be available yet, though search remains optional.",
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1383,12 +1455,20 @@ fun StashSceneDetailsScreen(
                             val cleanedName = remember(perf.name) {
                                 cleanPerformerName(perf.name)
                             }
+                            val matchingActor = remember(perf.id, perf.name, cleanedName, allActors) {
+                                com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
+                                    actors = allActors,
+                                    id = perf.id,
+                                    name = cleanedName.ifBlank { perf.name }
+                                )
+                            }
+                            val savedCustomAvatar = matchingActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
                             var resolvedStashAvatar by remember(perf.id, perf.name, perf.imageUrl) {
                                 val raw = perf.imageUrl?.trim().orEmpty()
                                 mutableStateOf(if (raw.contains("sexmex", ignoreCase = true)) "" else raw)
                             }
-                            LaunchedEffect(perf.name, resolvedStashAvatar) {
-                                if (resolvedStashAvatar.isEmpty() && cleanedName.isNotBlank()) {
+                            LaunchedEffect(perf.name, resolvedStashAvatar, savedCustomAvatar) {
+                                if (savedCustomAvatar == null && resolvedStashAvatar.isEmpty() && cleanedName.isNotBlank()) {
                                     val isPerfJav = currentScene.isJavStash || perf.isJavStash
                                     val key = if (isPerfJav) {
                                         currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
@@ -1405,17 +1485,14 @@ fun StashSceneDetailsScreen(
                                     }
                                 }
                             }
-                            val avatarUrl = resolvedStashAvatar
-                            var isImageLoaded by remember(avatarUrl) { mutableStateOf(false) }
-
-                            val matchingActor = remember(perf.id, perf.name, allActors) {
-                                allActors.firstOrNull { actor ->
-                                    (actor.stashDbId != null && actor.stashDbId == perf.id) ||
-                                        actor.name.trim().equals(perf.name.trim(), ignoreCase = true)
-                                }
+                            val framing = remember(matchingActor, resolvedStashAvatar) {
+                                com.example.data.util.ActorPhotoFraming.resolveFraming(
+                                    savedActor = matchingActor,
+                                    fallbackImageUrl = resolvedStashAvatar
+                                )
                             }
-                            val biasX = matchingActor?.let { (it.imagePositionX.coerceIn(0f, 100f) - 50f) / 50f } ?: 0f
-                            val biasY = matchingActor?.let { (it.imagePositionY.coerceIn(0f, 100f) - 50f) / 50f } ?: -0.7f
+                            val avatarUrl = framing.imageUrl
+                            var isImageLoaded by remember(avatarUrl) { mutableStateOf(false) }
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1446,13 +1523,14 @@ fun StashSceneDetailsScreen(
                                                 .data(avatarUrl)
                                                 .crossfade(true)
                                                 .build(),
-                                            contentDescription = cleanedName,
+                                            contentDescription = matchingActor?.name?.takeIf { it.isNotBlank() } ?: cleanedName,
                                             contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(biasX, biasY),
+                                            alignment = BiasAlignment(framing.biasX, framing.biasY),
                                             onSuccess = { isImageLoaded = true },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .privacyImageBlur(isBetaTest)
+                                                .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                                         )
                                     } else {
                                         Icon(
