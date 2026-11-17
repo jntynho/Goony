@@ -281,17 +281,9 @@ fun StashSceneDetailsScreen(
         resolvingStatus != null ||
         videoResolutionError != null
 
-    val isSaved = remember(savedCatalogScenes, allLinks, currentScene.id, currentScene.title, scene.id, scene.title) {
-        val idsToCheck = setOf(currentScene.id.trim().lowercase(), scene.id.trim().lowercase()).filter { it.isNotEmpty() }
-        val titlesToCheck = setOf(currentScene.title.trim().lowercase(), scene.title.trim().lowercase()).filter { it.isNotEmpty() }
-        savedCatalogScenes.any { saved ->
-            saved.id.trim().lowercase() in idsToCheck ||
-                (saved.title.trim().lowercase() in titlesToCheck)
-        } || allLinks.any { link ->
-            link.id.trim().lowercase() in idsToCheck ||
-                (!link.stashDbId.isNullOrBlank() && link.stashDbId.trim().lowercase() in idsToCheck) ||
-                (link.title.trim().lowercase() in titlesToCheck)
-        }
+    val isSaved = remember(savedCatalogScenes, allLinks, currentScene, scene) {
+        com.example.data.util.SceneSavePolicy.isSceneSaved(currentScene, savedCatalogScenes, allLinks) ||
+            com.example.data.util.SceneSavePolicy.isSceneSaved(scene, savedCatalogScenes, allLinks)
     }
 
     val embeddedStreams = remember(currentScene, allLinks, sessionSceneStreams) {

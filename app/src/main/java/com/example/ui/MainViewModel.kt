@@ -241,17 +241,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _sessionSceneStreams = MutableStateFlow<Map<String, EmbeddedSceneStreams>>(emptyMap())
     val sessionSceneStreams: StateFlow<Map<String, EmbeddedSceneStreams>> = _sessionSceneStreams.asStateFlow()
 
+    // GitHub Private Gist Sync State & Operations (declared before init so startup hydration never hits uninitialized state)
+    private val _gitHubSyncState = MutableStateFlow(GitHubSyncUiState())
+    val gitHubSyncState: StateFlow<GitHubSyncUiState> = _gitHubSyncState.asStateFlow()
+
+    // Supabase Account & Cloud Sync State (declared before init so startup hydration never hits uninitialized state)
+    private val _supabaseSyncState = MutableStateFlow(SupabaseSyncUiState())
+    val supabaseSyncState: StateFlow<SupabaseSyncUiState> = _supabaseSyncState.asStateFlow()
+
     init {
         val db = AppDatabase.getInstance(application)
         repository = VaultRepository(db)
-        seedInitialDataIfEmpty()
-        loadBookmarkedIds()
-        loadSavedCatalogScenes()
-        loadSavedOnlyhavenCreators()
-        loadSavedOnlyhavenPosts()
-        loadSavedChaturbateModels()
-        loadGitHubSyncPrefs()
-        loadSupabaseSyncPrefs()
     }
 
     private fun seedInitialDataIfEmpty() {
@@ -1696,6 +1696,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val firstStudio = link.studioIds.firstNotNullOfOrNull { studiosMap[it] }
+        val isPornhubLegacy = firstStudio == null && link.stashDbId?.startsWith("ph_", ignoreCase = true) == true
+        val resolvedStudioId = firstStudio?.stashDbId ?: firstStudio?.id ?: if (isPornhubLegacy) "pornhub" else null
+        val resolvedStudioName = firstStudio?.name ?: if (isPornhubLegacy) "PornHub" else null
         val isJav = firstStudio?.isJavStash == true || perfs.any { it.isJavStash } || link.aspectRatio == "JAV"
         val dateStr = link.assignedDate?.let {
             java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(it))
@@ -1704,8 +1707,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             id = sceneId,
             title = link.title,
             date = dateStr,
-            studioId = firstStudio?.stashDbId ?: firstStudio?.id,
-            studioName = firstStudio?.name,
+            studioId = resolvedStudioId,
+            studioName = resolvedStudioName,
             studioLogo = firstStudio?.logoUrl ?: firstStudio?.imageUrl,
             coverUrl = link.coverImage.ifBlank { null },
             femalePerformers = perfs,
@@ -1734,8 +1737,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     this[existingIdx] = convertedScene.copy(
                         code = prev.code,
                         details = prev.details,
+                        studioId = convertedScene.studioId ?: prev.studioId,
+                        studioName = convertedScene.studioName ?: prev.studioName,
+                        studioLogo = convertedScene.studioLogo ?: prev.studioLogo,
                         parentStudioId = prev.parentStudioId,
                         parentStudioName = prev.parentStudioName,
+                        femalePerformers = convertedScene.femalePerformers.ifEmpty { prev.femalePerformers },
+                        allPerformers = convertedScene.allPerformers.ifEmpty { prev.allPerformers },
                         durationSeconds = prev.durationSeconds,
                         director = prev.director,
                         studioUrl = prev.studioUrl,
@@ -1759,9 +1767,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (updatedSaved.size != _savedCatalogScenes.value.size) {
             _savedCatalogScenes.value = updatedSaved
         }
+        com.example.data.util.SceneSavePolicy.extractPornhubViewKey(id)?.let { phKey ->
+            _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+        }
         viewModelScope.launch(Dispatchers.IO) {
             persistSavedCatalogScenes(_savedCatalogScenes.value)
-            repository.deleteLinkById(id)
+            val matchingLinks = repository.allLinks.first().filter {
+                it.id.trim().equals(id.trim(), ignoreCase = true) ||
+                    (!it.stashDbId.isNullOrBlank() && it.stashDbId.trim().equals(id.trim(), ignoreCase = true))
+            }
+            if (matchingLinks.isEmpty()) {
+                repository.deleteLinkById(id)
+            } else {
+                matchingLinks.forEach { repository.deleteLinkById(it.id) }
+            }
             scheduleAutoCloudSync()
         }
     }
@@ -1769,15 +1788,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun findSavedLinkForScene(
         scene: StashScene,
         links: List<LinkEntity> = allLinks.value
-    ): LinkEntity? {
-        val sId = scene.id.trim()
-        val sTitle = scene.title.trim().lowercase()
-        return links.firstOrNull { link ->
-            link.id.trim().equals(sId, ignoreCase = true) ||
-                (!link.stashDbId.isNullOrBlank() && link.stashDbId.trim().equals(sId, ignoreCase = true)) ||
-                (sTitle.isNotEmpty() && link.title.trim().lowercase() == sTitle)
-        }
-    }
+    ): LinkEntity? = com.example.data.util.SceneSavePolicy.findMatchingSavedLink(scene, links)
 
     fun getEmbeddedStreamsForScene(
         scene: StashScene,
@@ -1860,7 +1871,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             persistSavedCatalogScenes(updatedSaved)
             val allExistingActors = repository.allActors.first()
-            val allExistingStudios = repository.allStudios.first().toMutableList()
+            val allExistingStudios = repository.allStudios.first()
             val allExistingLinks = repository.allLinks.first()
 
             val existingLink = findSavedLinkForScene(scene, allExistingLinks)
@@ -1878,6 +1889,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            // Link only studios that are already saved by the user; do not auto-save studios on scene save
             val studioIds = mutableListOf<String>()
             val rawSName = scene.studioName?.trim().orEmpty()
             if (rawSName.isNotBlank()) {
@@ -1887,18 +1899,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (existingStudio != null) {
                     studioIds.add(existingStudio.id)
-                } else {
-                    val newStudio = StudioEntity(
-                        id = java.util.UUID.randomUUID().toString(),
-                        stashDbId = scene.studioId,
-                        name = rawSName,
-                        imageUrl = scene.studioLogo,
-                        logoUrl = scene.studioLogo,
-                        originalImageUrl = scene.studioLogo,
-                        isJavStash = scene.isJavStash
-                    )
-                    repository.insertStudios(listOf(newStudio))
-                    studioIds.add(newStudio.id)
                 }
             }
 
@@ -1944,31 +1944,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val allKnownActors = repository.allActors.first()
                 val targetActor = allKnownActors.firstOrNull { it.id == actorId }
-                val targetKeys = mutableSetOf(actorId.lowercase())
+                val remainingActors = allKnownActors.filterNot { it.id == actorId }
+                val targetKeys = mutableSetOf(actorId.trim().lowercase())
                 targetActor?.let {
-                    targetKeys.add(it.id.lowercase())
-                    it.stashDbId?.let { sid -> targetKeys.add(sid.lowercase()) }
+                    targetKeys.add(it.id.trim().lowercase())
+                    it.stashDbId?.trim()?.takeIf { sid -> sid.isNotEmpty() }?.let { sid ->
+                        targetKeys.add(sid.lowercase())
+                    }
                     targetKeys.add(it.name.trim().lowercase())
                     _savedActorCatalogs.value = _savedActorCatalogs.value - it.name
                     repository.deleteBaselineByKey(actorBaselineKey(it.name))
                 }
 
                 val links = repository.allLinks.first()
+                val currentSavedScenes = _savedCatalogScenes.value
+                val savedByKey = currentSavedScenes.associateBy { it.id.trim().lowercase() }
+                val deletedSceneKeys = mutableSetOf<String>()
                 val linksToUpdate = mutableListOf<LinkEntity>()
+
                 links.forEach { link ->
-                    val hasMatch = link.actorIds.any { it.trim().lowercase() in targetKeys }
-                    if (hasMatch) {
-                        val updatedActors = link.actorIds.filter { it.trim().lowercase() !in targetKeys }
-                        if (updatedActors.isEmpty()) {
-                            repository.deleteLinkById(link.id)
-                        } else {
-                            linksToUpdate.add(link.copy(actorIds = updatedActors))
+                    val linkSceneKey = (link.stashDbId?.trim()?.takeIf { it.isNotEmpty() } ?: link.id.trim()).lowercase()
+                    val matchedSavedScene = savedByKey[linkSceneKey] ?: currentSavedScenes.firstOrNull {
+                        com.example.data.util.SceneSavePolicy.doesLinkMatchCatalogScene(link, it)
+                    }
+                    val decision = com.example.data.util.SceneSavePolicy.evaluateActorCascadeForScene(
+                        deletedActorKeysLower = targetKeys,
+                        link = link,
+                        savedScene = matchedSavedScene,
+                        remainingSavedActors = remainingActors
+                    )
+                    if (decision.shouldDeleteScene) {
+                        repository.deleteLinkById(link.id)
+                        deletedSceneKeys.add(link.id.trim().lowercase())
+                        link.stashDbId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                            deletedSceneKeys.add(it.lowercase())
                         }
+                        matchedSavedScene?.id?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                            deletedSceneKeys.add(it.lowercase())
+                        }
+                        com.example.data.util.SceneSavePolicy.extractPornhubViewKey(link.stashDbId)?.let { phKey ->
+                            _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+                        }
+                    } else if (decision.updatedLinkActorIds != link.actorIds) {
+                        linksToUpdate.add(link.copy(actorIds = decision.updatedLinkActorIds))
                     }
                 }
                 if (linksToUpdate.isNotEmpty()) {
                     repository.insertLinks(linksToUpdate)
                 }
+
+                // Also evaluate Saved catalog scenes that may not have a corresponding Room LinkEntity
+                val updatedSavedScenes = currentSavedScenes.filterNot { saved ->
+                    val sKey = saved.id.trim().lowercase()
+                    if (sKey in deletedSceneKeys) {
+                        com.example.data.util.SceneSavePolicy.extractPornhubViewKey(saved.id)?.let { phKey ->
+                            _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+                        }
+                        true
+                    } else {
+                        val linkedRoom = links.firstOrNull {
+                            com.example.data.util.SceneSavePolicy.doesLinkMatchCatalogScene(it, saved)
+                        }
+                        val decision = com.example.data.util.SceneSavePolicy.evaluateActorCascadeForScene(
+                            deletedActorKeysLower = targetKeys,
+                            link = linkedRoom,
+                            savedScene = saved,
+                            remainingSavedActors = remainingActors
+                        )
+                        if (decision.shouldDeleteScene) {
+                            com.example.data.util.SceneSavePolicy.extractPornhubViewKey(saved.id)?.let { phKey ->
+                                _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                if (updatedSavedScenes.size != currentSavedScenes.size) {
+                    _savedCatalogScenes.value = updatedSavedScenes
+                    persistSavedCatalogScenes(updatedSavedScenes)
+                }
+
                 repository.deleteActorById(actorId)
                 scheduleAutoCloudSync()
             } catch (e: Exception) {
@@ -2030,23 +2087,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val allKnownStudios = repository.allStudios.first()
                 val targetStudio = allKnownStudios.firstOrNull { it.id == studioId }
-                val targetKeys = mutableSetOf(studioId.lowercase())
+                val targetKeys = mutableSetOf(studioId.trim().lowercase())
                 targetStudio?.let {
-                    targetKeys.add(it.id.lowercase())
-                    it.stashDbId?.let { sid -> targetKeys.add(sid.lowercase()) }
+                    targetKeys.add(it.id.trim().lowercase())
+                    it.stashDbId?.trim()?.takeIf { sid -> sid.isNotEmpty() }?.let { sid ->
+                        targetKeys.add(sid.lowercase())
+                    }
                     targetKeys.add(it.name.trim().lowercase())
                     _savedStudioCatalogs.value = _savedStudioCatalogs.value - it.name
                     repository.deleteBaselineByKey(studioBaselineKey(it.name))
                 }
 
                 val links = repository.allLinks.first()
+                val currentSavedScenes = _savedCatalogScenes.value
+                val savedByKey = currentSavedScenes.associateBy { it.id.trim().lowercase() }
+                val deletedSceneKeys = mutableSetOf<String>()
+
                 links.forEach { link ->
-                    val hasMatch = link.studioIds.any { it.trim().lowercase() in targetKeys }
-                    if (hasMatch) {
+                    val linkSceneKey = (link.stashDbId?.trim()?.takeIf { it.isNotEmpty() } ?: link.id.trim()).lowercase()
+                    val matchedSaved = savedByKey[linkSceneKey] ?: currentSavedScenes.firstOrNull {
+                        com.example.data.util.SceneSavePolicy.doesLinkMatchCatalogScene(link, it)
+                    }
+                    val linkStudioMatches = link.studioIds.any { it.trim().lowercase() in targetKeys }
+                    val savedStudioMatches = matchedSaved != null &&
+                        com.example.data.util.SceneSavePolicy.doesStudioMatchKeys(
+                            studioId = matchedSaved.studioId,
+                            studioName = matchedSaved.studioName,
+                            targetKeysLower = targetKeys
+                        )
+                    if (linkStudioMatches || savedStudioMatches) {
                         repository.deleteLinkById(link.id)
+                        deletedSceneKeys.add(link.id.trim().lowercase())
+                        link.stashDbId?.trim()?.takeIf { it.isNotEmpty() }?.let { deletedSceneKeys.add(it.lowercase()) }
+                        matchedSaved?.id?.trim()?.takeIf { it.isNotEmpty() }?.let { deletedSceneKeys.add(it.lowercase()) }
+                        com.example.data.util.SceneSavePolicy.extractPornhubViewKey(link.stashDbId)?.let { phKey ->
+                            _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+                        }
                     }
                 }
+
+                val updatedSavedScenes = currentSavedScenes.filterNot { saved ->
+                    val sKey = saved.id.trim().lowercase()
+                    val shouldDelete = (sKey in deletedSceneKeys) ||
+                        com.example.data.util.SceneSavePolicy.doesStudioMatchKeys(
+                            studioId = saved.studioId,
+                            studioName = saved.studioName,
+                            targetKeysLower = targetKeys
+                        )
+                    if (shouldDelete) {
+                        com.example.data.util.SceneSavePolicy.extractPornhubViewKey(saved.id)?.let { phKey ->
+                            _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+                        }
+                    }
+                    shouldDelete
+                }
+                if (updatedSavedScenes.size != currentSavedScenes.size) {
+                    _savedCatalogScenes.value = updatedSavedScenes
+                    persistSavedCatalogScenes(updatedSavedScenes)
+                }
+
                 repository.deleteStudioById(studioId)
+                scheduleAutoCloudSync()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 repository.deleteStudioById(studioId)
@@ -2084,14 +2185,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // GitHub Private Gist Sync State & Operations
-    private val _gitHubSyncState = MutableStateFlow(GitHubSyncUiState())
-    val gitHubSyncState: StateFlow<GitHubSyncUiState> = _gitHubSyncState.asStateFlow()
-
-    // Supabase Account & Cloud Sync State
-    private val _supabaseSyncState = MutableStateFlow(SupabaseSyncUiState())
-    val supabaseSyncState: StateFlow<SupabaseSyncUiState> = _supabaseSyncState.asStateFlow()
-
     private var githubDevicePollJob: Job? = null
     private var autoCloudSyncJob: Job? = null
     private val supabaseSyncMutex = Mutex()
@@ -2110,6 +2203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val publishableKey = p.getString("sb_publishable_key", com.example.network.SupabaseSyncService.DEFAULT_PUBLISHABLE_KEY)
                 ?.takeIf { it.isNotBlank() } ?: com.example.network.SupabaseSyncService.DEFAULT_PUBLISHABLE_KEY
             val accessToken = p.getString("sb_access_token", "").orEmpty()
+            val refreshToken = p.getString("sb_refresh_token", "").orEmpty()
             val userId = p.getString("sb_user_id", "").orEmpty()
             val email = p.getString("sb_email", "").orEmpty()
             val username = p.getString("sb_username", "").orEmpty()
@@ -2127,7 +2221,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val hasPendingPwd = p.getString("sb_pending_pwd", "").orEmpty().isNotBlank()
             val storageBackend = p.getString("sb_storage_backend", "user_vault_sync").orEmpty().ifBlank { "user_vault_sync" }
 
-            val isAuth = accessToken.isNotBlank() && userId.isNotBlank()
+            val isAuth = (accessToken.isNotBlank() || refreshToken.isNotBlank()) && userId.isNotBlank()
             _supabaseSyncState.update {
                 it.copy(
                     isAuthenticated = isAuth,
@@ -2179,9 +2273,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val projectUrl = _supabaseSyncState.value.projectUrl
         val pubKey = _supabaseSyncState.value.publishableKey
 
-        if (currentAccess.isBlank()) return null
+        if (currentAccess.isBlank() && currentRefresh.isBlank()) return null
         val nowSec = System.currentTimeMillis() / 1000L
-        if (expiresAt in 1..(nowSec + 90) && currentRefresh.isNotBlank()) {
+        val needsRefresh = currentAccess.isBlank() || (expiresAt in 1L..(nowSec + 90L))
+        if (needsRefresh && currentRefresh.isNotBlank()) {
             val refreshed = com.example.network.SupabaseSyncService.refreshSession(
                 projectUrl = projectUrl,
                 apiKey = pubKey,
@@ -2189,27 +2284,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (refreshed.isSuccess) {
                 val s = refreshed.getOrThrow()
-                saveSupabaseSessionToPrefs(s)
+                saveSupabaseSessionToPrefs(s, preserveAvatarIfBlank = true)
                 return s.accessToken
             }
         }
-        return currentAccess
+        return currentAccess.takeIf { it.isNotBlank() }
     }
 
     private fun saveSupabaseSessionToPrefs(
         session: com.example.network.SupabaseSession,
         preserveAvatarIfBlank: Boolean = false
     ) {
+        val p = supabasePrefs()
         val nowSec = System.currentTimeMillis() / 1000L
         val exp = if (session.expiresAtEpochSec > 0L) session.expiresAtEpochSec else (nowSec + 3600L)
-        supabasePrefs().edit()
+        val resolvedUserId = session.userId.ifBlank { p.getString("sb_user_id", "").orEmpty() }
+        val resolvedEmail = session.email.ifBlank { p.getString("sb_email", "").orEmpty() }
+        val resolvedRefresh = session.refreshToken.ifBlank { p.getString("sb_refresh_token", "").orEmpty() }
+        p.edit()
             .putString("sb_access_token", session.accessToken)
-            .putString("sb_refresh_token", session.refreshToken)
-            .putString("sb_user_id", session.userId)
-            .putString("sb_email", session.email)
+            .putString("sb_refresh_token", resolvedRefresh)
+            .putString("sb_user_id", resolvedUserId)
+            .putString("sb_email", resolvedEmail)
             .apply {
                 if (session.username.isNotBlank() || !preserveAvatarIfBlank) {
-                    putString("sb_username", session.username)
+                    val resolvedUsername = session.username.ifBlank { p.getString("sb_username", "").orEmpty() }
+                    putString("sb_username", resolvedUsername)
                 }
                 if (session.avatarUrl.isNotBlank() || !preserveAvatarIfBlank) {
                     putString("sb_avatar_url", session.avatarUrl)
@@ -2265,9 +2365,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (profileRes.isSuccess) {
             val cloudProfile = profileRes.getOrNull() ?: com.example.network.SupabaseUserProfile()
             val resolvedUsername = cloudProfile.username.ifBlank { _supabaseSyncState.value.username }
+            val resolvedAvatarUrl = cloudProfile.avatarUrl.ifBlank { _supabaseSyncState.value.avatarUrl }
             supabasePrefs().edit()
                 .putString("sb_username", resolvedUsername)
-                .putString("sb_avatar_url", cloudProfile.avatarUrl)
+                .putString("sb_avatar_url", resolvedAvatarUrl)
                 .putFloat("sb_avatar_pos_x", cloudProfile.avatarPosX)
                 .putFloat("sb_avatar_pos_y", cloudProfile.avatarPosY)
                 .putFloat("sb_avatar_zoom", cloudProfile.avatarZoom)
@@ -2275,7 +2376,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _supabaseSyncState.update {
                 it.copy(
                     username = resolvedUsername,
-                    avatarUrl = cloudProfile.avatarUrl,
+                    avatarUrl = resolvedAvatarUrl,
                     avatarPosX = cloudProfile.avatarPosX,
                     avatarPosY = cloudProfile.avatarPosY,
                     avatarZoom = cloudProfile.avatarZoom
@@ -5650,8 +5751,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val savedPornhubVideoIds: StateFlow<Set<String>> = combine(
         allLinks,
+        _savedCatalogScenes,
         _recentlySavedPornhubIds
-    ) { links, recentIds ->
+    ) { links, savedScenes, recentIds ->
         val fromDb = HashSet<String>()
         for (link in links) {
             link.stashDbId?.takeIf { it.startsWith("ph_", ignoreCase = true) }?.let {
@@ -5661,6 +5763,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (hdKey != null) fromDb.add(hdKey.lowercase())
             val fourKKey = link.url4K?.let { PornhubScraper.extractViewKey(it) }
             if (fourKKey != null) fromDb.add(fourKKey.lowercase())
+        }
+        for (saved in savedScenes) {
+            com.example.data.util.SceneSavePolicy.extractPornhubViewKey(saved.id)?.let {
+                fromDb.add(it)
+            }
         }
         fromDb + recentIds.map { it.lowercase() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
@@ -6253,21 +6360,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     else -> emptyList()
                 }
 
-                // 1. Ensure "PornHub" Studio exists
+                // 1. Link "PornHub" Studio only if already saved by the user; do not auto-save studios on scene save
                 val currentStudios = repository.allStudios.first()
                 val existingStudio = currentStudios.firstOrNull {
                     it.name.trim().equals("PornHub", ignoreCase = true)
                 }
-                val studioId = if (existingStudio != null) {
-                    existingStudio.id
-                } else {
-                    val newStudio = StudioEntity(
-                        id = UUID.randomUUID().toString(),
-                        name = "PornHub"
-                    )
-                    repository.insertStudio(newStudio)
-                    newStudio.id
-                }
+                val studioIds = if (existingStudio != null) listOf(existingStudio.id) else emptyList()
 
                 // 2. Link only performers that are already saved by the user; do not auto-save performers on scene save
                 val actorIds = mutableListOf<String>()
@@ -6285,7 +6383,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // 3. Insert or update LinkEntity in Vault
+                // 3. Insert or update LinkEntity in Vault & sync StashScene metadata in Saved without inserting studio/actors
                 val stashTag = "ph_${item.id}"
                 val existingLinks = repository.allLinks.first()
                 val existingLink = existingLinks.firstOrNull {
@@ -6299,14 +6397,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     richMeta?.coverUrl?.takeIf { it != finalCover }
                 ).filter { it.isNotBlank() }.distinct()
 
-                val linkEntity = if (existingLink != null) {
+                val linkToSave = if (existingLink != null) {
                     existingLink.copy(
                         title = finalTitle,
                         coverImage = finalCover.ifBlank { existingLink.coverImage },
                         galleryUrls = (backupCovers + existingLink.galleryUrls).distinct(),
                         urlHD = item.videoUrl,
                         actorIds = (actorIds + existingLink.actorIds).distinct(),
-                        studioIds = (listOf(studioId) + existingLink.studioIds).distinct(),
+                        studioIds = (studioIds + existingLink.studioIds).distinct(),
                         assignedDate = existingLink.assignedDate ?: finalDateMillis
                     )
                 } else {
@@ -6318,13 +6416,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         galleryUrls = backupCovers,
                         urlHD = item.videoUrl,
                         actorIds = actorIds,
-                        studioIds = listOf(studioId),
+                        studioIds = studioIds,
                         assignedDate = finalDateMillis
                     )
                 }
 
-                repository.insertLink(linkEntity)
+                repository.insertLink(linkToSave)
+
+                val savedPerformers = extractedPerformers.mapNotNull { (perfNameRaw, perfAvatar) ->
+                    val perfName = perfNameRaw.trim()
+                    if (perfName.isBlank()) return@mapNotNull null
+                    StashPerformer(
+                        id = "ph_perf_${perfName.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                        name = perfName,
+                        imageUrl = perfAvatar?.takeIf { it.isNotBlank() }
+                    )
+                }
+                val dateIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                    .format(java.util.Date(finalDateMillis))
+                val savedPhScene = StashScene(
+                    id = stashTag,
+                    title = finalTitle,
+                    date = dateIso,
+                    studioId = "pornhub",
+                    studioName = "PornHub",
+                    coverUrl = finalCover.ifBlank { null },
+                    femalePerformers = savedPerformers,
+                    allPerformers = savedPerformers,
+                    durationSeconds = item.duration.takeIf { it.isNotBlank() }?.let { rawDur ->
+                        val parts = rawDur.split(":").mapNotNull { p -> p.trim().toIntOrNull() }
+                        when (parts.size) {
+                            2 -> parts[0] * 60 + parts[1]
+                            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                            else -> null
+                        }
+                    },
+                    studioUrl = item.uploaderUrl?.takeIf { it.isNotBlank() },
+                    sceneUrls = listOf(com.example.network.StashSceneLink(url = item.videoUrl, type = "PornHub")),
+                    isJavStash = false
+                )
+                val currentSaved = _savedCatalogScenes.value
+                val existingIdx = currentSaved.indexOfFirst { it.id.equals(stashTag, ignoreCase = true) }
+                val updatedSaved = if (existingIdx >= 0) {
+                    currentSaved.toMutableList().apply { this[existingIdx] = savedPhScene }
+                } else {
+                    listOf(savedPhScene) + currentSaved
+                }.distinctBy { it.id }
+                _savedCatalogScenes.value = updatedSaved
+                persistSavedCatalogScenes(updatedSaved)
                 _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value + itemKey
+                scheduleAutoCloudSync()
 
                 withContext(Dispatchers.Main) {
                     onResult(true, "Saved to Vault: $finalTitle")
@@ -6631,9 +6772,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isJav: Boolean,
         currentSettings: SettingsEntity = settings.value,
         hideCompilations: Boolean = _hideJavCompilations.value,
-        hideVr: Boolean = _hideJavVr.value
+        hideVr: Boolean = _hideJavVr.value,
+        isExplicitJavCodeQuery: Boolean = StashDbApiService.detectJavSearchCode(
+            _homeSearchExecutedQuery.value.trim().ifBlank { searchQuery.value.trim() }
+        ) != null
     ): List<StashScene> {
         val filtered = applySceneFilters(rawScenes, currentSettings)
+        // When user explicitly searches by a JAV code (including VR or compilation codes), do not hide matching scenes via trending toggles
+        if (isExplicitJavCodeQuery) return filtered
         return if (isJav && (hideCompilations || hideVr)) {
             filtered.filterNot { scene ->
                 (hideCompilations && StashDbApiService.isCompilationScene(scene)) ||
@@ -6651,8 +6797,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         hideVr: Boolean = _hideJavVr.value
     ) {
         if (_rawHomeSearchActors == null || _rawHomeSearchScenes == null) return
-        val isStashEnabled = !currentSettings.disabledCatalogIds.contains("STASHDB_TRENDING")
-        val isJavEnabled = !currentSettings.disabledCatalogIds.contains("JAVSTASH_TRENDING")
+        val activeQuery = _homeSearchExecutedQuery.value.trim().ifBlank { searchQuery.value.trim() }
+        val isJavCodeQuery = StashDbApiService.detectJavSearchCode(activeQuery) != null
+        val isStashEnabled = !isJavCodeQuery && !currentSettings.disabledCatalogIds.contains("STASHDB_TRENDING")
+        val isJavEnabled = isJavCodeQuery
 
         if (!isStashEnabled) {
             _homeSearchActors.value = emptyList()
@@ -6668,7 +6816,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (_rawHomeSearchScenes.value.isNotEmpty() || _homeSearchScenes.value.isNotEmpty()) {
-                val filtered = applyHomeSearchSceneFilters(_rawHomeSearchScenes.value, isJav = false, currentSettings, hideCompilations, hideVr)
+                val filtered = applyHomeSearchSceneFilters(
+                    rawScenes = _rawHomeSearchScenes.value,
+                    isJav = false,
+                    currentSettings = currentSettings,
+                    hideCompilations = hideCompilations,
+                    hideVr = hideVr,
+                    isExplicitJavCodeQuery = false
+                )
                 _homeSearchScenes.value = filtered
                 _homeSearchScenesTotalCount.value = computeEffectiveSearchScenesCount(
                     serverCount = rawHomeSearchScenesServerCount,
@@ -6686,14 +6841,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _homeSearchJavScenesCanLoadMore.value = false
             _homeSearchJavError.value = null
         } else {
-            val rawJavActors = _rawHomeSearchJavActors.value.ifEmpty { _homeSearchJavActors.value }
-            if (rawJavActors.isNotEmpty() || _homeSearchJavActors.value.isNotEmpty()) {
-                _homeSearchJavActors.value = rawJavActors.filter {
-                    StashDbApiService.isPerformerAllowed(it, currentSettings.blockMalePerformers)
-                }
-            }
+            _homeSearchJavActors.value = emptyList()
             if (_rawHomeSearchJavScenes.value.isNotEmpty() || _homeSearchJavScenes.value.isNotEmpty()) {
-                val filtered = applyHomeSearchSceneFilters(_rawHomeSearchJavScenes.value, isJav = true, currentSettings, hideCompilations, hideVr)
+                val filtered = applyHomeSearchSceneFilters(
+                    rawScenes = _rawHomeSearchJavScenes.value,
+                    isJav = true,
+                    currentSettings = currentSettings,
+                    hideCompilations = hideCompilations,
+                    hideVr = hideVr,
+                    isExplicitJavCodeQuery = true
+                )
                 _homeSearchJavScenes.value = filtered
                 _homeSearchJavScenesTotalCount.value = computeEffectiveSearchScenesCount(
                     serverCount = rawHomeSearchJavScenesServerCount,
@@ -6715,26 +6872,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentSettings = settings.value
         val hideCompilations = _hideJavCompilations.value
         val hideVr = _hideJavVr.value
-        val requestSignature = buildHomeSearchSignature(q, currentSettings, hideCompilations, hideVr)
+        val javCodeSpec = StashDbApiService.detectJavSearchCode(q)
+        val isJavCodeQuery = javCodeSpec != null
+        val normalizedQueryKey = (javCodeSpec?.canonicalCode ?: q).lowercase()
+        val requestSignature = buildHomeSearchSignature(normalizedQueryKey, currentSettings, hideCompilations, hideVr)
 
         // Prevent duplicate/self-cancelling launches from debounce + IME submit or returning with identical settings
         if (!forceRefresh) {
             if (_isHomeSearchLoading.value && requestSignature == lastStartedHomeSearchSignature) {
+                _homeSearchExecutedQuery.value = q
                 return
             }
             if (!_isHomeSearchLoading.value && requestSignature == lastCompletedHomeSearchSignature) {
+                _homeSearchExecutedQuery.value = q
                 return
             }
         }
 
-        val isStashEnabled = !currentSettings.disabledCatalogIds.contains("STASHDB_TRENDING")
-        val isJavEnabled = !currentSettings.disabledCatalogIds.contains("JAVSTASH_TRENDING")
+        // Route JAV codes exclusively to JAVStash scenes (even if JAVStash Trending catalog is hidden on Home),
+        // and route general performer/title queries exclusively to StashDB for fast, lightweight general search.
+        val isStashEnabled = !isJavCodeQuery && !currentSettings.disabledCatalogIds.contains("STASHDB_TRENDING")
+        val isJavEnabled = isJavCodeQuery
 
         if (!isStashEnabled && !isJavEnabled) {
             homeSearchJob?.cancel()
             lastStartedHomeSearchSignature = requestSignature
             lastCompletedHomeSearchSignature = requestSignature
-            lastExecutedHomeSearchNormalizedQuery = q.lowercase()
+            lastExecutedHomeSearchNormalizedQuery = normalizedQueryKey
             _homeSearchExecutedQuery.value = q
             _isHomeSearchLoading.value = false
             _homeSearchActors.value = emptyList()
@@ -6749,7 +6913,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rawHomeSearchJavScenesServerCount = 0
             _homeSearchStashError.value = null
             _homeSearchJavError.value = null
-            _homeSearchError.value = "Both StashDB & JAVStash catalogs are disabled in Catalogues Management"
+            _homeSearchError.value = "StashDB catalog is disabled in Catalogues Management (or paste a JAV code to search JAVStash)"
             return
         }
 
@@ -6759,8 +6923,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isHomeSearchScenesLoadingMore.value = false
         _isHomeSearchJavScenesLoadingMore.value = false
         lastStartedHomeSearchSignature = requestSignature
-        val isNewNormalizedQuery = !q.equals(lastExecutedHomeSearchNormalizedQuery, ignoreCase = true)
-        lastExecutedHomeSearchNormalizedQuery = q.lowercase()
+        val isNewNormalizedQuery = !normalizedQueryKey.equals(lastExecutedHomeSearchNormalizedQuery, ignoreCase = true)
+        lastExecutedHomeSearchNormalizedQuery = normalizedQueryKey
         _homeSearchExecutedQuery.value = q
 
         homeSearchJob = viewModelScope.launch(Dispatchers.IO) {
@@ -6823,6 +6987,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 suspend fun runProviderSearch(
                     isJav: Boolean,
+                    includeActors: Boolean,
                     apiKey: String,
                     rawActorsTarget: MutableStateFlow<List<StashPerformer>>,
                     actorsTarget: MutableStateFlow<List<StashPerformer>>,
@@ -6875,7 +7040,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isJav = isJav,
                             currentSettings = latestSettings,
                             hideCompilations = _hideJavCompilations.value,
-                            hideVr = _hideJavVr.value
+                            hideVr = _hideJavVr.value,
+                            isExplicitJavCodeQuery = isJavCodeQuery
                         )
                         scenesTarget.value = filtered
                         scenesCountTarget.value = computeEffectiveSearchScenesCount(
@@ -6886,31 +7052,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    // 2. Direct Performer search matching StashDB / JAVStash searchPerformers
-                    val actorsJob = launch {
-                        val res = StashDbApiService.searchPerformers(
-                            query = q,
-                            apiKey = apiKey,
-                            blockMalePerformers = currentSettings.blockMalePerformers,
-                            isJavStash = isJav
-                        )
-                        synchronized(statusLock) {
-                            if (res.isSuccess) anySuccess = true else res.exceptionOrNull()?.message?.let { errors.add(it) }
-                        }
-                        val rawActors = res.getOrDefault(emptyList())
-                        val sortedActors = rawActors
-                            .filter { StashDbApiService.isPerformerAllowed(it, settings.value.blockMalePerformers) }
-                            .sortedWith(
-                                compareByDescending<StashPerformer> { scoreSearchMatch(it.name, it.aliases, q) }
-                                    .thenByDescending { if (!it.imageUrl.isNullOrBlank()) 1 else 0 }
-                                    .thenBy { it.name.lowercase() }
+                    // 2. Direct Performer search (only for general StashDB queries, skipped for JAV scene code lookups)
+                    val actorsJob = if (includeActors) {
+                        launch {
+                            val res = StashDbApiService.searchPerformers(
+                                query = q,
+                                apiKey = apiKey,
+                                blockMalePerformers = currentSettings.blockMalePerformers,
+                                isJavStash = isJav
                             )
-                        rawActorsTarget.value = sortedActors
-                        actorsTarget.value = sortedActors
+                            synchronized(statusLock) {
+                                if (res.isSuccess) anySuccess = true else res.exceptionOrNull()?.message?.let { errors.add(it) }
+                            }
+                            val rawActors = res.getOrDefault(emptyList())
+                            val sortedActors = rawActors
+                                .filter { StashDbApiService.isPerformerAllowed(it, settings.value.blockMalePerformers) }
+                                .sortedWith(
+                                    compareByDescending<StashPerformer> { scoreSearchMatch(it.name, it.aliases, q) }
+                                        .thenByDescending { if (!it.imageUrl.isNullOrBlank()) 1 else 0 }
+                                        .thenBy { it.name.lowercase() }
+                                )
+                            rawActorsTarget.value = sortedActors
+                            actorsTarget.value = sortedActors
+                        }
+                    } else {
+                        rawActorsTarget.value = emptyList()
+                        actorsTarget.value = emptyList()
+                        null
                     }
 
                     scenesJob.join()
-                    actorsJob.join()
+                    actorsJob?.join()
 
                     val finalError = synchronized(statusLock) {
                         if (!anySuccess && errors.isNotEmpty()) {
@@ -6934,6 +7106,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         async {
                             runProviderSearch(
                                 isJav = false,
+                                includeActors = true,
                                 apiKey = stashApiKey,
                                 rawActorsTarget = _rawHomeSearchActors,
                                 actorsTarget = _homeSearchActors,
@@ -6950,6 +7123,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         async {
                             runProviderSearch(
                                 isJav = true,
+                                includeActors = false,
                                 apiKey = javApiKey,
                                 rawActorsTarget = _rawHomeSearchJavActors,
                                 actorsTarget = _homeSearchJavActors,
@@ -8322,36 +8496,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentSavedList = _savedCatalogScenes.value
         val sId = scene.id.trim()
         val sIdKey = sId.lowercase()
-        val sTitle = scene.title.trim().lowercase()
 
-        // Check if already saved in either Saved Catalog Scenes or Links repository -> Toggle OFF
-        val alreadyInSaved = currentSavedList.any {
-            it.id.trim().equals(sId, ignoreCase = true) ||
-                (sTitle.isNotEmpty() && it.title.trim().lowercase() == sTitle)
-        } || allLinks.value.any { link ->
-            link.id.trim().equals(sId, ignoreCase = true) ||
-                (!link.stashDbId.isNullOrBlank() && link.stashDbId.trim().equals(sId, ignoreCase = true)) ||
-                (sTitle.isNotEmpty() && link.title.trim().lowercase() == sTitle)
-        }
+        // Check if already saved by scene ID / safe manual match (never colliding raw catalog titles) -> Toggle OFF
+        val alreadyInSaved = com.example.data.util.SceneSavePolicy.isSceneSaved(
+            scene = scene,
+            savedCatalogScenes = currentSavedList,
+            links = allLinks.value
+        )
 
         if (alreadyInSaved) {
             savingHomeSceneJobs.remove(sIdKey)?.cancel()
             _savingHomeSceneIds.value = _savingHomeSceneIds.value - scene.id
+            com.example.data.util.SceneSavePolicy.extractPornhubViewKey(sId)?.let { phKey ->
+                _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+            }
             val updated = currentSavedList.filterNot {
-                it.id.trim().equals(sId, ignoreCase = true) ||
-                    (sTitle.isNotEmpty() && it.title.trim().lowercase() == sTitle)
+                com.example.data.util.SceneSavePolicy.doesCatalogSceneMatchTarget(it, scene)
             }
             _savedCatalogScenes.value = updated
             viewModelScope.launch(Dispatchers.IO) {
                 persistSavedCatalogScenes(updated)
                 val allExistingLinks = repository.allLinks.first()
                 val matchingLinks = allExistingLinks.filter {
-                    it.id.trim().equals(sId, ignoreCase = true) ||
-                        (!it.stashDbId.isNullOrBlank() && it.stashDbId.trim().equals(sId, ignoreCase = true)) ||
-                        (sTitle.isNotEmpty() && it.title.trim().lowercase() == sTitle)
+                    com.example.data.util.SceneSavePolicy.doesLinkMatchCatalogScene(it, scene)
                 }
                 for (matchingLink in matchingLinks) {
                     repository.deleteLinkById(matchingLink.id)
+                    com.example.data.util.SceneSavePolicy.extractPornhubViewKey(matchingLink.stashDbId)?.let { phKey ->
+                        _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value - phKey
+                    }
                 }
                 scheduleAutoCloudSync()
                 withContext(Dispatchers.Main) {
@@ -8381,10 +8554,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val saveJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val allExistingActors = repository.allActors.first()
-                val allExistingStudios = repository.allStudios.first().toMutableList()
-                val allExistingLinks = repository.allLinks.first().toMutableList()
+                val allExistingStudios = repository.allStudios.first()
+                val allExistingLinks = repository.allLinks.first()
 
-                val newStudiosToInsert = mutableListOf<StudioEntity>()
                 val actorEntitiesForSearch = mutableListOf<ActorEntity>()
                 val actorIds = mutableListOf<String>()
 
@@ -8439,19 +8611,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         studioIds.add(existingStudio.id)
                         studioEntitiesForSearch.add(existingStudio)
                     } else {
-                        val newStudioId = UUID.randomUUID().toString()
-                        val studio = StudioEntity(
-                            id = newStudioId,
-                            stashDbId = validStudioStashId,
-                            name = scene.studioName,
-                            logoUrl = scene.studioLogo,
-                            imageUrl = scene.studioLogo,
-                            isJavStash = scene.isJavStash
+                        // Transient in-memory studio only for torrent matching; studios are never auto-saved on scene save
+                        studioEntitiesForSearch.add(
+                            StudioEntity(
+                                id = "",
+                                stashDbId = validStudioStashId,
+                                name = scene.studioName,
+                                logoUrl = scene.studioLogo,
+                                imageUrl = scene.studioLogo,
+                                isJavStash = scene.isJavStash
+                            )
                         )
-                        allExistingStudios.add(studio)
-                        newStudiosToInsert.add(studio)
-                        studioIds.add(newStudioId)
-                        studioEntitiesForSearch.add(studio)
                     }
                 }
 
@@ -8470,10 +8640,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 }
 
-                val existingLink = allExistingLinks.find {
-                    (!scene.id.isNullOrBlank() && it.stashDbId == scene.id) ||
-                        (scene.title.isNotBlank() && it.title.trim().equals(scene.title.trim(), ignoreCase = true) && parsedDate != null && it.assignedDate == parsedDate)
-                }
+                val existingLink = com.example.data.util.SceneSavePolicy.findMatchingSavedLink(scene, allExistingLinks)
 
                 val linkToSave = if (existingLink != null) {
                     existingLink.copy(
@@ -8508,7 +8675,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                if (newStudiosToInsert.isNotEmpty()) repository.insertStudios(newStudiosToInsert)
                 repository.insertLink(linkToSave)
 
                 withContext(Dispatchers.Main) {
@@ -8616,11 +8782,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var torrentsCount = 0
 
             val allExistingActors = repository.allActors.first()
-            val allExistingStudios = repository.allStudios.first().toMutableList()
+            val allExistingStudios = repository.allStudios.first()
             val allExistingLinks = repository.allLinks.first().toMutableList()
 
-            val newStudiosToInsert = mutableListOf<StudioEntity>()
             val linksToSaveBatch = mutableListOf<LinkEntity>()
+            val savedCatalogScenesBatch = mutableListOf<StashScene>()
 
             try {
                 for ((index, scene) in scenesToSave.withIndex()) {
@@ -8655,20 +8821,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             else -> emptyList()
                         }
 
+                        // Link "PornHub" Studio only if already saved by the user; do not auto-save studios on scene save
                         val existingPhStudio = allExistingStudios.firstOrNull {
                             it.name.trim().equals("PornHub", ignoreCase = true)
                         }
-                        val phStudioId = if (existingPhStudio != null) {
-                            existingPhStudio.id
-                        } else {
-                            val newStudio = StudioEntity(
-                                id = UUID.randomUUID().toString(),
-                                name = "PornHub"
-                            )
-                            allExistingStudios.add(newStudio)
-                            newStudiosToInsert.add(newStudio)
-                            newStudio.id
-                        }
+                        val phStudioIds = if (existingPhStudio != null) listOf(existingPhStudio.id) else emptyList()
 
                         val actorIds = mutableListOf<String>()
                         for ((perfNameRaw, _) in extractedPerformers) {
@@ -8701,7 +8858,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 galleryUrls = (backupCovers + existingLink.galleryUrls).distinct(),
                                 urlHD = phItem.videoUrl,
                                 actorIds = (actorIds + existingLink.actorIds).distinct(),
-                                studioIds = (listOf(phStudioId) + existingLink.studioIds).distinct(),
+                                studioIds = (phStudioIds + existingLink.studioIds).distinct(),
                                 assignedDate = existingLink.assignedDate ?: finalDateMillis
                             )
                         } else {
@@ -8713,13 +8870,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 galleryUrls = backupCovers,
                                 urlHD = phItem.videoUrl,
                                 actorIds = actorIds,
-                                studioIds = listOf(phStudioId),
+                                studioIds = phStudioIds,
                                 assignedDate = finalDateMillis
                             )
                         }
 
                         allExistingLinks.add(linkToSave)
                         linksToSaveBatch.add(linkToSave)
+
+                        val savedPerformers = extractedPerformers.mapNotNull { (perfNameRaw, perfAvatar) ->
+                            val perfName = perfNameRaw.trim()
+                            if (perfName.isBlank()) return@mapNotNull null
+                            StashPerformer(
+                                id = "ph_perf_${perfName.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                                name = perfName,
+                                imageUrl = perfAvatar?.takeIf { it.isNotBlank() }
+                            )
+                        }
+                        val dateIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                            .format(java.util.Date(finalDateMillis))
+                        savedCatalogScenesBatch.add(
+                            scene.copy(
+                                id = stashTag,
+                                title = finalTitle,
+                                date = dateIso,
+                                studioId = "pornhub",
+                                studioName = "PornHub",
+                                coverUrl = finalCover.ifBlank { scene.coverUrl },
+                                femalePerformers = savedPerformers,
+                                allPerformers = savedPerformers,
+                                studioUrl = phItem.uploaderUrl?.takeIf { it.isNotBlank() },
+                                sceneUrls = listOf(com.example.network.StashSceneLink(url = phItem.videoUrl, type = "PornHub"))
+                            )
+                        )
+                        _recentlySavedPornhubIds.value = _recentlySavedPornhubIds.value + phItem.id.lowercase()
                         totalSaved++
                         continue
                     }
@@ -8783,18 +8967,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             studioIds.add(existingStudio.id)
                             studioEntitiesForSearch.add(existingStudio)
                         } else {
-                            val newStudioId = UUID.randomUUID().toString()
-                            val studio = StudioEntity(
-                                id = newStudioId,
-                                stashDbId = validStudioStashId,
-                                name = scene.studioName,
-                                logoUrl = scene.studioLogo,
-                                imageUrl = scene.studioLogo
+                            // Transient in-memory studio only for torrent matching; studios are never auto-saved on scene save
+                            studioEntitiesForSearch.add(
+                                StudioEntity(
+                                    id = "",
+                                    stashDbId = validStudioStashId,
+                                    name = scene.studioName,
+                                    logoUrl = scene.studioLogo,
+                                    imageUrl = scene.studioLogo
+                                )
                             )
-                            allExistingStudios.add(studio)
-                            newStudiosToInsert.add(studio)
-                            studioIds.add(newStudioId)
-                            studioEntitiesForSearch.add(studio)
                         }
                     }
 
@@ -8824,10 +9006,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     _saveCurrentPhase.value = "Saving..."
 
-                    val existingLink = allExistingLinks.find {
-                        (!scene.id.isNullOrBlank() && it.stashDbId == scene.id) ||
-                            (scene.title.isNotBlank() && it.title.trim().equals(scene.title.trim(), ignoreCase = true) && parsedDate != null && it.assignedDate != null && it.assignedDate == parsedDate)
-                    }
+                    val existingLink = com.example.data.util.SceneSavePolicy.findMatchingSavedLink(scene, allExistingLinks)
 
                     val linkToSave = if (existingLink != null) {
                         existingLink.copy(
@@ -8862,11 +9041,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     allExistingLinks.add(linkToSave)
                     linksToSaveBatch.add(linkToSave)
+                    savedCatalogScenesBatch.add(scene)
                     totalSaved++
                 }
 
-                if (newStudiosToInsert.isNotEmpty()) repository.insertStudios(newStudiosToInsert)
                 if (linksToSaveBatch.isNotEmpty()) repository.insertLinks(linksToSaveBatch)
+                if (savedCatalogScenesBatch.isNotEmpty()) {
+                    val existingKeys = _savedCatalogScenes.value.map { it.id.trim().lowercase() }.toHashSet()
+                    val toPrepend = savedCatalogScenesBatch.filter { it.id.trim().lowercase() !in existingKeys }
+                    val mergedSaved = (toPrepend + _savedCatalogScenes.value).distinctBy { it.id }
+                    _savedCatalogScenes.value = mergedSaved
+                    persistSavedCatalogScenes(mergedSaved)
+                    scheduleAutoCloudSync()
+                }
 
                 _homeSelectedSceneIds.value = emptySet()
                 withContext(Dispatchers.Main) {
@@ -8882,6 +9069,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        seedInitialDataIfEmpty()
+        loadBookmarkedIds()
+        loadSavedCatalogScenes()
+        loadSavedOnlyhavenCreators()
+        loadSavedOnlyhavenPosts()
+        loadSavedChaturbateModels()
+        loadGitHubSyncPrefs()
+        loadSupabaseSyncPrefs()
         startPeriodicNotificationMonitor()
         // Monitor settings to lock app on startup if passcode protection is active and reactively apply StashDB & Home Catalog studio filter
         viewModelScope.launch {

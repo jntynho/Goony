@@ -71,24 +71,7 @@ fun HomeSearchScenesScreen(
     val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
 
     val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        buildSet {
-            for (saved in savedCatalogScenes) {
-                val sId = saved.id.trim()
-                if (sId.isNotEmpty()) {
-                    add(sId)
-                    add(sId.lowercase())
-                }
-                if (saved.title.isNotBlank()) {
-                    add("title:${saved.title.trim().lowercase()}")
-                }
-            }
-            for (link in allLinks) {
-                link.stashDbId?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    add(it)
-                    add(it.lowercase())
-                }
-            }
-        }
+        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
     }
 
     val filterKey = remember(query, isJavStash) {
@@ -319,10 +302,8 @@ fun HomeSearchScenesScreen(
 
                         items(displayedScenes, key = { it.id }) { scene ->
                             val cardKey = "search_grid_${if (isJavStash) "jav" else "stash"}_${scene.id}"
-                            val isSaved = remember(savedSceneKeys, scene.id, scene.title) {
-                                savedSceneKeys.contains(scene.id) ||
-                                    savedSceneKeys.contains(scene.id.lowercase()) ||
-                                    savedSceneKeys.contains("title:${scene.title.trim().lowercase()}")
+                            val isSaved = remember(savedSceneKeys, scene.id) {
+                                com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
                             }
                             val isSaving = savingSceneIds.contains(scene.id)
 

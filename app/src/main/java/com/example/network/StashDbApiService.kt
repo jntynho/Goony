@@ -243,12 +243,222 @@ object StashDbApiService {
         "PURE", "WILD", "SOFT", "BDSM", "SOLO", "CLIP", "TAPE", "SHOW", "TOUR", "TIME", "ZONE", "LINE",
         "MODE", "CODE", "FILE", "PAGE", "SITE", "USER", "ITEM", "LIST", "HOME", "WORK", "PLAY", "GAME",
         "TEAM", "PASS", "SIZE", "RATE", "DATE", "WEEK", "HOUR", "MALE", "MAID", "BOSS", "COCK", "DICK",
-        "SLUT", "PORN", "XXX"
+        "SLUT", "PORN", "XXX", "HTTP", "HTTPS", "HTML", "MPEG", "X264", "X265", "HEVC", "H264", "H265",
+        "UTF", "WIN", "IOS", "APK", "APP", "WEB", "NET", "ORG", "COM", "PORNHUB", "XHAMSTER", "STASH",
+        "STASHDB", "YEAR", "MONTH", "SEASON", "SERIES", "MOVIE", "VIDEO", "AUDIO", "TRACK", "DISC", "DISK"
     )
+
+    data class JavSearchCodeSpec(
+        val canonicalCode: String,
+        val candidateCodes: List<String>
+    )
+
+    private val JAV_FILENAME_NOISE_REGEX = Regex(
+        """(?i)(?:^[a-z0-9._-]+\.(?:com|net|org|la|cc|me|tv|xyz)@|\.(?:mp4|mkv|avi|wmv|mov|flv|ts|m4v)$|[-_\s]+(?:uncensored|uncen|leaked|ch|chs|cht|eng|sub|subtitle|fhd|uhd|4k|1080p|720p|2160p|hevc|x264|x265|h264|h265|aac)(?=$|[-_\s.\]]))"""
+    )
+
+    private val EXPLICIT_DELIMITED_JAV_CODE_REGEX = Regex(
+        """(?i)(?:^|[\s\[\](【（［/_.-])(?:h_\d{1,4})?(\d{0,3}[A-Za-z]{2,7}|T\d{2}|3DSVR)[-_ ](\d{2,6})(?:[-_ ]?(?:C|U|UC|A|B|CD\d))?(?=$|[\s\[\])】）］/_.-])"""
+    )
+
+    private val COMPACT_SINGLE_TOKEN_JAV_CODE_REGEX = Regex(
+        """(?i)^(?:h_\d{1,4})?(\d{0,3})([A-Za-z]{2,7}|T\d{2}|3DSVR)[-_ ]?(\d{3,6})(?:[-_ ]?(?:C|U|UC))?$"""
+    )
+
+    private val HEYZO_CODE_REGEX = Regex("""(?i)\bheyzo[-_ ]?(\d{4})\b""")
+    private val TOKYOHOT_CODE_REGEX = Regex("""(?i)\btokyo[-_ ]?hot[-_ ]+([nk]\d{4})\b""")
+
+    private fun buildStandardJavCodeCandidates(
+        leadingDigits: String,
+        alphaPrefixRaw: String,
+        numberRaw: String
+    ): JavSearchCodeSpec? {
+        val alphaPrefix = alphaPrefixRaw.uppercase(Locale.US)
+        val combinedPrefix = (leadingDigits + alphaPrefix).uppercase(Locale.US)
+        if (alphaPrefix in NON_JAV_ENGLISH_PREFIXES || combinedPrefix in NON_JAV_ENGLISH_PREFIXES) {
+            return null
+        }
+        // Reject pure resolution/codec tokens like 1080P, 2160P, 720P, 4K
+        if (numberRaw.isEmpty() || !numberRaw.all { it.isDigit() }) return null
+
+        val strippedZeros = numberRaw.trimStart('0').ifEmpty { "0" }
+        val normalizedThreeDigit = if (strippedZeros.length < 3) {
+            strippedZeros.padStart(3, '0')
+        } else {
+            strippedZeros
+        }
+        // Standard release number: if input had 5+ digits starting with "00" (DMM CID format like 00123 -> 123),
+        // or 2 digits (12 -> 012), prefer the standard 3+ digit release number first.
+        val primaryNumber = when {
+            numberRaw.length >= 5 && numberRaw.startsWith("00") -> normalizedThreeDigit
+            numberRaw.length == 4 && numberRaw.startsWith("0") && normalizedThreeDigit.length == 3 -> normalizedThreeDigit
+            numberRaw.length == 2 -> normalizedThreeDigit
+            else -> numberRaw
+        }
+        val dmmPaddedNumber = if (normalizedThreeDigit.length == 3) {
+            normalizedThreeDigit.padStart(5, '0')
+        } else {
+            numberRaw
+        }
+
+        // Known amateur/series prefixes that keep their leading digits in JAVStash (e.g. 259LUXU, 200GANA, 300MAAN, 3DSVR, T28)
+        val keepLeadingDigitsPrimary = leadingDigits.isNotEmpty() && (
+            combinedPrefix == "3DSVR" ||
+                combinedPrefix.startsWith("T2") ||
+                combinedPrefix.startsWith("T3") ||
+                alphaPrefix in setOf("LUXU", "GANA", "MAAN", "MIUM", "NTK", "JAC", "HOI", "ARA", "SIRO", "OREC", "scute".uppercase(Locale.US))
+            )
+
+        val primaryPrefix = if (keepLeadingDigitsPrimary) combinedPrefix else alphaPrefix
+        val secondaryPrefix = if (leadingDigits.isNotEmpty()) {
+            if (keepLeadingDigitsPrimary) alphaPrefix else combinedPrefix
+        } else {
+            null
+        }
+
+        val candidates = linkedSetOf<String>()
+        candidates.add("$primaryPrefix-$primaryNumber")
+        if (numberRaw != primaryNumber) {
+            candidates.add("$primaryPrefix-$numberRaw")
+        }
+        if (normalizedThreeDigit != primaryNumber && normalizedThreeDigit != numberRaw) {
+            candidates.add("$primaryPrefix-$normalizedThreeDigit")
+        }
+        if (dmmPaddedNumber != primaryNumber && dmmPaddedNumber != numberRaw) {
+            candidates.add("$primaryPrefix-$dmmPaddedNumber")
+        }
+        if (strippedZeros != primaryNumber && strippedZeros.length >= 2) {
+            candidates.add("$primaryPrefix-$strippedZeros")
+        }
+        if (!secondaryPrefix.isNullOrBlank() && secondaryPrefix != primaryPrefix) {
+            candidates.add("$secondaryPrefix-$primaryNumber")
+            if (numberRaw != primaryNumber) {
+                candidates.add("$secondaryPrefix-$numberRaw")
+            }
+        }
+
+        val canonical = candidates.first()
+        return JavSearchCodeSpec(
+            canonicalCode = canonical,
+            candidateCodes = candidates.toList()
+        )
+    }
+
+    /**
+     * Detects and normalizes a JAV code from a user search query (supporting hyphenated, space/underscore-separated,
+     * unhyphenated/DMM CID codes like `sone123` or `sone00123` or `118abp123`, `FC2-PPV`, `Caribbeancom`, `HEYZO`,
+     * and extracting codes from pasted titles/filenames). Returns `null` for general performer/studio/title queries.
+     */
+    fun detectJavSearchCode(rawQuery: String?): JavSearchCodeSpec? {
+        val raw = rawQuery?.trim().orEmpty()
+        if (raw.length < 4) return null
+
+        // Clean common torrent/filename wrappers
+        val cleaned = raw
+            .replace(JAV_FILENAME_NOISE_REGEX, " ")
+            .trim()
+            .trim('[', ']', '(', ')', '【', '】', '（', '）', '［', '］', '"', '\'')
+            .trim()
+        if (cleaned.length < 4) return null
+
+        // 1. FC2-PPV codes (e.g. "FC2-PPV-1234567", "fc2 1234567", "fc2ppv1234567")
+        val fc2Match = FC2_CODE_IN_TEXT_REGEX.find(cleaned)
+        if (fc2Match != null) {
+            val digits = fc2Match.groupValues[1]
+            val canonical = "FC2-PPV-$digits"
+            return JavSearchCodeSpec(
+                canonicalCode = canonical,
+                candidateCodes = listOf(canonical, "FC2-$digits", digits)
+            )
+        }
+
+        // 2. HEYZO codes (e.g. "HEYZO-1234", "heyzo 1234", "heyzo1234")
+        val heyzoMatch = HEYZO_CODE_REGEX.find(cleaned)
+        if (heyzoMatch != null) {
+            val digits = heyzoMatch.groupValues[1]
+            val canonical = "HEYZO-$digits"
+            return JavSearchCodeSpec(
+                canonicalCode = canonical,
+                candidateCodes = listOf(canonical, digits)
+            )
+        }
+
+        // 3. Tokyo-Hot codes (e.g. "Tokyo-Hot n1234")
+        val tokyoHotMatch = TOKYOHOT_CODE_REGEX.find(cleaned)
+        if (tokyoHotMatch != null) {
+            val code = tokyoHotMatch.groupValues[1].lowercase(Locale.US)
+            return JavSearchCodeSpec(
+                canonicalCode = code.uppercase(Locale.US),
+                candidateCodes = listOf(code.uppercase(Locale.US), code)
+            )
+        }
+
+        // 4. Caribbeancom / 1Pondo date-style codes (e.g. "050124-001", "050124_001")
+        val caribMatch = CARIB_CODE_IN_TEXT_REGEX.find(cleaned)
+        if (caribMatch != null) {
+            val rawCarib = caribMatch.groupValues[1]
+            val hyphenated = rawCarib.replace('_', '-')
+            val underscored = rawCarib.replace('-', '_')
+            return JavSearchCodeSpec(
+                canonicalCode = hyphenated,
+                candidateCodes = listOf(hyphenated, underscored).distinct()
+            )
+        }
+
+        // 5. Compact single-token code (e.g. "sone123", "sone00123", "118abp123", "SONE-123", "T28-612", "sone-123-c")
+        val compactToken = cleaned.replace(Regex("""^\[[^\]]+\]\s*"""), "").trim()
+        val compactMatch = COMPACT_SINGLE_TOKEN_JAV_CODE_REGEX.matchEntire(compactToken)
+        if (compactMatch != null) {
+            val leadingDigits = compactMatch.groupValues[1]
+            val alphaPrefix = compactMatch.groupValues[2]
+            val numberPart = compactMatch.groupValues[3]
+            buildStandardJavCodeCandidates(leadingDigits, alphaPrefix, numberPart)?.let { return it }
+        }
+
+        // 6. Explicit delimited JAV code inside a longer pasted title/text (e.g. "[SONE-123] Title..." or "SONE 123")
+        val delimitedMatches = EXPLICIT_DELIMITED_JAV_CODE_REGEX.findAll(cleaned)
+        for (match in delimitedMatches) {
+            val rawPrefix = match.groupValues[1]
+            val numberPart = match.groupValues[2]
+            // Separate optional leading digits from alpha prefix (unless it's T28/3DSVR)
+            val isSpecialAlphaNum = rawPrefix.equals("3DSVR", ignoreCase = true) ||
+                rawPrefix.matches(Regex("""(?i)^T\d{2}$"""))
+            val leadingDigits = if (isSpecialAlphaNum) "" else rawPrefix.takeWhile { it.isDigit() }
+            val alphaPrefix = if (isSpecialAlphaNum) rawPrefix else rawPrefix.dropWhile { it.isDigit() }
+            if (alphaPrefix.length >= 2) {
+                buildStandardJavCodeCandidates(leadingDigits, alphaPrefix, numberPart)?.let { return it }
+            }
+        }
+
+        return null
+    }
+
+    fun rankScenesByJavCodeMatch(scenes: List<StashScene>, spec: JavSearchCodeSpec): List<StashScene> {
+        if (scenes.size <= 1) return scenes
+        val candidateSetUpper = spec.candidateCodes.map { it.uppercase(Locale.US) }.toSet()
+        val strippedCandidates = candidateSetUpper.map { it.replace(Regex("[-_\\s]"), "") }.toSet()
+
+        fun matchTier(scene: StashScene): Int {
+            val rawCodeUpper = scene.code?.trim()?.uppercase(Locale.US).orEmpty()
+            val extractedUpper = extractJavCode(scene.code, scene.title)?.uppercase(Locale.US).orEmpty()
+            val rawStripped = rawCodeUpper.replace(Regex("[-_\\s]"), "")
+            val extractedStripped = extractedUpper.replace(Regex("[-_\\s]"), "")
+
+            if (rawCodeUpper == spec.canonicalCode) return 4
+            if (rawCodeUpper in candidateSetUpper || extractedUpper == spec.canonicalCode) return 3
+            if (extractedUpper in candidateSetUpper || rawStripped in strippedCandidates || extractedStripped in strippedCandidates) return 2
+            val titleUpper = scene.title.uppercase(Locale.US)
+            if (candidateSetUpper.any { titleUpper.contains(it) }) return 1
+            return 0
+        }
+
+        return scenes.sortedByDescending { matchTier(it) }
+    }
 
     fun extractJavCode(code: String?, title: String?): String? {
         val cleanCode = code?.trim().orEmpty()
         if (cleanCode.isNotEmpty()) {
+            detectJavSearchCode(cleanCode)?.let { return it.canonicalCode }
             if (STRICT_JAV_CODE_EXACT_REGEX.matches(cleanCode)) {
                 return cleanCode.replace(Regex("[_\\s]+"), "-").uppercase(Locale.US)
             }
@@ -260,6 +470,7 @@ object StashDbApiService {
         }
         val cleanTitle = title?.trim().orEmpty()
         if (cleanTitle.isNotEmpty()) {
+            detectJavSearchCode(cleanTitle)?.let { return it.canonicalCode }
             val fc2Match = FC2_CODE_IN_TEXT_REGEX.find(cleanTitle)
             if (fc2Match != null) {
                 return "FC2-PPV-${fc2Match.groupValues[1]}"
@@ -1769,14 +1980,17 @@ object StashDbApiService {
         val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
         if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
 
-        val cacheKey = "term:$isJavStash:$blockMalePerformers:$page:$perPage:$lightweight:${clean.lowercase()}"
+        val javSpec = if (isJavStash) detectJavSearchCode(clean) else null
+        val normalizedCacheQuery = javSpec?.canonicalCode?.lowercase(Locale.US) ?: clean.lowercase(Locale.US)
+        val cacheKey = "term:$isJavStash:$blockMalePerformers:$page:$perPage:$lightweight:$normalizedCacheQuery"
         getCachedSearchValue(sceneTermSearchCache, cacheKey)?.let { cached ->
             return Result.success(cached)
         }
 
         val searchQueryDoc = if (lightweight) SEARCH_SCENES_FAST_QUERY else SEARCH_SCENES_QUERY
+        val primarySearchTerm = javSpec?.canonicalCode ?: clean
         val searchVars = JSONObject().apply {
-            put("term", clean)
+            put("term", primarySearchTerm)
             put("page", page)
             put("perPage", perPage)
         }
@@ -1787,44 +2001,108 @@ object StashDbApiService {
             val count = searchScenesObj?.optInt("count", 0) ?: 0
             val scenesArray = searchScenesObj?.optJSONArray("scenes") ?: JSONArray()
             val parsed = parseScenesJson(scenesArray, blockMalePerformers, isJavStash)
+            val ranked = if (javSpec != null) rankScenesByJavCodeMatch(parsed, javSpec) else parsed
             StashSceneQueryResult(
                 count = count,
-                scenes = parsed,
-                rawFetchedCount = parsed.size
+                scenes = ranked,
+                rawFetchedCount = ranked.size
             )
         }
         val primaryData = searchResult.getOrNull()
-        if (searchResult.isSuccess && primaryData != null && primaryData.scenes.isNotEmpty()) {
-            putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
-            return searchResult
-        }
 
-        // For JAVStash code-like queries without hyphenation/formatting, fall back to code filter if searchScenes returned empty
-        val javCodeCandidate = if (isJavStash) extractJavCode(null, clean) else null
-        if (!javCodeCandidate.isNullOrBlank()) {
-            val codeInputObj = JSONObject().apply {
-                put("code", JSONObject().apply {
-                    put("value", javCodeCandidate)
-                    put("modifier", "INCLUDES")
-                })
-                put("page", page)
-                put("per_page", perPage)
-                put("direction", sortMode.defaultDirection)
-                put("sort", sortMode.graphQlSort)
+        if (javSpec == null) {
+            if (searchResult.isSuccess && primaryData != null && primaryData.scenes.isNotEmpty()) {
+                putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
+                return searchResult
             }
-            val codeRes = queryScenesInternal(
-                inputObj = codeInputObj,
-                apiKey = apiKey,
-                blockMalePerformers = blockMalePerformers,
-                sortMode = sortMode,
-                isJavStash = true,
-                lightweight = lightweight
+        } else {
+            // For JAVStash code queries, ensure we have an exact code match; if searchScenes returned empty or no exact code match on page 1,
+            // query the exact code filter across candidate variants and merge/rank exact matches at the top.
+            val candidateUpperSet = javSpec.candidateCodes.map { it.uppercase(Locale.US) }.toSet()
+            val primaryScenes = primaryData?.scenes.orEmpty()
+            val hasExactMatchInPrimary = primaryScenes.any { scene ->
+                val c1 = scene.code?.trim()?.uppercase(Locale.US).orEmpty()
+                val c2 = extractJavCode(scene.code, scene.title)?.uppercase(Locale.US).orEmpty()
+                c1 in candidateUpperSet || c2 in candidateUpperSet
+            }
+
+            if (searchResult.isSuccess && primaryData != null && primaryScenes.isNotEmpty() && (hasExactMatchInPrimary || page > 1)) {
+                putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
+                return Result.success(primaryData)
+            }
+
+            var lastError: Throwable? = searchResult.exceptionOrNull()
+            val combinedScenes = mutableListOf<StashScene>()
+            var bestServerCount = primaryData?.count ?: 0
+
+            // Try code filter across normalized candidate variants (e.g. SONE-123, SONE-00123, ABP-123, 118ABP-123)
+            for (candidate in javSpec.candidateCodes.take(3)) {
+                val codeInputObj = JSONObject().apply {
+                    put("code", JSONObject().apply {
+                        put("value", candidate)
+                        put("modifier", "INCLUDES")
+                    })
+                    put("page", page)
+                    put("per_page", perPage)
+                    put("direction", sortMode.defaultDirection)
+                    put("sort", sortMode.graphQlSort)
+                }
+                val codeRes = queryScenesInternal(
+                    inputObj = codeInputObj,
+                    apiKey = apiKey,
+                    blockMalePerformers = blockMalePerformers,
+                    sortMode = sortMode,
+                    isJavStash = true,
+                    lightweight = lightweight
+                )
+                val codeData = codeRes.getOrNull()
+                if (codeRes.isSuccess && codeData != null && codeData.scenes.isNotEmpty()) {
+                    combinedScenes.addAll(codeData.scenes)
+                    bestServerCount = maxOf(bestServerCount, codeData.count)
+                    break
+                } else if (codeRes.isFailure && lastError == null) {
+                    lastError = codeRes.exceptionOrNull()
+                }
+            }
+
+            // If still empty and there are alternative candidate terms, try searchScenes on the second candidate
+            if (combinedScenes.isEmpty() && primaryScenes.isEmpty() && javSpec.candidateCodes.size > 1) {
+                for (altTerm in javSpec.candidateCodes.drop(1).take(2)) {
+                    val altVars = JSONObject().apply {
+                        put("term", altTerm)
+                        put("page", page)
+                        put("perPage", perPage)
+                    }
+                    val altRes = executeGraphQL(searchQueryDoc, altVars, apiKey, isJavStash = true)
+                    val altObj = altRes.getOrNull()?.optJSONObject("searchScenes")
+                    val altArr = altObj?.optJSONArray("scenes") ?: JSONArray()
+                    val altParsed = parseScenesJson(altArr, blockMalePerformers, isJavStash = true)
+                    if (altParsed.isNotEmpty()) {
+                        combinedScenes.addAll(altParsed)
+                        bestServerCount = maxOf(bestServerCount, altObj?.optInt("count", 0) ?: altParsed.size)
+                        break
+                    }
+                }
+            }
+
+            val merged = rankScenesByJavCodeMatch(
+                (combinedScenes + primaryScenes).distinctBy { it.id },
+                javSpec
             )
-            val codeData = codeRes.getOrNull()
-            if (codeRes.isSuccess && codeData != null && codeData.scenes.isNotEmpty()) {
-                putCachedSearchValue(sceneTermSearchCache, cacheKey, codeData)
-                return codeRes
+            if (merged.isNotEmpty()) {
+                val finalResult = StashSceneQueryResult(
+                    count = maxOf(bestServerCount, merged.size),
+                    scenes = merged,
+                    rawFetchedCount = merged.size
+                )
+                putCachedSearchValue(sceneTermSearchCache, cacheKey, finalResult)
+                return Result.success(finalResult)
             }
+            if (searchResult.isSuccess && primaryData != null) {
+                putCachedSearchValue(sceneTermSearchCache, cacheKey, primaryData)
+                return searchResult
+            }
+            return Result.failure(lastError ?: Exception("Failed to query JAVStash for ${javSpec.canonicalCode}"))
         }
 
         // Optional single fallback for multi-word direct title queries when not in lightweight mode

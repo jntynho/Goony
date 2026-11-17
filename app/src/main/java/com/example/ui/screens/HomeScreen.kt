@@ -172,24 +172,7 @@ fun HomeScreen(
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
 
     val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        buildSet {
-            for (saved in savedCatalogScenes) {
-                val sId = saved.id.trim()
-                if (sId.isNotEmpty()) {
-                    add(sId)
-                    add(sId.lowercase())
-                }
-                if (saved.title.isNotBlank()) {
-                    add("title:${saved.title.trim().lowercase()}")
-                }
-            }
-            for (link in allLinks) {
-                link.stashDbId?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    add(it)
-                    add(it.lowercase())
-                }
-            }
-        }
+        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
     }
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
@@ -218,7 +201,8 @@ fun HomeScreen(
         if (trimmed.isEmpty()) {
             viewModel.clearHomeSearchResults()
         } else {
-            delay(if (trimmed.length == 1) 300L else 200L)
+            val isJavCode = StashDbApiService.detectJavSearchCode(trimmed) != null
+            delay(if (isJavCode) 60L else if (trimmed.length == 1) 300L else 200L)
             viewModel.searchHomeStashDb(trimmed)
         }
     }
@@ -845,11 +829,14 @@ fun HomeScreen(
                     homeSearchJavScenes.isNotEmpty()
 
                 val searchCardWidth = 198.dp
-                val activeProviderLabel = remember(isStashCatalogEnabled, isJavCatalogEnabled) {
+                val detectedJavCodeSpec = remember(displaySearchQuery) {
+                    StashDbApiService.detectJavSearchCode(displaySearchQuery)
+                }
+                val isJavCodeSearch = detectedJavCodeSpec != null
+                val activeProviderLabel = remember(isJavCodeSearch, isStashCatalogEnabled) {
                     when {
-                        isStashCatalogEnabled && isJavCatalogEnabled -> "StashDB & JAVStash"
+                        isJavCodeSearch -> "JAVStash"
                         isStashCatalogEnabled -> "StashDB"
-                        isJavCatalogEnabled -> "JAVStash"
                         else -> "catalog"
                     }
                 }
@@ -1068,9 +1055,7 @@ fun HomeScreen(
                                     ) {
                                         items(homeSearchScenes, key = { "stash_scene_${it.id}" }) { scene ->
                                             val cardKey = "home_search_scene_${scene.id}"
-                                            val isSaved = savedSceneKeys.contains(scene.id) ||
-                                                savedSceneKeys.contains(scene.id.lowercase()) ||
-                                                savedSceneKeys.contains("title:${scene.title.trim().lowercase()}")
+                                            val isSaved = com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
                                             val isSaving = savingSceneIds.contains(scene.id)
 
                                             CompactCatalogLinkCard(
@@ -1153,9 +1138,7 @@ fun HomeScreen(
                                     ) {
                                         items(homeSearchJavScenes, key = { "jav_scene_${it.id}" }) { scene ->
                                             val cardKey = "home_search_jav_scene_${scene.id}"
-                                            val isSaved = savedSceneKeys.contains(scene.id) ||
-                                                savedSceneKeys.contains(scene.id.lowercase()) ||
-                                                savedSceneKeys.contains("title:${scene.title.trim().lowercase()}")
+                                            val isSaved = com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
                                             val isSaving = savingSceneIds.contains(scene.id)
 
                                             CompactCatalogLinkCard(
@@ -1208,14 +1191,15 @@ fun HomeScreen(
 
                         // Partial provider error notice (if one catalog succeeded and the other failed)
                         val partialProviderErrors = buildList {
-                            if (isStashCatalogEnabled &&
+                            if (!isJavCodeSearch &&
+                                isStashCatalogEnabled &&
                                 homeSearchStashError != null &&
                                 homeSearchActors.isEmpty() &&
                                 homeSearchScenes.isEmpty()
                             ) {
                                 add("StashDB: $homeSearchStashError")
                             }
-                            if (isJavCatalogEnabled &&
+                            if (isJavCodeSearch &&
                                 homeSearchJavError != null &&
                                 homeSearchJavActors.isEmpty() &&
                                 homeSearchJavScenes.isEmpty()
@@ -1494,10 +1478,8 @@ private fun HomeCatalogCarouselSection(
                     ) {
                         items(scenes, key = { it.id }) { scene ->
                             val cardKey = "${sectionTag}_${scene.id}"
-                            val isSaved = remember(savedSceneKeys, scene.id, scene.title) {
-                                savedSceneKeys.contains(scene.id) ||
-                                    savedSceneKeys.contains(scene.id.lowercase()) ||
-                                    savedSceneKeys.contains("title:${scene.title.trim().lowercase()}")
+                            val isSaved = remember(savedSceneKeys, scene.id) {
+                                com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
                             }
                             val isSaving = savingSceneIds.contains(scene.id)
 

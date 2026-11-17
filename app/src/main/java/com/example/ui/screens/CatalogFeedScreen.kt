@@ -117,24 +117,7 @@ fun CatalogFeedScreen(
     val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
 
     val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        buildSet {
-            for (link in allLinks) {
-                link.stashDbId?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    add(it)
-                    add(it.lowercase())
-                }
-                if (link.title.isNotBlank()) {
-                    add("title:${link.title.trim().lowercase()}")
-                }
-            }
-            for (scene in savedCatalogScenes) {
-                add(scene.id)
-                add(scene.id.lowercase())
-                if (scene.title.isNotBlank()) {
-                    add("title:${scene.title.trim().lowercase()}")
-                }
-            }
-        }
+        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
     }
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
@@ -248,10 +231,8 @@ fun CatalogFeedScreen(
                     ) {
                         items(scenes, key = { it.id }) { scene ->
                             val cardKey = "feed_${scene.id}"
-                            val isSaved = remember(savedSceneKeys, scene.id, scene.title) {
-                                savedSceneKeys.contains(scene.id) ||
-                                    savedSceneKeys.contains(scene.id.lowercase()) ||
-                                    savedSceneKeys.contains("title:${scene.title.trim().lowercase()}")
+                            val isSaved = remember(savedSceneKeys, scene.id) {
+                                com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
                             }
                             val isSaving = savingSceneIds.contains(scene.id)
 
