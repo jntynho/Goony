@@ -8,11 +8,18 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
 import com.example.data.repository.VaultRepository
 import com.example.network.*
+import com.example.data.util.CloudSyncSafetyEngine
+import com.example.data.util.CloudUploadSafetyDecision
+import com.example.data.util.SupabaseSyncConflictPrompt
+import com.example.data.util.VaultSnapshotEntry
+import com.example.data.util.VaultSnapshotReason
+import com.example.data.util.VaultSnapshotStore
 import com.example.notifications.BackgroundSyncState
 import com.example.notifications.NotificationSyncEngine
 import com.example.notifications.NotificationSyncMetadata
 import com.example.notifications.NotificationSyncScheduler
 import com.example.ui.player.SharedPlayerManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -26,6 +33,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Collections
@@ -186,6 +194,14 @@ data class SupabaseSyncUiState(
     val settingsIncluded: Boolean = true,
     val storageBackend: String = "user_vault_sync",
     val lastPayloadHash: String = "",
+    val cloudItemsCount: Int = 0,
+    val localRealItemsCount: Int = 0,
+    val isCloudHydrated: Boolean = false,
+    val isSyncBlockedByProtection: Boolean = false,
+    val protectionBannerMessage: String? = null,
+    val pendingConflictPrompt: SupabaseSyncConflictPrompt? = null,
+    val availableSnapshots: List<VaultSnapshotEntry> = emptyList(),
+    val isLoadingSnapshots: Boolean = false,
     val projectUrl: String = com.example.network.SupabaseSyncService.DEFAULT_PROJECT_URL,
     val publishableKey: String = com.example.network.SupabaseSyncService.DEFAULT_PUBLISHABLE_KEY,
     val statusMessage: String? = null,
@@ -254,6 +270,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _supabaseSyncState = MutableStateFlow(SupabaseSyncUiState())
     val supabaseSyncState: StateFlow<SupabaseSyncUiState> = _supabaseSyncState.asStateFlow()
 
+    // Startup readiness signals to avoid reading empty in-memory collections before disk hydration finishes
+    private val initialSeedReadySignal = CompletableDeferred<Unit>()
+    private val savedCatalogHydratedSignal = CompletableDeferred<Unit>()
+    private val historyHydratedSignal = CompletableDeferred<Unit>()
+    private val chaturbateHydratedSignal = CompletableDeferred<Unit>()
+    private val onlyhavenCreatorsHydratedSignal = CompletableDeferred<Unit>()
+    private val onlyhavenPostsHydratedSignal = CompletableDeferred<Unit>()
+
     init {
         val db = AppDatabase.getInstance(application)
         repository = VaultRepository(db)
@@ -320,6 +344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (missingSampleScenes.isNotEmpty()) {
                 repository.insertLinks(missingSampleScenes)
             }
+            initialSeedReadySignal.complete(Unit)
 
             // 1. Background ExoPlayer & MediaCodec Pre-Warming
             launch {
@@ -442,6 +467,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // initial layout and GPU render passes before fading out the LoadingScreen.
             delay(320L)
             _isAppResourcesLoading.value = false
+            initialSeedReadySignal.complete(Unit)
         }
     }
 
@@ -518,6 +544,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scrollPositionRegistry = ConcurrentHashMap<String, Pair<Int, Int>>()
 
     fun saveScrollPosition(key: String, index: Int, offset: Int) {
+        val current = scrollPositionRegistry[key]
+        if (current != null && current.first == index && current.second == offset) return
         scrollPositionRegistry[key] = Pair(index, offset)
     }
 
@@ -574,6 +602,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun putStudioScreenCache(key: String, entry: StudioScreenCacheEntry) {
         studioScreenCache[key] = entry
+    }
+
+    private val _actorSceneSortMode = MutableStateFlow(StashSceneSortMode.RELEASE_DATE)
+    val actorSceneSortMode: StateFlow<StashSceneSortMode> = _actorSceneSortMode.asStateFlow()
+
+    private val _studioSceneSortMode = MutableStateFlow(StashSceneSortMode.RELEASE_DATE)
+    val studioSceneSortMode: StateFlow<StashSceneSortMode> = _studioSceneSortMode.asStateFlow()
+
+    private val perEntitySceneSortModes = ConcurrentHashMap<String, StashSceneSortMode>()
+
+    fun getActorPreferredSortMode(actorCacheKey: String): StashSceneSortMode {
+        return actorScreenCache[actorCacheKey]?.sortMode
+            ?: perEntitySceneSortModes[actorCacheKey]
+            ?: _actorSceneSortMode.value
+    }
+
+    fun getStudioPreferredSortMode(screenKey: String): StashSceneSortMode {
+        return studioScreenCache[screenKey]?.sortMode
+            ?: perEntitySceneSortModes[screenKey]
+            ?: _studioSceneSortMode.value
+    }
+
+    fun getActorSortModeForHome(actor: ActorEntity): StashSceneSortMode {
+        val prefix = if (actor.isJavStash) "jav_" else "stash_"
+        val candidateKey = "${prefix}${actor.stashDbId.orEmpty().trim()}_${actor.name.trim().lowercase()}"
+        return actorScreenCache[candidateKey]?.sortMode
+            ?: perEntitySceneSortModes[candidateKey]
+            ?: actorScreenCache[actor.stashDbId.orEmpty().ifBlank { actor.name }]?.sortMode
+            ?: _actorSceneSortMode.value
+    }
+
+    fun getStudioSortModeForHome(studio: StudioEntity): StashSceneSortMode {
+        val prefix = if (studio.isJavStash) "jav_" else "stash_"
+        val candidateKey = "${prefix}${studio.stashDbId.orEmpty().trim()}_${studio.name.trim().lowercase()}"
+        return studioScreenCache[candidateKey]?.sortMode
+            ?: perEntitySceneSortModes[candidateKey]
+            ?: studioScreenCache[studio.stashDbId.orEmpty().ifBlank { studio.name }]?.sortMode
+            ?: _studioSceneSortMode.value
+    }
+
+    fun setActorSceneSortMode(actorCacheKey: String, sortMode: StashSceneSortMode) {
+        val prevPerEntity = perEntitySceneSortModes.put(actorCacheKey, sortMode)
+        val prevGlobal = _actorSceneSortMode.value
+        _actorSceneSortMode.value = sortMode
+        if (prevPerEntity != sortMode || prevGlobal != sortMode) {
+            persistUiPreferencesToDisk()
+            scheduleAutoCloudSync()
+        }
+    }
+
+    fun setStudioSceneSortMode(screenKey: String, sortMode: StashSceneSortMode) {
+        val prevPerEntity = perEntitySceneSortModes.put(screenKey, sortMode)
+        val prevGlobal = _studioSceneSortMode.value
+        _studioSceneSortMode.value = sortMode
+        if (prevPerEntity != sortMode || prevGlobal != sortMode) {
+            persistUiPreferencesToDisk()
+            scheduleAutoCloudSync()
+        }
     }
 
     var initialSettingsSection: String? = null
@@ -1176,6 +1262,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("jav_hide_compilations", enabled)
             .apply()
         refreshHomeSearchFilter()
+        scheduleAutoCloudSync()
     }
 
     fun setJavHideVr(enabled: Boolean) {
@@ -1186,6 +1273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("jav_hide_vr", enabled)
             .apply()
         refreshHomeSearchFilter()
+        scheduleAutoCloudSync()
     }
 
     fun setHideUpcomingJavScenes(enabled: Boolean) {
@@ -1608,9 +1696,156 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map { it ?: SettingsEntity() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsEntity())
 
-    // Management Sort States (persisted across navigation)
+    // Management Sort States (persisted across navigation & synced with cloud backup)
     val actorManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
     val studioManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
+
+    fun setActorManagementSort(option: com.example.ui.screens.ManagementSortOption) {
+        if (actorManagementSort.value == option) return
+        actorManagementSort.value = option
+        persistUiPreferencesToDisk()
+        scheduleAutoCloudSync()
+    }
+
+    fun setStudioManagementSort(option: com.example.ui.screens.ManagementSortOption) {
+        if (studioManagementSort.value == option) return
+        studioManagementSort.value = option
+        persistUiPreferencesToDisk()
+        scheduleAutoCloudSync()
+    }
+
+    private fun loadUiPreferencesFromDisk() {
+        try {
+            val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+            _hideJavCompilations.value = prefs.getBoolean("jav_hide_compilations", false)
+            _hideJavVr.value = prefs.getBoolean("jav_hide_vr", false)
+
+            prefs.getString("actor_mgmt_sort", null)?.let { raw ->
+                runCatching { com.example.ui.screens.ManagementSortOption.valueOf(raw) }
+                    .getOrNull()?.let { actorManagementSort.value = it }
+            }
+            prefs.getString("studio_mgmt_sort", null)?.let { raw ->
+                runCatching { com.example.ui.screens.ManagementSortOption.valueOf(raw) }
+                    .getOrNull()?.let { studioManagementSort.value = it }
+            }
+            prefs.getString("actor_scene_sort", null)?.let { raw ->
+                _actorSceneSortMode.value = StashSceneSortMode.fromNameOrDefault(raw)
+            }
+            prefs.getString("studio_scene_sort", null)?.let { raw ->
+                _studioSceneSortMode.value = StashSceneSortMode.fromNameOrDefault(raw)
+            }
+            prefs.getString("vault_sort_mode", null)?.let { raw ->
+                runCatching { SortMode.valueOf(raw) }.getOrNull()?.let { sortMode.value = it }
+            }
+            prefs.getString("bookmarks_sort_mode", null)?.let { raw ->
+                runCatching { SortMode.valueOf(raw) }.getOrNull()?.let { bookmarksSortMode.value = it }
+            }
+            prefs.getString("saved_sort_option", null)?.let { raw ->
+                runCatching { com.example.ui.screens.SavedSortOption.valueOf(raw) }
+                    .getOrNull()?.let { savedSortOption.value = it }
+            }
+            prefs.getString("per_entity_scene_sorts_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val obj = JSONObject(jsonStr)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        perEntitySceneSortModes[k] = StashSceneSortMode.fromNameOrDefault(v)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "Error loading UI preferences", e)
+        }
+    }
+
+    private fun captureCurrentUiPreferences(): com.example.util.VaultUiPreferences {
+        val perEntityStrings = perEntitySceneSortModes.entries
+            .take(200)
+            .associate { it.key to it.value.name }
+        return com.example.util.VaultUiPreferences(
+            javHideCompilations = _hideJavCompilations.value,
+            javHideVr = _hideJavVr.value,
+            actorManagementSort = actorManagementSort.value.name,
+            studioManagementSort = studioManagementSort.value.name,
+            actorSceneSortMode = _actorSceneSortMode.value.name,
+            studioSceneSortMode = _studioSceneSortMode.value.name,
+            perEntitySceneSortModes = perEntityStrings,
+            vaultSortMode = sortMode.value.name,
+            bookmarksSortMode = bookmarksSortMode.value.name,
+            savedCreatorsSortOption = savedSortOption.value.name
+        )
+    }
+
+    private fun persistUiPreferencesToDisk() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val snap = captureCurrentUiPreferences()
+                val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+                val perEntityJson = JSONObject()
+                snap.perEntitySceneSortModes.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        perEntityJson.put(k, v)
+                    }
+                }
+                prefs.edit()
+                    .putBoolean("jav_hide_compilations", snap.javHideCompilations)
+                    .putBoolean("jav_hide_vr", snap.javHideVr)
+                    .putString("actor_mgmt_sort", snap.actorManagementSort)
+                    .putString("studio_mgmt_sort", snap.studioManagementSort)
+                    .putString("actor_scene_sort", snap.actorSceneSortMode)
+                    .putString("studio_scene_sort", snap.studioSceneSortMode)
+                    .putString("vault_sort_mode", snap.vaultSortMode)
+                    .putString("bookmarks_sort_mode", snap.bookmarksSortMode)
+                    .putString("saved_sort_option", snap.savedCreatorsSortOption)
+                    .putString("per_entity_scene_sorts_json", perEntityJson.toString())
+                    .apply()
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Error persisting UI preferences", e)
+            }
+        }
+    }
+
+    private fun applyRestoredUiPreferences(
+        uiPrefs: com.example.util.VaultUiPreferences,
+        replaceAll: Boolean
+    ) {
+        _hideJavCompilations.value = uiPrefs.javHideCompilations
+        _hideJavVr.value = uiPrefs.javHideVr
+        runCatching { com.example.ui.screens.ManagementSortOption.valueOf(uiPrefs.actorManagementSort) }
+            .getOrNull()?.let { actorManagementSort.value = it }
+        runCatching { com.example.ui.screens.ManagementSortOption.valueOf(uiPrefs.studioManagementSort) }
+            .getOrNull()?.let { studioManagementSort.value = it }
+        _actorSceneSortMode.value = StashSceneSortMode.fromNameOrDefault(uiPrefs.actorSceneSortMode)
+        _studioSceneSortMode.value = StashSceneSortMode.fromNameOrDefault(uiPrefs.studioSceneSortMode)
+        runCatching { SortMode.valueOf(uiPrefs.vaultSortMode) }
+            .getOrNull()?.let { sortMode.value = it }
+        runCatching { SortMode.valueOf(uiPrefs.bookmarksSortMode) }
+            .getOrNull()?.let { bookmarksSortMode.value = it }
+        runCatching { com.example.ui.screens.SavedSortOption.valueOf(uiPrefs.savedCreatorsSortOption) }
+            .getOrNull()?.let { savedSortOption.value = it }
+        if (replaceAll) {
+            perEntitySceneSortModes.clear()
+        }
+        uiPrefs.perEntitySceneSortModes.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) {
+                val parsed = StashSceneSortMode.fromNameOrDefault(v)
+                perEntitySceneSortModes[k] = parsed
+                actorScreenCache[k]?.let { cached ->
+                    if (cached.sortMode != parsed) {
+                        actorScreenCache.remove(k)
+                    }
+                }
+                studioScreenCache[k]?.let { cached ->
+                    if (cached.sortMode != parsed) {
+                        studioScreenCache.remove(k)
+                    }
+                }
+            }
+        }
+        persistUiPreferencesToDisk()
+    }
 
     // High performance filtered & sorted scenes with debounced search (only filters local Vault on local-vault screens)
     @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -2307,6 +2542,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun supabasePrefs() =
         getApplication<Application>().getSharedPreferences("supabase_sync_prefs", Context.MODE_PRIVATE)
 
+    private suspend fun awaitAllLocalDataReady() {
+        withTimeoutOrNull(4000L) {
+            initialSeedReadySignal.await()
+            savedCatalogHydratedSignal.await()
+            historyHydratedSignal.await()
+            chaturbateHydratedSignal.await()
+            onlyhavenCreatorsHydratedSignal.await()
+            onlyhavenPostsHydratedSignal.await()
+        }
+    }
+
     private fun hydrateSupabaseSyncPrefsSynchronously(): Boolean {
         return try {
             val p = supabasePrefs()
@@ -2328,12 +2574,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val uploadedCompressed = p.getInt("sb_uploaded_compressed_bytes", 0)
             val uploadedRaw = p.getInt("sb_uploaded_raw_bytes", 0)
             val lastHash = p.getString("sb_last_hash", "").orEmpty()
+            val cloudItemsCount = p.getInt("sb_cloud_items_count", 0)
+            val hydratedUserId = p.getString("sb_hydrated_user_id", "").orEmpty()
+            val syncBlocked = p.getBoolean("sb_sync_blocked", false)
             val awaitingConfirm = p.getBoolean("sb_awaiting_confirm", false)
             val pendingEmail = p.getString("sb_pending_email", "").orEmpty()
             val hasPendingPwd = p.getString("sb_pending_pwd", "").orEmpty().isNotBlank()
             val storageBackend = p.getString("sb_storage_backend", "user_vault_sync").orEmpty().ifBlank { "user_vault_sync" }
 
             val isAuth = (accessToken.isNotBlank() || refreshToken.isNotBlank()) && userId.isNotBlank()
+            val isHydrated = isAuth && hydratedUserId.isNotBlank() && hydratedUserId == userId
+            val snapshots = VaultSnapshotStore.loadForUser(getApplication(), if (isAuth) userId else "")
             _supabaseSyncState.update {
                 it.copy(
                     isAuthenticated = isAuth,
@@ -2352,6 +2603,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     uploadedCompressedBytes = if (isAuth) uploadedCompressed else 0,
                     uploadedRawBytes = if (isAuth) uploadedRaw else 0,
                     lastPayloadHash = if (isAuth) lastHash else "",
+                    cloudItemsCount = if (isAuth) cloudItemsCount else 0,
+                    isCloudHydrated = isHydrated,
+                    isSyncBlockedByProtection = isAuth && (syncBlocked || !isHydrated),
+                    availableSnapshots = snapshots,
                     storageBackend = storageBackend,
                     projectUrl = projectUrl,
                     publishableKey = publishableKey
@@ -2367,10 +2622,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isAuth = hydrateSupabaseSyncPrefsSynchronously()
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                awaitAllLocalDataReady()
                 refreshBackupSizeEstimate()
 
                 if (isAuth) {
-                    refreshSupabaseRemoteMetadataSilently()
+                    verifyCloudAndAutoRestoreIfNeeded(reason = "STARTUP")
                 }
             } catch (_: Exception) {
             }
@@ -2436,87 +2692,309 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
-    private suspend fun refreshSupabaseRemoteMetadataSilently() {
-        var activeToken = getValidSupabaseAccessToken() ?: return
-        val state = _supabaseSyncState.value
-        if (state.userId.isBlank()) return
-        var activeUserId = state.userId
-        var metaRes = com.example.network.SupabaseSyncService.fetchCloudVaultMeta(
-            projectUrl = state.projectUrl,
-            apiKey = state.publishableKey,
-            accessToken = activeToken,
-            userId = activeUserId
+    private suspend fun captureCurrentLocalDecodedData(): com.example.util.DecodedBackupData = withContext(Dispatchers.IO) {
+        val links = repository.allLinks.first()
+        val actors = repository.allActors.first()
+        val studios = repository.allStudios.first()
+        val bookmarks = bookmarkedIds.value
+        val savedScenes = _savedCatalogScenes.value
+        val savedLive = _savedChaturbateModels.value
+        val watchedHistory = _historyScenes.value
+        val savedCreators = _savedOnlyhavenCreators.value
+        val savedPosts = _savedOnlyhavenPosts.value
+        val currentSett = repository.settings.first() ?: settings.value
+        com.example.util.DecodedBackupData(
+            links = links,
+            actors = actors,
+            studios = studios,
+            bookmarkedIds = bookmarks,
+            savedCatalogScenes = savedScenes,
+            savedChaturbateModels = savedLive,
+            historyScenes = watchedHistory,
+            savedOnlyhavenCreators = savedCreators,
+            savedOnlyhavenPosts = savedPosts,
+            settings = currentSett,
+            uiPrefs = captureCurrentUiPreferences()
         )
-        if (metaRes.isFailure) {
-            val refreshTok = supabasePrefs().getString("sb_refresh_token", "").orEmpty()
-            if (refreshTok.isNotBlank()) {
-                val refreshed = com.example.network.SupabaseSyncService.refreshSession(
-                    projectUrl = state.projectUrl,
-                    apiKey = state.publishableKey,
-                    refreshToken = refreshTok
+    }
+
+    private suspend fun computeLocalRealUserItemsCount(): Int = withContext(Dispatchers.IO) {
+        val links = repository.allLinks.first()
+        val actors = repository.allActors.first()
+        val studios = repository.allStudios.first()
+        CloudSyncSafetyEngine.computeRealUserItemsCount(
+            links = links,
+            actors = actors,
+            studios = studios,
+            bookmarkedIds = bookmarkedIds.value,
+            savedCatalogScenes = _savedCatalogScenes.value,
+            savedChaturbateModels = _savedChaturbateModels.value,
+            historyScenes = _historyScenes.value,
+            savedOnlyhavenCreators = _savedOnlyhavenCreators.value,
+            savedOnlyhavenPosts = _savedOnlyhavenPosts.value
+        )
+    }
+
+    private suspend fun saveLocalSafetySnapshot(
+        reason: String,
+        source: String = "LOCAL",
+        encodedOverride: com.example.util.BackupEncodingResult? = null,
+        createdAtMs: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        val encoded = encodedOverride ?: buildCompressedBackup()
+        val uid = _supabaseSyncState.value.userId
+        val updated = VaultSnapshotStore.saveSnapshot(
+            context = getApplication(),
+            userId = uid,
+            reason = reason,
+            source = source,
+            payload = encoded.payload,
+            payloadHash = encoded.payloadHash,
+            compressedBytes = encoded.compressedBytes,
+            itemsCount = encoded.totalItemsCount,
+            linksCount = encoded.linksCount,
+            actorsCount = encoded.actorsCount,
+            studiosCount = encoded.studiosCount,
+            savedScenesCount = encoded.savedScenesCount,
+            historyCount = encoded.historyScenesCount,
+            createdAtMs = createdAtMs
+        )
+        _supabaseSyncState.update { it.copy(availableSnapshots = updated) }
+    }
+
+    private suspend fun applyDecodedVaultData(
+        merged: com.example.util.DecodedBackupData,
+        replaceAll: Boolean
+    ) = withContext(Dispatchers.IO) {
+        if (replaceAll) {
+            repository.deleteAllLinks()
+            repository.deleteAllActors()
+            repository.deleteAllStudios()
+            bookmarkedIds.value = emptySet()
+            persistBookmarkedIds(emptySet())
+            _savedCatalogScenes.value = emptyList()
+            persistSavedCatalogScenes(emptyList())
+            _savedChaturbateModels.value = emptyList()
+            _savedChaturbateUsernames.value = emptySet()
+            persistSavedChaturbateModels(emptyList())
+            _historyScenes.value = emptyList()
+            persistHistoryScenes(emptyList())
+        }
+
+        if (merged.actors.isNotEmpty()) {
+            repository.insertActors(merged.actors)
+        }
+        if (merged.studios.isNotEmpty()) {
+            repository.insertStudios(merged.studios)
+        }
+        if (merged.links.isNotEmpty()) {
+            repository.insertLinks(merged.links)
+        }
+        if (merged.bookmarkedIds.isNotEmpty() || replaceAll) {
+            bookmarkedIds.value = merged.bookmarkedIds
+            persistBookmarkedIds(merged.bookmarkedIds)
+        }
+        if (merged.savedCatalogScenes.isNotEmpty() || replaceAll) {
+            val sortedDistinct = merged.savedCatalogScenes.distinctBy { it.id }
+            _savedCatalogScenes.value = sortedDistinct
+            persistSavedCatalogScenes(sortedDistinct)
+        }
+        if (merged.savedChaturbateModels.isNotEmpty() || replaceAll) {
+            val distinctLive = merged.savedChaturbateModels.distinctBy { it.username.lowercase() }
+            _savedChaturbateModels.value = distinctLive
+            _savedChaturbateUsernames.value = distinctLive.map { it.username.lowercase() }.toSet()
+            persistSavedChaturbateModels(distinctLive)
+        }
+        if (merged.historyScenes.isNotEmpty() || replaceAll) {
+            val distinctHistory = merged.historyScenes
+                .distinctBy { it.id.lowercase() }
+                .take(MAX_WATCH_HISTORY_SCENES)
+            _historyScenes.value = distinctHistory
+            persistHistoryScenes(distinctHistory)
+        }
+        if (replaceAll) {
+            _savedOnlyhavenCreators.value = emptyList()
+            _savedCreatorKeys.value = emptySet()
+            persistSavedOnlyhavenCreators(emptyList())
+            _savedOnlyhavenPosts.value = emptyList()
+            _savedPostKeys.value = emptySet()
+            persistSavedOnlyhavenPosts(emptyList())
+        }
+        if (merged.savedOnlyhavenCreators.isNotEmpty() || replaceAll) {
+            val distinctCreators = merged.savedOnlyhavenCreators.distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+            _savedOnlyhavenCreators.value = distinctCreators
+            _savedCreatorKeys.value = distinctCreators.map { "${it.service}_${it.id}" }.toSet()
+            persistSavedOnlyhavenCreators(distinctCreators)
+        }
+        if (merged.savedOnlyhavenPosts.isNotEmpty() || replaceAll) {
+            val distinctPosts = merged.savedOnlyhavenPosts.distinctBy { post ->
+                val s = post.creatorService.lowercase()
+                val pid = post.mediaItem.postId.ifEmpty { post.mediaItem.id }.lowercase()
+                if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { post.id.lowercase() }
+            }
+            _savedOnlyhavenPosts.value = distinctPosts
+            _savedPostKeys.value = distinctPosts.flatMap { post ->
+                val s = post.creatorService
+                val pid = post.mediaItem.postId.ifEmpty { post.mediaItem.id }
+                val id = post.mediaItem.id
+                listOfNotNull(
+                    if (s.isNotEmpty()) "${s}_$pid" else null,
+                    pid,
+                    id,
+                    if (s.isNotEmpty()) "${s}_$id" else null,
+                    post.id
                 )
-                if (refreshed.isSuccess) {
-                    val newSession = refreshed.getOrThrow()
-                    saveSupabaseSessionToPrefs(newSession, preserveAvatarIfBlank = true)
-                    activeToken = newSession.accessToken
-                    activeUserId = newSession.userId.ifBlank { activeUserId }
-                    metaRes = com.example.network.SupabaseSyncService.fetchCloudVaultMeta(
-                        projectUrl = state.projectUrl,
-                        apiKey = state.publishableKey,
-                        accessToken = activeToken,
-                        userId = activeUserId
+            }.toSet()
+            persistSavedOnlyhavenPosts(distinctPosts)
+        }
+        merged.uiPrefs?.let { restoredUi ->
+            applyRestoredUiPreferences(restoredUi, replaceAll = replaceAll)
+        }
+        merged.settings?.let { finalSett ->
+            val currentSett = repository.settings.first() ?: settings.value
+            val preservedSett = finalSett.copy(
+                id = 1,
+                isPasscodeEnabled = currentSett.isPasscodeEnabled,
+                passcodeHash = currentSett.passcodeHash,
+                realDebridApiKey = finalSett.realDebridApiKey.ifBlank { currentSett.realDebridApiKey },
+                torboxApiKey = finalSett.torboxApiKey.ifBlank { currentSett.torboxApiKey },
+                stashDbApiKey = finalSett.stashDbApiKey.ifBlank { currentSett.stashDbApiKey },
+                javstashApiKey = finalSett.javstashApiKey.ifBlank { currentSett.javstashApiKey },
+                geminiApiKey = finalSett.geminiApiKey.ifBlank { currentSett.geminiApiKey },
+                defaultKeysSeeded = true
+            )
+            repository.updateSettings(preservedSett)
+        }
+    }
+
+    private suspend fun smartMergeRemoteBackupIntoLocal(
+        remoteData: com.example.util.DecodedBackupData,
+        preferCloudSettingsWhenLocalUnchanged: Boolean
+    ): com.example.data.util.MergedVaultResult = withContext(Dispatchers.IO) {
+        val localData = captureCurrentLocalDecodedData()
+        val mergeResult = CloudSyncSafetyEngine.smartMergeBackup(
+            local = localData,
+            remote = remoteData,
+            preferCloudSettingsWhenLocalUnchanged = preferCloudSettingsWhenLocalUnchanged,
+            maxHistoryCount = MAX_WATCH_HISTORY_SCENES
+        )
+        applyDecodedVaultData(mergeResult.mergedData, replaceAll = false)
+        mergeResult
+    }
+
+    private suspend fun verifyCloudAndAutoRestoreIfNeeded(reason: String) {
+        awaitAllLocalDataReady()
+        supabaseSyncMutex.withLock {
+            val state = _supabaseSyncState.value
+            if (!state.isAuthenticated || state.userId.isBlank()) return@withLock
+
+            var activeToken = getValidSupabaseAccessToken()
+            if (activeToken.isNullOrBlank()) {
+                _supabaseSyncState.update {
+                    it.copy(
+                        isCloudHydrated = false,
+                        isSyncBlockedByProtection = true,
+                        protectionBannerMessage = "Auto Sync paused: session needs refresh before syncing."
                     )
                 }
+                return@withLock
             }
-        }
-        val profileRes = com.example.network.SupabaseSyncService.fetchUserProfile(
-            projectUrl = state.projectUrl,
-            apiKey = state.publishableKey,
-            accessToken = activeToken
-        )
-        if (profileRes.isSuccess) {
-            val cloudProfile = profileRes.getOrNull() ?: com.example.network.SupabaseUserProfile()
-            val resolvedUsername = cloudProfile.username.ifBlank { _supabaseSyncState.value.username }
-            val resolvedAvatarUrl = cloudProfile.avatarUrl.ifBlank { _supabaseSyncState.value.avatarUrl }
-            supabasePrefs().edit()
-                .putString("sb_username", resolvedUsername)
-                .putString("sb_avatar_url", resolvedAvatarUrl)
-                .putFloat("sb_avatar_pos_x", cloudProfile.avatarPosX)
-                .putFloat("sb_avatar_pos_y", cloudProfile.avatarPosY)
-                .putFloat("sb_avatar_zoom", cloudProfile.avatarZoom)
-                .apply()
-            _supabaseSyncState.update {
-                it.copy(
-                    username = resolvedUsername,
-                    avatarUrl = resolvedAvatarUrl,
-                    avatarPosX = cloudProfile.avatarPosX,
-                    avatarPosY = cloudProfile.avatarPosY,
-                    avatarZoom = cloudProfile.avatarZoom
-                )
+
+            var activeUserId = state.userId
+            var metaRes = com.example.network.SupabaseSyncService.fetchCloudVaultMeta(
+                projectUrl = state.projectUrl,
+                apiKey = state.publishableKey,
+                accessToken = activeToken,
+                userId = activeUserId
+            )
+            if (metaRes.isFailure) {
+                val refreshTok = supabasePrefs().getString("sb_refresh_token", "").orEmpty()
+                if (refreshTok.isNotBlank()) {
+                    val refreshed = com.example.network.SupabaseSyncService.refreshSession(
+                        projectUrl = state.projectUrl,
+                        apiKey = state.publishableKey,
+                        refreshToken = refreshTok
+                    )
+                    if (refreshed.isSuccess) {
+                        val newSession = refreshed.getOrThrow()
+                        saveSupabaseSessionToPrefs(newSession, preserveAvatarIfBlank = true)
+                        activeToken = newSession.accessToken
+                        activeUserId = newSession.userId.ifBlank { activeUserId }
+                        metaRes = com.example.network.SupabaseSyncService.fetchCloudVaultMeta(
+                            projectUrl = state.projectUrl,
+                            apiKey = state.publishableKey,
+                            accessToken = activeToken,
+                            userId = activeUserId
+                        )
+                    }
+                }
             }
-        }
-        if (metaRes.isSuccess) {
-            val meta = metaRes.getOrNull()
-            if (meta != null) {
-                val syncedAt = if (meta.updatedAtEpochMs > 0L) meta.updatedAtEpochMs else _supabaseSyncState.value.lastSyncAt
+
+            val profileRes = com.example.network.SupabaseSyncService.fetchUserProfile(
+                projectUrl = state.projectUrl,
+                apiKey = state.publishableKey,
+                accessToken = activeToken
+            )
+            if (profileRes.isSuccess) {
+                val cloudProfile = profileRes.getOrNull() ?: com.example.network.SupabaseUserProfile()
+                val resolvedUsername = cloudProfile.username.ifBlank { _supabaseSyncState.value.username }
+                val resolvedAvatarUrl = cloudProfile.avatarUrl.ifBlank { _supabaseSyncState.value.avatarUrl }
                 supabasePrefs().edit()
-                    .putInt("sb_uploaded_compressed_bytes", meta.compressedBytes)
-                    .putInt("sb_uploaded_raw_bytes", meta.rawBytes)
-                    .putString("sb_last_hash", meta.payloadHash)
-                    .putString("sb_storage_backend", meta.storageBackend)
-                    .apply { if (syncedAt > 0L) putLong("sb_last_sync_at", syncedAt) }
+                    .putString("sb_username", resolvedUsername)
+                    .putString("sb_avatar_url", resolvedAvatarUrl)
+                    .putFloat("sb_avatar_pos_x", cloudProfile.avatarPosX)
+                    .putFloat("sb_avatar_pos_y", cloudProfile.avatarPosY)
+                    .putFloat("sb_avatar_zoom", cloudProfile.avatarZoom)
                     .apply()
                 _supabaseSyncState.update {
                     it.copy(
-                        uploadedCompressedBytes = meta.compressedBytes,
-                        uploadedRawBytes = meta.rawBytes,
-                        lastSyncAt = syncedAt,
-                        lastPayloadHash = meta.payloadHash,
-                        storageBackend = meta.storageBackend
+                        username = resolvedUsername,
+                        avatarUrl = resolvedAvatarUrl,
+                        avatarPosX = cloudProfile.avatarPosX,
+                        avatarPosY = cloudProfile.avatarPosY,
+                        avatarZoom = cloudProfile.avatarZoom
                     )
                 }
-            } else {
+            }
+
+            // Refresh rolling cloud snapshots list
+            val cloudSnapshotsRes = com.example.network.SupabaseSyncService.fetchCloudSnapshots(
+                projectUrl = state.projectUrl,
+                apiKey = state.publishableKey,
+                accessToken = activeToken
+            )
+            if (cloudSnapshotsRes.isSuccess) {
+                val mergedSnapshots = VaultSnapshotStore.mergeRemoteSnapshots(
+                    context = getApplication(),
+                    userId = activeUserId,
+                    remoteSnapshots = cloudSnapshotsRes.getOrDefault(emptyList())
+                )
+                _supabaseSyncState.update { it.copy(availableSnapshots = mergedSnapshots) }
+            }
+
+            if (metaRes.isFailure) {
+                // Critical protection: never unlock Auto Sync when cloud state could not be verified!
+                val errMsg = metaRes.exceptionOrNull()?.message ?: "Network error"
+                supabasePrefs().edit().putBoolean("sb_sync_blocked", true).apply()
+                _supabaseSyncState.update {
+                    it.copy(
+                        isCloudHydrated = false,
+                        isSyncBlockedByProtection = true,
+                        protectionBannerMessage = "Auto Sync paused: could not verify cloud backup ($errMsg).",
+                        statusMessage = if (reason == "STARTUP") it.statusMessage else "Auto Sync paused to protect your cloud data: $errMsg",
+                        isError = reason != "STARTUP"
+                    )
+                }
+                return@withLock
+            }
+
+            val meta = metaRes.getOrNull()
+            if (meta == null || meta.compressedBytes <= 0) {
+                // Account genuinely has no backup uploaded yet -> safe to unlock Auto Sync
                 supabasePrefs().edit()
+                    .putString("sb_hydrated_user_id", activeUserId)
+                    .putBoolean("sb_sync_blocked", false)
+                    .putInt("sb_cloud_items_count", 0)
                     .remove("sb_uploaded_compressed_bytes")
                     .remove("sb_uploaded_raw_bytes")
                     .remove("sb_last_hash")
@@ -2526,11 +3004,232 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         uploadedCompressedBytes = 0,
                         uploadedRawBytes = 0,
+                        cloudItemsCount = 0,
                         lastSyncAt = 0L,
-                        lastPayloadHash = ""
+                        lastPayloadHash = "",
+                        isCloudHydrated = true,
+                        isSyncBlockedByProtection = false,
+                        protectionBannerMessage = null
                     )
                 }
+                return@withLock
             }
+
+            val syncedAt = if (meta.updatedAtEpochMs > 0L) meta.updatedAtEpochMs else _supabaseSyncState.value.lastSyncAt
+            supabasePrefs().edit()
+                .putInt("sb_uploaded_compressed_bytes", meta.compressedBytes)
+                .putInt("sb_uploaded_raw_bytes", meta.rawBytes)
+                .putInt("sb_cloud_items_count", meta.itemsCount)
+                .putString("sb_storage_backend", meta.storageBackend)
+                .apply { if (syncedAt > 0L) putLong("sb_last_sync_at", syncedAt) }
+                .apply()
+            _supabaseSyncState.update {
+                it.copy(
+                    uploadedCompressedBytes = meta.compressedBytes,
+                    uploadedRawBytes = meta.rawBytes,
+                    cloudItemsCount = meta.itemsCount,
+                    lastSyncAt = syncedAt,
+                    storageBackend = meta.storageBackend
+                )
+            }
+
+            val localEncoded = buildCompressedBackup()
+            val localRealItems = computeLocalRealUserItemsCount()
+            val prevHydratedUid = supabasePrefs().getString("sb_hydrated_user_id", "").orEmpty()
+            val prevKnownHash = supabasePrefs().getString("sb_last_hash", "").orEmpty()
+
+            if (meta.payloadHash.isNotBlank() && meta.payloadHash == localEncoded.payloadHash) {
+                // Device matches cloud bit-for-bit -> unlock immediately
+                supabasePrefs().edit()
+                    .putString("sb_hydrated_user_id", activeUserId)
+                    .putBoolean("sb_sync_blocked", false)
+                    .putString("sb_last_hash", meta.payloadHash)
+                    .apply()
+                _supabaseSyncState.update {
+                    it.copy(
+                        lastPayloadHash = meta.payloadHash,
+                        isCloudHydrated = true,
+                        isSyncBlockedByProtection = false,
+                        protectionBannerMessage = null,
+                        localRealItemsCount = localRealItems
+                    )
+                }
+                return@withLock
+            }
+
+            val shouldAutoRestoreAndMerge = (prevHydratedUid != activeUserId) ||
+                reason == "SIGN_IN" ||
+                reason == "RETRY" ||
+                (prevKnownHash.isNotBlank() && meta.payloadHash.isNotBlank() && meta.payloadHash != prevKnownHash) ||
+                localRealItems == 0
+
+            if (!shouldAutoRestoreAndMerge) {
+                supabasePrefs().edit()
+                    .putString("sb_hydrated_user_id", activeUserId)
+                    .putBoolean("sb_sync_blocked", false)
+                    .apply()
+                _supabaseSyncState.update {
+                    it.copy(
+                        lastPayloadHash = meta.payloadHash,
+                        isCloudHydrated = true,
+                        isSyncBlockedByProtection = false,
+                        protectionBannerMessage = null,
+                        localRealItemsCount = localRealItems
+                    )
+                }
+                return@withLock
+            }
+
+            // Automatically restore & smart-merge cloud backup BEFORE allowing any Auto Sync upload!
+            _supabaseSyncState.update {
+                it.copy(
+                    isRestoring = true,
+                    statusMessage = "Restoring & merging your cloud backup...",
+                    isError = false
+                )
+            }
+
+            if (localRealItems > 0) {
+                saveLocalSafetySnapshot(
+                    reason = VaultSnapshotReason.BEFORE_RESTORE,
+                    source = "LOCAL",
+                    encodedOverride = localEncoded
+                )
+            }
+
+            val downloadRes = com.example.network.SupabaseSyncService.downloadVaultBackup(
+                projectUrl = state.projectUrl,
+                apiKey = state.publishableKey,
+                accessToken = activeToken,
+                userId = activeUserId
+            )
+
+            if (downloadRes.isFailure) {
+                val dlErr = downloadRes.exceptionOrNull()?.message ?: "Download failed"
+                supabasePrefs().edit().putBoolean("sb_sync_blocked", true).apply()
+                _supabaseSyncState.update {
+                    it.copy(
+                        isRestoring = false,
+                        isCloudHydrated = false,
+                        isSyncBlockedByProtection = true,
+                        protectionBannerMessage = "Auto Sync paused until cloud restore succeeds.",
+                        statusMessage = "Could not auto-restore cloud backup: $dlErr",
+                        isError = true
+                    )
+                }
+                return@withLock
+            }
+
+            val downloaded = downloadRes.getOrThrow()
+            val decodedRes = com.example.util.CloudBackupCodec.decode(downloaded.payload)
+            if (decodedRes.isFailure) {
+                supabasePrefs().edit().putBoolean("sb_sync_blocked", true).apply()
+                _supabaseSyncState.update {
+                    it.copy(
+                        isRestoring = false,
+                        isCloudHydrated = false,
+                        isSyncBlockedByProtection = true,
+                        protectionBannerMessage = "Auto Sync paused: cloud backup format check failed.",
+                        statusMessage = decodedRes.exceptionOrNull()?.message ?: "Invalid cloud backup format",
+                        isError = true
+                    )
+                }
+                return@withLock
+            }
+
+            val decodedCloud = decodedRes.getOrThrow()
+            if (downloaded.remoteSnapshots.isNotEmpty()) {
+                VaultSnapshotStore.mergeRemoteSnapshots(
+                    context = getApplication(),
+                    userId = activeUserId,
+                    remoteSnapshots = downloaded.remoteSnapshots
+                )
+            }
+            VaultSnapshotStore.saveSnapshot(
+                context = getApplication(),
+                userId = activeUserId,
+                reason = VaultSnapshotReason.CLOUD_PREVIOUS,
+                source = "CLOUD",
+                payload = downloaded.payload,
+                payloadHash = downloaded.payloadHash,
+                compressedBytes = downloaded.compressedBytes,
+                itemsCount = decodedCloud.totalItemCount,
+                linksCount = decodedCloud.links.size,
+                actorsCount = decodedCloud.actors.size,
+                studiosCount = decodedCloud.studios.size,
+                savedScenesCount = decodedCloud.savedCatalogScenes.size,
+                historyCount = decodedCloud.historyScenes.size,
+                createdAtMs = downloaded.updatedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+
+            val mergeRes = smartMergeRemoteBackupIntoLocal(
+                remoteData = decodedCloud,
+                preferCloudSettingsWhenLocalUnchanged = (localRealItems == 0)
+            )
+
+            // Unlock sync for this user now that cloud data is safely merged onto the device
+            val now = System.currentTimeMillis()
+            var finalCloudHash = downloaded.payloadHash
+            var finalCloudBytes = downloaded.compressedBytes
+            var finalCloudRaw = downloaded.rawBytes
+            var finalCloudCount = decodedCloud.totalItemCount.coerceAtLeast(meta.itemsCount)
+
+            // If local device also had unique user items added before signing in, push the unified merged backup
+            if (localRealItems > 0 && mergeRes.preservedLocalCount > 0) {
+                val mergedEncoded = buildCompressedBackup()
+                if (mergedEncoded.payloadHash != downloaded.payloadHash &&
+                    mergedEncoded.totalItemsCount >= finalCloudCount
+                ) {
+                    val pushRes = com.example.network.SupabaseSyncService.uploadVaultBackup(
+                        projectUrl = state.projectUrl,
+                        apiKey = state.publishableKey,
+                        accessToken = activeToken,
+                        userId = activeUserId,
+                        encoded = mergedEncoded,
+                        forceUpload = false,
+                        savePreviousSnapshot = true
+                    )
+                    if (pushRes.isSuccess) {
+                        val upMeta = pushRes.getOrThrow()
+                        finalCloudHash = upMeta.payloadHash
+                        finalCloudBytes = upMeta.compressedBytes
+                        finalCloudRaw = upMeta.rawBytes
+                        finalCloudCount = upMeta.itemsCount
+                    }
+                }
+            }
+
+            val updatedSnaps = VaultSnapshotStore.loadForUser(getApplication(), activeUserId)
+            supabasePrefs().edit()
+                .putString("sb_hydrated_user_id", activeUserId)
+                .putBoolean("sb_sync_blocked", false)
+                .putLong("sb_last_sync_at", now)
+                .putInt("sb_uploaded_compressed_bytes", finalCloudBytes)
+                .putInt("sb_uploaded_raw_bytes", finalCloudRaw)
+                .putInt("sb_cloud_items_count", finalCloudCount)
+                .putString("sb_last_hash", finalCloudHash)
+                .putString("sb_storage_backend", downloaded.storageBackend)
+                .apply()
+
+            _supabaseSyncState.update {
+                it.copy(
+                    isRestoring = false,
+                    lastSyncAt = now,
+                    uploadedCompressedBytes = finalCloudBytes,
+                    uploadedRawBytes = finalCloudRaw,
+                    cloudItemsCount = finalCloudCount,
+                    lastPayloadHash = finalCloudHash,
+                    storageBackend = downloaded.storageBackend,
+                    isCloudHydrated = true,
+                    isSyncBlockedByProtection = false,
+                    protectionBannerMessage = null,
+                    pendingConflictPrompt = null,
+                    availableSnapshots = updatedSnaps,
+                    statusMessage = "Restored & merged ${decodedCloud.totalItemCount} cloud items safely",
+                    isError = false
+                )
+            }
+            refreshBackupSizeEstimate()
         }
     }
 
@@ -2578,6 +3277,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedScenes = _savedCatalogScenes.value
         val savedLive = _savedChaturbateModels.value
         val watchedHistory = _historyScenes.value
+        val savedCreators = _savedOnlyhavenCreators.value
+        val savedPosts = _savedOnlyhavenPosts.value
         val currentSett = repository.settings.first() ?: settings.value
 
         com.example.util.CloudBackupCodec.encode(
@@ -2589,7 +3290,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             savedChaturbateModels = savedLive,
             settings = currentSett,
             compress = true,
-            historyScenes = watchedHistory
+            historyScenes = watchedHistory,
+            savedOnlyhavenCreators = savedCreators,
+            savedOnlyhavenPosts = savedPosts,
+            uiPrefs = captureCurrentUiPreferences()
         )
     }
 
@@ -2603,6 +3307,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val savedScenes = _savedCatalogScenes.value
                 val savedLive = _savedChaturbateModels.value
                 val watchedHistory = _historyScenes.value
+                val savedCreators = _savedOnlyhavenCreators.value
+                val savedPosts = _savedOnlyhavenPosts.value
                 val currentSett = repository.settings.first() ?: settings.value
 
                 val stats = com.example.util.CloudBackupCodec.encode(
@@ -2614,7 +3320,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     savedChaturbateModels = savedLive,
                     settings = currentSett,
                     compress = true,
-                    historyScenes = watchedHistory
+                    historyScenes = watchedHistory,
+                    savedOnlyhavenCreators = savedCreators,
+                    savedOnlyhavenPosts = savedPosts,
+                    uiPrefs = captureCurrentUiPreferences()
+                )
+                val realItems = CloudSyncSafetyEngine.computeRealUserItemsCount(
+                    links = links,
+                    actors = actors,
+                    studios = studios,
+                    bookmarkedIds = bookmarks,
+                    savedCatalogScenes = savedScenes,
+                    savedChaturbateModels = savedLive,
+                    historyScenes = watchedHistory,
+                    savedOnlyhavenCreators = savedCreators,
+                    savedOnlyhavenPosts = savedPosts
                 )
                 _gitHubSyncState.update {
                     it.copy(
@@ -2632,6 +3352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         localCompressedBytes = stats.compressedBytes,
                         savingsPercent = stats.savingsPercent,
                         totalItemsCount = stats.totalItemsCount,
+                        localRealItemsCount = realItems,
                         linksCount = links.size,
                         savedScenesCount = savedScenes.size,
                         actorsCount = actors.size,
@@ -2814,7 +3535,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ghState = _gitHubSyncState.value
         val sbState = _supabaseSyncState.value
         val shouldSyncGh = ghState.isConnected && ghState.autoSyncEnabled
-        val shouldSyncSb = sbState.isAuthenticated && sbState.autoSyncEnabled
+        val shouldSyncSb = sbState.isAuthenticated &&
+            sbState.autoSyncEnabled &&
+            sbState.isCloudHydrated &&
+            !sbState.isSyncBlockedByProtection
         if (!shouldSyncGh && !shouldSyncSb) return
 
         autoCloudSyncJob?.cancel()
@@ -2823,8 +3547,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshBackupSizeEstimate()
             val latestSb = _supabaseSyncState.value
             val latestGh = _gitHubSyncState.value
-            if (latestSb.isAuthenticated && latestSb.autoSyncEnabled && !latestSb.isRestoring && !latestSb.isDeletingCloudData && !latestSb.isDeletingAccount) {
-                backupToSupabaseInternal(silentOnSuccess = true, forceUpload = false)
+            if (latestSb.isAuthenticated &&
+                latestSb.autoSyncEnabled &&
+                latestSb.isCloudHydrated &&
+                !latestSb.isSyncBlockedByProtection &&
+                !latestSb.isRestoring &&
+                !latestSb.isDeletingCloudData &&
+                !latestSb.isDeletingAccount
+            ) {
+                backupToSupabaseInternal(
+                    silentOnSuccess = true,
+                    forceUpload = false,
+                    allowDestructiveOverwrite = false
+                )
             }
             if (latestGh.isConnected && latestGh.autoSyncEnabled) {
                 backupToGitHubInternal(silentOnSuccess = true)
@@ -2918,6 +3653,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is com.example.network.SupabaseAuthResult.Authenticated -> {
                         val session = authRes.session
                         saveSupabaseSessionToPrefs(session)
+                        supabasePrefs().edit()
+                            .putString("sb_hydrated_user_id", session.userId)
+                            .putBoolean("sb_sync_blocked", false)
+                            .apply()
                         _supabaseSyncState.update {
                             it.copy(
                                 isLoadingAuth = false,
@@ -2933,12 +3672,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 awaitingEmailConfirmation = false,
                                 pendingConfirmationEmail = "",
                                 hasPendingConfirmationPassword = false,
+                                isCloudHydrated = true,
+                                isSyncBlockedByProtection = false,
+                                protectionBannerMessage = null,
+                                availableSnapshots = VaultSnapshotStore.loadForUser(getApplication(), session.userId),
                                 statusMessage = null,
                                 isError = false
                             )
                         }
-                        refreshSupabaseRemoteMetadataSilently()
-                        backupToSupabaseInternal(silentOnSuccess = false, forceUpload = true)
+                        verifyCloudAndAutoRestoreIfNeeded(reason = "SIGN_UP")
+                        if (_supabaseSyncState.value.cloudItemsCount == 0) {
+                            backupToSupabaseInternal(silentOnSuccess = false, forceUpload = false)
+                        }
                     }
                 }
             } else {
@@ -3011,7 +3756,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is com.example.network.SupabaseAuthResult.Authenticated -> {
                         val session = authRes.session
+                        autoCloudSyncJob?.cancel()
+                        val alreadyHydratedSameUser =
+                            supabasePrefs().getString("sb_hydrated_user_id", "").orEmpty() == session.userId
                         saveSupabaseSessionToPrefs(session)
+                        if (!alreadyHydratedSameUser) {
+                            supabasePrefs().edit()
+                                .remove("sb_hydrated_user_id")
+                                .putBoolean("sb_sync_blocked", true)
+                                .apply()
+                        }
                         _supabaseSyncState.update {
                             it.copy(
                                 isLoadingAuth = false,
@@ -3027,12 +3781,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 awaitingEmailConfirmation = false,
                                 pendingConfirmationEmail = "",
                                 hasPendingConfirmationPassword = false,
+                                isCloudHydrated = alreadyHydratedSameUser,
+                                isSyncBlockedByProtection = !alreadyHydratedSameUser,
+                                protectionBannerMessage = if (!alreadyHydratedSameUser) {
+                                    "Checking cloud backup before enabling Auto Sync..."
+                                } else null,
+                                availableSnapshots = VaultSnapshotStore.loadForUser(getApplication(), session.userId),
                                 statusMessage = null,
                                 isError = false
                             )
                         }
                         refreshBackupSizeEstimate()
-                        refreshSupabaseRemoteMetadataSilently()
+                        verifyCloudAndAutoRestoreIfNeeded(reason = "SIGN_IN")
                     }
                 }
             } else {
@@ -3093,7 +3853,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (result.isSuccess) {
                 val session = result.getOrThrow()
                 if (session.accessToken.isNotBlank()) {
+                    autoCloudSyncJob?.cancel()
+                    val alreadyHydratedSameUser =
+                        supabasePrefs().getString("sb_hydrated_user_id", "").orEmpty() == session.userId
                     saveSupabaseSessionToPrefs(session)
+                    if (!alreadyHydratedSameUser) {
+                        supabasePrefs().edit()
+                            .remove("sb_hydrated_user_id")
+                            .putBoolean("sb_sync_blocked", true)
+                            .apply()
+                    }
                     _supabaseSyncState.update {
                         it.copy(
                             isLoadingAuth = false,
@@ -3109,12 +3878,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             awaitingEmailConfirmation = false,
                             pendingConfirmationEmail = "",
                             hasPendingConfirmationPassword = false,
+                            isCloudHydrated = alreadyHydratedSameUser,
+                            isSyncBlockedByProtection = !alreadyHydratedSameUser,
+                            protectionBannerMessage = if (!alreadyHydratedSameUser) {
+                                "Checking cloud backup before enabling Auto Sync..."
+                            } else null,
+                            availableSnapshots = VaultSnapshotStore.loadForUser(getApplication(), session.userId),
                             statusMessage = null,
                             isError = false
                         )
                     }
                     refreshBackupSizeEstimate()
-                    refreshSupabaseRemoteMetadataSilently()
+                    verifyCloudAndAutoRestoreIfNeeded(reason = "SIGN_IN")
                 } else {
                     val savedPwd = supabasePrefs().getString("sb_pending_pwd", "").orEmpty()
                     if (savedPwd.isNotBlank()) {
@@ -3126,7 +3901,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         if (signInRes.isSuccess && signInRes.getOrThrow() is com.example.network.SupabaseAuthResult.Authenticated) {
                             val authSession = (signInRes.getOrThrow() as com.example.network.SupabaseAuthResult.Authenticated).session
+                            autoCloudSyncJob?.cancel()
+                            val alreadyHydratedSameUser =
+                                supabasePrefs().getString("sb_hydrated_user_id", "").orEmpty() == authSession.userId
                             saveSupabaseSessionToPrefs(authSession)
+                            if (!alreadyHydratedSameUser) {
+                                supabasePrefs().edit()
+                                    .remove("sb_hydrated_user_id")
+                                    .putBoolean("sb_sync_blocked", true)
+                                    .apply()
+                            }
                             _supabaseSyncState.update {
                                 it.copy(
                                     isLoadingAuth = false,
@@ -3142,12 +3926,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     awaitingEmailConfirmation = false,
                                     pendingConfirmationEmail = "",
                                     hasPendingConfirmationPassword = false,
+                                    isCloudHydrated = alreadyHydratedSameUser,
+                                    isSyncBlockedByProtection = !alreadyHydratedSameUser,
+                                    protectionBannerMessage = if (!alreadyHydratedSameUser) {
+                                        "Checking cloud backup before enabling Auto Sync..."
+                                    } else null,
+                                    availableSnapshots = VaultSnapshotStore.loadForUser(getApplication(), authSession.userId),
                                     statusMessage = null,
                                     isError = false
                                 )
                             }
                             refreshBackupSizeEstimate()
-                            refreshSupabaseRemoteMetadataSilently()
+                            verifyCloudAndAutoRestoreIfNeeded(reason = "SIGN_IN")
                             return@launch
                         }
                     }
@@ -3248,7 +4038,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!enabled) {
             autoCloudSyncJob?.cancel()
         } else if (_supabaseSyncState.value.isAuthenticated) {
-            scheduleAutoCloudSync(immediate = true)
+            val sb = _supabaseSyncState.value
+            if (!sb.isCloudHydrated || sb.isSyncBlockedByProtection) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    verifyCloudAndAutoRestoreIfNeeded(reason = "RETRY")
+                }
+            } else {
+                scheduleAutoCloudSync(immediate = true)
+            }
         }
     }
 
@@ -3422,11 +4219,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 if (deleteRes.isSuccess) {
+                    val activeUid = session.userId.ifBlank { state.userId }
                     supabasePrefs().edit()
                         .remove("sb_last_sync_at")
                         .remove("sb_uploaded_compressed_bytes")
                         .remove("sb_uploaded_raw_bytes")
                         .remove("sb_last_hash")
+                        .putInt("sb_cloud_items_count", 0)
+                        .putString("sb_hydrated_user_id", activeUid)
+                        .putBoolean("sb_sync_blocked", false)
                         .apply()
 
                     _supabaseSyncState.update {
@@ -3435,7 +4236,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastSyncAt = 0L,
                             uploadedCompressedBytes = 0,
                             uploadedRawBytes = 0,
+                            cloudItemsCount = 0,
                             lastPayloadHash = "",
+                            isCloudHydrated = true,
+                            isSyncBlockedByProtection = false,
+                            protectionBannerMessage = null,
+                            pendingConflictPrompt = null,
                             statusMessage = "All uploaded cloud data has been deleted.",
                             isError = false
                         )
@@ -3508,10 +4314,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .remove("sb_uploaded_compressed_bytes")
                         .remove("sb_uploaded_raw_bytes")
                         .remove("sb_last_hash")
+                        .remove("sb_cloud_items_count")
+                        .remove("sb_hydrated_user_id")
+                        .remove("sb_sync_blocked")
                         .remove("sb_storage_backend")
                         .putBoolean("sb_awaiting_confirm", false)
                         .apply()
 
+                    val remainingSnaps = VaultSnapshotStore.loadForUser(getApplication(), "")
                     _supabaseSyncState.update {
                         it.copy(
                             isAuthenticated = false,
@@ -3532,7 +4342,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastSyncAt = 0L,
                             uploadedCompressedBytes = 0,
                             uploadedRawBytes = 0,
+                            cloudItemsCount = 0,
                             lastPayloadHash = "",
+                            isCloudHydrated = false,
+                            isSyncBlockedByProtection = false,
+                            protectionBannerMessage = null,
+                            pendingConflictPrompt = null,
+                            availableSnapshots = remainingSnaps,
                             storageBackend = "user_vault_sync",
                             statusMessage = "Your account has been permanently deleted.",
                             isError = false
@@ -3580,10 +4396,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .remove("sb_uploaded_compressed_bytes")
                 .remove("sb_uploaded_raw_bytes")
                 .remove("sb_last_hash")
+                .remove("sb_cloud_items_count")
+                .remove("sb_hydrated_user_id")
+                .remove("sb_sync_blocked")
                 .remove("sb_storage_backend")
                 .putBoolean("sb_awaiting_confirm", false)
                 .apply()
 
+            val localSnaps = VaultSnapshotStore.loadForUser(getApplication(), "")
             _supabaseSyncState.update {
                 it.copy(
                     isAuthenticated = false,
@@ -3604,7 +4424,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     lastSyncAt = 0L,
                     uploadedCompressedBytes = 0,
                     uploadedRawBytes = 0,
+                    cloudItemsCount = 0,
                     lastPayloadHash = "",
+                    isCloudHydrated = false,
+                    isSyncBlockedByProtection = false,
+                    protectionBannerMessage = null,
+                    pendingConflictPrompt = null,
+                    availableSnapshots = localSnaps,
                     storageBackend = "user_vault_sync",
                     statusMessage = "Signed out of Supabase.",
                     isError = false
@@ -3613,20 +4439,343 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncToSupabaseNow(forceUpload: Boolean = true) {
+    fun requestManualSupabaseUpload() {
+        syncToSupabaseNow(forceUpload = true, allowDestructiveOverwrite = false)
+    }
+
+    fun syncToSupabaseNow(forceUpload: Boolean = true, allowDestructiveOverwrite: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            backupToSupabaseInternal(silentOnSuccess = false, forceUpload = forceUpload)
+            backupToSupabaseInternal(
+                silentOnSuccess = false,
+                forceUpload = forceUpload,
+                allowDestructiveOverwrite = allowDestructiveOverwrite
+            )
         }
     }
 
-    private suspend fun backupToSupabaseInternal(silentOnSuccess: Boolean, forceUpload: Boolean) {
+    fun dismissSupabaseConflictPrompt() {
+        _supabaseSyncState.update { it.copy(pendingConflictPrompt = null) }
+    }
+
+    fun resolveSupabaseConflictRestore() {
+        _supabaseSyncState.update { it.copy(pendingConflictPrompt = null) }
+        restoreFromSupabaseNow()
+    }
+
+    fun resolveSupabaseConflictOverwrite() {
+        _supabaseSyncState.update { it.copy(pendingConflictPrompt = null) }
+        syncToSupabaseNow(forceUpload = true, allowDestructiveOverwrite = true)
+    }
+
+    fun resolveSupabaseConflictSmartMerge() {
+        _supabaseSyncState.update { it.copy(pendingConflictPrompt = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            awaitAllLocalDataReady()
+            supabaseSyncMutex.withLock {
+                val state = _supabaseSyncState.value
+                var activeToken = getValidSupabaseAccessToken()
+                if (activeToken.isNullOrBlank() || state.userId.isBlank()) {
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isAuthenticated = false,
+                            statusMessage = "Please sign in to your Supabase account first.",
+                            isError = true
+                        )
+                    }
+                    return@withLock
+                }
+                val activeUserId = state.userId
+                _supabaseSyncState.update {
+                    it.copy(
+                        isSyncing = true,
+                        isRestoring = true,
+                        statusMessage = "Smart merging cloud and local data...",
+                        isError = false
+                    )
+                }
+
+                var downloadRes = com.example.network.SupabaseSyncService.downloadVaultBackup(
+                    projectUrl = state.projectUrl,
+                    apiKey = state.publishableKey,
+                    accessToken = activeToken,
+                    userId = activeUserId
+                )
+                if (downloadRes.isFailure) {
+                    val refreshTok = supabasePrefs().getString("sb_refresh_token", "").orEmpty()
+                    if (refreshTok.isNotBlank()) {
+                        val refreshed = com.example.network.SupabaseSyncService.refreshSession(
+                            projectUrl = state.projectUrl,
+                            apiKey = state.publishableKey,
+                            refreshToken = refreshTok
+                        )
+                        if (refreshed.isSuccess) {
+                            val newSession = refreshed.getOrThrow()
+                            saveSupabaseSessionToPrefs(newSession, preserveAvatarIfBlank = true)
+                            activeToken = newSession.accessToken
+                            downloadRes = com.example.network.SupabaseSyncService.downloadVaultBackup(
+                                projectUrl = state.projectUrl,
+                                apiKey = state.publishableKey,
+                                accessToken = activeToken,
+                                userId = activeUserId
+                            )
+                        }
+                    }
+                }
+                if (downloadRes.isFailure) {
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            isRestoring = false,
+                            statusMessage = downloadRes.exceptionOrNull()?.message ?: "Failed to download cloud backup for merge",
+                            isError = true
+                        )
+                    }
+                    return@withLock
+                }
+
+                val downloaded = downloadRes.getOrThrow()
+                val decodedRes = com.example.util.CloudBackupCodec.decode(downloaded.payload)
+                if (decodedRes.isFailure) {
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            isRestoring = false,
+                            statusMessage = decodedRes.exceptionOrNull()?.message ?: "Invalid cloud backup format",
+                            isError = true
+                        )
+                    }
+                    return@withLock
+                }
+                val decodedCloud = decodedRes.getOrThrow()
+                val localRealItems = computeLocalRealUserItemsCount()
+                if (localRealItems > 0) {
+                    saveLocalSafetySnapshot(
+                        reason = VaultSnapshotReason.BEFORE_SMART_MERGE,
+                        source = "LOCAL"
+                    )
+                }
+                if (downloaded.remoteSnapshots.isNotEmpty()) {
+                    VaultSnapshotStore.mergeRemoteSnapshots(getApplication(), activeUserId, downloaded.remoteSnapshots)
+                }
+                VaultSnapshotStore.saveSnapshot(
+                    context = getApplication(),
+                    userId = activeUserId,
+                    reason = VaultSnapshotReason.CLOUD_PREVIOUS,
+                    source = "CLOUD",
+                    payload = downloaded.payload,
+                    payloadHash = downloaded.payloadHash,
+                    compressedBytes = downloaded.compressedBytes,
+                    itemsCount = decodedCloud.totalItemCount,
+                    linksCount = decodedCloud.links.size,
+                    actorsCount = decodedCloud.actors.size,
+                    studiosCount = decodedCloud.studios.size,
+                    savedScenesCount = decodedCloud.savedCatalogScenes.size,
+                    historyCount = decodedCloud.historyScenes.size,
+                    createdAtMs = downloaded.updatedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+
+                val mergeOutcome = smartMergeRemoteBackupIntoLocal(
+                    remoteData = decodedCloud,
+                    preferCloudSettingsWhenLocalUnchanged = (localRealItems == 0)
+                )
+                val mergedEncoded = buildCompressedBackup()
+                val uploadRes = com.example.network.SupabaseSyncService.uploadVaultBackup(
+                    projectUrl = state.projectUrl,
+                    apiKey = state.publishableKey,
+                    accessToken = activeToken,
+                    userId = activeUserId,
+                    encoded = mergedEncoded,
+                    forceUpload = true,
+                    savePreviousSnapshot = true
+                )
+                if (uploadRes.isSuccess) {
+                    val meta = uploadRes.getOrThrow()
+                    val now = System.currentTimeMillis()
+                    val updatedSnaps = VaultSnapshotStore.loadForUser(getApplication(), activeUserId)
+                    supabasePrefs().edit()
+                        .putString("sb_hydrated_user_id", activeUserId)
+                        .putBoolean("sb_sync_blocked", false)
+                        .putLong("sb_last_sync_at", now)
+                        .putInt("sb_uploaded_compressed_bytes", meta.compressedBytes)
+                        .putInt("sb_uploaded_raw_bytes", meta.rawBytes)
+                        .putInt("sb_cloud_items_count", meta.itemsCount)
+                        .putString("sb_last_hash", meta.payloadHash)
+                        .putString("sb_storage_backend", meta.storageBackend)
+                        .apply()
+
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            isRestoring = false,
+                            lastSyncAt = now,
+                            uploadedCompressedBytes = meta.compressedBytes,
+                            uploadedRawBytes = meta.rawBytes,
+                            cloudItemsCount = meta.itemsCount,
+                            localCompressedBytes = mergedEncoded.compressedBytes,
+                            localRawBytes = mergedEncoded.legacyEstimatedBytes,
+                            localMinifiedBytes = mergedEncoded.minifiedJsonBytes,
+                            savingsPercent = mergedEncoded.savingsPercent,
+                            totalItemsCount = mergedEncoded.totalItemsCount,
+                            lastPayloadHash = meta.payloadHash,
+                            storageBackend = meta.storageBackend,
+                            isCloudHydrated = true,
+                            isSyncBlockedByProtection = false,
+                            protectionBannerMessage = null,
+                            pendingConflictPrompt = null,
+                            availableSnapshots = updatedSnaps,
+                            statusMessage = "Smart merged (+${mergeOutcome.addedFromRemoteCount} cloud, ${mergeOutcome.preservedLocalCount} local kept) & synced.",
+                            isError = false
+                        )
+                    }
+                    refreshBackupSizeEstimate()
+                } else {
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            isRestoring = false,
+                            statusMessage = uploadRes.exceptionOrNull()?.message ?: "Merged locally, but cloud upload failed.",
+                            isError = true
+                        )
+                    }
+                    refreshBackupSizeEstimate()
+                }
+            }
+        }
+    }
+
+    fun retryCloudVerificationAndSync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _supabaseSyncState.update {
+                it.copy(
+                    statusMessage = "Verifying cloud backup...",
+                    isError = false
+                )
+            }
+            verifyCloudAndAutoRestoreIfNeeded(reason = "RETRY")
+        }
+    }
+
+    fun createManualSnapshotNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            awaitAllLocalDataReady()
+            saveLocalSafetySnapshot(reason = VaultSnapshotReason.MANUAL, source = "LOCAL")
+            _supabaseSyncState.update {
+                it.copy(
+                    statusMessage = "Saved a manual restore snapshot on this device.",
+                    isError = false
+                )
+            }
+            refreshBackupSizeEstimate()
+        }
+    }
+
+    fun restoreSnapshotById(snapshotId: String, smartMerge: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            awaitAllLocalDataReady()
+            supabaseSyncMutex.withLock {
+                val entry = VaultSnapshotStore.getById(getApplication(), snapshotId)
+                if (entry == null) {
+                    _supabaseSyncState.update {
+                        it.copy(statusMessage = "Selected snapshot could not be found.", isError = true)
+                    }
+                    return@withLock
+                }
+                val decodedRes = com.example.util.CloudBackupCodec.decode(entry.payload)
+                if (decodedRes.isFailure) {
+                    _supabaseSyncState.update {
+                        it.copy(
+                            statusMessage = decodedRes.exceptionOrNull()?.message ?: "Invalid snapshot data.",
+                            isError = true
+                        )
+                    }
+                    return@withLock
+                }
+                val decoded = decodedRes.getOrThrow()
+                val localRealItems = computeLocalRealUserItemsCount()
+                if (localRealItems > 0) {
+                    saveLocalSafetySnapshot(
+                        reason = VaultSnapshotReason.BEFORE_RESTORE,
+                        source = "LOCAL"
+                    )
+                }
+
+                _supabaseSyncState.update {
+                    it.copy(
+                        isRestoring = true,
+                        statusMessage = if (smartMerge) "Smart merging snapshot..." else "Restoring snapshot...",
+                        isError = false
+                    )
+                }
+
+                if (smartMerge) {
+                    val merged = smartMergeRemoteBackupIntoLocal(
+                        remoteData = decoded,
+                        preferCloudSettingsWhenLocalUnchanged = (localRealItems == 0)
+                    )
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isRestoring = false,
+                            pendingConflictPrompt = null,
+                            statusMessage = "Smart merged snapshot (${decoded.totalItemCount} items; +${merged.addedFromRemoteCount} restored).",
+                            isError = false
+                        )
+                    }
+                } else {
+                    applyDecodedVaultData(decoded, replaceAll = true)
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isRestoring = false,
+                            pendingConflictPrompt = null,
+                            statusMessage = "Restored exact snapshot (${decoded.totalItemCount} items).",
+                            isError = false
+                        )
+                    }
+                }
+                refreshBackupSizeEstimate()
+            }
+        }
+    }
+
+    fun deleteSnapshotById(snapshotId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val uid = _supabaseSyncState.value.userId
+            val remaining = VaultSnapshotStore.deleteById(
+                context = getApplication(),
+                snapshotId = snapshotId,
+                userId = uid
+            )
+            _supabaseSyncState.update {
+                it.copy(
+                    availableSnapshots = remaining,
+                    statusMessage = "Snapshot removed.",
+                    isError = false
+                )
+            }
+        }
+    }
+
+    private suspend fun backupToSupabaseInternal(
+        silentOnSuccess: Boolean,
+        forceUpload: Boolean,
+        allowDestructiveOverwrite: Boolean = false
+    ) {
+        awaitAllLocalDataReady()
         supabaseSyncMutex.withLock {
             val state = _supabaseSyncState.value
-            if (silentOnSuccess && (!state.isAuthenticated || !state.autoSyncEnabled || state.isRestoring || state.isDeletingCloudData)) {
+            if (silentOnSuccess && (
+                    !state.isAuthenticated ||
+                        !state.autoSyncEnabled ||
+                        state.isRestoring ||
+                        state.isDeletingCloudData ||
+                        state.isDeletingAccount ||
+                        !state.isCloudHydrated ||
+                        state.isSyncBlockedByProtection
+                    )
+            ) {
                 return
             }
 
-            val accessToken = getValidSupabaseAccessToken()
+            var accessToken = getValidSupabaseAccessToken()
             if (accessToken.isNullOrBlank() || state.userId.isBlank()) {
                 if (!silentOnSuccess) {
                     _supabaseSyncState.update {
@@ -3639,6 +4788,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return
             }
+            val activeUserId = state.userId
 
             _supabaseSyncState.update {
                 it.copy(
@@ -3648,8 +4798,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            val encoded = buildCompressedBackup()
-            if (silentOnSuccess && encoded.payloadHash == _supabaseSyncState.value.lastPayloadHash && _supabaseSyncState.value.uploadedCompressedBytes > 0) {
+            var encoded = buildCompressedBackup()
+            var localRealItems = computeLocalRealUserItemsCount()
+            val lastKnownCloudHash = supabasePrefs().getString("sb_last_hash", "").orEmpty()
+            val lastKnownCloudItems = supabasePrefs().getInt("sb_cloud_items_count", 0)
+            val hydratedUid = supabasePrefs().getString("sb_hydrated_user_id", "").orEmpty()
+            val isHydratedForUser = hydratedUid == activeUserId && _supabaseSyncState.value.isCloudHydrated
+
+            if (silentOnSuccess &&
+                isHydratedForUser &&
+                !_supabaseSyncState.value.isSyncBlockedByProtection &&
+                lastKnownCloudHash.isNotBlank() &&
+                encoded.payloadHash == lastKnownCloudHash &&
+                _supabaseSyncState.value.uploadedCompressedBytes > 0
+            ) {
                 _supabaseSyncState.update {
                     it.copy(
                         isSyncing = false,
@@ -3657,19 +4819,192 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         localRawBytes = encoded.legacyEstimatedBytes,
                         localMinifiedBytes = encoded.minifiedJsonBytes,
                         savingsPercent = encoded.savingsPercent,
-                        totalItemsCount = encoded.totalItemsCount
+                        totalItemsCount = encoded.totalItemsCount,
+                        localRealItemsCount = localRealItems
                     )
                 }
                 return
+            }
+
+            // Always inspect live cloud metadata before allowing any overwrite
+            var metaRes = com.example.network.SupabaseSyncService.fetchCloudVaultMeta(
+                projectUrl = state.projectUrl,
+                apiKey = state.publishableKey,
+                accessToken = accessToken,
+                userId = activeUserId
+            )
+            if (metaRes.isFailure) {
+                val refreshTok = supabasePrefs().getString("sb_refresh_token", "").orEmpty()
+                if (refreshTok.isNotBlank()) {
+                    val refreshed = com.example.network.SupabaseSyncService.refreshSession(
+                        projectUrl = state.projectUrl,
+                        apiKey = state.publishableKey,
+                        refreshToken = refreshTok
+                    )
+                    if (refreshed.isSuccess) {
+                        val newSession = refreshed.getOrThrow()
+                        saveSupabaseSessionToPrefs(newSession, preserveAvatarIfBlank = true)
+                        accessToken = newSession.accessToken
+                        metaRes = com.example.network.SupabaseSyncService.fetchCloudVaultMeta(
+                            projectUrl = state.projectUrl,
+                            apiKey = state.publishableKey,
+                            accessToken = accessToken,
+                            userId = activeUserId
+                        )
+                    }
+                }
+            }
+
+            val remoteMeta = metaRes.getOrNull()
+            val decision = CloudSyncSafetyEngine.evaluateUploadSafety(
+                isAutoSync = silentOnSuccess,
+                allowDestructiveOverwrite = allowDestructiveOverwrite,
+                isHydratedForUser = isHydratedForUser,
+                localTotalItemsCount = encoded.totalItemsCount,
+                localRealUserItemsCount = localRealItems,
+                localPayloadHash = encoded.payloadHash,
+                lastSyncedCloudHash = lastKnownCloudHash,
+                lastKnownCloudItemsCount = lastKnownCloudItems,
+                remoteMeta = remoteMeta,
+                remoteFetchSucceeded = metaRes.isSuccess
+            )
+
+            when (decision) {
+                is CloudUploadSafetyDecision.SkipIdentical -> {
+                    val syncedAt = remoteMeta?.updatedAtEpochMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    val remoteItems = remoteMeta?.itemsCount ?: encoded.totalItemsCount
+                    supabasePrefs().edit()
+                        .putString("sb_hydrated_user_id", activeUserId)
+                        .putBoolean("sb_sync_blocked", false)
+                        .putInt("sb_cloud_items_count", remoteItems)
+                        .putString("sb_last_hash", encoded.payloadHash)
+                        .apply()
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            lastSyncAt = syncedAt,
+                            uploadedCompressedBytes = remoteMeta?.compressedBytes ?: encoded.compressedBytes,
+                            uploadedRawBytes = remoteMeta?.rawBytes ?: encoded.legacyEstimatedBytes,
+                            cloudItemsCount = remoteItems,
+                            localCompressedBytes = encoded.compressedBytes,
+                            localRawBytes = encoded.legacyEstimatedBytes,
+                            localMinifiedBytes = encoded.minifiedJsonBytes,
+                            savingsPercent = encoded.savingsPercent,
+                            totalItemsCount = encoded.totalItemsCount,
+                            localRealItemsCount = localRealItems,
+                            lastPayloadHash = encoded.payloadHash,
+                            isCloudHydrated = true,
+                            isSyncBlockedByProtection = false,
+                            protectionBannerMessage = null,
+                            statusMessage = if (silentOnSuccess) it.statusMessage else "Cloud backup is already up to date.",
+                            isError = false
+                        )
+                    }
+                    return
+                }
+
+                is CloudUploadSafetyDecision.BlockSilentWipeRisk -> {
+                    supabasePrefs().edit().putBoolean("sb_sync_blocked", true).apply()
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            cloudItemsCount = decision.remoteItemsCount,
+                            localRealItemsCount = localRealItems,
+                            isSyncBlockedByProtection = true,
+                            protectionBannerMessage = decision.reason,
+                            statusMessage = if (silentOnSuccess) it.statusMessage else decision.reason,
+                            isError = !silentOnSuccess
+                        )
+                    }
+                    return
+                }
+
+                is CloudUploadSafetyDecision.RequireUserConfirmation -> {
+                    _supabaseSyncState.update {
+                        it.copy(
+                            isSyncing = false,
+                            cloudItemsCount = decision.conflict.remoteItemsCount,
+                            localRealItemsCount = localRealItems,
+                            pendingConflictPrompt = decision.conflict
+                        )
+                    }
+                    return
+                }
+
+                is CloudUploadSafetyDecision.PullMergeBeforeUpload -> {
+                    val downloadRes = com.example.network.SupabaseSyncService.downloadVaultBackup(
+                        projectUrl = state.projectUrl,
+                        apiKey = state.publishableKey,
+                        accessToken = accessToken,
+                        userId = activeUserId
+                    )
+                    val downloaded = downloadRes.getOrNull()
+                    val decodedCloud = downloaded?.let { com.example.util.CloudBackupCodec.decode(it.payload).getOrNull() }
+                    if (downloaded == null || decodedCloud == null) {
+                        val pauseReason = "Auto Sync paused: could not download newer cloud changes before syncing."
+                        supabasePrefs().edit().putBoolean("sb_sync_blocked", true).apply()
+                        _supabaseSyncState.update {
+                            it.copy(
+                                isSyncing = false,
+                                isSyncBlockedByProtection = true,
+                                protectionBannerMessage = pauseReason
+                            )
+                        }
+                        return
+                    }
+                    if (localRealItems > 0) {
+                        saveLocalSafetySnapshot(
+                            reason = VaultSnapshotReason.BEFORE_SMART_MERGE,
+                            source = "LOCAL",
+                            encodedOverride = encoded
+                        )
+                    }
+                    if (downloaded.remoteSnapshots.isNotEmpty()) {
+                        VaultSnapshotStore.mergeRemoteSnapshots(getApplication(), activeUserId, downloaded.remoteSnapshots)
+                    }
+                    VaultSnapshotStore.saveSnapshot(
+                        context = getApplication(),
+                        userId = activeUserId,
+                        reason = VaultSnapshotReason.CLOUD_PREVIOUS,
+                        source = "CLOUD",
+                        payload = downloaded.payload,
+                        payloadHash = downloaded.payloadHash,
+                        compressedBytes = downloaded.compressedBytes,
+                        itemsCount = decodedCloud.totalItemCount,
+                        linksCount = decodedCloud.links.size,
+                        actorsCount = decodedCloud.actors.size,
+                        studiosCount = decodedCloud.studios.size,
+                        savedScenesCount = decodedCloud.savedCatalogScenes.size,
+                        historyCount = decodedCloud.historyScenes.size,
+                        createdAtMs = downloaded.updatedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                    smartMergeRemoteBackupIntoLocal(
+                        remoteData = decodedCloud,
+                        preferCloudSettingsWhenLocalUnchanged = (localRealItems == 0)
+                    )
+                    encoded = buildCompressedBackup()
+                    localRealItems = computeLocalRealUserItemsCount()
+                }
+
+                is CloudUploadSafetyDecision.AllowUpload -> Unit
+            }
+
+            if (localRealItems > 0) {
+                saveLocalSafetySnapshot(
+                    reason = VaultSnapshotReason.BEFORE_UPLOAD,
+                    source = "LOCAL",
+                    encodedOverride = encoded
+                )
             }
 
             var uploadRes = com.example.network.SupabaseSyncService.uploadVaultBackup(
                 projectUrl = state.projectUrl,
                 apiKey = state.publishableKey,
                 accessToken = accessToken,
-                userId = state.userId,
+                userId = activeUserId,
                 encoded = encoded,
-                forceUpload = forceUpload
+                forceUpload = forceUpload || allowDestructiveOverwrite,
+                savePreviousSnapshot = true
             )
 
             // If 401 token expired, attempt refresh once
@@ -3688,9 +5023,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             projectUrl = state.projectUrl,
                             apiKey = state.publishableKey,
                             accessToken = newSession.accessToken,
-                            userId = newSession.userId,
+                            userId = newSession.userId.ifBlank { activeUserId },
                             encoded = encoded,
-                            forceUpload = forceUpload
+                            forceUpload = forceUpload || allowDestructiveOverwrite,
+                            savePreviousSnapshot = true
                         )
                     }
                 }
@@ -3698,29 +5034,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (uploadRes.isSuccess) {
                 val meta = uploadRes.getOrThrow()
+                val prevPayload = meta.previousRemotePayload
+                if (!prevPayload.isNullOrBlank()) {
+                    val decodedPrev = com.example.util.CloudBackupCodec.decode(prevPayload).getOrNull()
+                    VaultSnapshotStore.saveSnapshot(
+                        context = getApplication(),
+                        userId = activeUserId,
+                        reason = VaultSnapshotReason.CLOUD_PREVIOUS,
+                        source = "CLOUD",
+                        payload = prevPayload,
+                        payloadHash = meta.previousRemoteHash,
+                        compressedBytes = prevPayload.length,
+                        itemsCount = decodedPrev?.totalItemCount ?: meta.previousRemoteItemsCount,
+                        linksCount = decodedPrev?.links?.size ?: 0,
+                        actorsCount = decodedPrev?.actors?.size ?: 0,
+                        studiosCount = decodedPrev?.studios?.size ?: 0,
+                        savedScenesCount = decodedPrev?.savedCatalogScenes?.size ?: 0,
+                        historyCount = decodedPrev?.historyScenes?.size ?: 0,
+                        createdAtMs = meta.previousRemoteUpdatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                }
+
                 val now = System.currentTimeMillis()
+                val updatedSnaps = VaultSnapshotStore.loadForUser(getApplication(), activeUserId)
                 supabasePrefs().edit()
+                    .putString("sb_hydrated_user_id", activeUserId)
+                    .putBoolean("sb_sync_blocked", false)
                     .putLong("sb_last_sync_at", now)
                     .putInt("sb_uploaded_compressed_bytes", meta.compressedBytes)
                     .putInt("sb_uploaded_raw_bytes", meta.rawBytes)
+                    .putInt("sb_cloud_items_count", meta.itemsCount)
                     .putString("sb_last_hash", meta.payloadHash)
                     .putString("sb_storage_backend", meta.storageBackend)
                     .apply()
 
+                val sizeLabel = com.example.util.CloudBackupCodec.formatByteSize(meta.compressedBytes)
                 _supabaseSyncState.update {
                     it.copy(
                         isSyncing = false,
                         lastSyncAt = now,
                         uploadedCompressedBytes = meta.compressedBytes,
                         uploadedRawBytes = meta.rawBytes,
+                        cloudItemsCount = meta.itemsCount,
                         localCompressedBytes = encoded.compressedBytes,
                         localRawBytes = encoded.legacyEstimatedBytes,
                         localMinifiedBytes = encoded.minifiedJsonBytes,
                         savingsPercent = encoded.savingsPercent,
                         totalItemsCount = encoded.totalItemsCount,
+                        localRealItemsCount = localRealItems,
                         lastPayloadHash = meta.payloadHash,
                         storageBackend = meta.storageBackend,
-                        statusMessage = if (silentOnSuccess) it.statusMessage else null,
+                        isCloudHydrated = true,
+                        isSyncBlockedByProtection = false,
+                        protectionBannerMessage = null,
+                        pendingConflictPrompt = null,
+                        availableSnapshots = updatedSnaps,
+                        statusMessage = if (silentOnSuccess) it.statusMessage else "Uploaded ${meta.itemsCount} items ($sizeLabel)",
                         isError = false
                     )
                 }
@@ -3738,6 +5107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restoreFromSupabaseNow() {
         viewModelScope.launch(Dispatchers.IO) {
+            awaitAllLocalDataReady()
             supabaseSyncMutex.withLock {
                 val state = _supabaseSyncState.value
                 val accessToken = getValidSupabaseAccessToken()
@@ -3751,6 +5121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     return@withLock
                 }
+                val activeUserId = state.userId
 
                 _supabaseSyncState.update {
                     it.copy(
@@ -3764,7 +5135,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     projectUrl = state.projectUrl,
                     apiKey = state.publishableKey,
                     accessToken = accessToken,
-                    userId = state.userId
+                    userId = activeUserId
                 )
 
                 if (downloadRes.isFailure) {
@@ -3782,7 +5153,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 projectUrl = state.projectUrl,
                                 apiKey = state.publishableKey,
                                 accessToken = newSession.accessToken,
-                                userId = newSession.userId
+                                userId = newSession.userId.ifBlank { activeUserId }
                             )
                         }
                     }
@@ -3800,41 +5171,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val downloaded = downloadRes.getOrThrow()
-                val importRes = importJsonData(downloaded.payload, triggerAutoSync = false)
-                if (importRes.isSuccess) {
-                    val count = importRes.getOrDefault(0)
-                    val now = System.currentTimeMillis()
-                    supabasePrefs().edit()
-                        .putLong("sb_last_sync_at", now)
-                        .putInt("sb_uploaded_compressed_bytes", downloaded.compressedBytes)
-                        .putInt("sb_uploaded_raw_bytes", downloaded.rawBytes)
-                        .putString("sb_last_hash", downloaded.payloadHash)
-                        .putString("sb_storage_backend", downloaded.storageBackend)
-                        .apply()
-
-                    val sizeLabel = com.example.util.CloudBackupCodec.formatByteSize(downloaded.compressedBytes)
+                val decodedRes = com.example.util.CloudBackupCodec.decode(downloaded.payload)
+                if (decodedRes.isFailure) {
                     _supabaseSyncState.update {
                         it.copy(
                             isRestoring = false,
-                            lastSyncAt = now,
-                            uploadedCompressedBytes = downloaded.compressedBytes,
-                            uploadedRawBytes = downloaded.rawBytes,
-                            lastPayloadHash = downloaded.payloadHash,
-                            storageBackend = downloaded.storageBackend,
-                            statusMessage = "Restored $count items & settings ($sizeLabel downloaded)",
-                            isError = false
-                        )
-                    }
-                    refreshBackupSizeEstimate()
-                } else {
-                    _supabaseSyncState.update {
-                        it.copy(
-                            isRestoring = false,
-                            statusMessage = importRes.exceptionOrNull()?.message ?: "Invalid cloud backup format",
+                            statusMessage = decodedRes.exceptionOrNull()?.message ?: "Invalid cloud backup format",
                             isError = true
                         )
                     }
+                    return@withLock
                 }
+
+                val decodedCloud = decodedRes.getOrThrow()
+                val localRealItems = computeLocalRealUserItemsCount()
+                if (localRealItems > 0) {
+                    saveLocalSafetySnapshot(
+                        reason = VaultSnapshotReason.BEFORE_RESTORE,
+                        source = "LOCAL"
+                    )
+                }
+                if (downloaded.remoteSnapshots.isNotEmpty()) {
+                    VaultSnapshotStore.mergeRemoteSnapshots(getApplication(), activeUserId, downloaded.remoteSnapshots)
+                }
+                VaultSnapshotStore.saveSnapshot(
+                    context = getApplication(),
+                    userId = activeUserId,
+                    reason = VaultSnapshotReason.CLOUD_PREVIOUS,
+                    source = "CLOUD",
+                    payload = downloaded.payload,
+                    payloadHash = downloaded.payloadHash,
+                    compressedBytes = downloaded.compressedBytes,
+                    itemsCount = decodedCloud.totalItemCount,
+                    linksCount = decodedCloud.links.size,
+                    actorsCount = decodedCloud.actors.size,
+                    studiosCount = decodedCloud.studios.size,
+                    savedScenesCount = decodedCloud.savedCatalogScenes.size,
+                    historyCount = decodedCloud.historyScenes.size,
+                    createdAtMs = downloaded.updatedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+
+                val mergeRes = smartMergeRemoteBackupIntoLocal(
+                    remoteData = decodedCloud,
+                    preferCloudSettingsWhenLocalUnchanged = (localRealItems == 0)
+                )
+
+                val now = System.currentTimeMillis()
+                val updatedSnaps = VaultSnapshotStore.loadForUser(getApplication(), activeUserId)
+                supabasePrefs().edit()
+                    .putString("sb_hydrated_user_id", activeUserId)
+                    .putBoolean("sb_sync_blocked", false)
+                    .putLong("sb_last_sync_at", now)
+                    .putInt("sb_uploaded_compressed_bytes", downloaded.compressedBytes)
+                    .putInt("sb_uploaded_raw_bytes", downloaded.rawBytes)
+                    .putInt("sb_cloud_items_count", decodedCloud.totalItemCount.coerceAtLeast(downloaded.itemsCount))
+                    .putString("sb_last_hash", downloaded.payloadHash)
+                    .putString("sb_storage_backend", downloaded.storageBackend)
+                    .apply()
+
+                val sizeLabel = com.example.util.CloudBackupCodec.formatByteSize(downloaded.compressedBytes)
+                _supabaseSyncState.update {
+                    it.copy(
+                        isRestoring = false,
+                        lastSyncAt = now,
+                        uploadedCompressedBytes = downloaded.compressedBytes,
+                        uploadedRawBytes = downloaded.rawBytes,
+                        cloudItemsCount = decodedCloud.totalItemCount.coerceAtLeast(downloaded.itemsCount),
+                        lastPayloadHash = downloaded.payloadHash,
+                        storageBackend = downloaded.storageBackend,
+                        isCloudHydrated = true,
+                        isSyncBlockedByProtection = false,
+                        protectionBannerMessage = null,
+                        pendingConflictPrompt = null,
+                        availableSnapshots = updatedSnaps,
+                        statusMessage = "Restored & smart-merged ${decodedCloud.totalItemCount} cloud items ($sizeLabel, +${mergeRes.addedFromRemoteCount} added)",
+                        isError = false
+                    )
+                }
+                refreshBackupSizeEstimate()
             }
         }
     }
@@ -4023,6 +5437,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .take(MAX_WATCH_HISTORY_SCENES)
                 _historyScenes.value = mergedHistory
                 persistHistoryScenes(mergedHistory)
+            }
+            if (data.savedOnlyhavenCreators.isNotEmpty()) {
+                val existingCreatorKeys = _savedOnlyhavenCreators.value.map { "${it.service.lowercase()}_${it.id.lowercase()}" }.toSet()
+                val newCreators = data.savedOnlyhavenCreators.filter { "${it.service.lowercase()}_${it.id.lowercase()}" !in existingCreatorKeys }
+                val mergedCreators = (_savedOnlyhavenCreators.value + newCreators)
+                    .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+                _savedOnlyhavenCreators.value = mergedCreators
+                _savedCreatorKeys.value = mergedCreators.map { "${it.service}_${it.id}" }.toSet()
+                persistSavedOnlyhavenCreators(mergedCreators)
+            }
+            if (data.savedOnlyhavenPosts.isNotEmpty()) {
+                fun postKey(p: OnlyhavenSavedPost): String {
+                    val s = p.creatorService.lowercase()
+                    val pid = p.mediaItem.postId.ifEmpty { p.mediaItem.id }.lowercase()
+                    return if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { p.id.lowercase() }
+                }
+                val existingPostKeys = _savedOnlyhavenPosts.value.map { postKey(it) }.toSet()
+                val newPosts = data.savedOnlyhavenPosts.filter { postKey(it) !in existingPostKeys }
+                val mergedPosts = (_savedOnlyhavenPosts.value + newPosts).distinctBy { postKey(it) }
+                _savedOnlyhavenPosts.value = mergedPosts
+                _savedPostKeys.value = mergedPosts.flatMap { post ->
+                    val s = post.creatorService
+                    val pid = post.mediaItem.postId.ifEmpty { post.mediaItem.id }
+                    val id = post.mediaItem.id
+                    listOfNotNull(
+                        if (s.isNotEmpty()) "${s}_$pid" else null,
+                        pid,
+                        id,
+                        if (s.isNotEmpty()) "${s}_$id" else null,
+                        post.id
+                    )
+                }.toSet()
+                persistSavedOnlyhavenPosts(mergedPosts)
+            }
+            data.uiPrefs?.let { importedUiPrefs ->
+                applyRestoredUiPreferences(importedUiPrefs, replaceAll = false)
             }
             data.settings?.let { importedSett ->
                 val currentSett = repository.settings.first() ?: settings.value
@@ -4633,6 +6083,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 android.util.Log.e("MainViewModel", "Error loading saved creators", e)
+            } finally {
+                onlyhavenCreatorsHydratedSignal.complete(Unit)
             }
         }
     }
@@ -4677,6 +6129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _savedOnlyhavenCreators.value = updated
         _savedCreatorKeys.value = updated.map { "${it.service}_${it.id}" }.toSet()
         persistSavedOnlyhavenCreators(updated)
+        scheduleAutoCloudSync()
     }
 
     fun isCreatorSaved(creator: OnlyhavenCreator): Boolean {
@@ -4725,6 +6178,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 android.util.Log.e("MainViewModel", "Error loading saved posts", e)
+            } finally {
+                onlyhavenPostsHydratedSignal.complete(Unit)
             }
         }
     }
@@ -4801,6 +6256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }.toSet()
         persistSavedOnlyhavenPosts(updated)
+        scheduleAutoCloudSync()
     }
 
     fun isPostSaved(mediaItem: OnlyhavenMediaItem, service: String = ""): Boolean {
@@ -5445,10 +6901,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadSavedChaturbateModels() {
         viewModelScope.launch(Dispatchers.IO) {
-            val list = NotificationSyncEngine.loadSavedChaturbateModelsFromPrefs(getApplication())
-            if (list.isNotEmpty()) {
-                _savedChaturbateModels.value = list
-                _savedChaturbateUsernames.value = list.map { it.username.lowercase() }.toSet()
+            try {
+                val list = NotificationSyncEngine.loadSavedChaturbateModelsFromPrefs(getApplication())
+                if (list.isNotEmpty()) {
+                    _savedChaturbateModels.value = list
+                    _savedChaturbateUsernames.value = list.map { it.username.lowercase() }.toSet()
+                }
+            } catch (_: Exception) {
+            } finally {
+                chaturbateHydratedSignal.complete(Unit)
             }
         }
     }
@@ -7700,35 +9161,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val catalogSyncSemaphore = kotlinx.coroutines.sync.Semaphore(3)
+
     private suspend fun fetchAndSyncSavedActorInternal(actor: ActorEntity): Int {
-        _loadingCatalogIds.value = _loadingCatalogIds.value + actor.name
+        _loadingCatalogIds.update { it + actor.name }
         return try {
-            val (delta, fetched) = NotificationSyncEngine.syncSingleActor(getApplication(), actor)
+            catalogSyncSemaphore.acquire()
+            val (delta, fetched) = try {
+                NotificationSyncEngine.syncSingleActor(getApplication(), actor)
+            } finally {
+                catalogSyncSemaphore.release()
+            }
             if (fetched.isNotEmpty()) {
-                _rawSavedActorCatalogs.value = _rawSavedActorCatalogs.value + (actor.name to fetched)
-                _savedActorCatalogs.value = _savedActorCatalogs.value + (
-                    actor.name to applyHomeFeedFiltersAndOrder(fetched, settings.value, isLatestSorted = true)
-                )
+                val filtered = applyHomeFeedFiltersAndOrder(fetched, settings.value, isLatestSorted = true)
+                _rawSavedActorCatalogs.update { it + (actor.name to fetched) }
+                _savedActorCatalogs.update { it + (actor.name to filtered) }
             }
             delta
         } finally {
-            _loadingCatalogIds.value = _loadingCatalogIds.value - actor.name
+            _loadingCatalogIds.update { it - actor.name }
         }
     }
 
     private suspend fun fetchAndSyncSavedStudioInternal(studio: StudioEntity): Int {
-        _loadingCatalogIds.value = _loadingCatalogIds.value + studio.name
+        _loadingCatalogIds.update { it + studio.name }
         return try {
-            val (delta, fetched) = NotificationSyncEngine.syncSingleStudio(getApplication(), studio)
+            catalogSyncSemaphore.acquire()
+            val (delta, fetched) = try {
+                NotificationSyncEngine.syncSingleStudio(getApplication(), studio)
+            } finally {
+                catalogSyncSemaphore.release()
+            }
             if (fetched.isNotEmpty()) {
-                _rawSavedStudioCatalogs.value = _rawSavedStudioCatalogs.value + (studio.name to fetched)
-                _savedStudioCatalogs.value = _savedStudioCatalogs.value + (
-                    studio.name to applyHomeFeedFiltersAndOrder(fetched, settings.value, isLatestSorted = true)
-                )
+                val filtered = applyHomeFeedFiltersAndOrder(fetched, settings.value, isLatestSorted = true)
+                _rawSavedStudioCatalogs.update { it + (studio.name to fetched) }
+                _savedStudioCatalogs.update { it + (studio.name to filtered) }
             }
             delta
         } finally {
-            _loadingCatalogIds.value = _loadingCatalogIds.value - studio.name
+            _loadingCatalogIds.update { it - studio.name }
         }
     }
 
@@ -8824,6 +10295,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 persistSavedCatalogScenes(_savedCatalogScenes.value)
             } catch (_: Exception) {
+            } finally {
+                savedCatalogHydratedSignal.complete(Unit)
             }
         }
     }
@@ -8973,6 +10446,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _historyScenes.value = loaded.distinctBy { it.id.lowercase() }.take(MAX_WATCH_HISTORY_SCENES)
             } catch (_: Exception) {
+            } finally {
+                historyHydratedSignal.complete(Unit)
             }
         }
     }
@@ -9673,6 +11148,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        loadUiPreferencesFromDisk()
         seedInitialDataIfEmpty()
         loadBookmarkedIds()
         loadSavedCatalogScenes()
@@ -9683,6 +11159,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadGitHubSyncPrefs()
         loadSupabaseSyncPrefs()
         startPeriodicNotificationMonitor()
+        viewModelScope.launch {
+            combine(
+                actorManagementSort,
+                studioManagementSort,
+                sortMode,
+                bookmarksSortMode,
+                savedSortOption
+            ) { aSort, sSort, vSort, bSort, scSort ->
+                "$aSort|$sSort|$vSort|$bSort|$scSort"
+            }.drop(1).distinctUntilChanged().collect {
+                persistUiPreferencesToDisk()
+                scheduleAutoCloudSync()
+            }
+        }
         // Monitor settings to lock app on startup if passcode protection is active and reactively apply StashDB & Home Catalog studio filter
         viewModelScope.launch {
             settings.collect { currentSettings ->

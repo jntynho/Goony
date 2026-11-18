@@ -81,6 +81,7 @@ import com.example.ui.theme.privacyImageBlur
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -178,7 +179,9 @@ fun StudioScreen(
     var performerSearchQuery by rememberSaveable(screenKey) { mutableStateOf(initialCache?.performerQuery ?: "") }
     var debouncedPerformerQuery by remember(screenKey) { mutableStateOf(performerSearchQuery.trim()) }
     var isSearchExpanded by rememberSaveable(screenKey) { mutableStateOf(performerSearchQuery.isNotEmpty()) }
-    var currentSort by rememberSaveable(screenKey) { mutableStateOf(initialCache?.sortMode ?: StashSceneSortMode.RELEASE_DATE) }
+    var currentSort by rememberSaveable(screenKey) {
+        mutableStateOf(initialCache?.sortMode ?: viewModel.getStudioPreferredSortMode(screenKey))
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
@@ -483,6 +486,7 @@ fun StudioScreen(
         }
         when (currentSort) {
             StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
+            StashSceneSortMode.RELEASE_DATE_ASC -> com.example.data.util.SceneReleasePolicy.sortWithOldestFirst(filtered)
             StashSceneSortMode.TRENDING,
             StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
             else -> filtered
@@ -494,10 +498,17 @@ fun StudioScreen(
     // Persist scroll position when browsing
     LaunchedEffect(gridState, isLoading, displayedScenes.isNotEmpty()) {
         if (!isLoading && displayedScenes.isNotEmpty()) {
-            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                .collect { (index, offset) ->
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
+            snapshotFlow {
+                val idx = gridState.firstVisibleItemIndex
+                val off = if (gridState.isScrollInProgress) {
+                    (gridState.firstVisibleItemScrollOffset / 32) * 32
+                } else {
+                    gridState.firstVisibleItemScrollOffset
                 }
+                idx to off
+            }.distinctUntilChanged().collect { (index, offset) ->
+                viewModel.saveScrollPosition(scrollKey, index, offset)
+            }
         }
     }
 
@@ -532,7 +543,7 @@ fun StudioScreen(
                 isNearBottom &&
                 lastRequestedNextPage < nextPage
             if (shouldFetchNext) nextPage else null
-        }.collect { nextPageToLoad ->
+        }.distinctUntilChanged().collect { nextPageToLoad ->
             if (nextPageToLoad != null && !isFetchingPage && lastRequestedNextPage < nextPageToLoad) {
                 lastRequestedNextPage = nextPageToLoad
                 coroutineScope.launch {
@@ -707,7 +718,7 @@ fun StudioScreen(
                                 contentDescription = "Sort Scenes",
                                 tint = palette.textPrimary
                             )
-                            if (effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
+                            if (currentSort != StashSceneSortMode.RELEASE_DATE || effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -1071,7 +1082,7 @@ fun StudioScreen(
                         color = palette.textPrimary
                     )
                     AnimatedVisibility(
-                        visible = (effectiveIsJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
+                        visible = currentSort != StashSceneSortMode.RELEASE_DATE || (effectiveIsJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150))
                     ) {
@@ -1081,6 +1092,10 @@ fun StudioScreen(
                                 .defaultMinSize(minWidth = 48.dp)
                                 .clip(CircleShape)
                                 .clickable {
+                                    if (currentSort != StashSceneSortMode.RELEASE_DATE) {
+                                        currentSort = StashSceneSortMode.RELEASE_DATE
+                                        viewModel.setStudioSceneSortMode(screenKey, StashSceneSortMode.RELEASE_DATE)
+                                    }
                                     viewModel.setJavHideCompilations(false)
                                     viewModel.setJavHideVr(false)
                                     viewModel.setHideUpcomingJavScenes(false)
@@ -1117,6 +1132,7 @@ fun StudioScreen(
                                     showSortMenu = false
                                     if (currentSort != mode) {
                                         currentSort = mode
+                                        viewModel.setStudioSceneSortMode(screenKey, mode)
                                     }
                                 }
                                 .defaultMinSize(minHeight = 48.dp)
@@ -1266,6 +1282,10 @@ private fun StudioProfileHeader(
                             ImageRequest.Builder(context)
                                 .data(cleanUrl)
                                 .size(256, 256)
+                                .precision(coil.size.Precision.INEXACT)
+                                .allowHardware(true)
+                                .memoryCacheKey(cleanUrl)
+                                .diskCacheKey(cleanUrl)
                                 .crossfade(180)
                                 .build()
                         }

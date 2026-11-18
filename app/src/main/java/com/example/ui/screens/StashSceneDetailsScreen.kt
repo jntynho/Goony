@@ -166,6 +166,7 @@ fun StashSceneDetailsScreen(
 
     LaunchedEffect(scene.id) {
         viewModel.markSceneNotificationsAsRead(scene.id)
+        kotlinx.coroutines.delay(220L)
         val isJavStash = currentScene.isJavStash
         val key = if (isJavStash) {
             currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
@@ -694,11 +695,19 @@ fun StashSceneDetailsScreen(
                 if (!isAnyVideoActive) {
                     val coverUrl = currentScene.coverUrl?.trim().orEmpty()
                     if (coverUrl.isNotEmpty()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
+                        val heroCoverRequest = remember(coverUrl, context, currentScene.isJavStash) {
+                            ImageRequest.Builder(context)
                                 .data(coverUrl)
+                                .size(1280, if (currentScene.isJavStash) 860 else 720)
+                                .precision(coil.size.Precision.INEXACT)
+                                .allowHardware(true)
+                                .memoryCacheKey("hero_$coverUrl")
+                                .diskCacheKey(coverUrl)
                                 .crossfade(true)
-                                .build(),
+                                .build()
+                        }
+                        AsyncImage(
+                            model = heroCoverRequest,
                             contentDescription = currentScene.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1518,11 +1527,19 @@ fun StashSceneDetailsScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (avatarUrl.isNotEmpty()) {
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(context)
+                                        val performerAvatarRequest = remember(avatarUrl, context) {
+                                            ImageRequest.Builder(context)
                                                 .data(avatarUrl)
+                                                .size(220, 220)
+                                                .precision(coil.size.Precision.INEXACT)
+                                                .allowHardware(true)
+                                                .memoryCacheKey(avatarUrl)
+                                                .diskCacheKey(avatarUrl)
                                                 .crossfade(true)
-                                                .build(),
+                                                .build()
+                                        }
+                                        AsyncImage(
+                                            model = performerAvatarRequest,
                                             contentDescription = matchingActor?.name?.takeIf { it.isNotBlank() } ?: cleanedName,
                                             contentScale = ContentScale.Crop,
                                             alignment = BiasAlignment(framing.biasX, framing.biasY),
@@ -1908,11 +1925,19 @@ private fun SceneStudioItem(
         ) {
             when {
                 !cleanLogoUrl.isNullOrBlank() && !isLogoError -> {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val studioLogoRequest = remember(cleanLogoUrl, context) {
+                        ImageRequest.Builder(context)
                             .data(cleanLogoUrl)
+                            .size(220, 220)
+                            .precision(coil.size.Precision.INEXACT)
+                            .allowHardware(true)
+                            .memoryCacheKey(cleanLogoUrl)
+                            .diskCacheKey(cleanLogoUrl)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = studioLogoRequest,
                         contentDescription = studioName,
                         contentScale = ContentScale.Fit,
                         onError = { isLogoError = true },
@@ -1975,15 +2000,28 @@ private fun SceneStudioItem(
     }
 }
 
+private val parenAliasRegex = Regex("\\s*\\([^)]*\\)")
+private val bracketAliasRegex = Regex("\\s*\\[[^]]*\\]")
+private val cleanPerformerNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
 /**
  * Strips aliases or descriptions in parentheses or brackets from performer names.
  * e.g. "Joseph Justice (GI Joev)" -> "Joseph Justice"
  */
 fun cleanPerformerName(name: String): String {
-    return name
-        .replace(Regex("\\s*\\([^)]*\\)"), "")
-        .replace(Regex("\\s*\\[[^]]*\\]"), "")
-        .trim()
+    if (name.isEmpty()) return ""
+    cleanPerformerNameCache[name]?.let { return it }
+    val cleaned = if (!name.contains('(') && !name.contains('[')) {
+        name.trim()
+    } else {
+        name
+            .replace(parenAliasRegex, "")
+            .replace(bracketAliasRegex, "")
+            .trim()
+    }
+    if (cleanPerformerNameCache.size > 2000) cleanPerformerNameCache.clear()
+    cleanPerformerNameCache[name] = cleaned
+    return cleaned
 }
 
 /**

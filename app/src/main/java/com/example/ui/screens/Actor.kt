@@ -80,6 +80,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -147,7 +148,9 @@ fun ActorScreen(
     var studioSearchQuery by rememberSaveable(actorCacheKey) { mutableStateOf(initialCache?.studioQuery ?: "") }
     var debouncedStudioQuery by remember(actorCacheKey) { mutableStateOf(studioSearchQuery.trim()) }
     var isSearchExpanded by rememberSaveable(actorCacheKey) { mutableStateOf(studioSearchQuery.isNotEmpty()) }
-    var currentSort by rememberSaveable(actorCacheKey) { mutableStateOf(initialCache?.sortMode ?: StashSceneSortMode.RELEASE_DATE) }
+    var currentSort by rememberSaveable(actorCacheKey) {
+        mutableStateOf(initialCache?.sortMode ?: viewModel.getActorPreferredSortMode(actorCacheKey))
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
 
@@ -503,6 +506,7 @@ fun ActorScreen(
         }
         when (currentSort) {
             StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
+            StashSceneSortMode.RELEASE_DATE_ASC -> com.example.data.util.SceneReleasePolicy.sortWithOldestFirst(filtered)
             StashSceneSortMode.TRENDING,
             StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
             else -> filtered
@@ -514,10 +518,17 @@ fun ActorScreen(
     // Persist scroll position when browsing
     LaunchedEffect(gridState, isLoading, displayedScenes.isNotEmpty()) {
         if (!isLoading && displayedScenes.isNotEmpty()) {
-            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                .collect { (index, offset) ->
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
+            snapshotFlow {
+                val idx = gridState.firstVisibleItemIndex
+                val off = if (gridState.isScrollInProgress) {
+                    (gridState.firstVisibleItemScrollOffset / 32) * 32
+                } else {
+                    gridState.firstVisibleItemScrollOffset
                 }
+                idx to off
+            }.distinctUntilChanged().collect { (index, offset) ->
+                viewModel.saveScrollPosition(scrollKey, index, offset)
+            }
         }
     }
 
@@ -552,7 +563,7 @@ fun ActorScreen(
                 isNearBottom &&
                 lastRequestedNextPage < nextPage
             if (shouldFetchNext) nextPage else null
-        }.collect { nextPageToLoad ->
+        }.distinctUntilChanged().collect { nextPageToLoad ->
             if (nextPageToLoad != null && !isFetchingPage && lastRequestedNextPage < nextPageToLoad && activeLoadJob?.isActive != true) {
                 lastRequestedNextPage = nextPageToLoad
                 val token = activeRequestToken + 1
@@ -681,7 +692,7 @@ fun ActorScreen(
                                 contentDescription = "Sort Scenes",
                                 tint = palette.textPrimary
                             )
-                            if (effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
+                            if (currentSort != StashSceneSortMode.RELEASE_DATE || effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -929,7 +940,7 @@ fun ActorScreen(
                         color = palette.textPrimary
                     )
                     AnimatedVisibility(
-                        visible = (isJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
+                        visible = currentSort != StashSceneSortMode.RELEASE_DATE || (isJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150))
                     ) {
@@ -939,6 +950,10 @@ fun ActorScreen(
                                 .defaultMinSize(minWidth = 48.dp)
                                 .clip(CircleShape)
                                 .clickable {
+                                    if (currentSort != StashSceneSortMode.RELEASE_DATE) {
+                                        currentSort = StashSceneSortMode.RELEASE_DATE
+                                        viewModel.setActorSceneSortMode(actorCacheKey, StashSceneSortMode.RELEASE_DATE)
+                                    }
                                     viewModel.setJavHideCompilations(false)
                                     viewModel.setJavHideVr(false)
                                     viewModel.setHideUpcomingJavScenes(false)
@@ -975,6 +990,7 @@ fun ActorScreen(
                                     showSortMenu = false
                                     if (currentSort != mode) {
                                         currentSort = mode
+                                        viewModel.setActorSceneSortMode(actorCacheKey, mode)
                                     }
                                 }
                                 .defaultMinSize(minHeight = 48.dp)
@@ -1163,6 +1179,10 @@ private fun ActorProfileHeader(
                         ImageRequest.Builder(context)
                             .data(cleanUrl)
                             .size(256, 256)
+                            .precision(coil.size.Precision.INEXACT)
+                            .allowHardware(true)
+                            .memoryCacheKey(cleanUrl)
+                            .diskCacheKey(cleanUrl)
                             .crossfade(180)
                             .build()
                     }
@@ -1382,6 +1402,9 @@ internal fun sortScenesLocally(scenes: List<StashScene>, sortMode: StashSceneSor
         StashSceneSortMode.CREATED_AT,
         StashSceneSortMode.UPDATED_AT -> scenes.sortedByDescending {
             StashDbApiService.parseDateToMillis(it.date) ?: 0L
+        }
+        StashSceneSortMode.RELEASE_DATE_ASC -> scenes.sortedBy {
+            StashDbApiService.parseDateToMillis(it.date) ?: Long.MAX_VALUE
         }
         StashSceneSortMode.TITLE -> scenes.sortedBy { it.title.lowercase() }
         StashSceneSortMode.DURATION -> scenes.sortedByDescending { it.durationSeconds ?: 0 }

@@ -56,6 +56,20 @@ data class SupabaseCloudVaultMeta(
     val storageBackend: String // "table" or "user_metadata"
 )
 
+data class SupabaseRemoteSnapshot(
+    val id: String,
+    val createdAtMs: Long,
+    val payloadHash: String,
+    val compressedBytes: Int,
+    val itemsCount: Int,
+    val linksCount: Int = 0,
+    val actorsCount: Int = 0,
+    val studiosCount: Int = 0,
+    val savedScenesCount: Int = 0,
+    val historyCount: Int = 0,
+    val payload: String
+)
+
 data class SupabaseUploadOutcome(
     val payloadHash: String,
     val compressedBytes: Int,
@@ -64,7 +78,12 @@ data class SupabaseUploadOutcome(
     val savingsPercent: Int,
     val updatedAtEpochMs: Long,
     val skippedUnchanged: Boolean,
-    val storageBackend: String
+    val storageBackend: String,
+    val previousRemotePayload: String? = null,
+    val previousRemoteHash: String = "",
+    val previousRemoteItemsCount: Int = 0,
+    val previousRemoteUpdatedAtMs: Long = 0L,
+    val cloudSnapshotsCount: Int = 0
 )
 
 data class SupabaseDownloadOutcome(
@@ -73,7 +92,9 @@ data class SupabaseDownloadOutcome(
     val compressedBytes: Int,
     val rawBytes: Int,
     val itemsCount: Int,
-    val storageBackend: String = "table"
+    val storageBackend: String = "table",
+    val updatedAtEpochMs: Long = 0L,
+    val remoteSnapshots: List<SupabaseRemoteSnapshot> = emptyList()
 )
 
 /**
@@ -964,6 +985,7 @@ create policy "Users manage own vault sync"
                         put("vault_v3_raw_bytes", 0)
                         put("vault_v3_items_count", 0)
                         put("vault_v3_updated_at", 0)
+                        put("vault_v3_snapshots", "")
                     }
                 )
             }.toString()
@@ -1084,10 +1106,10 @@ create policy "Users manage own vault sync"
 
             NetworkClient.okHttpClient.newCall(userReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (resp.code == 401) {
+                if (!resp.isSuccessful) {
                     return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, resp.code)))
                 }
-                if (resp.isSuccessful && body.isNotBlank()) {
+                if (body.isNotBlank()) {
                     val json = JSONObject(body)
                     val meta = json.optJSONObject("user_metadata")
                     val compBytes = meta?.optInt("vault_v3_compressed_bytes", 0) ?: 0
@@ -1114,9 +1136,128 @@ create policy "Users manage own vault sync"
         }
     }
 
+    private const val MAX_CLOUD_SNAPSHOTS = 3
+    private const val MAX_CLOUD_SNAPSHOTS_JSON_BYTES = 75_000
+
+    private fun parseRemoteSnapshotsFromUserMeta(meta: JSONObject?): List<SupabaseRemoteSnapshot> {
+        val rawStr = meta?.optString("vault_v3_snapshots").orEmpty().trim()
+        if (rawStr.isEmpty() || !rawStr.startsWith("[")) return emptyList()
+        return runCatching {
+            val arr = JSONArray(rawStr)
+            val result = ArrayList<SupabaseRemoteSnapshot>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val payload = obj.optString("p").trim()
+                if (payload.isEmpty()) continue
+                result.add(
+                    SupabaseRemoteSnapshot(
+                        id = obj.optString("id").ifBlank { "cloud_${obj.optLong("ts", 0L)}_$i" },
+                        createdAtMs = obj.optLong("ts", 0L),
+                        payloadHash = obj.optString("h"),
+                        compressedBytes = obj.optInt("cb", payload.toByteArray(Charsets.UTF_8).size),
+                        itemsCount = obj.optInt("ic", 0),
+                        linksCount = obj.optInt("lc", 0),
+                        actorsCount = obj.optInt("ac", 0),
+                        studiosCount = obj.optInt("sc", 0),
+                        savedScenesCount = obj.optInt("ssc", 0),
+                        historyCount = obj.optInt("hc", 0),
+                        payload = payload
+                    )
+                )
+            }
+            result.sortedByDescending { it.createdAtMs }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeRemoteSnapshotsForMeta(snapshots: List<SupabaseRemoteSnapshot>): String {
+        val sorted = snapshots
+            .filter { it.payload.isNotBlank() }
+            .distinctBy { it.payloadHash.ifBlank { it.id } }
+            .sortedByDescending { it.createdAtMs }
+            .take(MAX_CLOUD_SNAPSHOTS)
+
+        val kept = mutableListOf<SupabaseRemoteSnapshot>()
+        for (snap in sorted) {
+            val candidate = kept + snap
+            val arr = JSONArray()
+            for (item in candidate) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("ts", item.createdAtMs)
+                        put("h", item.payloadHash)
+                        put("cb", item.compressedBytes)
+                        put("ic", item.itemsCount)
+                        if (item.linksCount > 0) put("lc", item.linksCount)
+                        if (item.actorsCount > 0) put("ac", item.actorsCount)
+                        if (item.studiosCount > 0) put("sc", item.studiosCount)
+                        if (item.savedScenesCount > 0) put("ssc", item.savedScenesCount)
+                        if (item.historyCount > 0) put("hc", item.historyCount)
+                        put("p", item.payload)
+                    }
+                )
+            }
+            val serialized = arr.toString()
+            if (serialized.toByteArray(Charsets.UTF_8).size <= MAX_CLOUD_SNAPSHOTS_JSON_BYTES) {
+                kept.add(snap)
+            } else {
+                break
+            }
+        }
+        val finalArr = JSONArray()
+        for (item in kept) {
+            finalArr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("ts", item.createdAtMs)
+                    put("h", item.payloadHash)
+                    put("cb", item.compressedBytes)
+                    put("ic", item.itemsCount)
+                    if (item.linksCount > 0) put("lc", item.linksCount)
+                    if (item.actorsCount > 0) put("ac", item.actorsCount)
+                    if (item.studiosCount > 0) put("sc", item.studiosCount)
+                    if (item.savedScenesCount > 0) put("ssc", item.savedScenesCount)
+                    if (item.historyCount > 0) put("hc", item.historyCount)
+                    put("p", item.payload)
+                }
+            )
+        }
+        return finalArr.toString()
+    }
+
+    suspend fun fetchCloudSnapshots(
+        projectUrl: String = DEFAULT_PROJECT_URL,
+        apiKey: String = DEFAULT_PUBLISHABLE_KEY,
+        accessToken: String
+    ): Result<List<SupabaseRemoteSnapshot>> = withContext(Dispatchers.IO) {
+        try {
+            val baseUrl = normalizeBaseUrl(projectUrl)
+            val key = normalizeApiKey(apiKey)
+            val userReq = Request.Builder()
+                .url("$baseUrl/auth/v1/user")
+                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
+                .get()
+                .build()
+            NetworkClient.okHttpClient.newCall(userReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, resp.code)))
+                }
+                val json = JSONObject(body)
+                val meta = json.optJSONObject("user_metadata")
+                Result.success(parseRemoteSnapshotsFromUserMeta(meta))
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(e)
+        }
+    }
+
     /**
      * Uploads the ultra-compact GZIP backup to Supabase.
      * - Checks `payload_hash` first so identical data is not re-uploaded unless `forceUpload = true`.
+     * - Automatically captures the previous cloud backup into a rolling snapshot ring buffer (`vault_v3_snapshots`)
+     *   before overwriting when `savePreviousSnapshot = true`.
      * - Stores in `public.user_vault_sync` table if created, and automatically falls back to `/auth/v1/user`
      *   `user_metadata` if the SQL table hasn't been created yet!
      */
@@ -1126,33 +1267,82 @@ create policy "Users manage own vault sync"
         accessToken: String,
         userId: String,
         encoded: BackupEncodingResult,
-        forceUpload: Boolean = false
+        forceUpload: Boolean = false,
+        savePreviousSnapshot: Boolean = true
     ): Result<SupabaseUploadOutcome> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = normalizeBaseUrl(projectUrl)
             val key = normalizeApiKey(apiKey)
             val nowMs = System.currentTimeMillis()
 
+            val existingMeta = fetchCloudVaultMeta(baseUrl, key, accessToken, userId).getOrNull()
+
             // Delta Hash Check: Avoid redundant upload if remote hash already matches
-            if (!forceUpload) {
-                val existingMeta = fetchCloudVaultMeta(baseUrl, key, accessToken, userId).getOrNull()
-                if (existingMeta != null &&
-                    existingMeta.payloadHash.isNotBlank() &&
-                    existingMeta.payloadHash == encoded.payloadHash &&
-                    existingMeta.compressedBytes > 0
-                ) {
-                    return@withContext Result.success(
-                        SupabaseUploadOutcome(
-                            payloadHash = existingMeta.payloadHash,
-                            compressedBytes = existingMeta.compressedBytes,
-                            rawBytes = existingMeta.rawBytes.takeIf { it > 0 } ?: encoded.legacyEstimatedBytes,
-                            itemsCount = existingMeta.itemsCount.takeIf { it > 0 } ?: encoded.totalItemsCount,
-                            savingsPercent = encoded.savingsPercent,
-                            updatedAtEpochMs = existingMeta.updatedAtEpochMs.takeIf { it > 0L } ?: nowMs,
-                            skippedUnchanged = true,
-                            storageBackend = existingMeta.storageBackend
-                        )
+            if (!forceUpload &&
+                existingMeta != null &&
+                existingMeta.payloadHash.isNotBlank() &&
+                existingMeta.payloadHash == encoded.payloadHash &&
+                existingMeta.compressedBytes > 0
+            ) {
+                return@withContext Result.success(
+                    SupabaseUploadOutcome(
+                        payloadHash = existingMeta.payloadHash,
+                        compressedBytes = existingMeta.compressedBytes,
+                        rawBytes = existingMeta.rawBytes.takeIf { it > 0 } ?: encoded.legacyEstimatedBytes,
+                        itemsCount = existingMeta.itemsCount.takeIf { it > 0 } ?: encoded.totalItemsCount,
+                        savingsPercent = encoded.savingsPercent,
+                        updatedAtEpochMs = existingMeta.updatedAtEpochMs.takeIf { it > 0L } ?: nowMs,
+                        skippedUnchanged = true,
+                        storageBackend = existingMeta.storageBackend
                     )
+                )
+            }
+
+            // Capture previous cloud payload into rolling snapshot history before overwriting
+            var previousRemotePayload: String? = null
+            var previousRemoteHash = ""
+            var previousRemoteItemsCount = 0
+            var previousRemoteUpdatedAtMs = 0L
+            var updatedCloudSnapshotsJson: String? = null
+            var cloudSnapshotsCount = 0
+
+            if (savePreviousSnapshot &&
+                existingMeta != null &&
+                existingMeta.compressedBytes > 0 &&
+                existingMeta.payloadHash != encoded.payloadHash
+            ) {
+                val prevDownload = downloadVaultBackup(
+                    projectUrl = baseUrl,
+                    apiKey = key,
+                    accessToken = accessToken,
+                    userId = userId
+                ).getOrNull()
+                if (prevDownload != null && prevDownload.payload.isNotBlank()) {
+                    previousRemotePayload = prevDownload.payload
+                    previousRemoteHash = prevDownload.payloadHash.ifBlank { existingMeta.payloadHash }
+                    previousRemoteItemsCount = prevDownload.itemsCount.takeIf { it > 0 } ?: existingMeta.itemsCount
+                    previousRemoteUpdatedAtMs = prevDownload.updatedAtEpochMs.takeIf { it > 0L }
+                        ?: existingMeta.updatedAtEpochMs.takeIf { it > 0L }
+                        ?: (nowMs - 1000L)
+
+                    val decodedPrev = com.example.util.CloudBackupCodec.decode(prevDownload.payload).getOrNull()
+                    val newSnapshotEntry = SupabaseRemoteSnapshot(
+                        id = "snap_${previousRemoteUpdatedAtMs}_${previousRemoteHash.take(8)}",
+                        createdAtMs = previousRemoteUpdatedAtMs,
+                        payloadHash = previousRemoteHash,
+                        compressedBytes = prevDownload.compressedBytes,
+                        itemsCount = previousRemoteItemsCount.takeIf { it > 0 } ?: (decodedPrev?.totalItemCount ?: 0),
+                        linksCount = decodedPrev?.links?.size ?: 0,
+                        actorsCount = decodedPrev?.actors?.size ?: 0,
+                        studiosCount = decodedPrev?.studios?.size ?: 0,
+                        savedScenesCount = decodedPrev?.savedCatalogScenes?.size ?: 0,
+                        historyCount = decodedPrev?.historyScenes?.size ?: 0,
+                        payload = prevDownload.payload
+                    )
+                    val mergedCloudSnaps = (listOf(newSnapshotEntry) + prevDownload.remoteSnapshots)
+                        .distinctBy { it.payloadHash.ifBlank { it.id } }
+                    updatedCloudSnapshotsJson = serializeRemoteSnapshotsForMeta(mergedCloudSnaps)
+                    cloudSnapshotsCount = runCatching { JSONArray(updatedCloudSnapshotsJson).length() }.getOrDefault(0)
                 }
             }
 
@@ -1186,6 +1376,25 @@ create policy "Users manage own vault sync"
             }
 
             if (storedInTable) {
+                // Best-effort save rolling snapshot history in user_metadata without blocking main upload
+                if (!updatedCloudSnapshotsJson.isNullOrBlank()) {
+                    runCatching {
+                        val snapBody = JSONObject().apply {
+                            put(
+                                "data",
+                                JSONObject().apply {
+                                    put("vault_v3_snapshots", updatedCloudSnapshotsJson)
+                                }
+                            )
+                        }.toString()
+                        val snapReq = Request.Builder()
+                            .url("$baseUrl/auth/v1/user")
+                            .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
+                            .put(snapBody.toRequestBody(JSON_MEDIA_TYPE))
+                            .build()
+                        NetworkClient.okHttpClient.newCall(snapReq).execute().close()
+                    }
+                }
                 return@withContext Result.success(
                     SupabaseUploadOutcome(
                         payloadHash = encoded.payloadHash,
@@ -1195,7 +1404,12 @@ create policy "Users manage own vault sync"
                         savingsPercent = encoded.savingsPercent,
                         updatedAtEpochMs = nowMs,
                         skippedUnchanged = false,
-                        storageBackend = "table"
+                        storageBackend = "table",
+                        previousRemotePayload = previousRemotePayload,
+                        previousRemoteHash = previousRemoteHash,
+                        previousRemoteItemsCount = previousRemoteItemsCount,
+                        previousRemoteUpdatedAtMs = previousRemoteUpdatedAtMs,
+                        cloudSnapshotsCount = cloudSnapshotsCount
                     )
                 )
             }
@@ -1211,6 +1425,9 @@ create policy "Users manage own vault sync"
                         put("vault_v3_raw_bytes", encoded.legacyEstimatedBytes)
                         put("vault_v3_items_count", encoded.totalItemsCount)
                         put("vault_v3_updated_at", nowMs)
+                        if (!updatedCloudSnapshotsJson.isNullOrBlank()) {
+                            put("vault_v3_snapshots", updatedCloudSnapshotsJson)
+                        }
                     }
                 )
             }.toString()
@@ -1242,7 +1459,12 @@ create policy "Users manage own vault sync"
                     savingsPercent = encoded.savingsPercent,
                     updatedAtEpochMs = nowMs,
                     skippedUnchanged = false,
-                    storageBackend = "user_metadata"
+                    storageBackend = "user_metadata",
+                    previousRemotePayload = previousRemotePayload,
+                    previousRemoteHash = previousRemoteHash,
+                    previousRemoteItemsCount = previousRemoteItemsCount,
+                    previousRemoteUpdatedAtMs = previousRemoteUpdatedAtMs,
+                    cloudSnapshotsCount = cloudSnapshotsCount
                 )
             )
         } catch (e: Exception) {
@@ -1252,7 +1474,8 @@ create policy "Users manage own vault sync"
     }
 
     /**
-     * Downloads the compressed vault backup from `public.user_vault_sync` (or `user_metadata` fallback).
+     * Downloads the compressed vault backup from `public.user_vault_sync` (or `user_metadata` fallback),
+     * together with any rolling cloud snapshots stored in `vault_v3_snapshots`.
      */
     suspend fun downloadVaultBackup(
         projectUrl: String = DEFAULT_PROJECT_URL,
@@ -1265,9 +1488,42 @@ create policy "Users manage own vault sync"
             val key = normalizeApiKey(apiKey)
             val encodedUid = URLEncoder.encode(userId.trim(), "UTF-8")
 
-            // 1. Try `public.user_vault_sync` table first
+            // 1. Fetch user_metadata (provides rolling cloud snapshots + user_metadata backup fallback)
+            var metaPayload = ""
+            var metaHash = ""
+            var metaCompBytes = 0
+            var metaRawBytes = 0
+            var metaItemsCount = 0
+            var metaUpdatedAt = 0L
+            var remoteSnapshots: List<SupabaseRemoteSnapshot> = emptyList()
+
+            val userReq = Request.Builder()
+                .url("$baseUrl/auth/v1/user")
+                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
+                .get()
+                .build()
+
+            NetworkClient.okHttpClient.newCall(userReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.code == 401) {
+                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, resp.code)))
+                }
+                if (resp.isSuccessful && body.isNotBlank()) {
+                    val json = JSONObject(body)
+                    val meta = json.optJSONObject("user_metadata")
+                    remoteSnapshots = parseRemoteSnapshotsFromUserMeta(meta)
+                    metaPayload = meta?.optString("vault_v3_payload").orEmpty().trim()
+                    metaHash = meta?.optString("vault_v3_hash").orEmpty()
+                    metaCompBytes = meta?.optInt("vault_v3_compressed_bytes", metaPayload.toByteArray(Charsets.UTF_8).size) ?: 0
+                    metaRawBytes = meta?.optInt("vault_v3_raw_bytes", metaCompBytes) ?: metaCompBytes
+                    metaItemsCount = meta?.optInt("vault_v3_items_count", 0) ?: 0
+                    metaUpdatedAt = meta?.optLong("vault_v3_updated_at", 0L) ?: 0L
+                }
+            }
+
+            // 2. Try `public.user_vault_sync` table first
             val tableUrl =
-                "$baseUrl/rest/v1/user_vault_sync?user_id=eq.$encodedUid&select=payload,payload_hash,compressed_bytes,raw_bytes,items_count&limit=1"
+                "$baseUrl/rest/v1/user_vault_sync?user_id=eq.$encodedUid&select=payload,payload_hash,compressed_bytes,raw_bytes,items_count,updated_at&limit=1"
             val tableReq = Request.Builder()
                 .url(tableUrl)
                 .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
@@ -1293,7 +1549,9 @@ create policy "Users manage own vault sync"
                                     compressedBytes = compBytes,
                                     rawBytes = row.optInt("raw_bytes", compBytes),
                                     itemsCount = row.optInt("items_count", 0),
-                                    storageBackend = "table"
+                                    storageBackend = "table",
+                                    updatedAtEpochMs = parseIsoTimestamp(row.optString("updated_at")),
+                                    remoteSnapshots = remoteSnapshots
                                 )
                             )
                         }
@@ -1301,36 +1559,20 @@ create policy "Users manage own vault sync"
                 }
             }
 
-            // 2. Fallback to `/auth/v1/user` user_metadata
-            val userReq = Request.Builder()
-                .url("$baseUrl/auth/v1/user")
-                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
-                .get()
-                .build()
-
-            NetworkClient.okHttpClient.newCall(userReq).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.code == 401) {
-                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, resp.code)))
-                }
-                if (resp.isSuccessful && body.isNotBlank()) {
-                    val json = JSONObject(body)
-                    val meta = json.optJSONObject("user_metadata")
-                    val payload = meta?.optString("vault_v3_payload").orEmpty().trim()
-                    if (payload.isNotEmpty()) {
-                        val compBytes = meta?.optInt("vault_v3_compressed_bytes", payload.toByteArray(Charsets.UTF_8).size) ?: 0
-                        return@withContext Result.success(
-                            SupabaseDownloadOutcome(
-                                payload = payload,
-                                payloadHash = meta?.optString("vault_v3_hash").orEmpty(),
-                                compressedBytes = compBytes,
-                                rawBytes = meta?.optInt("vault_v3_raw_bytes", compBytes) ?: compBytes,
-                                itemsCount = meta?.optInt("vault_v3_items_count", 0) ?: 0,
-                                storageBackend = "user_metadata"
-                            )
-                        )
-                    }
-                }
+            // 3. Fallback to `user_metadata` payload
+            if (metaPayload.isNotEmpty()) {
+                return@withContext Result.success(
+                    SupabaseDownloadOutcome(
+                        payload = metaPayload,
+                        payloadHash = metaHash,
+                        compressedBytes = metaCompBytes,
+                        rawBytes = metaRawBytes,
+                        itemsCount = metaItemsCount,
+                        storageBackend = "user_metadata",
+                        updatedAtEpochMs = metaUpdatedAt,
+                        remoteSnapshots = remoteSnapshots
+                    )
+                )
             }
 
             Result.failure(IllegalStateException("No cloud backup found for this account yet. Tap 'Upload' first."))

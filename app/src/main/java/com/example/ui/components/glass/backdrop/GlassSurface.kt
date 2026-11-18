@@ -5,16 +5,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,10 +45,9 @@ fun GlassSurface(
     transparency: Float = 0.65f,
     hazeState: dev.chrisbanes.haze.HazeState? = LocalHazeState.current
 ) {
-
     val edgeFactor = (1f - transparency.coerceIn(0f, 1f) * 0.35f).coerceIn(0.55f, 1f)
 
-    val drawEdgeLight: DrawScope.() -> Unit = {
+    val edgeLightModifier = Modifier.drawWithCache {
         val strokePx = 1.2.dp.toPx()
         val thinStrokePx = 0.6.dp.toPx()
         val inset = strokePx * 0.65f
@@ -54,16 +55,14 @@ fun GlassSurface(
         val insetHeight = (size.height - inset * 2f).coerceAtLeast(1f)
         val cornerPx = insetHeight * 0.5f
 
-        // 1. Subtle unbroken ambient glass perimeter contour
-        drawRoundRect(
-            color = Color.White.copy(alpha = (if (isDark) 0.12f else 0.22f) * edgeFactor),
-            topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-            size = androidx.compose.ui.geometry.Size(insetWidth, insetHeight),
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = Stroke(width = strokePx)
-        )
+        val contourColor = Color.White.copy(alpha = (if (isDark) 0.12f else 0.22f) * edgeFactor)
+        val contourTopLeft = Offset(inset, inset)
+        val contourSize = Size(insetWidth, insetHeight)
+        val contourCorner = CornerRadius(cornerPx, cornerPx)
+        val mainStroke = Stroke(width = strokePx)
+        val coreStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+        val hairlineStroke = Stroke(width = thinStrokePx, cap = StrokeCap.Round)
 
-        // 2. Top Edge Light Path: sweeps left arc, top horizontal line, and wraps into top-right corner
         val topPath = Path().apply {
             arcTo(
                 rect = Rect(inset, inset, inset + cornerPx * 2f, inset + insetHeight),
@@ -80,7 +79,6 @@ fun GlassSurface(
             )
         }
 
-        // Top Core beam (1.2dp) - enters and exits smoothly within the hairline envelope
         val topCoreBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
@@ -93,13 +91,7 @@ fun GlassSurface(
             startX = inset + cornerPx * 0.3f,
             endX = size.width - inset - (cornerPx * 0.3f)
         )
-        drawPath(
-            path = topPath,
-            brush = topCoreBrush,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-        )
 
-        // Top Hairline (0.6dp) - spans full path from 0 to 0, ensuring both ends taper to an ultra-fine point
         val topHairlineBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
@@ -112,13 +104,7 @@ fun GlassSurface(
             startX = inset,
             endX = size.width - inset
         )
-        drawPath(
-            path = topPath,
-            brush = topHairlineBrush,
-            style = Stroke(width = thinStrokePx, cap = StrokeCap.Round)
-        )
 
-        // 3. Bottom Edge Light Path: sweeps right arc, bottom horizontal line, and wraps into bottom-left corner
         val bottomPath = Path().apply {
             arcTo(
                 rect = Rect(size.width - inset - cornerPx * 2f, inset, size.width - inset, inset + insetHeight),
@@ -135,7 +121,6 @@ fun GlassSurface(
             )
         }
 
-        // Bottom Core beam (1.2dp) - enters and exits smoothly within the hairline envelope
         val bottomCoreBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
@@ -148,13 +133,7 @@ fun GlassSurface(
             startX = inset + cornerPx * 0.3f,
             endX = size.width - inset - (cornerPx * 0.3f)
         )
-        drawPath(
-            path = bottomPath,
-            brush = bottomCoreBrush,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-        )
 
-        // Bottom Hairline (0.6dp) - spans full path from 0 to 0, ensuring both ends taper to an ultra-fine point
         val bottomHairlineBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
@@ -167,11 +146,20 @@ fun GlassSurface(
             startX = inset,
             endX = size.width - inset
         )
-        drawPath(
-            path = bottomPath,
-            brush = bottomHairlineBrush,
-            style = Stroke(width = thinStrokePx, cap = StrokeCap.Round)
-        )
+
+        onDrawBehind {
+            drawRoundRect(
+                color = contourColor,
+                topLeft = contourTopLeft,
+                size = contourSize,
+                cornerRadius = contourCorner,
+                style = mainStroke
+            )
+            drawPath(path = topPath, brush = topCoreBrush, style = coreStroke)
+            drawPath(path = topPath, brush = topHairlineBrush, style = hairlineStroke)
+            drawPath(path = bottomPath, brush = bottomCoreBrush, style = coreStroke)
+            drawPath(path = bottomPath, brush = bottomHairlineBrush, style = hairlineStroke)
+        }
     }
 
     val tintAlpha = if (isDark) {
@@ -180,19 +168,21 @@ fun GlassSurface(
         (0.90f * (1f - transparency * 0.70f)).coerceIn(0.15f, 0.95f)
     }
 
-    if (hazeState != null) {
-        val hazeStyle = HazeStyle(
-            backgroundColor = Color.Transparent,
-            tint = HazeTint(
-                color = if (isDark) {
-                    Color(0xFF10121A).copy(alpha = tintAlpha)
-                } else {
-                    Color.White.copy(alpha = tintAlpha)
-                }
-            ),
-            blurRadius = blurRadius,
-            noiseFactor = 0.02f
-        )
+    if (hazeState != null && blurRadius > 0.dp) {
+        val hazeStyle = remember(isDark, tintAlpha, blurRadius) {
+            HazeStyle(
+                backgroundColor = Color.Transparent,
+                tint = HazeTint(
+                    color = if (isDark) {
+                        Color(0xFF10121A).copy(alpha = tintAlpha)
+                    } else {
+                        Color.White.copy(alpha = tintAlpha)
+                    }
+                ),
+                blurRadius = blurRadius,
+                noiseFactor = 0.02f
+            )
+        }
 
         // Genuine Real-Time Backdrop Frosted Blur with Bilateral Tapering Edge Light
         Box(
@@ -204,23 +194,27 @@ fun GlassSurface(
                     shape = shape,
                     style = hazeStyle
                 )
-                .drawBehind(drawEdgeLight)
+                .then(edgeLightModifier)
         )
     } else {
         // High-fidelity fallback
-        val squareFrostGradient = if (isDark) {
-            listOf(
-                Color(0xFF1E212D).copy(alpha = tintAlpha),
-                Color(0xFF141620).copy(alpha = tintAlpha),
-                accentColor.copy(alpha = 0.05f),
-                Color(0xFF0F1018).copy(alpha = tintAlpha)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = tintAlpha),
-                Color(0xFFF3F5FA).copy(alpha = tintAlpha),
-                accentColor.copy(alpha = 0.04f),
-                Color(0xFFE8ECF4).copy(alpha = tintAlpha)
+        val squareFrostGradient = remember(isDark, tintAlpha, accentColor) {
+            Brush.verticalGradient(
+                if (isDark) {
+                    listOf(
+                        Color(0xFF1E212D).copy(alpha = tintAlpha),
+                        Color(0xFF141620).copy(alpha = tintAlpha),
+                        accentColor.copy(alpha = 0.05f),
+                        Color(0xFF0F1018).copy(alpha = tintAlpha)
+                    )
+                } else {
+                    listOf(
+                        Color.White.copy(alpha = tintAlpha),
+                        Color(0xFFF3F5FA).copy(alpha = tintAlpha),
+                        accentColor.copy(alpha = 0.04f),
+                        Color(0xFFE8ECF4).copy(alpha = tintAlpha)
+                    )
+                }
             )
         }
 
@@ -228,8 +222,8 @@ fun GlassSurface(
             modifier = modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(Brush.verticalGradient(squareFrostGradient))
-                .drawBehind(drawEdgeLight)
+                .background(squareFrostGradient)
+                .then(edgeLightModifier)
         )
     }
 }

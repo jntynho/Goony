@@ -57,6 +57,10 @@ val PhotosetCardShape: Shape = RoundedCornerShape(16.dp)
  */
 @Composable
 fun rememberPhotosetShimmerBrush(): Brush {
+    val sharedController = LocalSharedShimmerController.current
+    if (sharedController != null) {
+        return ShimmerBrush(targetValue = 900f)
+    }
     val palette = LocalVaultPalette.current
     val isLight = isAppLightTheme()
     val transition = rememberInfiniteTransition(label = "photoset_shimmer_transition")
@@ -152,6 +156,18 @@ fun PhotosetEditorialCard(
         label = "photoset_editorial_scale"
     )
 
+    val imageRequest = remember(imageUrl, context) {
+        ImageRequest.Builder(context)
+            .data(imageUrl)
+            .size(360, 480)
+            .precision(coil.size.Precision.INEXACT)
+            .allowHardware(true)
+            .memoryCacheKey(imageUrl)
+            .diskCacheKey(imageUrl)
+            .crossfade(false)
+            .build()
+    }
+
     Box(
         modifier = modifier
             .clip(PhotosetCardShape)
@@ -160,10 +176,7 @@ fun PhotosetEditorialCard(
         contentAlignment = Alignment.Center
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(imageUrl)
-                .crossfade(false)
-                .build(),
+            model = imageRequest,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             onSuccess = onImageSuccess,

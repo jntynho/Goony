@@ -190,11 +190,12 @@ fun MainAppShell(viewModel: MainViewModel) {
     val homeSexMexScenes by viewModel.homeSexMexLatestScenes.collectAsStateWithLifecycle()
     val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
     val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
-    val landscapeLogoState = remember(
-        currentSettings.logoOnLandscape,
-        currentSettings.studioLogoConfigsJson,
-        currentSettings.stashDbApiKey,
-        currentSettings.javstashApiKey,
+
+    var studioLogosByName by remember {
+        mutableStateOf(mapOf("sexmex" to com.example.network.SexMexScraper.SEXMEX_LOGO_URL))
+    }
+
+    LaunchedEffect(
         allStudios,
         homeStashScenes,
         homeJavStashScenes,
@@ -202,36 +203,57 @@ fun MainAppShell(viewModel: MainViewModel) {
         savedStudioCatalogs,
         savedActorCatalogs
     ) {
-        val studioLogosMap = mutableMapOf<String, String>()
+        val currentMap = studioLogosByName
+        var updatedMap: MutableMap<String, String>? = null
         for (studio in allStudios) {
             val key = com.example.data.local.entity.normalizeStudioConfigKey(studio.name)
             val logo = (studio.logoUrl ?: studio.imageUrl)?.trim().orEmpty()
-            if (key.isNotEmpty() && logo.isNotEmpty()) {
-                studioLogosMap[key] = logo
+            if (key.isNotEmpty() && logo.isNotEmpty() && currentMap[key] != logo) {
+                val target = updatedMap ?: currentMap.toMutableMap().also { updatedMap = it }
+                target[key] = logo
             }
         }
-        val allKnownScenes = buildList {
-            addAll(homeStashScenes)
-            addAll(homeJavStashScenes)
-            addAll(homeSexMexScenes)
-            savedStudioCatalogs.values.forEach { addAll(it) }
-            savedActorCatalogs.values.forEach { addAll(it) }
-        }
-        for (scene in allKnownScenes) {
-            val key = com.example.data.local.entity.normalizeStudioConfigKey(scene.studioName.orEmpty())
-            val logo = scene.studioLogo?.trim().orEmpty()
-            if (key.isNotEmpty() && logo.isNotEmpty() && !studioLogosMap.containsKey(key)) {
-                studioLogosMap[key] = logo
+        fun scanScenes(scenes: List<com.example.network.StashScene>) {
+            for (scene in scenes) {
+                val key = com.example.data.local.entity.normalizeStudioConfigKey(scene.studioName.orEmpty())
+                val logo = scene.studioLogo?.trim().orEmpty()
+                if (key.isNotEmpty() && logo.isNotEmpty()) {
+                    val active = updatedMap ?: currentMap
+                    if (!active.containsKey(key)) {
+                        val target = updatedMap ?: currentMap.toMutableMap().also { updatedMap = it }
+                        target[key] = logo
+                    }
+                }
             }
         }
-        studioLogosMap.putIfAbsent("sexmex", com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
+        scanScenes(homeStashScenes)
+        scanScenes(homeJavStashScenes)
+        scanScenes(homeSexMexScenes)
+        savedStudioCatalogs.values.forEach(::scanScenes)
+        savedActorCatalogs.values.forEach(::scanScenes)
+        if (updatedMap != null) {
+            studioLogosByName = updatedMap!!
+        }
+    }
+
+    val parsedLogoConfigs = remember(currentSettings.studioLogoConfigsJson) {
+        com.example.data.local.entity.parseStudioLogoConfigs(currentSettings.studioLogoConfigsJson)
+    }
+
+    val landscapeLogoState = remember(
+        currentSettings.logoOnLandscape,
+        parsedLogoConfigs,
+        currentSettings.stashDbApiKey,
+        currentSettings.javstashApiKey,
+        studioLogosByName
+    ) {
         val buildLogoItem: (String, String?, String?, Boolean, Float) -> CustomizableCatalogStudio? =
             { studioName, logoUrl, coverUrl, isJavStash, cardAspectRatio ->
                 val cleanName = studioName.trim()
                 val key = com.example.data.local.entity.normalizeStudioConfigKey(cleanName)
                 if (cleanName.isNotEmpty() && key.isNotEmpty()) {
                     val resolvedLogo = logoUrl?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: studioLogosMap[key]
+                        ?: studioLogosByName[key]
                         ?: com.example.network.StashDbApiService.getCachedStudioLogo(cleanName)
                     val fallbackRes = if (resolvedLogo.isNullOrBlank() && key == "sexmex") {
                         com.example.R.drawable.ic_sexmex
@@ -253,8 +275,8 @@ fun MainAppShell(viewModel: MainViewModel) {
             }
         LandscapeLogoOverlayState(
             enabled = currentSettings.logoOnLandscape,
-            configs = com.example.data.local.entity.parseStudioLogoConfigs(currentSettings.studioLogoConfigsJson),
-            studioLogosByName = studioLogosMap,
+            configs = parsedLogoConfigs,
+            studioLogosByName = studioLogosByName,
             stashDbApiKey = currentSettings.stashDbApiKey,
             javstashApiKey = currentSettings.javstashApiKey,
             onRequestEditStudioLandscapeLogo = { studioName, logoUrl, coverUrl, isJavStash, cardAspectRatio ->
@@ -282,6 +304,7 @@ fun MainAppShell(viewModel: MainViewModel) {
         )
     }
 
+    com.example.ui.components.ProvideSharedShimmer {
     CompositionLocalProvider(
         LocalHazeState provides hazeState,
         LocalLandscapeLogoState provides landscapeLogoState,
@@ -459,12 +482,34 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                         val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
+                        val isChaturbateSubScreen = currentScreen is ScreenState.Chaturbate &&
+                            (activeChaturbateLiveRoom != null || isChaturbateShowingSavedOnly)
+
+                        val isSettingsSubScreen = currentScreen is ScreenState.Settings &&
+                            activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
+
+                        val shouldShowBottomBar = activeVideo == null &&
+                            currentScreen !is ScreenState.AddEditLink &&
+                            currentScreen !is ScreenState.Photoset &&
+                            currentScreen !is ScreenState.Pornhub &&
+                            currentScreen !is ScreenState.OnlyhavenCreatorsFeed &&
+                            currentScreen !is ScreenState.OnlyhavenPopularPosts &&
+                            currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
+                            currentScreen !is ScreenState.OnlyhavenSavedCreators &&
+                            currentScreen !is ScreenState.Kanime &&
+                            currentScreen !is ScreenState.KanimeCatalog &&
+                            currentScreen !is ScreenState.KanimeEpisodes &&
+                            !isChaturbateSubScreen &&
+                            !isSettingsSubScreen
+
+                        val isHazeEnabled = shouldShowBottomBar && currentSettings.navBarBlurDp > 0
+
                         AnimatedContent(
                             targetState = currentScreen,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clipToBounds()
-                                .haze(hazeState),
+                                .let { if (isHazeEnabled) it.haze(hazeState) else it },
                             transitionSpec = {
                                 val latestDirection = viewModel.navDirection.value
                                 val isBack = latestDirection == MainViewModel.NavigationDirection.BACK
@@ -650,26 +695,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 else -> ""
                             }
                         }
-
-                        val isChaturbateSubScreen = currentScreen is ScreenState.Chaturbate &&
-                            (activeChaturbateLiveRoom != null || isChaturbateShowingSavedOnly)
-
-                        val isSettingsSubScreen = currentScreen is ScreenState.Settings &&
-                            activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
-
-                        val shouldShowBottomBar = activeVideo == null &&
-                            currentScreen !is ScreenState.AddEditLink &&
-                            currentScreen !is ScreenState.Photoset &&
-                            currentScreen !is ScreenState.Pornhub &&
-                            currentScreen !is ScreenState.OnlyhavenCreatorsFeed &&
-                            currentScreen !is ScreenState.OnlyhavenPopularPosts &&
-                            currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
-                            currentScreen !is ScreenState.OnlyhavenSavedCreators &&
-                            currentScreen !is ScreenState.Kanime &&
-                            currentScreen !is ScreenState.KanimeCatalog &&
-                            currentScreen !is ScreenState.KanimeEpisodes &&
-                            !isChaturbateSubScreen &&
-                            !isSettingsSubScreen
 
                         AnimatedVisibility(
                             visible = shouldShowBottomBar,
@@ -963,5 +988,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                     }
                 }
             }
+    }
     }
 }

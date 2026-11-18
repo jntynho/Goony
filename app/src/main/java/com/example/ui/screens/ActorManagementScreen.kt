@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -175,37 +179,25 @@ fun ActorManagementScreen(
                         )
                     }
 
-                    Box {
-                        IconButton(
-                            onClick = { showSortMenu = true },
-                            modifier = Modifier.testTag("sort_actors_button")
-                        ) {
+                    IconButton(
+                        onClick = { showSortMenu = true },
+                        modifier = Modifier.testTag("sort_actors_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = appIcon(AppIconRole.SORT),
                                 contentDescription = "Sort",
                                 tint = palette.textPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
-                        }
-
-                        com.example.ui.components.VaultSortDropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            val actorSortOptions = listOf(
-                                ManagementSortOption.NAME_AZ to "A - Z",
-                                ManagementSortOption.NAME_ZA to "Z - A",
-                                ManagementSortOption.NEWEST to "New",
-                                ManagementSortOption.OLDEST to "Old"
-                            )
-                            actorSortOptions.forEach { (option, label) ->
-                                com.example.ui.components.VaultSortDropdownItem(
-                                    label = label,
-                                    isSelected = sortOption == option,
-                                    onClick = {
-                                        viewModel.actorManagementSort.value = option
-                                        showSortMenu = false
-                                    }
+                            if (sortOption != ManagementSortOption.NAME_AZ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.textPrimary)
                                 )
                             }
                         }
@@ -426,6 +418,126 @@ fun ActorManagementScreen(
                             thickness = 0.5.dp,
                             modifier = Modifier.padding(start = 86.dp, end = 16.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSortMenu) {
+        val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSortMenu = false },
+            sheetState = sortSheetState,
+            containerColor = palette.dialogBg,
+            contentColor = palette.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 4.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.border.copy(alpha = 0.85f))
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 6.dp, bottom = 20.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Sort",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                    AnimatedVisibility(
+                        visible = sortOption != ManagementSortOption.NAME_AZ,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(150))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .defaultMinSize(minWidth = 48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    viewModel.setActorManagementSort(ManagementSortOption.NAME_AZ)
+                                    showSortMenu = false
+                                }
+                                .padding(horizontal = 12.dp)
+                                .testTag("actors_management_reset_sort_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Reset",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                val actorSortOptions = listOf(
+                    ManagementSortOption.NAME_AZ to "A - Z",
+                    ManagementSortOption.NAME_ZA to "Z - A",
+                    ManagementSortOption.NEWEST to "New",
+                    ManagementSortOption.OLDEST to "Old"
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    actorSortOptions.forEach { (option, label) ->
+                        val isSelected = sortOption == option
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
+                                )
+                                .clickable {
+                                    viewModel.setActorManagementSort(option)
+                                    showSortMenu = false
+                                }
+                                .defaultMinSize(minHeight = 48.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("actors_management_sort_${option.name.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 15.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) accent else palette.textPrimary
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                    contentDescription = "Selected",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

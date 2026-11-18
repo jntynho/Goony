@@ -67,6 +67,7 @@ data class StudioCircleBgResolution(
 object StudioLogoContrastAnalyzer {
 
     private val autoBgCache = ConcurrentHashMap<String, Color>()
+    private val inFlightUrlTasks = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Color>>()
 
     fun getCachedAutoColor(key: String): Color? = autoBgCache[key]
 
@@ -204,34 +205,48 @@ object StudioLogoContrastAnalyzer {
 
         autoBgCache[cleanUrl]?.let { return it }
 
-        val computed = withContext(Dispatchers.IO) {
-            try {
-                val request = ImageRequest.Builder(context)
-                    .data(cleanUrl)
-                    .size(96, 96)
-                    .precision(Precision.INEXACT)
-                    .allowHardware(false)
-                    .build()
-                val result = context.imageLoader.execute(request)
-                if (result is SuccessResult) {
-                    val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
-                        ?: result.drawable.toBitmap(
-                            width = result.drawable.intrinsicWidth.coerceIn(1, 96),
-                            height = result.drawable.intrinsicHeight.coerceIn(1, 96),
-                            config = Bitmap.Config.ARGB_8888
-                        )
-                    withContext(Dispatchers.Default) {
-                        analyzeBitmap(bitmap)
+        val newDeferred = kotlinx.coroutines.CompletableDeferred<Color>()
+        val existing = inFlightUrlTasks.putIfAbsent(cleanUrl, newDeferred)
+        if (existing != null) {
+            return existing.await()
+        }
+
+        try {
+            val computed = withContext(Dispatchers.IO) {
+                try {
+                    val request = ImageRequest.Builder(context.applicationContext)
+                        .data(cleanUrl)
+                        .size(96, 96)
+                        .precision(Precision.INEXACT)
+                        .allowHardware(false)
+                        .build()
+                    val result = context.applicationContext.imageLoader.execute(request)
+                    if (result is SuccessResult) {
+                        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+                            ?: result.drawable.toBitmap(
+                                width = result.drawable.intrinsicWidth.coerceIn(1, 96),
+                                height = result.drawable.intrinsicHeight.coerceIn(1, 96),
+                                config = Bitmap.Config.ARGB_8888
+                            )
+                        withContext(Dispatchers.Default) {
+                            analyzeBitmap(bitmap)
+                        }
+                    } else {
+                        Color.Black
                     }
-                } else {
+                } catch (_: Exception) {
                     Color.Black
                 }
-            } catch (_: Exception) {
-                Color.Black
             }
+            autoBgCache[cleanUrl] = computed
+            newDeferred.complete(computed)
+            return computed
+        } catch (t: Throwable) {
+            newDeferred.complete(Color.Black)
+            throw t
+        } finally {
+            inFlightUrlTasks.remove(cleanUrl, newDeferred)
         }
-        autoBgCache[cleanUrl] = computed
-        return computed
     }
 
     suspend fun resolveForDrawable(
@@ -297,7 +312,8 @@ fun rememberResolvedStudioCircleBackground(
         mutableStateOf(cached ?: Color.Black)
     }
 
-    LaunchedEffect(cleanUrl, fallbackDrawableRes) {
+    LaunchedEffect(cleanUrl, fallbackDrawableRes, hasManual) {
+        if (hasManual) return@LaunchedEffect
         when {
             cleanUrl.isNotEmpty() -> {
                 autoColor = StudioLogoContrastAnalyzer.resolveForUrl(context, cleanUrl)

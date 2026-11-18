@@ -76,6 +76,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.example.data.util.VaultSnapshotReason
 import com.example.network.SupabaseSyncService
 import com.example.ui.SupabaseSyncUiState
 import com.example.ui.theme.LocalAccentColor
@@ -292,6 +293,14 @@ fun DataBackupSection(
     onSupabaseRestoreNow: () -> Unit = {},
     onToggleSupabaseAutoSync: (Boolean) -> Unit = {},
     onRefreshBackupEstimate: () -> Unit = {},
+    onRetryCloudVerification: () -> Unit = {},
+    onResolveConflictSmartMerge: () -> Unit = {},
+    onResolveConflictRestore: () -> Unit = {},
+    onResolveConflictOverwrite: () -> Unit = {},
+    onDismissConflictPrompt: () -> Unit = {},
+    onCreateManualSnapshot: () -> Unit = {},
+    onRestoreSnapshot: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteSnapshot: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
@@ -324,6 +333,7 @@ fun DataBackupSection(
     var otpCodeInput by remember { mutableStateOf("") }
     var showManualVerifyBox by remember { mutableStateOf(false) }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
+    var showSnapshotsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(isSignUpMode) {
         if (isSignUpMode) {
@@ -613,6 +623,501 @@ fun DataBackupSection(
                 }
             }
         )
+    }
+
+    val conflictPrompt = supabaseSyncState.pendingConflictPrompt
+    if (conflictPrompt != null) {
+        val warningColor = Color(0xFFFF9F0A)
+        val cloudDateText = if (conflictPrompt.remoteUpdatedAtMs > 0L) {
+            SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(conflictPrompt.remoteUpdatedAtMs))
+        } else {
+            "Existing backup"
+        }
+        val cloudSizeText = if (conflictPrompt.remoteCompressedBytes > 0) {
+            CloudBackupCodec.formatByteSize(conflictPrompt.remoteCompressedBytes)
+        } else {
+            "-"
+        }
+        val onAccentColor = if (accent.luminance() > 0.65f) Color(0xFF111418) else Color.White
+
+        Dialog(
+            onDismissRequest = onDismissConflictPrompt,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp)
+                    .vaultTopGlow(glowColor = warningColor)
+                    .testTag("supabase_conflict_dialog"),
+                shape = VaultDialogShape,
+                color = palette.dialogBg,
+                tonalElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(warningColor.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.WARNING),
+                                contentDescription = null,
+                                tint = warningColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Protect Cloud Backup",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "Overwrite prevented to keep data safe",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = conflictPrompt.reason,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = palette.textSecondary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = subtleSurfaceColor,
+                            border = BorderStroke(1.dp, palette.border.copy(alpha = 0.28f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "This Device",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textSecondary
+                                )
+                                Text(
+                                    text = "${conflictPrompt.localRealItemsCount} custom items",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "${conflictPrompt.localItemsCount} total incl. samples",
+                                    fontSize = 11.sp,
+                                    color = palette.textMuted
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = accent.copy(alpha = if (isLight) 0.08f else 0.14f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Cloud Backup",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accent
+                                )
+                                Text(
+                                    text = "${conflictPrompt.remoteItemsCount} items",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "$cloudDateText • $cloudSizeText",
+                                    fontSize = 11.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onResolveConflictSmartMerge,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("supabase_conflict_smart_merge_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = onAccentColor
+                        )
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.CLOUD_SYNC),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Smart Merge & Sync (Recommended)",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onResolveConflictRestore,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("supabase_conflict_restore_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.CLOUD_DOWNLOAD),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Restore Cloud Backup First",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = onDismissConflictPrompt,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("supabase_conflict_cancel_button")
+                        ) {
+                            Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
+                        }
+
+                        TextButton(
+                            onClick = onResolveConflictOverwrite,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("supabase_conflict_overwrite_button")
+                        ) {
+                            Text(
+                                text = "Overwrite Cloud",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSnapshotsDialog) {
+        val snapshots = supabaseSyncState.availableSnapshots
+        val isBusySnap = supabaseSyncState.isRestoring || supabaseSyncState.isSyncing
+        val onAccentSnapColor = if (accent.luminance() > 0.65f) Color(0xFF111418) else Color.White
+
+        Dialog(
+            onDismissRequest = { showSnapshotsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 500.dp)
+                    .heightIn(max = 620.dp)
+                    .vaultTopGlow(glowColor = accent)
+                    .testTag("supabase_snapshots_dialog"),
+                shape = VaultDialogShape,
+                color = palette.dialogBg,
+                tonalElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.HISTORY),
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Restore History",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "${snapshots.size} saved backup snapshots",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showSnapshotsDialog = false },
+                            modifier = Modifier.testTag("supabase_snapshots_close_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                contentDescription = "Close snapshots dialog",
+                                tint = palette.textSecondary
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onCreateManualSnapshot,
+                        enabled = !isBusySnap,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("supabase_create_snapshot_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = onAccentSnapColor
+                        )
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.ADD_CIRCLE),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Save Restore Point Now",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (snapshots.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = subtleSurfaceColor,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.HISTORY),
+                                        contentDescription = null,
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "No snapshots saved yet",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = "Automatic safety snapshots are created before uploads, restores, and smart merges.",
+                                        fontSize = 12.sp,
+                                        color = palette.textSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        } else {
+                            snapshots.forEach { snap ->
+                                val snapDate = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.US)
+                                    .format(Date(snap.createdAtMs))
+                                val snapSize = CloudBackupCodec.formatByteSize(snap.compressedBytes)
+                                val sourceBadgeColor = if (snap.source == "CLOUD") accent else greenColor
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = subtleSurfaceColor,
+                                    border = BorderStroke(1.dp, palette.border.copy(alpha = 0.24f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = sourceBadgeColor.copy(alpha = 0.14f)
+                                                    ) {
+                                                        Text(
+                                                            text = snap.source,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = sourceBadgeColor,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = VaultSnapshotReason.labelFor(snap.reason),
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = palette.textPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(3.dp))
+                                                Text(
+                                                    text = snapDate,
+                                                    fontSize = 11.5.sp,
+                                                    color = palette.textSecondary
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { onDeleteSnapshot(snap.id) },
+                                                enabled = !isBusySnap,
+                                                modifier = Modifier.testTag("supabase_snapshot_delete_${snap.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.DELETE),
+                                                    contentDescription = "Delete snapshot",
+                                                    tint = palette.textMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "${snap.itemsCount} items ($snapSize) • ${snap.linksCount} scenes, ${snap.actorsCount} actors, ${snap.studiosCount} studios",
+                                            fontSize = 11.5.sp,
+                                            color = palette.textSecondary
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    showSnapshotsDialog = false
+                                                    onRestoreSnapshot(snap.id, true)
+                                                },
+                                                enabled = !isBusySnap,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("supabase_snapshot_merge_${snap.id}"),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Smart Merge",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+
+                                            OutlinedButton(
+                                                onClick = {
+                                                    showSnapshotsDialog = false
+                                                    onRestoreSnapshot(snap.id, false)
+                                                },
+                                                enabled = !isBusySnap,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("supabase_snapshot_restore_${snap.id}"),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, accent.copy(alpha = 0.38f))
+                                            ) {
+                                                Text(
+                                                    text = "Exact Restore",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = accent
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val currentDeleteMode = activeDeleteMode
@@ -1845,8 +2350,12 @@ fun DataBackupSection(
                                             maxLines = 1
                                         )
                                         Text(
-                                            text = cloudSizeLabel,
-                                            fontSize = 16.sp,
+                                            text = if (supabaseSyncState.cloudItemsCount > 0) {
+                                                "$cloudSizeLabel • ${supabaseSyncState.cloudItemsCount}"
+                                            } else {
+                                                cloudSizeLabel
+                                            },
+                                            fontSize = 15.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = palette.textPrimary,
                                             maxLines = 1,
@@ -1875,7 +2384,11 @@ fun DataBackupSection(
                                                     .size(6.dp)
                                                     .clip(CircleShape)
                                                     .background(
-                                                        if (supabaseSyncState.lastSyncAt > 0L) greenColor else palette.textMuted
+                                                        when {
+                                                            supabaseSyncState.isSyncBlockedByProtection -> Color(0xFFFF9F0A)
+                                                            supabaseSyncState.lastSyncAt > 0L -> greenColor
+                                                            else -> palette.textMuted
+                                                        }
                                                     )
                                             )
                                             Text(
@@ -1895,6 +2408,90 @@ fun DataBackupSection(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                }
+                            }
+
+                            val warningOrange = Color(0xFFFF9F0A)
+                            if (supabaseSyncState.isSyncBlockedByProtection) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = warningOrange.copy(alpha = if (isLight) 0.12f else 0.16f),
+                                    border = BorderStroke(1.dp, warningOrange.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("supabase_protection_paused_banner")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.WARNING),
+                                                contentDescription = null,
+                                                tint = warningOrange,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = supabaseSyncState.protectionBannerMessage
+                                                    ?: "Auto Sync paused to protect your cloud backup until verified.",
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
+                                                color = palette.textPrimary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        Button(
+                                            onClick = onRetryCloudVerification,
+                                            enabled = !isBusy,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = warningOrange,
+                                                contentColor = Color(0xFF111418)
+                                            ),
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp)
+                                                .testTag("supabase_retry_verification_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.REFRESH),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Verify & Restore Cloud",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (supabaseSyncState.isCloudHydrated) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.VERIFIED),
+                                        contentDescription = null,
+                                        tint = greenColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Anti-Wipe Protection Active • Auto snapshots enabled",
+                                        fontSize = 11.5.sp,
+                                        color = palette.textSecondary
+                                    )
                                 }
                             }
 
@@ -2089,6 +2686,61 @@ fun DataBackupSection(
                                 onCheckedChange = onToggleSupabaseAutoSync,
                                 colors = museSwitchColors(),
                                 modifier = Modifier.testTag("supabase_auto_sync_switch")
+                            )
+                        }
+
+                        // Restore History (Snapshots) Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .clickable(enabled = !isBusy) { showSnapshotsDialog = true }
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                                .testTag("supabase_snapshots_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.HISTORY),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Restore History (Snapshots)",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.textPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "${supabaseSyncState.availableSnapshots.size} saved restore points",
+                                        fontSize = 11.5.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
+                                contentDescription = "Open restore history",
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
 

@@ -33,6 +33,7 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Full 2-column grid view for Home Search Scene results (StashDB 16:9 or JAVStash 545:366),
@@ -103,10 +104,17 @@ fun HomeSearchScenesScreen(
 
     LaunchedEffect(gridState, displayedScenes.isNotEmpty(), isSearchLoading) {
         if (displayedScenes.isNotEmpty() && !isSearchLoading) {
-            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                .collect { (index, offset) ->
-                    viewModel.saveScrollPosition(filterKey, index, offset)
+            snapshotFlow {
+                val idx = gridState.firstVisibleItemIndex
+                val off = if (gridState.isScrollInProgress) {
+                    (gridState.firstVisibleItemScrollOffset / 32) * 32
+                } else {
+                    gridState.firstVisibleItemScrollOffset
                 }
+                idx to off
+            }.distinctUntilChanged().collect { (index, offset) ->
+                viewModel.saveScrollPosition(filterKey, index, offset)
+            }
         }
     }
 

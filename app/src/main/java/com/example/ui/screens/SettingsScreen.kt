@@ -817,10 +817,18 @@ fun SettingsScreen(
                             onVerifySupabasePassword = { pwd -> viewModel.verifySupabaseAccountPassword(pwd) },
                             onDeleteAllSupabaseCloudData = { verifiedPwd -> viewModel.deleteAllSupabaseCloudData(verifiedPwd) },
                             onDeleteSupabaseAccount = { verifiedPwd -> viewModel.deleteSupabaseAccount(verifiedPwd) },
-                            onSupabaseSyncNow = { viewModel.syncToSupabaseNow(forceUpload = true) },
+                            onSupabaseSyncNow = { viewModel.requestManualSupabaseUpload() },
                             onSupabaseRestoreNow = { viewModel.restoreFromSupabaseNow() },
                             onToggleSupabaseAutoSync = { enabled -> viewModel.setSupabaseAutoSync(enabled) },
-                            onRefreshBackupEstimate = { viewModel.refreshBackupSizeEstimate() }
+                            onRefreshBackupEstimate = { viewModel.refreshBackupSizeEstimate() },
+                            onRetryCloudVerification = { viewModel.retryCloudVerificationAndSync() },
+                            onResolveConflictSmartMerge = { viewModel.resolveSupabaseConflictSmartMerge() },
+                            onResolveConflictRestore = { viewModel.resolveSupabaseConflictRestore() },
+                            onResolveConflictOverwrite = { viewModel.resolveSupabaseConflictOverwrite() },
+                            onDismissConflictPrompt = { viewModel.dismissSupabaseConflictPrompt() },
+                            onCreateManualSnapshot = { viewModel.createManualSnapshotNow() },
+                            onRestoreSnapshot = { snapshotId, smartMerge -> viewModel.restoreSnapshotById(snapshotId, smartMerge) },
+                            onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) }
                         )
                     }
                     SettingsSection.SAMPLE_DATA -> {

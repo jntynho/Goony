@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -242,10 +244,17 @@ fun HomeScreen(
 
     LaunchedEffect(verticalListState, isSearchMode, activeCatalogIds.isNotEmpty()) {
         if (!isSearchMode && activeCatalogIds.isNotEmpty()) {
-            snapshotFlow { verticalListState.firstVisibleItemIndex to verticalListState.firstVisibleItemScrollOffset }
-                .collect { (index, offset) ->
-                    viewModel.saveScrollPosition(verticalScrollKey, index, offset)
+            snapshotFlow {
+                val idx = verticalListState.firstVisibleItemIndex
+                val off = if (verticalListState.isScrollInProgress) {
+                    (verticalListState.firstVisibleItemScrollOffset / 32) * 32
+                } else {
+                    verticalListState.firstVisibleItemScrollOffset
                 }
+                idx to off
+            }.distinctUntilChanged().collect { (index, offset) ->
+                viewModel.saveScrollPosition(verticalScrollKey, index, offset)
+            }
         }
     }
 
@@ -535,7 +544,8 @@ fun HomeScreen(
                                     val isActorLoading = loadingCatalogIds.contains(actor.name)
                                     val sectionTag = "home_saved_actor_${actor.name.hashCode()}"
                                     if (actorScenes.isNotEmpty() || isActorLoading) {
-                                        val actorSortLabel = when (viewModel.getActorScreenCache(actor.stashDbId.orEmpty().ifBlank { actor.name })?.sortMode) {
+                                        val actorSortLabel = when (viewModel.getActorSortModeForHome(actor)) {
+                                            com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
                                             com.example.network.StashSceneSortMode.TRENDING -> "Trending"
                                             com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
                                             com.example.network.StashSceneSortMode.TITLE -> "Title"
@@ -605,7 +615,8 @@ fun HomeScreen(
                                     val isStudioLoading = loadingCatalogIds.contains(studio.name)
                                     val sectionTag = "home_saved_studio_${studio.name.hashCode()}"
                                     if (studioScenes.isNotEmpty() || isStudioLoading) {
-                                        val studioSortLabel = when (viewModel.getStudioScreenCache(studio.stashDbId.orEmpty().ifBlank { studio.name })?.sortMode) {
+                                        val studioSortLabel = when (viewModel.getStudioSortModeForHome(studio)) {
+                                            com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
                                             com.example.network.StashSceneSortMode.TRENDING -> "Trending"
                                             com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
                                             com.example.network.StashSceneSortMode.TITLE -> "Title"
@@ -764,64 +775,113 @@ fun HomeScreen(
 
                 LaunchedEffect(searchVerticalListState, isHomeSearchLoading, isPendingDebounce, homeSearchExecutedQuery) {
                     if (!isHomeSearchLoading && !isPendingDebounce && homeSearchExecutedQuery.isNotEmpty()) {
-                        snapshotFlow { searchVerticalListState.firstVisibleItemIndex to searchVerticalListState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_vertical", idx, off)
+                        snapshotFlow {
+                            val idx = searchVerticalListState.firstVisibleItemIndex
+                            val off = if (searchVerticalListState.isScrollInProgress) {
+                                (searchVerticalListState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchVerticalListState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_vertical", idx, off)
+                        }
                     }
                 }
 
                 LaunchedEffect(searchActorRowState, homeSearchActors.isNotEmpty(), isHomeSearchLoading) {
                     if (homeSearchActors.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow { searchActorRowState.firstVisibleItemIndex to searchActorRowState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_row_actor", idx, off)
+                        snapshotFlow {
+                            val idx = searchActorRowState.firstVisibleItemIndex
+                            val off = if (searchActorRowState.isScrollInProgress) {
+                                (searchActorRowState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchActorRowState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_row_actor", idx, off)
+                        }
                     }
                 }
 
                 LaunchedEffect(searchJavActorRowState, homeSearchJavActors.isNotEmpty(), isHomeSearchLoading) {
                     if (homeSearchJavActors.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow { searchJavActorRowState.firstVisibleItemIndex to searchJavActorRowState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_row_jav_actor", idx, off)
+                        snapshotFlow {
+                            val idx = searchJavActorRowState.firstVisibleItemIndex
+                            val off = if (searchJavActorRowState.isScrollInProgress) {
+                                (searchJavActorRowState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchJavActorRowState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_row_jav_actor", idx, off)
+                        }
                     }
                 }
 
                 LaunchedEffect(searchStudioRowState, homeSearchStudios.isNotEmpty(), isHomeSearchLoading) {
                     if (homeSearchStudios.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow { searchStudioRowState.firstVisibleItemIndex to searchStudioRowState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_row_studio", idx, off)
+                        snapshotFlow {
+                            val idx = searchStudioRowState.firstVisibleItemIndex
+                            val off = if (searchStudioRowState.isScrollInProgress) {
+                                (searchStudioRowState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchStudioRowState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_row_studio", idx, off)
+                        }
                     }
                 }
 
                 LaunchedEffect(searchJavStudioRowState, homeSearchJavStudios.isNotEmpty(), isHomeSearchLoading) {
                     if (homeSearchJavStudios.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow { searchJavStudioRowState.firstVisibleItemIndex to searchJavStudioRowState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_row_jav_studio", idx, off)
+                        snapshotFlow {
+                            val idx = searchJavStudioRowState.firstVisibleItemIndex
+                            val off = if (searchJavStudioRowState.isScrollInProgress) {
+                                (searchJavStudioRowState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchJavStudioRowState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_row_jav_studio", idx, off)
+                        }
                     }
                 }
 
                 LaunchedEffect(searchSceneRowState, homeSearchScenes.isNotEmpty(), isHomeSearchLoading) {
                     if (homeSearchScenes.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow { searchSceneRowState.firstVisibleItemIndex to searchSceneRowState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_row_scene", idx, off)
+                        snapshotFlow {
+                            val idx = searchSceneRowState.firstVisibleItemIndex
+                            val off = if (searchSceneRowState.isScrollInProgress) {
+                                (searchSceneRowState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchSceneRowState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_row_scene", idx, off)
+                        }
                     }
                 }
 
                 LaunchedEffect(searchJavSceneRowState, homeSearchJavScenes.isNotEmpty(), isHomeSearchLoading) {
                     if (homeSearchJavScenes.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow { searchJavSceneRowState.firstVisibleItemIndex to searchJavSceneRowState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) ->
-                                viewModel.saveScrollPosition("home_search_row_jav_scene", idx, off)
+                        snapshotFlow {
+                            val idx = searchJavSceneRowState.firstVisibleItemIndex
+                            val off = if (searchJavSceneRowState.isScrollInProgress) {
+                                (searchJavSceneRowState.firstVisibleItemScrollOffset / 32) * 32
+                            } else {
+                                searchJavSceneRowState.firstVisibleItemScrollOffset
                             }
+                            idx to off
+                        }.distinctUntilChanged().collect { (idx, off) ->
+                            viewModel.saveScrollPosition("home_search_row_jav_scene", idx, off)
+                        }
                     }
                 }
 
@@ -1435,10 +1495,17 @@ private fun HomeCatalogCarouselSection(
     if (onSaveScroll != null) {
         LaunchedEffect(rowState, isLoading, scenes.isNotEmpty()) {
             if (!isLoading && scenes.isNotEmpty()) {
-                snapshotFlow { rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset }
-                    .collect { (index, offset) ->
-                        onSaveScroll(index, offset)
+                snapshotFlow {
+                    val idx = rowState.firstVisibleItemIndex
+                    val off = if (rowState.isScrollInProgress) {
+                        (rowState.firstVisibleItemScrollOffset / 32) * 32
+                    } else {
+                        rowState.firstVisibleItemScrollOffset
                     }
+                    idx to off
+                }.distinctUntilChanged().collect { (index, offset) ->
+                    onSaveScroll(index, offset)
+                }
             }
         }
     }
@@ -2030,14 +2097,19 @@ fun CompactCatalogLinkCard(
                         }
 
                         if (coverUrl.isNotEmpty() && !isImageError) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
+                            val coverImageRequest = remember(context, coverUrl, scene.isJavStash) {
+                                ImageRequest.Builder(context)
                                     .data(coverUrl)
                                     .crossfade(false)
+                                    .size(640, if (scene.isJavStash) 430 else 360)
+                                    .precision(coil.size.Precision.INEXACT)
                                     .allowHardware(true)
                                     .memoryCacheKey(coverUrl)
                                     .diskCacheKey(coverUrl)
-                                    .build(),
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = coverImageRequest,
                                 contentDescription = scene.title,
                                 contentScale = ContentScale.Crop,
                                 onSuccess = {
@@ -2470,13 +2542,6 @@ fun LandscapeCardStudioLogoBadge(
     val clampedX = config.xPos.coerceIn(0f, 1f)
     val clampedY = config.yPos.coerceIn(0f, 1f)
 
-    val cornerAlignment = remember(clampedX, clampedY) {
-        androidx.compose.ui.BiasAlignment(
-            horizontalBias = (clampedX * 2f) - 1f,
-            verticalBias = (clampedY * 2f) - 1f
-        )
-    }
-
     val cornerTransformOrigin = remember(clampedX, clampedY) {
         androidx.compose.ui.graphics.TransformOrigin(clampedX, clampedY)
     }
@@ -2495,89 +2560,94 @@ fun LandscapeCardStudioLogoBadge(
         2.5f
     }
 
-    BoxWithConstraints(
+    val haloPassAlpha = (0.38f * clampedShadowIntensity).coerceIn(0.05f, 0.48f)
+    val haloColorFilter = remember(haloPassAlpha) {
+        androidx.compose.ui.graphics.ColorFilter.tint(
+            color = Color.Black.copy(alpha = haloPassAlpha),
+            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn
+        )
+    }
+
+    val contactAlpha = (0.80f * clampedShadowIntensity).coerceIn(0.06f, 0.92f)
+    val contactColorFilter = remember(contactAlpha) {
+        androidx.compose.ui.graphics.ColorFilter.tint(
+            color = Color.Black.copy(alpha = contactAlpha),
+            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn
+        )
+    }
+
+    Box(
         modifier = modifier.clipToBounds()
     ) {
-        // True proportional padding (3.2% card width, 3.8% card height) without arbitrary minimum clamping,
-        // guaranteeing that preview dialog cards (320dp+) and real feed cards (224dp) have identical relative geometry!
-        val padH = maxWidth * 0.032f
-        val padV = maxHeight * 0.038f
-        val innerW = (maxWidth - padH * 2).coerceAtLeast(10.dp)
-        val innerH = (maxHeight - padV * 2).coerceAtLeast(10.dp)
-
-        // Frame containment and proportional scaling across the entire slider range
-        val maxAllowedW = innerW * 0.70f
-        val maxAllowedH = innerH * 0.55f
-        val targetMaxW = (innerW * 0.32f * clampedScale).coerceIn(2.dp, maxAllowedW)
-        val targetMaxH = (innerH * 0.25f * clampedScale).coerceIn(2.dp, maxAllowedH)
-
-        val fittedWidth: androidx.compose.ui.unit.Dp
-        val fittedHeight: androidx.compose.ui.unit.Dp
-        if (targetMaxW / effectiveAspectRatio <= targetMaxH) {
-            fittedWidth = targetMaxW
-            fittedHeight = (targetMaxW / effectiveAspectRatio).coerceAtLeast(1.dp)
-        } else {
-            fittedHeight = targetMaxH
-            fittedWidth = (targetMaxH * effectiveAspectRatio).coerceAtLeast(1.dp)
-        }
-
-        // Proportional factor so shadow spread/blur scales naturally with card size & 1%..160% logo size
-        val sizeScaleFactor = (fittedHeight.value / 26f).coerceIn(0.10f, 1.35f)
-
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = padH, vertical = padV)
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(cornerAlignment)
-                .size(width = fittedWidth, height = fittedHeight)
+                .layout { measurable, constraints ->
+                    val cardW = constraints.maxWidth.toFloat()
+                    val cardH = constraints.maxHeight.toFloat()
+                    val padH = cardW * 0.032f
+                    val padV = cardH * 0.038f
+                    val minInnerPx = 10.dp.toPx()
+                    val innerW = (cardW - padH * 2f).coerceAtLeast(minInnerPx)
+                    val innerH = (cardH - padV * 2f).coerceAtLeast(minInnerPx)
+
+                    val maxAllowedW = innerW * 0.70f
+                    val maxAllowedH = innerH * 0.55f
+                    val minTargetPx = 2.dp.toPx()
+                    val targetMaxW = (innerW * 0.32f * clampedScale).coerceIn(minTargetPx, maxAllowedW)
+                    val targetMaxH = (innerH * 0.25f * clampedScale).coerceIn(minTargetPx, maxAllowedH)
+                    val minFittedPx = 1.dp.toPx()
+
+                    val fittedW: Float
+                    val fittedH: Float
+                    if (targetMaxW / effectiveAspectRatio <= targetMaxH) {
+                        fittedW = targetMaxW
+                        fittedH = (targetMaxW / effectiveAspectRatio).coerceAtLeast(minFittedPx)
+                    } else {
+                        fittedH = targetMaxH
+                        fittedW = (targetMaxH * effectiveAspectRatio).coerceAtLeast(minFittedPx)
+                    }
+
+                    val wInt = fittedW.toInt().coerceAtLeast(1)
+                    val hInt = fittedH.toInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(wInt, hInt))
+                    val x = (padH + (innerW - wInt) * clampedX).toInt()
+                    val y = (padV + (innerH - hInt) * clampedY).toInt()
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.placeRelative(x, y)
+                    }
+                }
                 .graphicsLayer {
                     val entranceScale = if (wasReadyInitially) 1f else (0.94f + (0.06f * revealProgress))
                     alpha = effectiveAlpha
                     scaleX = entranceScale
                     scaleY = entranceScale
                     transformOrigin = cornerTransformOrigin
-                    // Offscreen compositing prevents black shadow layers from bleeding through the foreground logo during fade/scroll
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                 },
             contentAlignment = Alignment.Center
         ) {
             if (activePainter != null) {
-                // 1. True PNG-Alpha Silhouette Shadow Layer (Black by default, unclipped around letters)
                 if (clampedShadowIntensity > 0.01f) {
-                    val spreadDp = ((0.7f + (2.0f * clampedShadowIntensity)) * sizeScaleFactor).dp
-                    val diagDp = spreadDp * 0.71f
-                    val dropOffsetY = ((0.6f + (1.4f * clampedShadowIntensity)) * sizeScaleFactor).dp
-                    val blurRadiusDp = ((2.0f + (6.5f * clampedShadowIntensity)) * sizeScaleFactor).dp
-                    val shadowBleedDp = (blurRadiusDp + spreadDp + 4.dp).coerceAtLeast(4.dp)
-
-                    val haloPassAlpha = (0.25f * clampedShadowIntensity).coerceIn(0.03f, 0.32f)
-                    val haloColorFilter = remember(haloPassAlpha) {
-                        androidx.compose.ui.graphics.ColorFilter.tint(
-                            color = Color.Black.copy(alpha = haloPassAlpha),
-                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn
-                        )
-                    }
-
-                    val contactAlpha = (0.80f * clampedShadowIntensity).coerceIn(0.06f, 0.92f)
-                    val contactColorFilter = remember(contactAlpha) {
-                        androidx.compose.ui.graphics.ColorFilter.tint(
-                            color = Color.Black.copy(alpha = contactAlpha),
-                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn
-                        )
-                    }
-
-                    // Single-Canvas Blurred PNG Silhouette Halo with explicit shadowBleed margin so BlurEffect never clips at logo edges
+                    // 1. Blurred PNG Silhouette Halo (4-pass instead of 8-pass, zero BoxWithConstraints subcomposition)
                     androidx.compose.foundation.Canvas(
                         modifier = Modifier
-                            .requiredSize(
-                                width = fittedWidth + shadowBleedDp * 2,
-                                height = fittedHeight + shadowBleedDp * 2
-                            )
+                            .layout { measurable, constraints ->
+                                val fittedHeightDp = constraints.maxHeight.toDp().value
+                                val sizeScaleFactor = (fittedHeightDp / 26f).coerceIn(0.10f, 1.35f)
+                                val spreadDp = ((0.7f + (2.0f * clampedShadowIntensity)) * sizeScaleFactor).dp
+                                val blurRadiusDp = ((2.0f + (6.5f * clampedShadowIntensity)) * sizeScaleFactor).dp
+                                val shadowBleedPx = (blurRadiusDp + spreadDp + 4.dp).coerceAtLeast(4.dp).roundToPx()
+                                val totalW = (constraints.maxWidth + shadowBleedPx * 2).coerceAtLeast(1)
+                                val totalH = (constraints.maxHeight + shadowBleedPx * 2).coerceAtLeast(1)
+                                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(totalW, totalH))
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    placeable.place(-shadowBleedPx, -shadowBleedPx)
+                                }
+                            }
                             .graphicsLayer {
-                                val blurPx = blurRadiusDp.toPx().coerceAtLeast(0.8f)
+                                // Estimate sizeScaleFactor from canvas height minus bleed
+                                val approxScale = ((size.height / density) / 36f).coerceIn(0.10f, 1.35f)
+                                val blurPx = (((2.0f + (6.5f * clampedShadowIntensity)) * approxScale) * density).coerceAtLeast(0.8f)
                                 renderEffect = androidx.compose.ui.graphics.BlurEffect(
                                     radiusX = blurPx,
                                     radiusY = blurPx,
@@ -2585,16 +2655,19 @@ fun LandscapeCardStudioLogoBadge(
                                 )
                             }
                     ) {
-                        val bleedPx = shadowBleedDp.toPx()
+                        // Compute exact logoW / logoH from canvas size
+                        // Note: bleedPx matches layout calculation
+                        val approxScale = ((size.height / density) / 36f).coerceIn(0.10f, 1.35f)
+                        val spreadDp = ((0.7f + (2.0f * clampedShadowIntensity)) * approxScale).dp
+                        val blurRadiusDp = ((2.0f + (6.5f * clampedShadowIntensity)) * approxScale).dp
+                        val bleedPx = (blurRadiusDp + spreadDp + 4.dp).coerceAtLeast(4.dp).roundToPx().toFloat()
                         val logoW = (size.width - bleedPx * 2f).coerceAtLeast(1f)
                         val logoH = (size.height - bleedPx * 2f).coerceAtLeast(1f)
-                        val spPx = spreadDp.toPx()
-                        val dgPx = diagDp.toPx()
+                        val dgPx = spreadDp.toPx() * 0.82f
 
-                        // Compute ContentScale.Fit rect inside logoW x logoH
-                        val intrinsic = activePainter.intrinsicSize
-                        val (drawW, drawH) = if (intrinsic != androidx.compose.ui.geometry.Size.Unspecified && intrinsic.width > 0f && intrinsic.height > 0f) {
-                            val srcRatio = intrinsic.width / intrinsic.height
+                        val pIntrinsic = activePainter.intrinsicSize
+                        val (drawW, drawH) = if (pIntrinsic != androidx.compose.ui.geometry.Size.Unspecified && pIntrinsic.width > 0f && pIntrinsic.height > 0f) {
+                            val srcRatio = pIntrinsic.width / pIntrinsic.height
                             if (logoW / srcRatio <= logoH) {
                                 logoW to (logoW / srcRatio)
                             } else {
@@ -2608,10 +2681,6 @@ fun LandscapeCardStudioLogoBadge(
                         val drawSize = androidx.compose.ui.geometry.Size(drawW, drawH)
 
                         val offsets = arrayOf(
-                            -spPx to 0f,
-                            spPx to 0f,
-                            0f to -spPx,
-                            0f to spPx,
                             -dgPx to -dgPx,
                             dgPx to -dgPx,
                             -dgPx to dgPx,
@@ -2626,28 +2695,48 @@ fun LandscapeCardStudioLogoBadge(
                             drawContext.canvas.restore()
                         }
                     }
-
-                    // Directional contact drop shadow matching exact PNG alpha
-                    androidx.compose.foundation.Image(
-                        painter = activePainter,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        colorFilter = contactColorFilter,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .offset(x = 0.dp, y = dropOffsetY)
-                    )
                 }
 
-                // 2. Foreground Crisp Original PNG Logo
-                androidx.compose.foundation.Image(
-                    painter = activePainter,
-                    contentDescription = studioName ?: "Studio Logo",
-                    contentScale = ContentScale.Fit,
+                // 2. Contact Drop Shadow + Foreground Crisp Original PNG Logo in a single Canvas pass
+                androidx.compose.foundation.Canvas(
                     modifier = Modifier.fillMaxSize()
-                )
+                ) {
+                    val logoW = size.width
+                    val logoH = size.height
+                    val pIntrinsic = activePainter.intrinsicSize
+                    val (drawW, drawH) = if (pIntrinsic != androidx.compose.ui.geometry.Size.Unspecified && pIntrinsic.width > 0f && pIntrinsic.height > 0f) {
+                        val srcRatio = pIntrinsic.width / pIntrinsic.height
+                        if (logoW / srcRatio <= logoH) {
+                            logoW to (logoW / srcRatio)
+                        } else {
+                            (logoH * srcRatio) to logoH
+                        }
+                    } else {
+                        logoW to logoH
+                    }
+                    val baseLeft = (logoW - drawW) / 2f
+                    val baseTop = (logoH - drawH) / 2f
+                    val drawSize = androidx.compose.ui.geometry.Size(drawW, drawH)
+
+                    if (clampedShadowIntensity > 0.01f) {
+                        val sizeScaleFactor = ((logoH / density) / 26f).coerceIn(0.10f, 1.35f)
+                        val dropOffsetYPx = ((0.6f + (1.4f * clampedShadowIntensity)) * sizeScaleFactor).dp.toPx()
+                        drawContext.canvas.save()
+                        drawContext.canvas.translate(baseLeft, baseTop + dropOffsetYPx)
+                        with(activePainter) {
+                            draw(size = drawSize, alpha = 1f, colorFilter = contactColorFilter)
+                        }
+                        drawContext.canvas.restore()
+                    }
+
+                    drawContext.canvas.save()
+                    drawContext.canvas.translate(baseLeft, baseTop)
+                    with(activePainter) {
+                        draw(size = drawSize, alpha = 1f)
+                    }
+                    drawContext.canvas.restore()
+                }
             }
-        }
         }
     }
 }

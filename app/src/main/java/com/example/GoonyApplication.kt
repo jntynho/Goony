@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
 import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.data.util.SceneNotificationHelper
 import com.example.network.NetworkClient
 import com.example.network.StashDbApiService
@@ -24,11 +25,21 @@ class GoonyApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(applicationContext)
             .okHttpClient(NetworkClient.okHttpClient)
+            .memoryCache {
+                MemoryCache.Builder(applicationContext)
+                    .maxSizePercent(0.20)
+                    .build()
+            }
             .diskCache {
                 DiskCache.Builder()
                     .directory(applicationContext.cacheDir.resolve("image_cache_v2"))
+                    .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
+            .allowRgb565(true)
+            .allowHardware(true)
+            .respectCacheHeaders(false)
+            .bitmapFactoryMaxParallelism(4)
             .components {
                 add(HeifAvifGuardDecoderFactory())
                 add(SvgDecoder.Factory())

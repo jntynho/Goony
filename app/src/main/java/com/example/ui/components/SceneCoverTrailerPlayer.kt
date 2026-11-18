@@ -129,7 +129,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         "${scene.studioUrl.orEmpty()}|${scene.sceneUrls.joinToString(",") { it.url }}|${scene.title}|${scene.studioName.orEmpty()}|${scene.code.orEmpty()}|${scene.isJavStash}"
     }
 
-    // 1. Capture/extract trailer in the background upon entering the page
+    // 1. Capture/extract trailer in the background upon entering the page (after transition settles)
     LaunchedEffect(scene.id, currentCandidateSignature) {
         val cached = StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}")
         if (cached != null) {
@@ -147,6 +147,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         }
         attemptedCandidateSignature = currentCandidateSignature
         isExtracting = true
+        delay(260L)
         val extracted = StudioTrailerExtractor.extractTrailerForScene(
             context = context,
             scene = scene,
@@ -158,7 +159,10 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         isExtracting = false
     }
 
-    val trailerPlayer = remember(context) {
+    var trailerPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+
+    fun getOrCreateTrailerPlayer(): ExoPlayer {
+        trailerPlayer?.let { return it }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(1_500, 25_000, 250, 500)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -173,32 +177,45 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        ExoPlayer.Builder(context.applicationContext, renderersFactory)
+        return ExoPlayer.Builder(context.applicationContext, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, false)
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_ONE
                 playWhenReady = false
                 volume = if (TrailerAudioSessionState.isMuted) 0f else 1f
+            }.also { created ->
+                trailerPlayer = created
             }
     }
 
+    fun releaseTrailerPlayer() {
+        val player = trailerPlayer ?: return
+        trailerPlayer = null
+        try {
+            player.playWhenReady = false
+            player.stop()
+            player.clearVideoSurface()
+            player.release()
+        } catch (_: Exception) {}
+    }
+
     // Synchronously enforce pause if main video is active or trailer is not activated
-    if (!effectiveActivated && (trailerPlayer.playWhenReady || trailerPlayer.isPlaying)) {
-        trailerPlayer.playWhenReady = false
-        trailerPlayer.pause()
+    val currentPlayerSnapshot = trailerPlayer
+    if (!effectiveActivated && currentPlayerSnapshot != null && (currentPlayerSnapshot.playWhenReady || currentPlayerSnapshot.isPlaying)) {
+        currentPlayerSnapshot.playWhenReady = false
+        currentPlayerSnapshot.pause()
     }
 
     LaunchedEffect(isMuted, trailerPlayer) {
-        trailerPlayer.volume = if (isMuted) 0f else 1f
+        trailerPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    // 2. Prepare and play the trailer when activated by user gesture
-    LaunchedEffect(effectiveActivated, resolvedTrailer?.url, resolvedTrailer?.format, trailerPlayer) {
+    // 2. Lazily create, prepare, and play the trailer ONLY when activated by user gesture
+    LaunchedEffect(effectiveActivated, resolvedTrailer?.url, resolvedTrailer?.format) {
         val active = resolvedTrailer
         if (!effectiveActivated || active == null) {
-            trailerPlayer.playWhenReady = false
-            trailerPlayer.pause()
+            releaseTrailerPlayer()
             isFirstFrameRendered = false
             isUserScrubbing = false
             return@LaunchedEffect
@@ -207,17 +224,18 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         isFirstFrameRendered = false
         playbackProgress = 0f
         try {
+            val player = getOrCreateTrailerPlayer()
             val mediaSource = PlayerFactory.buildMediaSource(
                 context = context,
                 rawUrl = active.url,
                 headers = active.headers,
                 formatHint = active.format
             )
-            trailerPlayer.volume = if (isMuted) 0f else 1f
-            trailerPlayer.playWhenReady = true
-            trailerPlayer.setMediaSource(mediaSource)
-            trailerPlayer.prepare()
-            trailerPlayer.play()
+            player.volume = if (isMuted) 0f else 1f
+            player.playWhenReady = true
+            player.setMediaSource(mediaSource)
+            player.prepare()
+            player.play()
         } catch (_: Exception) {
             resolvedTrailer = null
         }
@@ -225,11 +243,12 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
 
     // Smoothly poll playback progress while trailer is active
     LaunchedEffect(effectiveActivated, resolvedTrailer?.url, trailerPlayer) {
+        val player = trailerPlayer ?: return@LaunchedEffect
         if (!effectiveActivated) return@LaunchedEffect
         while (true) {
             if (!isUserScrubbing) {
-                val dur = trailerPlayer.duration
-                val pos = trailerPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = player.duration
+                val pos = player.currentPosition.coerceAtLeast(0L)
                 if (dur > 0L && dur != C.TIME_UNSET) {
                     durationMsState = dur
                     playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
@@ -242,91 +261,99 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
     val currentEffectiveActivated by androidx.compose.runtime.rememberUpdatedState(effectiveActivated)
 
     DisposableEffect(trailerPlayer, resolvedTrailer?.url, resolvedTrailer?.format) {
-        val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                if (currentEffectiveActivated) {
-                    isFirstFrameRendered = true
-                }
-            }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (currentEffectiveActivated && videoSize.width > 0 && videoSize.height > 0 && trailerPlayer.isPlaying) {
-                    isFirstFrameRendered = true
-                }
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (currentEffectiveActivated && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)) {
-                    val dur = trailerPlayer.duration
-                    if (dur > 0L && dur != C.TIME_UNSET) {
-                        durationMsState = dur
-                    }
-                    if (trailerPlayer.isPlaying) {
+        val player = trailerPlayer
+        if (player == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    if (currentEffectiveActivated) {
                         isFirstFrameRendered = true
                     }
                 }
-            }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (currentEffectiveActivated && isPlaying) {
-                    isFirstFrameRendered = true
-                } else if (!currentEffectiveActivated && isPlaying) {
-                    trailerPlayer.playWhenReady = false
-                    trailerPlayer.pause()
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (currentEffectiveActivated && videoSize.width > 0 && videoSize.height > 0 && player.isPlaying) {
+                        isFirstFrameRendered = true
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (currentEffectiveActivated && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)) {
+                        val dur = player.duration
+                        if (dur > 0L && dur != C.TIME_UNSET) {
+                            durationMsState = dur
+                        }
+                        if (player.isPlaying) {
+                            isFirstFrameRendered = true
+                        }
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (currentEffectiveActivated && isPlaying) {
+                        isFirstFrameRendered = true
+                    } else if (!currentEffectiveActivated && isPlaying) {
+                        player.playWhenReady = false
+                        player.pause()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val active = resolvedTrailer
+                    val isHttpStatusError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                        error.cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                    if (active != null && active.format != "HLS" && !triedHlsFormatFallback && !isHttpStatusError) {
+                        triedHlsFormatFallback = true
+                        resolvedTrailer = active.copy(format = "HLS")
+                    } else {
+                        isFirstFrameRendered = false
+                        player.playWhenReady = false
+                        player.stop()
+                        resolvedTrailer = null
+                    }
                 }
             }
-
-            override fun onPlayerError(error: PlaybackException) {
-                val active = resolvedTrailer
-                val isHttpStatusError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
-                    error.cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
-                if (active != null && active.format != "HLS" && !triedHlsFormatFallback && !isHttpStatusError) {
-                    triedHlsFormatFallback = true
-                    resolvedTrailer = active.copy(format = "HLS")
-                } else {
-                    isFirstFrameRendered = false
-                    trailerPlayer.playWhenReady = false
-                    trailerPlayer.stop()
-                    resolvedTrailer = null
-                }
+            player.addListener(listener)
+            onDispose {
+                player.removeListener(listener)
             }
-        }
-        trailerPlayer.addListener(listener)
-        onDispose {
-            trailerPlayer.removeListener(listener)
         }
     }
 
     DisposableEffect(lifecycleOwner, trailerPlayer, effectiveActivated) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    trailerPlayer.pause()
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (resolvedTrailer != null && effectiveActivated) {
-                        trailerPlayer.play()
+        val player = trailerPlayer
+        if (player == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                        player.pause()
                     }
+                    Lifecycle.Event.ON_RESUME -> {
+                        if (resolvedTrailer != null && effectiveActivated) {
+                            player.play()
+                        }
+                    }
+                    else -> {}
                 }
-                else -> {}
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
+    }
+
+    DisposableEffect(Unit) {
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
+            releaseTrailerPlayer()
         }
     }
 
-    DisposableEffect(trailerPlayer) {
-        onDispose {
-            trailerPlayer.playWhenReady = false
-            trailerPlayer.stop()
-            trailerPlayer.clearVideoSurface()
-            trailerPlayer.release()
-        }
-    }
-
-    val isTrailerShowing = effectiveActivated && resolvedTrailer != null && (isFirstFrameRendered || trailerPlayer.isPlaying)
+    val activePlayer = trailerPlayer
+    val isTrailerShowing = effectiveActivated && resolvedTrailer != null && activePlayer != null && (isFirstFrameRendered || activePlayer.isPlaying)
     LaunchedEffect(isTrailerShowing) {
         onTrailerShowingChanged(isTrailerShowing)
     }
@@ -338,13 +365,13 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
     )
 
     // 1. Trailer Video Surface over Cover Image + Horizontal Scrubbing Gesture Layer
-    if (effectiveActivated && resolvedTrailer != null) {
+    if (effectiveActivated && resolvedTrailer != null && activePlayer != null) {
         var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
-        DisposableEffect(trailerPlayer) {
+        DisposableEffect(activePlayer) {
             onDispose {
                 playerViewRef?.player = null
-                trailerPlayer.clearVideoSurface()
+                activePlayer.clearVideoSurface()
             }
         }
 
@@ -359,14 +386,14 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    player = trailerPlayer
+                    player = activePlayer
                     playerViewRef = this
                 }
             },
             update = { view ->
                 playerViewRef = view
-                if (view.player !== trailerPlayer) {
-                    view.player = trailerPlayer
+                if (view.player !== activePlayer) {
+                    view.player = activePlayer
                 }
             },
             modifier = Modifier
@@ -382,7 +409,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(5f)
-                .pointerInput(trailerPlayer, resolvedTrailer?.url) {
+                .pointerInput(activePlayer, resolvedTrailer?.url) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val boxWidth = size.width.toFloat().coerceAtLeast(1f)
@@ -393,17 +420,17 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
                         var totalDragY = 0f
                         var isHorizontalScrub = false
                         var isVerticalScroll = false
-                        val initialPosMs = trailerPlayer.currentPosition.coerceAtLeast(0L)
+                        val initialPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
                         var lastSeekDispatchMs = 0L
 
                         if (startedOnBottomBar) {
-                            val dur = trailerPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
+                            val dur = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
                             if (dur > 0L) {
                                 isHorizontalScrub = true
                                 isUserScrubbing = true
                                 val targetFrac = (down.position.x / boxWidth).coerceIn(0f, 1f)
                                 playbackProgress = targetFrac
-                                trailerPlayer.seekTo((targetFrac * dur).toLong())
+                                activePlayer.seekTo((targetFrac * dur).toLong())
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         }
@@ -435,7 +462,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
 
                             if (isHorizontalScrub) {
                                 change.consume()
-                                val dur = trailerPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
+                                val dur = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
                                 if (dur > 0L) {
                                     val targetFrac = if (startedOnBottomBar) {
                                         (change.position.x / boxWidth).coerceIn(0f, 1f)
@@ -447,16 +474,16 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
                                     val now = System.currentTimeMillis()
                                     if (now - lastSeekDispatchMs >= 45L) {
                                         lastSeekDispatchMs = now
-                                        trailerPlayer.seekTo((targetFrac * dur).toLong())
+                                        activePlayer.seekTo((targetFrac * dur).toLong())
                                     }
                                 }
                             }
                         }
 
                         if (isHorizontalScrub) {
-                            val dur = trailerPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
+                            val dur = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMsState
                             if (dur > 0L) {
-                                trailerPlayer.seekTo((playbackProgress * dur).toLong())
+                                activePlayer.seekTo((playbackProgress * dur).toLong())
                             }
                             isUserScrubbing = false
                         }
@@ -547,8 +574,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = true, radius = 20.dp),
                     onClick = {
-                        trailerPlayer.playWhenReady = false
-                        trailerPlayer.pause()
+                        releaseTrailerPlayer()
                         isFirstFrameRendered = false
                         isUserScrubbing = false
                         onDeactivateTrailer()

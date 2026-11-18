@@ -58,17 +58,106 @@ fun <T> VaultSortDropdownMenu(
     }
 }
 
+@Stable
+class SharedShimmerController {
+    private var activeConsumers by mutableIntStateOf(0)
+    val isAnimating: Boolean
+        get() = activeConsumers > 0
+
+    fun acquire() {
+        activeConsumers++
+    }
+
+    fun release() {
+        activeConsumers = (activeConsumers - 1).coerceAtLeast(0)
+    }
+}
+
+val LocalSharedShimmerController = staticCompositionLocalOf<SharedShimmerController?> { null }
+val LocalSharedShimmerBrush = compositionLocalOf<Brush?> { null }
+
 @Composable
-fun ShimmerBrush(targetValue: Float = 1000f): Brush {
+fun ProvideSharedShimmer(content: @Composable () -> Unit) {
+    val controller = remember { SharedShimmerController() }
     val palette = LocalVaultPalette.current
     val isLight = palette.name.equals("light", ignoreCase = true)
-    val baseColor = palette.skeletonBg.copy(alpha = if (isLight) 0.55f else 0.45f)
-    val highlightColor = if (isLight) {
-        Color.White.copy(alpha = 0.72f)
-    } else {
-        palette.textPrimary.copy(alpha = 0.09f)
+    val baseColor = remember(palette.skeletonBg, isLight) {
+        palette.skeletonBg.copy(alpha = if (isLight) 0.55f else 0.45f)
     }
-    val shimmerColors = listOf(baseColor, highlightColor, baseColor)
+    val highlightColor = remember(palette.textPrimary, isLight) {
+        if (isLight) {
+            Color.White.copy(alpha = 0.72f)
+        } else {
+            palette.textPrimary.copy(alpha = 0.09f)
+        }
+    }
+    val shimmerColors = remember(baseColor, highlightColor) {
+        listOf(baseColor, highlightColor, baseColor)
+    }
+
+    val sharedBrush: Brush? = if (controller.isAnimating) {
+        val targetValue = 900f
+        val bandWidth = 405f
+        val transition = rememberInfiniteTransition(label = "shared_shimmer")
+        val translateAnimation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = targetValue + bandWidth,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1300, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "shared_shimmer_anim"
+        )
+        val endOffset = translateAnimation
+        val startOffset = endOffset - bandWidth
+        Brush.linearGradient(
+            colors = shimmerColors,
+            start = Offset(x = startOffset, y = startOffset),
+            end = Offset(x = endOffset, y = endOffset)
+        )
+    } else {
+        null
+    }
+
+    CompositionLocalProvider(
+        LocalSharedShimmerController provides controller,
+        LocalSharedShimmerBrush provides sharedBrush,
+        content = content
+    )
+}
+
+@Composable
+fun ShimmerBrush(targetValue: Float = 1000f): Brush {
+    val controller = LocalSharedShimmerController.current
+    val sharedBrush = LocalSharedShimmerBrush.current
+    val palette = LocalVaultPalette.current
+    val isLight = palette.name.equals("light", ignoreCase = true)
+    val baseColor = remember(palette.skeletonBg, isLight) {
+        palette.skeletonBg.copy(alpha = if (isLight) 0.55f else 0.45f)
+    }
+
+    if (controller != null) {
+        DisposableEffect(controller) {
+            controller.acquire()
+            onDispose {
+                controller.release()
+            }
+        }
+        return sharedBrush ?: remember(baseColor) {
+            Brush.linearGradient(colors = listOf(baseColor, baseColor))
+        }
+    }
+
+    val highlightColor = remember(palette.textPrimary, isLight) {
+        if (isLight) {
+            Color.White.copy(alpha = 0.72f)
+        } else {
+            palette.textPrimary.copy(alpha = 0.09f)
+        }
+    }
+    val shimmerColors = remember(baseColor, highlightColor) {
+        listOf(baseColor, highlightColor, baseColor)
+    }
 
     val bandWidth = (targetValue * 0.45f).coerceAtLeast(220f)
     val transition = rememberInfiniteTransition(label = "shimmer")

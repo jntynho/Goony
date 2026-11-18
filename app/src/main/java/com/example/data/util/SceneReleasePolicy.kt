@@ -197,6 +197,46 @@ object SceneReleasePolicy {
     }
 
     /**
+     * Orders scenes for Oldest-first (`Old`) Release Date feeds:
+     * 1. Released scenes (date <= today) sorted oldest-first.
+     * 2. Upcoming scenes (date > today) sorted soonest-to-release first.
+     * 3. Scenes without a parseable date at the bottom, preserving original order.
+     */
+    fun sortWithOldestFirst(
+        scenes: List<StashScene>,
+        todayDateKey: Int = currentLocalDateKey()
+    ): List<StashScene> {
+        if (scenes.size <= 1) return scenes
+        val released = ArrayList<IndexedValue<StashScene>>(scenes.size)
+        val upcoming = ArrayList<IndexedValue<StashScene>>()
+        val unknown = ArrayList<IndexedValue<StashScene>>()
+
+        for ((index, scene) in scenes.withIndex()) {
+            val key = parseDateKey(scene.date)
+            when {
+                key == null -> unknown.add(IndexedValue(index, scene))
+                key > todayDateKey -> upcoming.add(IndexedValue(index, scene))
+                else -> released.add(IndexedValue(index, scene))
+            }
+        }
+
+        released.sortWith(
+            compareBy<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: Int.MAX_VALUE }
+                .thenBy { it.index }
+        )
+        upcoming.sortWith(
+            compareBy<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: Int.MAX_VALUE }
+                .thenBy { it.index }
+        )
+
+        return buildList(scenes.size) {
+            released.forEach { add(it.value) }
+            upcoming.forEach { add(it.value) }
+            unknown.forEach { add(it.value) }
+        }
+    }
+
+    /**
      * Preserves the server order among already-released / dateless scenes (e.g. Trending feeds),
      * while pushing any pre-release upcoming scenes below them (sorted soonest-to-release first).
      */

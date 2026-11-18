@@ -102,13 +102,32 @@ enum class StashSceneSortMode(
     val graphQlSort: String,
     val defaultDirection: String = "DESC"
 ) {
-    RELEASE_DATE("Release Date", "DATE", "DESC"),
+    RELEASE_DATE("New", "DATE", "DESC"),
+    RELEASE_DATE_ASC("Old", "DATE", "ASC"),
     TITLE("Title", "TITLE", "ASC"),
     TRENDING("Trending", "TRENDING", "DESC"),
     POPULARITY("Popularity", "POPULARITY", "DESC"),
     CREATED_AT("Created At", "CREATED_AT", "DESC"),
     UPDATED_AT("Updated At", "UPDATED_AT", "DESC"),
-    DURATION("Duration", "DURATION", "DESC")
+    DURATION("Duration", "DURATION", "DESC");
+
+    companion object {
+        fun fromNameOrDefault(
+            raw: String?,
+            default: StashSceneSortMode = RELEASE_DATE
+        ): StashSceneSortMode {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return default
+            return when (clean.uppercase()) {
+                "NEW", "NEWEST", "RELEASE_DATE", "RELEASE DATE" -> RELEASE_DATE
+                "OLD", "OLDEST", "RELEASE_DATE_ASC", "OLDEST_DATE" -> RELEASE_DATE_ASC
+                else -> entries.firstOrNull {
+                    it.name.equals(clean, ignoreCase = true) ||
+                        it.displayName.equals(clean, ignoreCase = true)
+                } ?: default
+            }
+        }
+    }
 }
 
 object StashDbApiService {
@@ -1083,6 +1102,15 @@ object StashDbApiService {
     private val parsedDateCache = ConcurrentHashMap<String, Long>()
     private const val INVALID_DATE_SENTINEL = Long.MIN_VALUE
 
+    private val threadLocalDateFormats = object : ThreadLocal<Array<SimpleDateFormat>>() {
+        override fun initialValue(): Array<SimpleDateFormat> {
+            val utc = TimeZone.getTimeZone("UTC")
+            return Array(dateFormats.size) { i ->
+                SimpleDateFormat(dateFormats[i], Locale.US).apply { timeZone = utc }
+            }
+        }
+    }
+
     fun parseDateToMillis(dateStr: String?): Long? {
         if (dateStr.isNullOrBlank()) return null
         val clean = dateStr.trim()
@@ -1092,29 +1120,29 @@ object StashDbApiService {
 
         if (clean.length == 10 && clean[4] == '-' && clean[7] == '-') {
             try {
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }
-                val millis = sdf.parse(clean)?.time
-                if (millis != null) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val millis = java.time.LocalDate.parse(clean)
+                        .atStartOfDay(java.time.ZoneOffset.UTC)
+                        .toInstant()
+                        .toEpochMilli()
                     if (parsedDateCache.size > 4000) parsedDateCache.clear()
                     parsedDateCache[clean] = millis
                     return millis
                 }
             } catch (_: Exception) {}
         }
-        for (fmt in dateFormats) {
-            try {
-                val sdf = SimpleDateFormat(fmt, Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }
-                val parsed = sdf.parse(clean)
-                if (parsed != null) {
-                    if (parsedDateCache.size > 4000) parsedDateCache.clear()
-                    parsedDateCache[clean] = parsed.time
-                    return parsed.time
-                }
-            } catch (_: Exception) {}
+        val formatters = threadLocalDateFormats.get()
+        if (formatters != null) {
+            for (sdf in formatters) {
+                try {
+                    val parsed = sdf.parse(clean)
+                    if (parsed != null) {
+                        if (parsedDateCache.size > 4000) parsedDateCache.clear()
+                        parsedDateCache[clean] = parsed.time
+                        return parsed.time
+                    }
+                } catch (_: Exception) {}
+            }
         }
         if (parsedDateCache.size > 4000) parsedDateCache.clear()
         parsedDateCache[clean] = INVALID_DATE_SENTINEL
@@ -3262,6 +3290,10 @@ object StashDbApiService {
         return null
     }
 
+    private val inFlightStudioLogoTasks = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
+    private val inFlightPerformerAvatarTasks = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
+    private val nonAlphaNumRegex = Regex("[^a-z0-9]")
+
     suspend fun resolveStudioLogoFromStashDb(
         studioName: String,
         apiKey: String = com.example.data.TestDefaults.STASHDB_KEY,
@@ -3269,7 +3301,7 @@ object StashDbApiService {
     ): String? {
         val clean = studioName.trim()
         if (clean.isBlank()) return null
-        val baseKey = clean.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val baseKey = clean.lowercase().replace(nonAlphaNumRegex, "")
         if (baseKey.length < 2) return null
         val cacheKey = if (isJavStash) "jav:$baseKey" else baseKey
 
@@ -3282,21 +3314,39 @@ object StashDbApiService {
             return SexMexScraper.SEXMEX_LOGO_URL
         }
 
-        val effectiveKey = apiKey.ifBlank {
-            if (isJavStash) com.example.data.TestDefaults.JAVSTASH_KEY else com.example.data.TestDefaults.STASHDB_KEY
+        inFlightStudioLogoTasks[cacheKey]?.let { existing ->
+            return existing.await()
         }
-        val studios = searchStudios(clean, effectiveKey, isJavStash = isJavStash).getOrNull().orEmpty()
-        val matched = studios.firstOrNull {
-            it.name.trim().equals(clean, ignoreCase = true) && !it.logoUrl.isNullOrBlank()
-        } ?: studios.firstOrNull {
-            it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == baseKey && !it.logoUrl.isNullOrBlank()
-        } ?: studios.firstOrNull {
-            !it.logoUrl.isNullOrBlank()
+        val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
+        val prev = inFlightStudioLogoTasks.putIfAbsent(cacheKey, deferred)
+        if (prev != null) {
+            return prev.await()
         }
 
-        val resolvedLogo = matched?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
-        studioStashLogoCache[cacheKey] = resolvedLogo ?: NO_AVATAR_SENTINEL
-        return resolvedLogo
+        return try {
+            val effectiveKey = apiKey.ifBlank {
+                if (isJavStash) com.example.data.TestDefaults.JAVSTASH_KEY else com.example.data.TestDefaults.STASHDB_KEY
+            }
+            val studios = searchStudios(clean, effectiveKey, isJavStash = isJavStash).getOrNull().orEmpty()
+            val matched = studios.firstOrNull {
+                it.name.trim().equals(clean, ignoreCase = true) && !it.logoUrl.isNullOrBlank()
+            } ?: studios.firstOrNull {
+                it.name.lowercase().replace(nonAlphaNumRegex, "") == baseKey && !it.logoUrl.isNullOrBlank()
+            } ?: studios.firstOrNull {
+                !it.logoUrl.isNullOrBlank()
+            }
+
+            val resolvedLogo = matched?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            studioStashLogoCache[cacheKey] = resolvedLogo ?: NO_AVATAR_SENTINEL
+            deferred.complete(resolvedLogo)
+            resolvedLogo
+        } catch (e: Throwable) {
+            deferred.complete(null)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        } finally {
+            inFlightStudioLogoTasks.remove(cacheKey, deferred)
+        }
     }
 
     suspend fun resolvePerformerAvatarFromStashDb(
@@ -3306,7 +3356,7 @@ object StashDbApiService {
     ): String? {
         val normalized = SexMexScraper.normalizePerformerName(performerName).trim()
         if (normalized.isBlank()) return null
-        val baseKey = normalized.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val baseKey = normalized.lowercase().replace(nonAlphaNumRegex, "")
         if (baseKey.length < 3) return null
         val cacheKey = if (isJavStash) "jav:$baseKey" else baseKey
 
@@ -3314,27 +3364,45 @@ object StashDbApiService {
             return if (cached == NO_AVATAR_SENTINEL) null else cached
         }
 
-        val effectiveKey = apiKey.ifBlank {
-            if (isJavStash) com.example.data.TestDefaults.JAVSTASH_KEY else com.example.data.TestDefaults.STASHDB_KEY
+        inFlightPerformerAvatarTasks[cacheKey]?.let { existing ->
+            return existing.await()
         }
-        val results = searchPerformers(
-            query = normalized,
-            apiKey = effectiveKey,
-            blockMalePerformers = false,
-            isJavStash = isJavStash
-        ).getOrNull().orEmpty()
-
-        val matched = results.firstOrNull {
-            it.name.trim().equals(normalized, ignoreCase = true) && !it.imageUrl.isNullOrBlank()
-        } ?: results.firstOrNull {
-            it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == baseKey && !it.imageUrl.isNullOrBlank()
-        } ?: results.firstOrNull {
-            !it.imageUrl.isNullOrBlank()
+        val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
+        val prev = inFlightPerformerAvatarTasks.putIfAbsent(cacheKey, deferred)
+        if (prev != null) {
+            return prev.await()
         }
 
-        val resolvedUrl = matched?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
-        performerStashAvatarCache[cacheKey] = resolvedUrl ?: NO_AVATAR_SENTINEL
-        return resolvedUrl
+        return try {
+            val effectiveKey = apiKey.ifBlank {
+                if (isJavStash) com.example.data.TestDefaults.JAVSTASH_KEY else com.example.data.TestDefaults.STASHDB_KEY
+            }
+            val results = searchPerformers(
+                query = normalized,
+                apiKey = effectiveKey,
+                blockMalePerformers = false,
+                isJavStash = isJavStash
+            ).getOrNull().orEmpty()
+
+            val matched = results.firstOrNull {
+                it.name.trim().equals(normalized, ignoreCase = true) && !it.imageUrl.isNullOrBlank()
+            } ?: results.firstOrNull {
+                it.name.lowercase().replace(nonAlphaNumRegex, "") == baseKey && !it.imageUrl.isNullOrBlank()
+            } ?: results.firstOrNull {
+                !it.imageUrl.isNullOrBlank()
+            }
+
+            val resolvedUrl = matched?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+            performerStashAvatarCache[cacheKey] = resolvedUrl ?: NO_AVATAR_SENTINEL
+            deferred.complete(resolvedUrl)
+            resolvedUrl
+        } catch (e: Throwable) {
+            deferred.complete(null)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        } finally {
+            inFlightPerformerAvatarTasks.remove(cacheKey, deferred)
+        }
     }
 
     suspend fun enrichScenePerformersFromStashDb(
