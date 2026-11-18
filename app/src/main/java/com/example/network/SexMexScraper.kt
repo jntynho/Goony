@@ -18,7 +18,8 @@ data class SexMexSearchResult(
 
 data class SexMexScenesPage(
     val scenes: List<StashScene>,
-    val nextPageUrl: String? = null
+    val nextPageUrl: String? = null,
+    val resolvedUrl: String? = null
 )
 
 enum class SexMexSortMode(val displayName: String) {
@@ -38,6 +39,7 @@ object SexMexScraper {
 
     private val searchCache = ConcurrentHashMap<String, CacheEntry<SexMexSearchResult>>()
     private val scenesPageCache = ConcurrentHashMap<String, CacheEntry<SexMexScenesPage>>()
+    private val performerScenesCache = ConcurrentHashMap<String, CacheEntry<SexMexScenesPage>>()
     private val modelAvatarCache = ConcurrentHashMap<String, String>()
     private val sortedScenesPageCache = ConcurrentHashMap<SexMexSortMode, CacheEntry<SexMexScenesPage>>()
 
@@ -464,6 +466,182 @@ object SexMexScraper {
 
     suspend fun scrapeSexMexPage(pageUrl: String): List<StashScene> {
         return scrapeSexMexPageWithPagination(pageUrl).scenes
+    }
+
+    internal fun resolveBestModelUrlFromSearchHtml(
+        html: String,
+        baseUrl: String,
+        performerName: String
+    ): String? {
+        if (html.isBlank() || performerName.isBlank()) return null
+        val cleanName = normalizePerformerName(performerName).ifBlank { performerName.trim() }
+        val normQuery = collapseAlphanumeric(cleanName)
+        if (normQuery.length < 2) return null
+
+        val doc = Jsoup.parse(html, baseUrl)
+        val pageText = doc.text()
+        val spacedLookup = mutableMapOf<String, String>()
+        if (cleanName.contains(" ")) {
+            spacedLookup[normQuery] = toCleanTitleCase(cleanName)
+        }
+
+        val candidates = mutableListOf<Pair<Int, String>>()
+        for (link in doc.select("a[href*='/models/'], a.modelnamesut")) {
+            val href = link.attr("abs:href").ifBlank { link.attr("href") }
+            if (href.isBlank() || href.contains("models.html", ignoreCase = true) || href.contains("/updates/", ignoreCase = true)) {
+                continue
+            }
+            val fullUrl = normalizeUrl(href) ?: continue
+            val resolvedName = extractCandidateNameFromLink(link, spacedLookup, listOf(cleanName, pageText)).orEmpty()
+            val slug = fullUrl.substringAfterLast("/").substringBefore(".html").substringBefore("?")
+            val normName = collapseAlphanumeric(resolvedName)
+            val normSlug = collapseAlphanumeric(slug)
+
+            val score = when {
+                normName == normQuery || normSlug == normQuery -> 100
+                (normName.contains(normQuery) || normSlug.contains(normQuery)) && normQuery.length >= 3 -> 70
+                (normQuery.contains(normName) && normName.length >= 4) ||
+                    (normQuery.contains(normSlug) && normSlug.length >= 4) -> 50
+                else -> 0
+            }
+            if (score > 0) {
+                candidates.add(score to fullUrl)
+            }
+        }
+
+        return candidates.maxByOrNull { it.first }?.second
+    }
+
+    private fun ensurePerformerPresentOnScenes(
+        scenes: List<StashScene>,
+        cleanPerformerName: String
+    ): List<StashScene> {
+        if (cleanPerformerName.isBlank()) return scenes
+        val slug = cleanPerformerName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        val fallbackPerformer = StashPerformer(
+            id = "sexmex:${slug.ifBlank { UUID.randomUUID().toString() }}",
+            name = cleanPerformerName,
+            gender = "FEMALE",
+            imageUrl = null
+        )
+        return scenes.map { scene ->
+            if (scene.femalePerformers.isEmpty()) {
+                scene.copy(femalePerformers = listOf(fallbackPerformer))
+            } else {
+                scene
+            }
+        }
+    }
+
+    suspend fun scrapePerformerScenes(
+        performerName: String,
+        rawPerformerId: String? = null
+    ): SexMexScenesPage {
+        val cleanName = normalizePerformerName(performerName).ifBlank { performerName.trim() }
+        if (cleanName.isBlank()) return SexMexScenesPage(emptyList(), null, null)
+
+        val directUrlCandidate = rawPerformerId?.trim()
+            ?.takeIf {
+                (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                    it.contains("sexmex", ignoreCase = true)
+            }
+
+        val cacheKey = "${cleanName.lowercase()}|${directUrlCandidate.orEmpty().lowercase()}"
+        performerScenesCache[cacheKey]?.takeIf { it.isValid() }?.let {
+            return it.data
+        }
+
+        // 1. Direct SexMex performer profile URL if already known
+        if (!directUrlCandidate.isNullOrBlank()) {
+            val directPage = scrapeSexMexPageWithPagination(directUrlCandidate)
+            if (directPage.scenes.isNotEmpty()) {
+                val result = SexMexScenesPage(
+                    scenes = ensurePerformerPresentOnScenes(directPage.scenes, cleanName),
+                    nextPageUrl = directPage.nextPageUrl,
+                    resolvedUrl = directUrlCandidate
+                )
+                performerScenesCache[cacheKey] = CacheEntry(result)
+                return result
+            }
+        }
+
+        val normQuery = collapseAlphanumeric(cleanName)
+        var searchDirectScenes: List<StashScene> = emptyList()
+        var searchDirectNextPage: String? = null
+
+        // 2. Search SexMex tour/search.php and resolve best matching /models/ profile URL
+        try {
+            val searchUrl = "$BASE_URL/tour/search.php?query=${URLEncoder.encode(cleanName, "UTF-8")}"
+            Log.d(TAG, "Searching SexMex performer scenes: $searchUrl")
+            val html = NetworkClient.getHtml(searchUrl)
+            if (html.isNotEmpty()) {
+                val matchedModelUrl = resolveBestModelUrlFromSearchHtml(html, searchUrl, cleanName)
+                if (!matchedModelUrl.isNullOrBlank()) {
+                    val modelPage = scrapeSexMexPageWithPagination(matchedModelUrl)
+                    if (modelPage.scenes.isNotEmpty()) {
+                        val result = SexMexScenesPage(
+                            scenes = ensurePerformerPresentOnScenes(modelPage.scenes, cleanName),
+                            nextPageUrl = modelPage.nextPageUrl,
+                            resolvedUrl = matchedModelUrl
+                        )
+                        performerScenesCache[cacheKey] = CacheEntry(result)
+                        return result
+                    }
+                }
+                val doc = Jsoup.parse(html, searchUrl)
+                searchDirectScenes = parseScenesFromHtml(doc, searchUrl).distinctBy { it.id }
+                searchDirectNextPage = extractNextPageUrl(doc, searchUrl)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error searching SexMex performer '$cleanName'", e)
+        }
+
+        // 3. Direct slug URL fallbacks (e.g., /tour/models/hilaryrhodes.html)
+        val collapsedSlug = normQuery
+        val hyphenSlug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        val underscoreSlug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+        val candidateModelUrls = linkedSetOf<String>().apply {
+            if (collapsedSlug.isNotBlank()) add("$BASE_URL/tour/models/$collapsedSlug.html")
+            if (hyphenSlug.isNotBlank()) add("$BASE_URL/tour/models/$hyphenSlug.html")
+            if (underscoreSlug.isNotBlank()) add("$BASE_URL/tour/models/$underscoreSlug.html")
+            if (collapsedSlug.isNotBlank()) add("$BASE_URL/tour/models/$collapsedSlug/")
+        }
+
+        for (candidateUrl in candidateModelUrls) {
+            val page = scrapeSexMexPageWithPagination(candidateUrl)
+            if (page.scenes.isNotEmpty()) {
+                val result = SexMexScenesPage(
+                    scenes = ensurePerformerPresentOnScenes(page.scenes, cleanName),
+                    nextPageUrl = page.nextPageUrl,
+                    resolvedUrl = candidateUrl
+                )
+                performerScenesCache[cacheKey] = CacheEntry(result)
+                return result
+            }
+        }
+
+        // 4. Fallback to direct scenes parsed from SexMex search page
+        val filteredSearchScenes = if (normQuery.length >= 3) {
+            val matched = searchDirectScenes.filter { scene ->
+                scene.femalePerformers.any { perf ->
+                    val normPerf = collapseAlphanumeric(perf.name)
+                    normPerf == normQuery || normPerf.contains(normQuery) || normQuery.contains(normPerf)
+                } || collapseAlphanumeric(scene.title).contains(normQuery)
+            }
+            matched.ifEmpty { searchDirectScenes }
+        } else {
+            searchDirectScenes
+        }
+
+        val finalPage = SexMexScenesPage(
+            scenes = ensurePerformerPresentOnScenes(filteredSearchScenes, cleanName),
+            nextPageUrl = searchDirectNextPage,
+            resolvedUrl = null
+        )
+        if (finalPage.scenes.isNotEmpty()) {
+            performerScenesCache[cacheKey] = CacheEntry(finalPage)
+        }
+        return finalPage
     }
 
     suspend fun getLatestSexMexScenesWithPagination(): SexMexScenesPage {

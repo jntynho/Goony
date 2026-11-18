@@ -6,6 +6,7 @@ import com.example.data.local.entity.LinkEntity
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
 import com.example.network.ChaturbateRoomItem
+import com.example.network.CustomPornhubCatalogue
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenSavedPost
@@ -33,7 +34,8 @@ data class VaultUiPreferences(
     val perEntitySceneSortModes: Map<String, String> = emptyMap(),
     val vaultSortMode: String = "CARD_NEWEST",
     val bookmarksSortMode: String = "CARD_NEWEST",
-    val savedCreatorsSortOption: String = "RECENTLY_ADDED"
+    val savedCreatorsSortOption: String = "RECENTLY_ADDED",
+    val customPornhubCatalogues: List<CustomPornhubCatalogue> = emptyList()
 )
 
 data class BackupEncodingResult(
@@ -119,6 +121,8 @@ object CloudBackupCodec {
         "https://n4.coomer.st/data/",
         "https://coomer.st/",
         "https://kemono.cr/",
+        "https://www.pornhub.com/",
+        "https://static.cdnlogo.com/logos/p/22/",
         "https://www.instagram.com/",
         "https://twitter.com/",
         "https://x.com/",
@@ -573,6 +577,22 @@ object CloudBackupCodec {
             }
             if (uiPrefs.savedCreatorsSortOption != defUi.savedCreatorsSortOption && uiPrefs.savedCreatorsSortOption.isNotBlank()) {
                 upfObj.put("scs", uiPrefs.savedCreatorsSortOption)
+            }
+            if (uiPrefs.customPornhubCatalogues.isNotEmpty()) {
+                val phcArr = JSONArray()
+                for (cat in uiPrefs.customPornhubCatalogues) {
+                    val cObj = JSONObject()
+                    cObj.put("id", cat.id)
+                    cObj.put("n", cat.modelName)
+                    compressUrlToken(sanitizeExternalUrl(cat.profileUrl, onStrip), prefixes)?.let { cObj.put("u", it) }
+                    compressUrlToken(sanitizeExternalUrl(cat.avatarUrl, onStrip), prefixes)?.let { cObj.put("a", it) }
+                    if (cat.badgeType.isNotBlank() && cat.badgeType != "Pornstar") {
+                        cObj.put("b", cat.badgeType)
+                    }
+                    if (cat.addedAt > 0L) cObj.put("ts", cat.addedAt)
+                    phcArr.put(cObj)
+                }
+                if (phcArr.length() > 0) upfObj.put("phc", phcArr)
             }
             if (upfObj.length() > 0) {
                 compactRoot.put("upf", upfObj)
@@ -1055,6 +1075,27 @@ object CloudBackupCodec {
                     }
                 }
             }
+            val phcList = mutableListOf<CustomPornhubCatalogue>()
+            upfObj.optJSONArray("phc")?.let { phcArr ->
+                for (i in 0 until phcArr.length()) {
+                    val cObj = phcArr.optJSONObject(i) ?: continue
+                    val modelName = cObj.optString("n", "").trim()
+                    if (modelName.isBlank()) continue
+                    val profileUrl = expandUrlToken(cObj.optString("u", ""), prefixes).orEmpty()
+                    val catId = cObj.optString("id", "").trim()
+                        .ifBlank { com.example.network.PornhubScraper.buildCustomCatalogueId(modelName, profileUrl) }
+                    phcList.add(
+                        CustomPornhubCatalogue(
+                            id = catId,
+                            modelName = modelName,
+                            profileUrl = profileUrl,
+                            avatarUrl = expandUrlToken(cObj.optString("a", ""), prefixes).orEmpty(),
+                            badgeType = cObj.optString("b", "Pornstar").ifBlank { "Pornstar" },
+                            addedAt = cObj.optLong("ts", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
             VaultUiPreferences(
                 javHideCompilations = upfObj.optBoolean("jhc", defUi.javHideCompilations),
                 javHideVr = upfObj.optBoolean("jhv", defUi.javHideVr),
@@ -1065,7 +1106,8 @@ object CloudBackupCodec {
                 perEntitySceneSortModes = pesMap,
                 vaultSortMode = upfObj.optString("vsm", defUi.vaultSortMode).ifBlank { defUi.vaultSortMode },
                 bookmarksSortMode = upfObj.optString("bsm", defUi.bookmarksSortMode).ifBlank { defUi.bookmarksSortMode },
-                savedCreatorsSortOption = upfObj.optString("scs", defUi.savedCreatorsSortOption).ifBlank { defUi.savedCreatorsSortOption }
+                savedCreatorsSortOption = upfObj.optString("scs", defUi.savedCreatorsSortOption).ifBlank { defUi.savedCreatorsSortOption },
+                customPornhubCatalogues = phcList.distinctBy { it.id.lowercase() }
             )
         }
 

@@ -605,5 +605,172 @@ class CloudSyncSafetyTest {
             vm3.getStudioPreferredSortMode("stash_studio1_vixen")
         )
     }
+
+    @Test
+    fun customPornhubCatalogue_backupRoundTripMergePersistenceAndDeletionWork() = runBlocking {
+        val localCat = com.example.network.CustomPornhubCatalogue(
+            id = "PORNHUB_MODEL:https://www.pornhub.com/pornstar/mia-malkova",
+            modelName = "Mia Malkova",
+            profileUrl = "https://www.pornhub.com/pornstar/mia-malkova",
+            avatarUrl = "https://di.phncdn.com/pics/users/123.jpg",
+            badgeType = "Pornstar",
+            addedAt = 1_700_000_000_000L
+        )
+        val remoteSameLater = localCat.copy(addedAt = 1_720_000_000_000L)
+        val remoteOther = com.example.network.CustomPornhubCatalogue(
+            id = "PORNHUB_MODEL:https://www.pornhub.com/model/eva-elfie",
+            modelName = "Eva Elfie",
+            profileUrl = "https://www.pornhub.com/model/eva-elfie",
+            avatarUrl = "https://di.phncdn.com/pics/users/456.jpg",
+            badgeType = "Model",
+            addedAt = 1_710_000_000_000L
+        )
+
+        val localBackup = DecodedBackupData(
+            links = emptyList(),
+            actors = emptyList(),
+            studios = emptyList(),
+            bookmarkedIds = emptySet(),
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            uiPrefs = com.example.util.VaultUiPreferences(
+                customPornhubCatalogues = listOf(localCat)
+            )
+        )
+        val remoteBackup = DecodedBackupData(
+            links = emptyList(),
+            actors = emptyList(),
+            studios = emptyList(),
+            bookmarkedIds = emptySet(),
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            uiPrefs = com.example.util.VaultUiPreferences(
+                customPornhubCatalogues = listOf(remoteSameLater, remoteOther)
+            )
+        )
+
+        // 1. Encode/decode round-trip
+        val encoded = CloudBackupCodec.encode(
+            links = emptyList(),
+            actors = emptyList(),
+            studios = emptyList(),
+            bookmarkedIds = emptySet(),
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            uiPrefs = remoteBackup.uiPrefs
+        )
+        val decoded = CloudBackupCodec.decode(encoded.payload).getOrThrow()
+        assertEquals(2, decoded.uiPrefs?.customPornhubCatalogues?.size)
+        assertEquals("https://www.pornhub.com/model/eva-elfie", decoded.uiPrefs?.customPornhubCatalogues?.get(1)?.profileUrl)
+
+        // 2. Smart merge unions cleanly without duplicates and keeps earliest addedAt
+        val merged = CloudSyncSafetyEngine.smartMergeBackup(
+            local = localBackup,
+            remote = remoteBackup,
+            preferCloudSettingsWhenLocalUnchanged = false,
+            maxHistoryCount = 500
+        )
+        val mergedCatalogues = merged.mergedData.uiPrefs?.customPornhubCatalogues.orEmpty()
+        assertEquals(2, mergedCatalogues.size)
+        assertEquals(1_700_000_000_000L, mergedCatalogues.first { it.modelName == "Mia Malkova" }.addedAt)
+        assertTrue(mergedCatalogues.any { it.modelName == "Eva Elfie" })
+
+        // 3. ViewModel add, persist, export/import, and delete
+        val vm1 = MainViewModel(app)
+        val added = vm1.addCustomPornhubCatalogue(
+            com.example.network.PornhubPerformerSearchResult(
+                name = "Eva Elfie",
+                profileUrl = "https://www.pornhub.com/model/eva-elfie",
+                avatarUrl = "https://di.phncdn.com/pics/users/456.jpg",
+                badgeType = "Model"
+            )
+        )
+        kotlinx.coroutines.withTimeout(3_000L) {
+            while (!vm1.settings.value.catalogOrder.contains(added.id)) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                kotlinx.coroutines.delay(50L)
+            }
+        }
+        assertTrue(vm1.customPornhubCatalogues.value.any { it.id == added.id })
+        assertTrue(vm1.settings.value.catalogOrder.contains(added.id))
+
+        val vm2 = MainViewModel(app)
+        assertTrue(vm2.customPornhubCatalogues.value.any { it.modelName == "Eva Elfie" })
+
+        val exported = vm2.exportDataJson()
+        vm2.deleteCustomPornhubCatalogue(added.id)
+        kotlinx.coroutines.withTimeout(3_000L) {
+            while (vm2.settings.value.catalogOrder.contains(added.id)) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                kotlinx.coroutines.delay(50L)
+            }
+        }
+        assertFalse(vm2.customPornhubCatalogues.value.any { it.id == added.id })
+        assertFalse(vm2.settings.value.catalogOrder.contains(added.id))
+
+        // Restore from backup brings custom Pornhub catalogue back
+        val restored = vm2.importJsonData(exported, triggerAutoSync = false)
+        assertTrue(restored.isSuccess)
+        assertTrue(vm2.customPornhubCatalogues.value.any { it.id == added.id })
+    }
+
+    @Test
+    fun pornhubTrailerSeedingAndSceneDetectionWork() {
+        val phScene = StashScene(
+            id = "ph_viewkey123",
+            title = "Sample Model Clip",
+            studioId = "pornhub",
+            studioName = "PornHub",
+            studioLogo = com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
+            studioUrl = "https://www.pornhub.com/view_video.php?viewkey=viewkey123",
+            sceneUrls = listOf(
+                StashSceneLink(url = "https://www.pornhub.com/view_video.php?viewkey=viewkey123", type = "PornHub")
+            )
+        )
+        assertTrue(com.example.network.StudioTrailerExtractor.isPornhubScene(phScene))
+
+        com.example.network.StudioTrailerExtractor.seedTrailerCacheIfPresent(
+            sceneId = phScene.id,
+            previewUrl = "https://di.phncdn.com/videos/preview.mp4",
+            pageUrl = phScene.studioUrl
+        )
+        val cached = com.example.network.StudioTrailerExtractor.getCachedTrailer("scene_${phScene.id}")
+        assertNotNull(cached)
+        assertEquals("https://di.phncdn.com/videos/preview.mp4", cached?.url)
+        assertEquals(phScene.studioUrl, cached?.headers?.get("Referer"))
+    }
+
+    @Test
+    fun sexMexPerformerResolutionAndNavigationWork() {
+        val sampleHtml = """
+            <html><body>
+              <a href="/tour/models/hilaryrhodesshow.html">Hilary Rhodes Show</a>
+              <a href="/tour/models/hilaryrhodes.html">Hilary Rhodes</a>
+              <a href="/tour/updates/some-scene.html">Scene</a>
+            </body></html>
+        """.trimIndent()
+        val matched = com.example.network.SexMexScraper.resolveBestModelUrlFromSearchHtml(
+            html = sampleHtml,
+            baseUrl = "https://sexmex.xxx/tour/search.php?query=Hilary+Rhodes",
+            performerName = "Hilary Rhodes"
+        )
+        assertEquals("https://sexmex.xxx/tour/models/hilaryrhodes.html", matched)
+
+        val vm = MainViewModel(app)
+        vm.openSexMexPerformer(
+            StashPerformer(
+                id = "sexmex:hilaryrhodes",
+                name = "HILARYRHODES",
+                gender = "FEMALE",
+                imageUrl = "https://example.com/hilary.jpg"
+            )
+        )
+        val screen = vm.screenState.value
+        assertTrue(screen is com.example.ui.ScreenState.SexMexPerformer)
+        val sexMexScreen = screen as com.example.ui.ScreenState.SexMexPerformer
+        assertEquals("Hilary Rhodes", sexMexScreen.performer.name)
+        assertFalse(sexMexScreen.performer.isJavStash)
+    }
 }
+
 

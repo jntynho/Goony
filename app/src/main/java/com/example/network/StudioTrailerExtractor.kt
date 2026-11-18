@@ -217,6 +217,42 @@ object StudioTrailerExtractor {
         return trailerCache[sceneIdOrUrl.trim()]
     }
 
+    fun isPornhubScene(scene: StashScene): Boolean {
+        return scene.id.startsWith("ph_", ignoreCase = true) ||
+            scene.studioId.equals("pornhub", ignoreCase = true) ||
+            scene.studioName.equals("PornHub", ignoreCase = true) ||
+            scene.sceneUrls.any { it.url.contains("pornhub.com", ignoreCase = true) }
+    }
+
+    fun seedTrailerCacheIfPresent(
+        sceneId: String,
+        previewUrl: String?,
+        pageUrl: String? = null
+    ) {
+        val cleanPreview = previewUrl?.trim().orEmpty()
+        if (cleanPreview.isBlank() || (!cleanPreview.startsWith("http://", ignoreCase = true) && !cleanPreview.startsWith("https://", ignoreCase = true))) {
+            return
+        }
+        val cleanId = sceneId.trim()
+        if (cleanId.isBlank()) return
+        val cacheKey = if (cleanId.startsWith("scene_")) cleanId else "scene_$cleanId"
+        if (trailerCache.containsKey(cacheKey)) return
+        val referer = pageUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: "https://www.pornhub.com/"
+        val resolved = ResolvedTrailer(
+            url = cleanPreview,
+            format = detectFormat(cleanPreview),
+            headers = mapOf(
+                "User-Agent" to DEFAULT_UA,
+                "Referer" to referer,
+                "Cookie" to AGE_GATE_COOKIES
+            ),
+            qualityLabel = "PornHub Trailer",
+            fromWebView = false
+        )
+        trailerCache[cacheKey] = resolved
+    }
+
     internal fun buildSceneAnchor(
         pageUrl: String,
         sceneTitle: String?,
@@ -258,6 +294,31 @@ object StudioTrailerExtractor {
         val cacheKey = "scene_${scene.id}"
         if (!forceWebView) {
             trailerCache[cacheKey]?.let { return@withContext it }
+        }
+
+        // Pornhub scenes: play Pornhub mediabook/preview clip (cached or resolved via Pornhub metadata)
+        if (isPornhubScene(scene)) {
+            trailerCache[cacheKey]?.let { return@withContext it }
+            val phVideoUrl = scene.sceneUrls.firstOrNull {
+                it.url.contains("pornhub.com/view_video", ignoreCase = true) ||
+                    it.url.contains("pornhub.com/embed", ignoreCase = true)
+            }?.url
+                ?: scene.sceneUrls.firstOrNull { it.url.contains("pornhub.com", ignoreCase = true) }?.url
+                ?: scene.studioUrl?.takeIf { it.contains("pornhub.com/view_video", ignoreCase = true) }
+                ?: PornhubScraper.extractViewKey(scene.id.removePrefix("ph_").removePrefix("PH_"))?.let { vk ->
+                    "https://www.pornhub.com/view_video.php?viewkey=$vk"
+                }
+            if (!phVideoUrl.isNullOrBlank()) {
+                val meta = runCatching { VideoResolvers.extractPornhubMetadata(phVideoUrl) }.getOrNull()
+                val preview = meta?.previewVideoUrl?.trim()?.takeIf {
+                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                }
+                if (preview != null) {
+                    seedTrailerCacheIfPresent(scene.id, preview, phVideoUrl)
+                    trailerCache[cacheKey]?.let { return@withContext it }
+                }
+            }
+            return@withContext null
         }
 
         val candidates = buildCandidateSceneUrls(scene)

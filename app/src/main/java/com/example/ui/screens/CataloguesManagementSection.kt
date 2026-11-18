@@ -70,6 +70,12 @@ import com.example.data.local.entity.StudioLogoCorner
 import com.example.data.local.entity.normalizeStudioConfigKey
 import com.example.data.local.entity.parseStudioLogoConfigs
 import com.example.data.local.entity.serializeStudioLogoConfigs
+import android.widget.Toast
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import com.example.network.PornhubPerformerSearchResult
+import com.example.network.PornhubScraper
 import com.example.network.StashDbApiService
 import com.example.ui.MainViewModel
 import com.example.ui.components.GroupedCard
@@ -106,13 +112,16 @@ data class CustomizableCatalogStudio(
     val previewAspectRatio: Float = if (isJavStash) StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO else (16f / 9f)
 )
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CataloguesManagementSection(
     viewModel: MainViewModel,
     currentSettings: SettingsEntity,
+    showAddCatalogueSheet: Boolean = false,
+    onDismissAddCatalogueSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val density = LocalDensity.current
@@ -120,14 +129,16 @@ fun CataloguesManagementSection(
 
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
+    val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
     val homeStashScenes by viewModel.homeStashTrendingScenes.collectAsStateWithLifecycle()
     val homeJavStashScenes by viewModel.homeJavStashTrendingScenes.collectAsStateWithLifecycle()
     val homeSexMexScenes by viewModel.homeSexMexLatestScenes.collectAsStateWithLifecycle()
     val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
     val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
+    val customPornhubCatalogScenes by viewModel.customPornhubCatalogScenes.collectAsStateWithLifecycle()
 
     // 1. Gather all available catalogues
-    val availableCatalogs = remember(allActors, allStudios, accent) {
+    val availableCatalogs = remember(allActors, allStudios, customPornhubCatalogues, accent) {
         val list = mutableListOf<ManageableCatalogItem>()
 
         list.add(
@@ -156,6 +167,17 @@ fun CataloguesManagementSection(
                 badge = "Built-in"
             )
         )
+
+        for (phCat in customPornhubCatalogues) {
+            list.add(
+                ManageableCatalogItem(
+                    id = phCat.id,
+                    title = "${phCat.modelName} • Least",
+                    subtitle = "PornHub  |  ${phCat.badgeType.ifBlank { "Pornstar" }}",
+                    badge = "PornHub"
+                )
+            )
+        }
 
         for (actor in allActors) {
             val sourceLabel = if (actor.isJavStash) "JAVStash.org  |  Performer" else "StashDB  |  Performer"
@@ -226,7 +248,7 @@ fun CataloguesManagementSection(
     val pendingLandscapeTarget by viewModel.pendingLandscapeLogoEditTarget.collectAsStateWithLifecycle()
     var deepLinkedStudio by remember { mutableStateOf<CustomizableCatalogStudio?>(null) }
 
-    // Gather all studios available across catalogues (SexMex, Saved Studios, studios in active home catalogues, any previously customized studios, and any deep-linked card studio)
+    // Gather all studios available across catalogues (SexMex, PornHub, Saved Studios, studios in active home catalogues, any previously customized studios, and any deep-linked card studio)
     val customizableStudios = remember(
         allStudios,
         homeStashScenes,
@@ -234,12 +256,13 @@ fun CataloguesManagementSection(
         homeSexMexScenes,
         savedActorCatalogs,
         savedStudioCatalogs,
+        customPornhubCatalogScenes,
         studioLogoConfigs,
         deepLinkedStudio
     ) {
         val map = LinkedHashMap<String, CustomizableCatalogStudio>()
 
-        // 1. SexMex built-in catalogue studio
+        // 1. SexMex & PornHub catalogue logos
         val sexMexSaved = allStudios.firstOrNull { it.name.equals("SexMex", ignoreCase = true) }
         val sexMexLatestCover = homeSexMexScenes.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.trim()
         map["sexmex"] = CustomizableCatalogStudio(
@@ -250,6 +273,17 @@ fun CataloguesManagementSection(
             previewCoverUrl = sexMexLatestCover,
             fallbackDrawableRes = R.drawable.ic_sexmex,
             sourceLabel = "Built-in Catalogue"
+        )
+
+        val phLatestCover = customPornhubCatalogScenes.values.flatten()
+            .firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.trim()
+        map["pornhub"] = CustomizableCatalogStudio(
+            key = "pornhub",
+            name = "PornHub",
+            logoUrl = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
+            previewCoverUrl = phLatestCover,
+            fallbackDrawableRes = null,
+            sourceLabel = "PornHub Model Catalogues"
         )
 
         // 2. Saved Studios (each has a dedicated Studio catalogue rail)
@@ -279,6 +313,7 @@ fun CataloguesManagementSection(
             addAll(homeSexMexScenes)
             savedStudioCatalogs.values.forEach { addAll(it) }
             savedActorCatalogs.values.forEach { addAll(it) }
+            customPornhubCatalogScenes.values.forEach { addAll(it) }
         }
         for (scene in allCatalogScenes) {
             val sName = scene.studioName?.trim().orEmpty()
@@ -361,7 +396,11 @@ fun CataloguesManagementSection(
 
         val resolvedLogo = target.logoUrl
             ?: StashDbApiService.getCachedStudioLogo(target.studioName)
-            ?: if (key == "sexmex") com.example.network.SexMexScraper.SEXMEX_LOGO_URL else null
+            ?: when (key) {
+                "sexmex" -> com.example.network.SexMexScraper.SEXMEX_LOGO_URL
+                "pornhub" -> PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+                else -> null
+            }
         val fallbackRes = if (resolvedLogo.isNullOrBlank() && target.studioName.equals("SexMex", ignoreCase = true)) {
             R.drawable.ic_sexmex
         } else {
@@ -494,9 +533,11 @@ fun CataloguesManagementSection(
 
     // Touch zone constants:
     // - Rightmost 58.dp is the 3-line drag handle (immediate drag)
-    // - Preceding 78.dp is the Switch interactive area (excluded from drag gestures so tapping/sliding Switch is 100% responsive)
+    // - Preceding 78.dp (or 126.dp when Delete button is visible for custom Pornhub rows) is excluded from drag gestures so Switch & Delete clicks are 100% responsive
     val handleZoneWidthPx = with(density) { 58.dp.toPx() }
     val switchAndHandleZoneWidthPx = with(density) { 136.dp.toPx() }
+    val deleteSwitchAndHandleZoneWidthPx = with(density) { 184.dp.toPx() }
+    var pendingDeleteCatalogue by remember { mutableStateOf<ManageableCatalogItem?>(null) }
     val outerCardShape = RoundedCornerShape(24.dp)
     val opaqueCardRowBg = palette.cardBg.copy(alpha = 1f)
 
@@ -540,11 +581,13 @@ fun CataloguesManagementSection(
                                 } ?: return@awaitEachGesture
 
                                 val key = hitItem.key as? String ?: return@awaitEachGesture
+                                val isDeletableRow = key.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX)
+                                val excludedControlsWidthPx = if (isDeletableRow) deleteSwitchAndHandleZoneWidthPx else switchAndHandleZoneWidthPx
                                 val isTouchOnDragHandle = down.position.x >= (size.width - handleZoneWidthPx)
-                                val isTouchOnSwitch = !isTouchOnDragHandle && down.position.x >= (size.width - switchAndHandleZoneWidthPx)
+                                val isTouchOnRightControls = !isTouchOnDragHandle && down.position.x >= (size.width - excludedControlsWidthPx)
 
-                                // Never intercept touches on the Switch so toggle clicks and thumb drags work effortlessly
-                                if (isTouchOnSwitch) return@awaitEachGesture
+                                // Never intercept touches on Switch or Delete so clicks/toggles work effortlessly
+                                if (isTouchOnRightControls) return@awaitEachGesture
 
                                 val startPoint = if (isTouchOnDragHandle) {
                                     down.consume()
@@ -657,11 +700,33 @@ fun CataloguesManagementSection(
                                         )
                                     }
 
-                                    // Right Controls: App Toggle Switch + 3-bar Drag Handle
+                                    // Right Controls: Optional Delete Button + App Toggle Switch + 3-bar Drag Handle
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        if (item.id.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(palette.surface.copy(alpha = 0.65f))
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        pendingDeleteCatalogue = item
+                                                    }
+                                                    .testTag("delete_catalog_button_${item.id}"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.DELETE),
+                                                    contentDescription = "Delete ${item.title}",
+                                                    tint = Color(0xFFEF4444),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
                                         Switch(
                                             checked = isVisible,
                                             onCheckedChange = { checked ->
@@ -1023,6 +1088,70 @@ fun CataloguesManagementSection(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    // Delete Custom Pornhub Catalogue Confirmation Dialog
+    pendingDeleteCatalogue?.let { targetCat ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCatalogue = null },
+            shape = VaultDialogShape,
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = "Delete Catalogue",
+                    color = palette.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Remove \"${targetCat.title}\" from your catalogues list and Home screen?",
+                    color = palette.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCatalogue = null }) {
+                    Text(
+                        text = "Cancel",
+                        color = palette.textSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteCustomPornhubCatalogue(targetCat.id)
+                        Toast.makeText(context, "Catalogue removed", Toast.LENGTH_SHORT).show()
+                        pendingDeleteCatalogue = null
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFEF4444),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_catalogue_button")
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            modifier = Modifier.testTag("confirm_delete_catalogue_dialog")
+        )
+    }
+
+    // Add Catalogue Expandable ModalBottomSheet (Pornhub Performers Search)
+    if (showAddCatalogueSheet) {
+        AddCatalogueBottomSheet(
+            viewModel = viewModel,
+            existingCustomCatalogues = customPornhubCatalogues,
+            onDismiss = {
+                viewModel.resetPornhubPerformerSearch()
+                onDismissAddCatalogueSheet()
+            }
+        )
     }
 
     // 3. Live Preview Studio Logo Customizer Modal Bottom Sheet
@@ -2284,3 +2413,608 @@ private fun <T> MutableList<T>.move(fromIndex: Int, toIndex: Int) {
     val item = removeAt(fromIndex)
     add(toIndex, item)
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddCatalogueBottomSheet(
+    viewModel: MainViewModel,
+    existingCustomCatalogues: List<com.example.network.CustomPornhubCatalogue>,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val haptic = LocalHapticFeedback.current
+    val isBetaTest = LocalBetaTestPrivacy.current
+
+    val searchQuery by viewModel.phPerformerSearchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.phPerformerSearchResults.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isPhPerformerSearching.collectAsStateWithLifecycle()
+    val searchError by viewModel.phPerformerSearchError.collectAsStateWithLifecycle()
+
+    var isPornhubSearchExpanded by remember { mutableStateOf(false) }
+    var pendingPerformerForConfirm by remember { mutableStateOf<PornhubPerformerSearchResult?>(null) }
+
+    val existingIds = remember(existingCustomCatalogues) {
+        existingCustomCatalogues.map { it.id.lowercase() }.toSet()
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    BackHandler(enabled = isPornhubSearchExpanded) {
+        isPornhubSearchExpanded = false
+        viewModel.resetPornhubPerformerSearch()
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier.testTag("add_catalogue_bottom_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            if (!isPornhubSearchExpanded) {
+                Text(
+                    text = "Add Catalogue",
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Choose a platform to add a new catalogue row to Home",
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isPornhubSearchExpanded = true
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.cardBg,
+                    border = BorderStroke(1.dp, palette.border.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 68.dp)
+                        .testTag("add_catalogue_from_pornhub_option")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF141414))
+                                .border(1.dp, Color(0xFFFF9000).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Pornhub Logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Add From Pornhub",
+                                color = palette.textPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Search Pornhub performers & models",
+                                color = palette.textSecondary,
+                                fontSize = 12.5.sp
+                            )
+                        }
+
+                        Icon(
+                            imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
+                            contentDescription = "Open Pornhub performer search",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                // Expanded Search Mode
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(palette.cardBg)
+                            .clickable {
+                                isPornhubSearchExpanded = false
+                                viewModel.resetPornhubPerformerSearch()
+                            }
+                            .testTag("add_catalogue_back_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.BACK),
+                            contentDescription = "Back",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .width(56.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF141414))
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Pornhub",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Text(
+                        text = "Add From Pornhub",
+                        color = palette.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { next ->
+                        viewModel.updatePornhubPerformerSearchQuery(next, immediate = false)
+                    },
+                    placeholder = {
+                        Text(
+                            text = "Search actors or models on Pornhub...",
+                            color = palette.textMuted,
+                            fontSize = 14.sp
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH),
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.resetPornhubPerformerSearch() }
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                    contentDescription = "Clear search",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (searchQuery.trim().length >= 2) {
+                                viewModel.updatePornhubPerformerSearchQuery(searchQuery, immediate = true)
+                            }
+                        }
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.border,
+                        focusedContainerColor = palette.cardBg,
+                        unfocusedContainerColor = palette.cardBg,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = accent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pornhub_model_search_input")
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 210.dp, max = 420.dp)
+                ) {
+                    val trimmedQuery = searchQuery.trim()
+                    when {
+                        trimmedQuery.length < 2 -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.ACTOR),
+                                    contentDescription = null,
+                                    tint = palette.textMuted.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "Type at least 2 characters to search Pornhub models",
+                                    color = palette.textSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+
+                        isSearching && searchResults.isEmpty() -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 42.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accent,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "Searching Pornhub performers...",
+                                    color = palette.textSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+
+                        searchResults.isEmpty() -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 34.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.SEARCH_OFF),
+                                    contentDescription = null,
+                                    tint = palette.textMuted.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = searchError ?: "No performers found",
+                                    color = palette.textSecondary,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pornhub_model_search_results_list"),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = searchResults,
+                                    key = { index, perf -> "${perf.profileUrl}_$index" }
+                                ) { index, performer ->
+                                    val candidateId = PornhubScraper.buildCustomCatalogueId(performer.name, performer.profileUrl)
+                                    val isAlreadyAdded = existingIds.contains(candidateId.lowercase())
+
+                                    PornhubPerformerSearchResultCard(
+                                        performer = performer,
+                                        isAdded = isAlreadyAdded,
+                                        isBetaTest = isBetaTest,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            pendingPerformerForConfirm = performer
+                                        },
+                                        modifier = Modifier.testTag("pornhub_performer_result_$index")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingPerformerForConfirm?.let { performer ->
+        val candidateId = PornhubScraper.buildCustomCatalogueId(performer.name, performer.profileUrl)
+        val alreadyExists = existingIds.contains(candidateId.lowercase())
+        AlertDialog(
+            onDismissRequest = { pendingPerformerForConfirm = null },
+            shape = VaultDialogShape,
+            containerColor = palette.surface,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PerformerAvatarBadge(
+                        name = performer.name,
+                        avatarUrl = performer.avatarUrl,
+                        isBetaTest = isBetaTest,
+                        size = 44.dp
+                    )
+                    Column {
+                        Text(
+                            text = if (alreadyExists) "Update Catalogue" else "Add Catalogue",
+                            color = palette.textPrimary,
+                            fontSize = 17.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${performer.name} • Least",
+                            color = accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            text = {
+                Text(
+                    text = if (alreadyExists) {
+                        "\"${performer.name} • Least\" is already in your catalogues. Refresh and ensure it is enabled on Home?"
+                    } else {
+                        "Add \"${performer.name}\" as a new Pornhub catalogue on your Home screen?"
+                    },
+                    color = palette.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPerformerForConfirm = null }) {
+                    Text(
+                        text = "Cancel",
+                        color = palette.textSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addCustomPornhubCatalogue(performer)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        Toast.makeText(
+                            context,
+                            "${performer.name} • Least added to Home",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        pendingPerformerForConfirm = null
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("confirm_add_pornhub_catalogue_button")
+                ) {
+                    Text(if (alreadyExists) "Confirm" else "Add", fontWeight = FontWeight.Bold)
+                }
+            },
+            modifier = Modifier.testTag("confirm_add_pornhub_catalogue_dialog")
+        )
+    }
+}
+
+@Composable
+private fun PornhubPerformerSearchResultCard(
+    performer: PornhubPerformerSearchResult,
+    isAdded: Boolean,
+    isBetaTest: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardBg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isAdded) accent.copy(alpha = 0.55f) else palette.border.copy(alpha = 0.45f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 64.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            PerformerAvatarBadge(
+                name = performer.name,
+                avatarUrl = performer.avatarUrl,
+                isBetaTest = isBetaTest,
+                size = 48.dp
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = performer.name,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val detailsParts = buildList {
+                    if (performer.badgeType.isNotBlank()) add(performer.badgeType)
+                    if (performer.rank.isNotBlank()) add("Rank ${performer.rank}")
+                    if (performer.videosCount.isNotBlank()) add(performer.videosCount)
+                }
+                if (detailsParts.isNotEmpty()) {
+                    Text(
+                        text = detailsParts.joinToString("  •  "),
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (isAdded) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "Added",
+                        color = accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.ADD),
+                        contentDescription = "Add ${performer.name}",
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PerformerAvatarBadge(
+    name: String,
+    avatarUrl: String,
+    isBetaTest: Boolean,
+    size: androidx.compose.ui.unit.Dp
+) {
+    val context = LocalContext.current
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    var imageError by remember(avatarUrl) { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.25f),
+                        palette.surface
+                    )
+                )
+            )
+            .border(1.dp, palette.border.copy(alpha = 0.55f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (avatarUrl.isNotBlank() && !imageError) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(avatarUrl)
+                    .crossfade(true)
+                    .size(180, 180)
+                    .build(),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                onError = { imageError = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .privacyImageBlur(isBetaTest)
+            )
+        } else {
+            val initials = remember(name) {
+                name.trim()
+                    .split(" ")
+                    .take(2)
+                    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                    .joinToString("")
+                    .ifBlank { "P" }
+            }
+            Text(
+                text = initials,
+                color = accent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+

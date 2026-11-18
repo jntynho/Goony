@@ -91,6 +91,7 @@ private fun getTabGroupOrder(screen: ScreenState): Int? {
         is ScreenState.StashSceneDetails,
         is ScreenState.Photoset,
         is ScreenState.HomeActor,
+        is ScreenState.SexMexPerformer,
         is ScreenState.HomeStudio,
         is ScreenState.Saved -> 0
         is ScreenState.Actors, is ScreenState.ActorScenes -> 1
@@ -566,6 +567,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     is ScreenState.StashSceneDetails -> "StashSceneDetails_${screen.scene.isJavStash}_${screen.scene.id}"
                                     is ScreenState.Photoset -> "Photoset_${screen.sceneId}_${screen.items.size}"
                                     is ScreenState.HomeActor -> "HomeActor_${screen.performer.isJavStash}_${screen.performer.id}_${screen.performer.name}"
+                                    is ScreenState.SexMexPerformer -> "SexMexPerformer_${screen.performer.id}_${screen.performer.name}"
                                     is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
                                     is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
                                     else -> screen::class.simpleName ?: "screen"
@@ -646,6 +648,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                                              performer = screen.performer,
                                              onBack = { viewModel.navigateBack() }
                                          )
+                                         is ScreenState.SexMexPerformer -> SexMexPerformerScreen(
+                                             viewModel = viewModel,
+                                             performer = screen.performer,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
                                          is ScreenState.HomeStudio -> StudioScreen(
                                              viewModel = viewModel,
                                              studioId = screen.studioId,
@@ -683,6 +690,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.StashSceneDetails,
                                 is ScreenState.Photoset,
                                 is ScreenState.HomeActor,
+                                is ScreenState.SexMexPerformer,
                                 is ScreenState.HomeStudio,
                                 is ScreenState.HomeSearchScenes,
                                 is ScreenState.Saved,
@@ -716,6 +724,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 currentScreen is ScreenState.CatalogFeed ||
                                                 currentScreen is ScreenState.StashSceneDetails ||
                                                 currentScreen is ScreenState.HomeActor ||
+                                                currentScreen is ScreenState.SexMexPerformer ||
                                                 currentScreen is ScreenState.HomeStudio ||
                                                 currentScreen is ScreenState.HomeSearchScenes ||
                                                 currentScreen is ScreenState.Saved ||

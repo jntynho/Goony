@@ -167,6 +167,7 @@ fun SettingsScreen(
         sec
     }
     var currentSection by remember { mutableStateOf(initialSection) }
+    var showAddCatalogueSheet by remember { mutableStateOf(false) }
     val sectionBackStack = remember { mutableStateListOf<SettingsSection>() }
 
     LaunchedEffect(pendingLandscapeTarget) {
@@ -177,6 +178,9 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(currentSection) {
+        if (currentSection != SettingsSection.CATALOGUES_MANAGEMENT) {
+            showAddCatalogueSheet = false
+        }
         viewModel.setActiveSettingsSection(currentSection)
     }
     DisposableEffect(Unit) {
@@ -263,6 +267,31 @@ fun SettingsScreen(
                         )
                     }
                 },
+                actions = {
+                    if (currentSection == SettingsSection.CATALOGUES_MANAGEMENT) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(if (isLight) palette.cardBg else Color(0xFF3B3C3E))
+                                .testTag("catalogues_management_add_button")
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { showAddCatalogueSheet = true }
+                                )
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.ADD),
+                                contentDescription = "Add Catalogue",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = palette.surface
                 )
@@ -295,6 +324,8 @@ fun SettingsScreen(
                         CataloguesManagementSection(
                             viewModel = viewModel,
                             currentSettings = currentSettings,
+                            showAddCatalogueSheet = showAddCatalogueSheet,
+                            onDismissAddCatalogueSheet = { showAddCatalogueSheet = false },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(top = padding.calculateTopPadding())

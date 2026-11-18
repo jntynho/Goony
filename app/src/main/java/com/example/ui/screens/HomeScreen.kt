@@ -113,6 +113,9 @@ fun HomeScreen(
 
     val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
     val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
+    val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
+    val customPornhubCatalogScenes by viewModel.customPornhubCatalogScenes.collectAsStateWithLifecycle()
+    val customPornhubCatalogErrors by viewModel.customPornhubCatalogErrors.collectAsStateWithLifecycle()
     val loadingCatalogIds by viewModel.loadingCatalogIds.collectAsStateWithLifecycle()
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
@@ -123,12 +126,25 @@ fun HomeScreen(
 
     val actorsByName = remember(allActors) { allActors.associateBy { it.name } }
     val studiosByName = remember(allStudios) { allStudios.associateBy { it.name } }
+    val customPornhubById = remember(customPornhubCatalogues) {
+        customPornhubCatalogues.associateBy { it.id }
+    }
+
+    LaunchedEffect(customPornhubCatalogues, currentSettings.disabledCatalogIds) {
+        val disabled = currentSettings.disabledCatalogIds.toSet()
+        for (phCat in customPornhubCatalogues) {
+            if (!disabled.contains(phCat.id)) {
+                viewModel.loadScenesForCustomPornhubCatalogue(phCat, forceRefresh = false)
+            }
+        }
+    }
 
     val activeCatalogIds = remember(
         currentSettings.catalogOrder,
         currentSettings.disabledCatalogIds,
         allActors,
         allStudios,
+        customPornhubCatalogues,
         savedActorCatalogs,
         savedStudioCatalogs,
         loadingCatalogIds
@@ -143,6 +159,11 @@ fun HomeScreen(
         }
         if (!disabledSet.contains("SEXMEX_LATEST")) {
             baseList.add("SEXMEX_LATEST")
+        }
+        for (phCat in customPornhubCatalogues) {
+            if (!disabledSet.contains(phCat.id)) {
+                baseList.add(phCat.id)
+            }
         }
         for (actor in allActors) {
             val id = "ACTOR:${actor.name}"
@@ -673,6 +694,57 @@ fun HomeScreen(
                                             onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
                                         )
                                     }
+                                }
+                            }
+                            catalogId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
+                                val phCat = customPornhubById[catalogId]
+                                if (phCat != null) {
+                                    val phScenes = customPornhubCatalogScenes[phCat.id].orEmpty()
+                                    val isPhLoading = loadingCatalogIds.contains(phCat.id)
+                                    val phError = customPornhubCatalogErrors[phCat.id]
+                                    val sectionTag = "home_custom_ph_${phCat.id.hashCode()}"
+                                    HomeCatalogCarouselSection(
+                                        title = phCat.modelName,
+                                        subtitle = "Least",
+                                        separator = " • ",
+                                        sectionTag = sectionTag,
+                                        isDirectVideoSource = false,
+                                        isJavStash = false,
+                                        scenes = phScenes,
+                                        isLoading = isPhLoading && phScenes.isEmpty(),
+                                        isLoadingMore = false,
+                                        canLoadMore = false,
+                                        errorMessage = phError,
+                                        activeOverlayCardId = activeOverlayCardId,
+                                        savedSceneKeys = savedSceneKeys,
+                                        savingSceneIds = savingSceneIds,
+                                        onActivateCard = { activeOverlayCardId = it },
+                                        onDismissActiveCard = {
+                                            if (activeOverlayCardId == it) activeOverlayCardId = null
+                                        },
+                                        onPlayScene = { scene ->
+                                            activeOverlayCardId = null
+                                            viewModel.playHomeCatalogScene(scene)
+                                        },
+                                        onSaveScene = { scene ->
+                                            activeOverlayCardId = null
+                                            viewModel.quickSaveHomeCatalogScene(scene)
+                                        },
+                                        onActorClick = { scene, perf ->
+                                            activeOverlayCardId = null
+                                            viewModel.openHomeCatalogActor(scene, perf)
+                                        },
+                                        onStudioClick = { scene ->
+                                            activeOverlayCardId = null
+                                            viewModel.openHomeCatalogStudio(scene)
+                                        },
+                                        onRefresh = { viewModel.loadScenesForCustomPornhubCatalogue(phCat, forceRefresh = true) },
+                                        onLoadMore = {},
+                                        onHeaderClick = { viewModel.openCustomPornhubCatalogue(phCat) },
+                                        onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
+                                        initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
+                                        onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
+                                    )
                                 }
                             }
                         }
@@ -1463,6 +1535,7 @@ private fun HomeCatalogCarouselSection(
     sectionTag: String,
     isDirectVideoSource: Boolean,
     isJavStash: Boolean = false,
+    separator: String = " - ",
     scenes: List<StashScene>,
     isLoading: Boolean,
     isLoadingMore: Boolean,
@@ -1541,7 +1614,7 @@ private fun HomeCatalogCarouselSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val headerTitle = if (subtitle.isNotBlank()) "$title - $subtitle" else title
+            val headerTitle = if (subtitle.isNotBlank()) "$title$separator$subtitle" else title
             Text(
                 text = headerTitle,
                 color = palette.textPrimary,
@@ -1986,23 +2059,28 @@ fun CompactCatalogLinkCard(
 
     val immediateLogoUrl = remember(
         scene.studioLogo,
+        scene.studioId,
         landscapeLogoState.studioLogosByName,
         studioKey,
         parentKey,
         rawStudioName,
         isParentCustomized
     ) {
+        val isPornhubCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+            scene.studioId.equals("pornhub", ignoreCase = true)
         if (isParentCustomized) {
             landscapeLogoState.studioLogosByName[parentKey]
                 ?: StashDbApiService.getCachedStudioLogo(scene.parentStudioName.orEmpty())
                 ?: scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                 ?: landscapeLogoState.studioLogosByName[studioKey]
                 ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
+                ?: if (isPornhubCard) com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL else null
         } else {
             scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                 ?: landscapeLogoState.studioLogosByName[studioKey]
                 ?: landscapeLogoState.studioLogosByName[parentKey]
                 ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
+                ?: if (isPornhubCard) com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL else null
         }
     }
     var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
@@ -2210,8 +2288,10 @@ fun CompactCatalogLinkCard(
 
                     // Studio Logo on Landscape Card (when enabled in Catalogues Management)
                     if (landscapeLogoState.enabled && logoConfig.enabled) {
-                        LaunchedEffect(rawStudioName, immediateLogoUrl, isParentCustomized) {
-                            if (immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
+                        LaunchedEffect(rawStudioName, scene.studioId, immediateLogoUrl, isParentCustomized) {
+                            val isPornhubCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+                                scene.studioId.equals("pornhub", ignoreCase = true)
+                            if (!isPornhubCard && immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
                                 val lookupName = if (isParentCustomized && !scene.parentStudioName.isNullOrBlank()) {
                                     scene.parentStudioName
                                 } else {

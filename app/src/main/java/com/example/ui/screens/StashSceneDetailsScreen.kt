@@ -157,15 +157,29 @@ fun StashSceneDetailsScreen(
         }
     }
 
-    // Background photoset extraction running in parallel (JavTrailers/DMM for JAV scenes, ViperGirls for Western scenes)
-    var photosetResult by remember(scene.id) {
+    val isPornhubScene = remember(
+        currentScene.id,
+        currentScene.studioId,
+        currentScene.studioName,
+        currentScene.studioUrl,
+        currentScene.sceneUrls
+    ) {
+        com.example.network.StudioTrailerExtractor.isPornhubScene(currentScene)
+    }
+
+    // Background photoset extraction running in parallel (JavTrailers/DMM for JAV scenes, ViperGirls for Western scenes; disabled for Pornhub)
+    var photosetResult by remember(scene.id, isPornhubScene) {
         mutableStateOf(
-            com.example.network.Vipercrape.getCachedPhotosetForScene(currentScene)
+            if (isPornhubScene) null else com.example.network.Vipercrape.getCachedPhotosetForScene(currentScene)
         )
     }
 
     LaunchedEffect(scene.id) {
         viewModel.markSceneNotificationsAsRead(scene.id)
+        if (isPornhubScene) {
+            photosetResult = null
+            return@LaunchedEffect
+        }
         kotlinx.coroutines.delay(220L)
         val isJavStash = currentScene.isJavStash
         val key = if (isJavStash) {
@@ -508,6 +522,22 @@ fun StashSceneDetailsScreen(
 
     var isStoryExpanded by remember { mutableStateOf(false) }
 
+    val isCurrentSceneSexMex = remember(
+        currentScene.id,
+        currentScene.isJavStash,
+        currentScene.studioId,
+        currentScene.studioName
+    ) {
+        !currentScene.isJavStash && (
+            currentScene.studioId.equals("sexmex", ignoreCase = true) ||
+                currentScene.studioName.equals("SexMex", ignoreCase = true) ||
+                currentScene.id.contains("sexmex", ignoreCase = true)
+            )
+    }
+    var selectedSexMexPerformerForBrowse by remember {
+        mutableStateOf<SexMexPerformerBrowseTarget?>(null)
+    }
+
     // Filtered performer list respecting currentSettings.blockMalePerformers, remove empty names
     val allPerformers = remember(currentScene, currentSettings.blockMalePerformers) {
         val list = if (currentScene.allPerformers.isNotEmpty()) {
@@ -751,31 +781,39 @@ fun StashSceneDetailsScreen(
                         if (logoConfig.enabled) {
                             val immediateLogoUrl = remember(
                                 currentScene.studioLogo,
+                                isPornhubScene,
                                 landscapeLogoState.studioLogosByName,
                                 studioKey,
                                 parentKey,
                                 rawStudioName,
                                 isParentCustomized
                             ) {
+                                val fallbackPhLogo = if (isPornhubScene || rawStudioName.equals("PornHub", ignoreCase = true)) {
+                                    com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+                                } else {
+                                    null
+                                }
                                 if (isParentCustomized) {
                                     landscapeLogoState.studioLogosByName[parentKey]
                                         ?: com.example.network.StashDbApiService.getCachedStudioLogo(currentScene.parentStudioName.orEmpty())
                                         ?: currentScene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                                         ?: landscapeLogoState.studioLogosByName[studioKey]
                                         ?: com.example.network.StashDbApiService.getCachedStudioLogo(rawStudioName)
+                                        ?: fallbackPhLogo
                                 } else {
                                     currentScene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                                         ?: landscapeLogoState.studioLogosByName[studioKey]
                                         ?: landscapeLogoState.studioLogosByName[parentKey]
                                         ?: com.example.network.StashDbApiService.getCachedStudioLogo(rawStudioName)
+                                        ?: fallbackPhLogo
                                 }
                             }
                             var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
                                 mutableStateOf<String?>(null)
                             }
 
-                            LaunchedEffect(rawStudioName, immediateLogoUrl, isParentCustomized) {
-                                if (immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
+                            LaunchedEffect(rawStudioName, isPornhubScene, immediateLogoUrl, isParentCustomized) {
+                                if (!isPornhubScene && !rawStudioName.equals("PornHub", ignoreCase = true) && immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
                                     val lookupName = if (isParentCustomized && !currentScene.parentStudioName.isNullOrBlank()) {
                                         currentScene.parentStudioName!!
                                     } else {
@@ -1069,6 +1107,7 @@ fun StashSceneDetailsScreen(
                 // 3. Discription Section (directly below Title & Date/Time)
                 val rawStoryDetails = currentScene.details?.trim().orEmpty()
                 val storyDetails = if (
+                    isPornhubScene ||
                     rawStoryDetails.isBlank() ||
                     rawStoryDetails.equals("null", ignoreCase = true) ||
                     rawStoryDetails.equals("undefined", ignoreCase = true) ||
@@ -1082,7 +1121,23 @@ fun StashSceneDetailsScreen(
                 } else {
                     rawStoryDetails
                 }
-                if (storyDetails.isNotEmpty()) {
+                if (isPornhubScene) {
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Text(
+                        text = "Discription",
+                        color = palette.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Description is not available",
+                        color = palette.textMuted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.testTag("scene_details_description_unavailable")
+                    )
+                } else if (storyDetails.isNotEmpty()) {
                     val translationScope = rememberCoroutineScope()
                     var translatedStory by remember(storyDetails, currentSettings.descriptionTargetLang) {
                         mutableStateOf<String?>(null)
@@ -1284,10 +1339,10 @@ fun StashSceneDetailsScreen(
                     }
                 }
 
-                // 4. Photoset Section (below Discription) - appears only when extraction captures a result, with per-card skeleton loading
-                val photosetItems = photosetResult?.items.orEmpty()
+                // 4. Photoset Section (below Discription) - appears only when extraction captures a result (disabled for Pornhub scenes)
+                val photosetItems = if (isPornhubScene) emptyList() else photosetResult?.items.orEmpty()
                 AnimatedVisibility(
-                    visible = photosetItems.isNotEmpty(),
+                    visible = !isPornhubScene && photosetItems.isNotEmpty(),
                     enter = expandVertically(
                         animationSpec = tween(
                             durationMillis = 420,
@@ -1509,7 +1564,20 @@ fun StashSceneDetailsScreen(
                                     .width(84.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        viewModel.openHomeCatalogActor(currentScene, perf)
+                                        if (isCurrentSceneSexMex) {
+                                            val displayPerfName = matchingActor?.name?.trim()?.takeIf { it.isNotEmpty() }
+                                                ?: cleanedName.ifBlank { perf.name }
+                                            selectedSexMexPerformerForBrowse = SexMexPerformerBrowseTarget(
+                                                performer = perf.copy(
+                                                    name = displayPerfName,
+                                                    imageUrl = avatarUrl.ifBlank { perf.imageUrl }
+                                                ),
+                                                displayName = displayPerfName,
+                                                avatarUrl = avatarUrl
+                                            )
+                                        } else {
+                                            viewModel.openHomeCatalogActor(currentScene, perf)
+                                        }
                                     }
                                     .testTag("scene_performer_${perf.id}")
                                     .padding(vertical = 4.dp)
@@ -1708,6 +1776,250 @@ fun StashSceneDetailsScreen(
                 }
             )
         }
+
+        selectedSexMexPerformerForBrowse?.let { browseTarget ->
+            SexMexPerformerBrowseBottomSheet(
+                target = browseTarget,
+                isBetaTest = isBetaTest,
+                onDismiss = { selectedSexMexPerformerForBrowse = null },
+                onBrowseStashDb = {
+                    val chosen = browseTarget.performer
+                    selectedSexMexPerformerForBrowse = null
+                    viewModel.openHomeCatalogActor(currentScene, chosen)
+                },
+                onBrowseSexMex = {
+                    val chosen = browseTarget.performer
+                    selectedSexMexPerformerForBrowse = null
+                    viewModel.openSexMexPerformer(chosen)
+                }
+            )
+        }
+    }
+}
+
+private data class SexMexPerformerBrowseTarget(
+    val performer: StashPerformer,
+    val displayName: String,
+    val avatarUrl: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SexMexPerformerBrowseBottomSheet(
+    target: SexMexPerformerBrowseTarget,
+    isBetaTest: Boolean,
+    onDismiss: () -> Unit,
+    onBrowseStashDb: () -> Unit,
+    onBrowseSexMex: () -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.dialogBg,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(palette.textSecondary.copy(alpha = 0.35f))
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 8.dp, bottom = 24.dp)
+                .testTag("sexmex_performer_browse_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(palette.cardBg)
+                        .border(1.dp, palette.border.copy(alpha = 0.5f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (target.avatarUrl.isNotEmpty()) {
+                        val req = remember(target.avatarUrl, context) {
+                            ImageRequest.Builder(context)
+                                .data(target.avatarUrl)
+                                .size(160, 160)
+                                .crossfade(true)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = req,
+                            contentDescription = target.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .privacyImageBlur(isBetaTest)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.ACTOR),
+                            contentDescription = target.displayName,
+                            tint = palette.textSecondary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = target.displayName,
+                        color = palette.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Choose where to browse performer scenes",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Option 1: Browse on StashDB
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.surface.copy(alpha = 0.6f))
+                    .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .clickable(onClick = onBrowseStashDb)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("sexmex_browse_option_stashdb"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.STORAGE),
+                        contentDescription = "StashDB",
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Browse on StashDB",
+                        color = palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Full filmography, studios & metadata",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Icon(
+                    imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            // Option 2: Browse on SexMex
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.surface.copy(alpha = 0.6f))
+                    .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .clickable(onClick = onBrowseSexMex)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("sexmex_browse_option_sexmex"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.cardBg)
+                        .border(1.dp, palette.border.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val sexMexLogoReq = remember(context) {
+                        ImageRequest.Builder(context)
+                            .data(com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
+                            .size(120, 120)
+                            .crossfade(true)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = sexMexLogoReq,
+                        contentDescription = "SexMex",
+                        placeholder = painterResource(id = R.drawable.ic_sexmex),
+                        error = painterResource(id = R.drawable.ic_sexmex),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Browse on SexMex",
+                        color = palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Official SexMex scenes for ${target.displayName}",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Icon(
+                    imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -1740,10 +2052,15 @@ private fun SceneStudioHierarchySection(
     var resolvedParentId by remember(scene.id, scene.parentStudioId) {
         mutableStateOf(scene.parentStudioId?.trim())
     }
-    var primaryLogoUrl by remember(scene.id, primaryStudioName, scene.studioLogo) {
+    val isPornhubScene = remember(scene.id, scene.studioId, primaryStudioName) {
+        com.example.network.StudioTrailerExtractor.isPornhubScene(scene) ||
+            primaryStudioName.equals("PornHub", ignoreCase = true)
+    }
+    var primaryLogoUrl by remember(scene.id, primaryStudioName, scene.studioLogo, isPornhubScene) {
         mutableStateOf(
             scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                 ?: com.example.network.StashDbApiService.getCachedStudioLogo(primaryStudioName)
+                ?: if (isPornhubScene) com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL else null
         )
     }
     var parentLogoUrl by remember(scene.id, resolvedParentName) {
@@ -1754,7 +2071,13 @@ private fun SceneStudioHierarchySection(
         )
     }
 
-    LaunchedEffect(scene.id, primaryStudioName, scene.studioId) {
+    LaunchedEffect(scene.id, primaryStudioName, scene.studioId, isPornhubScene) {
+        if (isPornhubScene) {
+            if (primaryLogoUrl.isNullOrBlank()) {
+                primaryLogoUrl = com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+            }
+            return@LaunchedEffect
+        }
         // Resolve primary studio logo and parent studio info if not already present
         if (primaryLogoUrl.isNullOrBlank() && primaryStudioName.isNotBlank() && !primaryStudioName.equals("SexMex", ignoreCase = true)) {
             primaryLogoUrl = com.example.network.StashDbApiService.resolveStudioLogoFromStashDb(

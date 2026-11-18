@@ -130,7 +130,8 @@ object CloudSyncSafetyEngine {
         savedChaturbateModels: List<ChaturbateRoomItem>,
         historyScenes: List<StashScene>,
         savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
-        savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList()
+        savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
+        customPornhubCataloguesCount: Int = 0
     ): Int {
         val realLinks = links.count { it.id !in sampleSceneIds }
         val realActors = actors.count { hasCustomActorEdits(it) }
@@ -143,7 +144,8 @@ object CloudSyncSafetyEngine {
             savedChaturbateModels.size +
             historyScenes.size +
             savedOnlyhavenCreators.size +
-            savedOnlyhavenPosts.size
+            savedOnlyhavenPosts.size +
+            customPornhubCataloguesCount
     }
 
     /**
@@ -751,6 +753,26 @@ object CloudSyncSafetyEngine {
         mergedPerEntity.putAll(secondary.perEntitySceneSortModes)
         mergedPerEntity.putAll(primary.perEntitySceneSortModes)
 
+        val mergedPhCatalogues = LinkedHashMap<String, com.example.network.CustomPornhubCatalogue>()
+        for (cat in (primary.customPornhubCatalogues + secondary.customPornhubCatalogues)) {
+            val key = cat.id.trim().lowercase()
+            if (key.isEmpty()) continue
+            val existing = mergedPhCatalogues[key]
+            mergedPhCatalogues[key] = if (existing == null) {
+                cat
+            } else {
+                existing.copy(
+                    profileUrl = existing.profileUrl.ifBlank { cat.profileUrl },
+                    avatarUrl = existing.avatarUrl.ifBlank { cat.avatarUrl },
+                    badgeType = existing.badgeType.ifBlank { cat.badgeType },
+                    addedAt = minOf(
+                        existing.addedAt.takeIf { it > 0L } ?: Long.MAX_VALUE,
+                        cat.addedAt.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    ).let { if (it == Long.MAX_VALUE) System.currentTimeMillis() else it }
+                )
+            }
+        }
+
         return VaultUiPreferences(
             javHideCompilations = if (primary.javHideCompilations != def.javHideCompilations) primary.javHideCompilations else secondary.javHideCompilations,
             javHideVr = if (primary.javHideVr != def.javHideVr) primary.javHideVr else secondary.javHideVr,
@@ -761,7 +783,8 @@ object CloudSyncSafetyEngine {
             perEntitySceneSortModes = mergedPerEntity,
             vaultSortMode = pickStr(primary.vaultSortMode, secondary.vaultSortMode, def.vaultSortMode),
             bookmarksSortMode = pickStr(primary.bookmarksSortMode, secondary.bookmarksSortMode, def.bookmarksSortMode),
-            savedCreatorsSortOption = pickStr(primary.savedCreatorsSortOption, secondary.savedCreatorsSortOption, def.savedCreatorsSortOption)
+            savedCreatorsSortOption = pickStr(primary.savedCreatorsSortOption, secondary.savedCreatorsSortOption, def.savedCreatorsSortOption),
+            customPornhubCatalogues = mergedPhCatalogues.values.toList()
         )
     }
 }
