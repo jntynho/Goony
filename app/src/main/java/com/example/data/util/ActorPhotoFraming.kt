@@ -31,6 +31,7 @@ object ActorPhotoFraming {
         val clean = raw?.trim().orEmpty()
         if (clean.isEmpty()) return null
         if (clean.startsWith("sexmex:", ignoreCase = true) ||
+            clean.startsWith("sexmex_actor:", ignoreCase = true) ||
             clean.startsWith("http://", ignoreCase = true) ||
             clean.startsWith("https://", ignoreCase = true)
         ) {
@@ -52,6 +53,50 @@ object ActorPhotoFraming {
     ): ActorEntity? {
         if (actors.isEmpty()) return null
         return ActorLookupIndex(actors).find(id = id, name = name)
+    }
+
+    fun findMatchingNonSexMexActor(
+        actors: List<ActorEntity>,
+        id: String? = null,
+        name: String? = null
+    ): ActorEntity? {
+        val standardActors = actors.filterNot {
+            com.example.network.SexMexScraper.isSexMexActorId(it.stashDbId)
+        }
+        if (standardActors.isEmpty()) return null
+        return ActorLookupIndex(standardActors).find(id = id, name = name)
+    }
+
+    fun findMatchingSexMexActor(
+        actors: List<ActorEntity>,
+        rawPerformerId: String? = null,
+        name: String? = null
+    ): ActorEntity? {
+        val sexMexActors = actors.filter {
+            com.example.network.SexMexScraper.isSexMexActorId(it.stashDbId)
+        }
+        if (sexMexActors.isEmpty()) return null
+        val cleanRef = rawPerformerId?.trim()?.let { raw ->
+            com.example.network.SexMexScraper.extractSexMexActorRef(raw) ?: raw
+        }?.lowercase().orEmpty()
+        if (cleanRef.isNotEmpty()) {
+            sexMexActors.firstOrNull { actor ->
+                val storedRef = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)?.lowercase()
+                storedRef != null && storedRef == cleanRef
+            }?.let { return it }
+        }
+        val cleanName = cleanActorNameForLookup(
+            com.example.network.SexMexScraper.stripSexMexCatalogSuffix(name.orEmpty())
+        ).lowercase()
+        if (cleanName.isNotEmpty()) {
+            sexMexActors.firstOrNull { actor ->
+                val actorClean = cleanActorNameForLookup(
+                    com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+                ).lowercase()
+                actorClean == cleanName
+            }?.let { return it }
+        }
+        return null
     }
 
     fun resolveFraming(

@@ -5,15 +5,27 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="supabase_sync_prefs.xml" />
+        <exclude domain="sharedpref" path="db_integrity_prefs.xml" />
+        <exclude domain="sharedpref" path="vault_prefs.xml" />
+        <exclude domain="sharedpref" path="vault_bookmarks_prefs.xml" />
+        <exclude domain="sharedpref" path="onlyhaven_saved_creators_prefs.xml" />
+        <exclude domain="sharedpref" path="onlyhaven_saved_posts_prefs.xml" />
+        <exclude domain="sharedpref" path="auto_local_backup_prefs.xml" />
+        <exclude domain="database" path="goony_database" />
+        <exclude domain="database" path="goony_database-wal" />
+        <exclude domain="database" path="goony_database-shm" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="supabase_sync_prefs.xml" />
+        <exclude domain="sharedpref" path="db_integrity_prefs.xml" />
+        <exclude domain="sharedpref" path="vault_prefs.xml" />
+        <exclude domain="sharedpref" path="vault_bookmarks_prefs.xml" />
+        <exclude domain="sharedpref" path="onlyhaven_saved_creators_prefs.xml" />
+        <exclude domain="sharedpref" path="onlyhaven_saved_posts_prefs.xml" />
+        <exclude domain="sharedpref" path="auto_local_backup_prefs.xml" />
+        <exclude domain="database" path="goony_database" />
+        <exclude domain="database" path="goony_database-wal" />
+        <exclude domain="database" path="goony_database-shm" />
     </device-transfer>
-    -->
 </data-extraction-rules>

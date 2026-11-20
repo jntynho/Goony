@@ -300,16 +300,28 @@ fun ActorManagementScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    viewModel.navigateTo(
-                                        ScreenState.HomeActor(
+                                    if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
+                                        viewModel.openSexMexPerformer(
                                             com.example.network.StashPerformer(
-                                                id = actor.stashDbId ?: actor.id,
-                                                name = actor.name,
+                                                id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                                                    ?: actor.stashDbId.orEmpty(),
+                                                name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name),
                                                 imageUrl = actor.imageUrl,
-                                                isJavStash = actor.isJavStash
+                                                isJavStash = false
                                             )
                                         )
-                                    )
+                                    } else {
+                                        viewModel.navigateTo(
+                                            ScreenState.HomeActor(
+                                                com.example.network.StashPerformer(
+                                                    id = actor.stashDbId ?: actor.id,
+                                                    name = actor.name,
+                                                    imageUrl = actor.imageUrl,
+                                                    isJavStash = actor.isJavStash
+                                                )
+                                            )
+                                        )
+                                    }
                                 }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,

@@ -149,7 +149,7 @@ fun ActorScreen(
     val matchedActorEntity by remember(allActors, cleanDisplayName, performer.id, performer.name, customEditedActorId) {
         derivedStateOf {
             customEditedActorId?.let { id -> allActors.firstOrNull { it.id == id } }
-                ?: com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
+                ?: com.example.data.util.ActorPhotoFraming.findMatchingNonSexMexActor(
                     actors = allActors,
                     id = performer.id,
                     name = cleanDisplayName.ifBlank { performer.name }
@@ -1303,7 +1303,7 @@ fun ActorScreen(
 }
 
 @Composable
-private fun ActorProfileHeader(
+internal fun ActorProfileHeader(
     displayName: String,
     avatarUrl: String,
     isResolvingAvatar: Boolean,
@@ -1456,7 +1456,7 @@ private fun ActorProfileHeader(
 }
 
 @Composable
-private fun ActorSheetToggleRow(
+internal fun ActorSheetToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,

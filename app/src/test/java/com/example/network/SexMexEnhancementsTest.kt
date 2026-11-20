@@ -94,4 +94,49 @@ class SexMexEnhancementsTest {
         assertTrue(result.scenes.any { it.title.contains("Fiesta", ignoreCase = true) })
         assertEquals("https://sexmex.xxx/tour/search.php?query=Mia+Marin&page=2", result.nextPageUrl)
     }
+
+    @Test
+    fun sexMexActorCatalogIdentityIsIsolatedFromStashDbActor() {
+        val modelUrl = "https://sexmex.xxx/tour/models/MiaMarin.html"
+        val sexMexId = SexMexScraper.buildSexMexActorId(modelUrl, "Mia Marin")
+        assertTrue(SexMexScraper.isSexMexActorId(sexMexId))
+        assertEquals(modelUrl, SexMexScraper.extractSexMexActorRef(sexMexId))
+
+        val formattedName = SexMexScraper.formatSexMexActorCatalogName("Mia Marin")
+        assertEquals("Mia Marin (SexMex)", formattedName)
+        assertEquals("Mia Marin", SexMexScraper.stripSexMexCatalogSuffix(formattedName))
+
+        val stashActor = com.example.data.local.entity.ActorEntity(
+            id = "local-stash-1",
+            stashDbId = "11111111-2222-3333-4444-555555555555",
+            name = "Mia Marin",
+            imageUrl = "https://stashdb.org/img/mia.jpg"
+        )
+        val sexMexActor = com.example.data.local.entity.ActorEntity(
+            id = "local-sexmex-1",
+            stashDbId = sexMexId,
+            name = formattedName,
+            imageUrl = "https://stashdb.org/img/mia_custom.jpg"
+        )
+        val allActors = listOf(stashActor, sexMexActor)
+
+        val matchedSexMex = com.example.data.util.ActorPhotoFraming.findMatchingSexMexActor(
+            actors = allActors,
+            rawPerformerId = modelUrl,
+            name = "Mia Marin"
+        )
+        val matchedStash = com.example.data.util.ActorPhotoFraming.findMatchingNonSexMexActor(
+            actors = allActors,
+            id = stashActor.stashDbId,
+            name = "Mia Marin"
+        )
+
+        assertEquals(sexMexActor.id, matchedSexMex?.id)
+        assertEquals(stashActor.id, matchedStash?.id)
+
+        val sexMexBaseline = com.example.notifications.NotificationSyncEngine.actorBaselineKey(sexMexActor)
+        val stashBaseline = com.example.notifications.NotificationSyncEngine.actorBaselineKey(stashActor)
+        assertEquals("SEXMEX_ACTOR:mia marin", sexMexBaseline)
+        assertEquals("ACTOR:mia marin", stashBaseline)
+    }
 }

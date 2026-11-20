@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,10 +42,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.CatalogFeedType
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
-import com.example.ui.components.AppLottieLoadingAnimation
 import com.example.ui.components.AppTophead
 import com.example.ui.components.HorizontalActorCircleItem
+import com.example.ui.components.HorizontalActorCircleSkeletonItem
 import com.example.ui.components.NavIconType
+import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.horizontalFadeEdge
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -486,6 +488,11 @@ fun CatalogFeedScreen(
                     // SexMex Inline Search Results (Actors horizontal strip + 2-column Scenes grid)
                     val isPendingDebounce = !sexMexSearchExecutedQuery.equals(trimmedSearchQuery, ignoreCase = true)
                     val isSearchBusy = isSexMexSearching || isPendingDebounce
+                    val searchDisplayState = when {
+                        isSearchBusy -> SexMexSearchUiPhase.LOADING
+                        !hasAnySearchResults -> SexMexSearchUiPhase.EMPTY
+                        else -> SexMexSearchUiPhase.RESULTS
+                    }
 
                     Box(
                         modifier = Modifier
@@ -493,135 +500,30 @@ fun CatalogFeedScreen(
                             .background(palette.bg)
                             .testTag("sexmex_search_results_container")
                     ) {
-                        when {
-                            isSearchBusy && !hasAnySearchResults -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = 80.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        AnimatedContent(
+                            targetState = searchDisplayState,
+                            transitionSpec = {
+                                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(160, easing = FastOutSlowInEasing))
+                            },
+                            label = "sexmex_search_phase_transition"
+                        ) { phase ->
+                            when (phase) {
+                                SexMexSearchUiPhase.LOADING -> {
+                                    val sharedSearchShimmer = ShimmerBrush(targetValue = 900f)
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(2),
+                                        userScrollEnabled = false,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("sexmex_search_skeleton_grid"),
+                                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
                                     ) {
-                                        AppLottieLoadingAnimation(modifier = Modifier.size(72.dp))
-                                        Text(
-                                            text = "Searching SexMex for \"$trimmedSearchQuery\"...",
-                                            color = palette.textSecondary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 24.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            !isSearchBusy && !hasAnySearchResults -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 24.dp)
-                                        .padding(bottom = 80.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(
-                                                if (sexMexSearchError != null) AppIconRole.ERROR else AppIconRole.SEARCH
-                                            ),
-                                            contentDescription = null,
-                                            tint = if (sexMexSearchError != null) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                palette.textMuted
-                                            },
-                                            modifier = Modifier.size(48.dp)
-                                        )
-                                        Text(
-                                            text = sexMexSearchError ?: "No SexMex results for \"$trimmedSearchQuery\"",
-                                            color = palette.textPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Text(
-                                            text = if (sexMexSearchError != null) {
-                                                "Check your internet connection and try again"
-                                            } else {
-                                                "Try searching for another actor or scene title"
-                                            },
-                                            color = palette.textSecondary,
-                                            fontSize = 13.sp,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (sexMexSearchError != null) {
-                                                TextButton(
-                                                    onClick = {
-                                                        viewModel.searchSexMexCatalog(trimmedSearchQuery, forceRefresh = true)
-                                                    },
-                                                    shape = CircleShape,
-                                                    colors = ButtonDefaults.textButtonColors(contentColor = accent),
-                                                    modifier = Modifier
-                                                        .defaultMinSize(minHeight = 48.dp)
-                                                        .testTag("sexmex_search_retry_button")
-                                                ) {
-                                                    Text(
-                                                        text = "Retry",
-                                                        fontSize = 13.5.sp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                            TextButton(
-                                                onClick = { viewModel.updateSexMexSearchQuery("") },
-                                                shape = CircleShape,
-                                                colors = ButtonDefaults.textButtonColors(contentColor = palette.textSecondary),
-                                                modifier = Modifier
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .testTag("sexmex_search_clear_empty_button")
-                                            ) {
-                                                Text(
-                                                    text = "Clear Search",
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            else -> {
-                                val searchGridAlpha by animateFloatAsState(
-                                    targetValue = if (isSearchBusy) 0.72f else 1f,
-                                    animationSpec = tween(durationMillis = 180),
-                                    label = "sexmex_search_grid_alpha"
-                                )
-                                LazyVerticalGrid(
-                                    state = searchGridState,
-                                    columns = GridCells.Fixed(2),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer { alpha = searchGridAlpha }
-                                        .testTag("sexmex_search_results_grid"),
-                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    // 1. Actors Horizontal Strip
-                                    if (sexMexSearchActors.isNotEmpty()) {
+                                        // 1. Exact 1:1 Actors Horizontal Strip Skeleton
                                         item(
-                                            key = "sexmex_search_actors_section",
+                                            key = "sexmex_search_actors_skeleton_section",
                                             span = { GridItemSpan(maxLineSpan) }
                                         ) {
                                             Column(
@@ -630,150 +532,305 @@ fun CatalogFeedScreen(
                                                     .padding(top = 4.dp, bottom = 4.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Text(
-                                                    text = "Actors (${sexMexSearchActors.size})",
-                                                    color = palette.textPrimary,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                Box(
                                                     modifier = Modifier
                                                         .padding(horizontal = 2.dp)
-                                                        .testTag("sexmex_search_actors_header")
+                                                        .width(96.dp)
+                                                        .height(19.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(palette.cardBg)
+                                                        .background(sharedSearchShimmer)
+                                                        .testTag("sexmex_search_actors_skeleton_header")
                                                 )
                                                 LazyRow(
-                                                    state = searchActorRowState,
+                                                    userScrollEnabled = false,
                                                     contentPadding = PaddingValues(horizontal = 2.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .horizontalFadeEdge(24.dp)
-                                                        .testTag("sexmex_search_actors_row")
+                                                        .testTag("sexmex_search_actors_skeleton_row")
                                                 ) {
-                                                    items(
-                                                        items = sexMexSearchActors,
-                                                        key = { "sexmex_actor_${it.id}_${it.name.lowercase()}" }
-                                                    ) { performer ->
-                                                        HorizontalActorCircleItem(
-                                                            performer = performer,
-                                                            isSelected = false,
-                                                            onClick = {
-                                                                activeOverlayCardId = null
-                                                                focusManager.clearFocus()
-                                                                viewModel.openSexMexPerformer(performer)
-                                                            }
+                                                    items(6, key = { "sexmex_actor_skel_$it" }) {
+                                                        HorizontalActorCircleSkeletonItem(
+                                                            shimmerBrush = sharedSearchShimmer
                                                         )
                                                     }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    // 2. Scenes Section Header + 2-Column Grid
-                                    if (sexMexSearchScenes.isNotEmpty()) {
+                                        // 2. Exact 1:1 Scenes Header + 2-Column Grid Skeleton
                                         item(
-                                            key = "sexmex_search_scenes_header",
+                                            key = "sexmex_search_scenes_skeleton_header",
                                             span = { GridItemSpan(maxLineSpan) }
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(start = 2.dp, end = 2.dp, top = 4.dp)
+                                                    .width(110.dp)
+                                                    .height(19.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(palette.cardBg)
+                                                    .background(sharedSearchShimmer)
+                                                    .testTag("sexmex_search_scenes_skeleton_header")
+                                            )
+                                        }
+
+                                        items(6, key = { "sexmex_search_scene_skel_$it" }) {
+                                            CompactCatalogLinkCardSkeleton(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                isJavStash = false,
+                                                shimmerBrush = sharedSearchShimmer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                SexMexSearchUiPhase.EMPTY -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 24.dp)
+                                            .padding(bottom = 80.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(
+                                                    if (sexMexSearchError != null) AppIconRole.ERROR else AppIconRole.SEARCH
+                                                ),
+                                                contentDescription = null,
+                                                tint = if (sexMexSearchError != null) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    palette.textMuted
+                                                },
+                                                modifier = Modifier.size(48.dp)
+                                            )
                                             Text(
-                                                text = "Scenes (${sexMexSearchScenes.size})",
+                                                text = sexMexSearchError ?: "No SexMex results for \"$trimmedSearchQuery\"",
                                                 color = palette.textPrimary,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .padding(
-                                                        start = 2.dp,
-                                                        end = 2.dp,
-                                                        top = if (sexMexSearchActors.isNotEmpty()) 4.dp else 2.dp
-                                                    )
-                                                    .testTag("sexmex_search_scenes_header")
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = TextAlign.Center
                                             )
-                                        }
-
-                                        items(
-                                            items = sexMexSearchScenes,
-                                            key = { "sexmex_search_scene_${it.id}" }
-                                        ) { scene ->
-                                            val cardKey = "sexmex_search_${scene.id}"
-                                            val isSaved = remember(savedSceneKeys, scene.id) {
-                                                com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                            }
-                                            val isSaving = savingSceneIds.contains(scene.id)
-
-                                            CompactCatalogLinkCard(
-                                                scene = scene,
-                                                isDirectVideoSource = false,
-                                                isActiveCard = activeOverlayCardId == cardKey,
-                                                isSaved = isSaved,
-                                                isSaving = isSaving,
-                                                onActivate = { activeOverlayCardId = cardKey },
-                                                onDismissActive = {
-                                                    if (activeOverlayCardId == cardKey) activeOverlayCardId = null
+                                            Text(
+                                                text = if (sexMexSearchError != null) {
+                                                    "Check your internet connection and try again"
+                                                } else {
+                                                    "Try searching for another actor or scene title"
                                                 },
-                                                onPlay = {
-                                                    activeOverlayCardId = null
-                                                    focusManager.clearFocus()
-                                                    viewModel.playHomeCatalogScene(scene)
-                                                },
-                                                onSave = {
-                                                    activeOverlayCardId = null
-                                                    viewModel.quickSaveHomeCatalogScene(scene)
-                                                },
-                                                onActorClick = { perf ->
-                                                    activeOverlayCardId = null
-                                                    focusManager.clearFocus()
-                                                    if (perf != null) {
-                                                        viewModel.openSexMexPerformer(perf)
-                                                    } else {
-                                                        viewModel.openHomeCatalogActor(scene, null)
+                                                color = palette.textSecondary,
+                                                fontSize = 13.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (sexMexSearchError != null) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            viewModel.searchSexMexCatalog(trimmedSearchQuery, forceRefresh = true)
+                                                        },
+                                                        shape = CircleShape,
+                                                        colors = ButtonDefaults.textButtonColors(contentColor = accent),
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minHeight = 48.dp)
+                                                            .testTag("sexmex_search_retry_button")
+                                                    ) {
+                                                        Text(
+                                                            text = "Retry",
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
                                                     }
-                                                },
-                                                onStudioClick = {
-                                                    activeOverlayCardId = null
-                                                    focusManager.clearFocus()
-                                                    viewModel.setSexMexSearchExpanded(false)
-                                                },
-                                                onCardClick = {
-                                                    activeOverlayCardId = null
-                                                    focusManager.clearFocus()
-                                                    viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
-                                                },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .animateItem()
-                                            )
+                                                }
+                                                TextButton(
+                                                    onClick = { viewModel.updateSexMexSearchQuery("") },
+                                                    shape = CircleShape,
+                                                    colors = ButtonDefaults.textButtonColors(contentColor = palette.textSecondary),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("sexmex_search_clear_empty_button")
+                                                ) {
+                                                    Text(
+                                                        text = "Clear Search",
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SexMexSearchUiPhase.RESULTS -> {
+                                    val loadMoreShimmer = if (isSexMexSearchLoadingMore) ShimmerBrush(targetValue = 900f) else null
+                                    LazyVerticalGrid(
+                                        state = searchGridState,
+                                        columns = GridCells.Fixed(2),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("sexmex_search_results_grid"),
+                                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        // 1. Actors Horizontal Strip
+                                        if (sexMexSearchActors.isNotEmpty()) {
+                                            item(
+                                                key = "sexmex_search_actors_section",
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 4.dp, bottom = 4.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Actors (${sexMexSearchActors.size})",
+                                                        color = palette.textPrimary,
+                                                        fontSize = 16.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .padding(horizontal = 2.dp)
+                                                            .testTag("sexmex_search_actors_header")
+                                                    )
+                                                    LazyRow(
+                                                        state = searchActorRowState,
+                                                        contentPadding = PaddingValues(horizontal = 2.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .horizontalFadeEdge(24.dp)
+                                                            .testTag("sexmex_search_actors_row")
+                                                    ) {
+                                                        items(
+                                                            items = sexMexSearchActors,
+                                                            key = { "sexmex_actor_${it.id}_${it.name.lowercase()}" }
+                                                        ) { performer ->
+                                                            HorizontalActorCircleItem(
+                                                                performer = performer,
+                                                                isSelected = false,
+                                                                onClick = {
+                                                                    activeOverlayCardId = null
+                                                                    focusManager.clearFocus()
+                                                                    viewModel.openSexMexPerformer(performer)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
 
-                                        if (isSexMexSearchLoadingMore) {
-                                            items(2) {
-                                                CompactCatalogLinkCardSkeleton(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    isJavStash = false
+                                        // 2. Scenes Section Header + 2-Column Grid
+                                        if (sexMexSearchScenes.isNotEmpty()) {
+                                            item(
+                                                key = "sexmex_search_scenes_header",
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) {
+                                                Text(
+                                                    text = "Scenes (${sexMexSearchScenes.size})",
+                                                    color = palette.textPrimary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .padding(
+                                                            start = 2.dp,
+                                                            end = 2.dp,
+                                                            top = if (sexMexSearchActors.isNotEmpty()) 4.dp else 2.dp
+                                                        )
+                                                        .testTag("sexmex_search_scenes_header")
                                                 )
+                                            }
+
+                                            items(
+                                                items = sexMexSearchScenes,
+                                                key = { "sexmex_search_scene_${it.id}" }
+                                            ) { scene ->
+                                                val cardKey = "sexmex_search_${scene.id}"
+                                                val isSaved = remember(savedSceneKeys, scene.id) {
+                                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
+                                                }
+                                                val isSaving = savingSceneIds.contains(scene.id)
+
+                                                CompactCatalogLinkCard(
+                                                    scene = scene,
+                                                    isDirectVideoSource = false,
+                                                    isActiveCard = activeOverlayCardId == cardKey,
+                                                    isSaved = isSaved,
+                                                    isSaving = isSaving,
+                                                    onActivate = { activeOverlayCardId = cardKey },
+                                                    onDismissActive = {
+                                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
+                                                    },
+                                                    onPlay = {
+                                                        activeOverlayCardId = null
+                                                        focusManager.clearFocus()
+                                                        viewModel.playHomeCatalogScene(scene)
+                                                    },
+                                                    onSave = {
+                                                        activeOverlayCardId = null
+                                                        viewModel.quickSaveHomeCatalogScene(scene)
+                                                    },
+                                                    onActorClick = { perf ->
+                                                        activeOverlayCardId = null
+                                                        focusManager.clearFocus()
+                                                        if (perf != null) {
+                                                            viewModel.openSexMexPerformer(perf)
+                                                        } else {
+                                                            viewModel.openHomeCatalogActor(scene, null)
+                                                        }
+                                                    },
+                                                    onStudioClick = {
+                                                        activeOverlayCardId = null
+                                                        focusManager.clearFocus()
+                                                        viewModel.setSexMexSearchExpanded(false)
+                                                    },
+                                                    onCardClick = {
+                                                        activeOverlayCardId = null
+                                                        focusManager.clearFocus()
+                                                        viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .animateItem()
+                                                )
+                                            }
+
+                                            if (isSexMexSearchLoadingMore) {
+                                                items(2) {
+                                                    CompactCatalogLinkCardSkeleton(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        isJavStash = false,
+                                                        shimmerBrush = loadMoreShimmer
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-
-                        AnimatedVisibility(
-                            visible = isSearchBusy && hasAnySearchResults,
-                            enter = fadeIn(tween(180)),
-                            exit = fadeOut(tween(180)),
-                            modifier = Modifier.align(Alignment.TopCenter)
-                        ) {
-                            LinearProgressIndicator(
-                                color = accent,
-                                trackColor = accent.copy(alpha = 0.16f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.5.dp)
-                            )
-                        }
                     }
                 }
             }
         }
     }
+}
+
+private enum class SexMexSearchUiPhase {
+    LOADING,
+    EMPTY,
+    RESULTS
 }
 
 private data class Quintuple<A, B, C, D, E>(

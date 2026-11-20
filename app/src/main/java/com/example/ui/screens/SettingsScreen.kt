@@ -54,6 +54,7 @@ fun SettingsScreen(
     val currentSettingsRaw by viewModel.settings.collectAsStateWithLifecycle()
     val currentSettings = currentSettingsRaw ?: SettingsEntity()
     val supabaseSyncState by viewModel.supabaseSyncState.collectAsStateWithLifecycle()
+    val autoLocalBackupState by viewModel.autoLocalBackupState.collectAsStateWithLifecycle()
 
     var themeName by remember(currentSettings.currentTheme) { mutableStateOf(currentSettings.currentTheme) }
     var accentHex by remember(currentSettings.accentColorHex) { mutableStateOf(currentSettings.accentColorHex) }
@@ -875,7 +876,13 @@ fun SettingsScreen(
                             onDismissConflictPrompt = { viewModel.dismissSupabaseConflictPrompt() },
                             onCreateManualSnapshot = { viewModel.createManualSnapshotNow() },
                             onRestoreSnapshot = { snapshotId, smartMerge -> viewModel.restoreSnapshotById(snapshotId, smartMerge) },
-                            onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) }
+                            onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) },
+                            autoLocalBackupState = autoLocalBackupState,
+                            onSelectAutoBackupFolder = { treeUri -> viewModel.onAutoLocalBackupFolderSelected(treeUri) },
+                            onToggleAutoLocalBackup = { enabled -> viewModel.setAutoLocalBackupEnabled(enabled) },
+                            onRunAutoLocalBackupNow = { viewModel.runAutoLocalBackupNow(force = true, silent = false) },
+                            onQuickRestoreLocalBackup = { viewModel.quickRestoreLatestLocalBackup() },
+                            onRefreshAutoLocalBackupState = { viewModel.refreshAutoLocalBackupState() }
                         )
                     }
                     SettingsSection.SAMPLE_DATA -> {

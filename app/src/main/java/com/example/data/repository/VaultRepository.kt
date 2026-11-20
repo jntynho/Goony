@@ -1,10 +1,13 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
 
 class GoonyRepository(private val db: AppDatabase) {
+
+    suspend fun <R> runInTransaction(block: suspend () -> R): R = db.withTransaction(block)
 
     // Links / Scenes
     val allLinks: Flow<List<LinkEntity>> = db.linkDao().getAllLinks()

@@ -55,10 +55,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,6 +79,8 @@ import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import android.net.Uri
+import com.example.data.util.AutoLocalBackupUiState
 import com.example.data.util.VaultSnapshotReason
 import com.example.network.SupabaseSyncService
 import com.example.ui.SupabaseSyncUiState
@@ -301,6 +306,12 @@ fun DataBackupSection(
     onCreateManualSnapshot: () -> Unit = {},
     onRestoreSnapshot: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteSnapshot: (String) -> Unit = {},
+    autoLocalBackupState: AutoLocalBackupUiState = AutoLocalBackupUiState(),
+    onSelectAutoBackupFolder: (Uri) -> Unit = {},
+    onToggleAutoLocalBackup: (Boolean) -> Unit = {},
+    onRunAutoLocalBackupNow: () -> Unit = {},
+    onQuickRestoreLocalBackup: () -> Unit = {},
+    onRefreshAutoLocalBackupState: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
@@ -334,6 +345,9 @@ fun DataBackupSection(
     var showManualVerifyBox by remember { mutableStateOf(false) }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
     var showSnapshotsDialog by remember { mutableStateOf(false) }
+    var showHistorySqlDialog by remember { mutableStateOf(false) }
+    var sqlCopiedFeedback by remember { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(isSignUpMode) {
         if (isSignUpMode) {
@@ -948,6 +962,33 @@ fun DataBackupSection(
                         )
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            sqlCopiedFeedback = false
+                            showHistorySqlDialog = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("supabase_open_history_sql_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, palette.border.copy(alpha = 0.40f))
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.CLOUD_SYNC),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Cloud History SQL Setup (Optional)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1114,6 +1155,124 @@ fun DataBackupSection(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showHistorySqlDialog) {
+        val onAccentSqlColor = if (accent.luminance() > 0.65f) Color(0xFF111418) else Color.White
+        Dialog(
+            onDismissRequest = { showHistorySqlDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 520.dp)
+                    .heightIn(max = 640.dp)
+                    .vaultTopGlow(glowColor = accent)
+                    .testTag("supabase_history_sql_dialog"),
+                shape = VaultDialogShape,
+                color = palette.dialogBg,
+                tonalElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Supabase Cloud History SQL",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "Optional server-side 15-version archive & trigger",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary
+                            )
+                        }
+                        IconButton(
+                            onClick = { showHistorySqlDialog = false },
+                            modifier = Modifier.testTag("supabase_history_sql_close_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                contentDescription = "Close SQL setup dialog",
+                                tint = palette.textSecondary
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Run this idempotent SQL once in your Supabase SQL Editor to enable automatic server-side backup history before every cloud update.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = palette.textSecondary
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = subtleSurfaceColor,
+                        border = BorderStroke(1.dp, palette.border.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(min = 180.dp, max = 340.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = SupabaseSyncService.OPTIONAL_HISTORY_SQL_SCRIPT,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = palette.textPrimary
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(SupabaseSyncService.OPTIONAL_HISTORY_SQL_SCRIPT))
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            sqlCopiedFeedback = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("supabase_copy_history_sql_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (sqlCopiedFeedback) greenColor else accent,
+                            contentColor = if (sqlCopiedFeedback) Color.White else onAccentSqlColor
+                        )
+                    ) {
+                        Icon(
+                            imageVector = appIcon(if (sqlCopiedFeedback) AppIconRole.CHECK_CIRCLE else AppIconRole.COPY),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (sqlCopiedFeedback) "SQL Copied to Clipboard" else "Copy SQL Script",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -3658,8 +3817,17 @@ fun DataBackupSection(
         // =====================================================================
         // SECTION 2: LOCAL BACKUP
         // =====================================================================
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingsSectionHeader(text = "Local Backup")
+
+            AutoLocalBackupCard(
+                state = autoLocalBackupState,
+                onSelectFolder = onSelectAutoBackupFolder,
+                onToggleEnabled = onToggleAutoLocalBackup,
+                onBackupNow = onRunAutoLocalBackupNow,
+                onQuickRestore = onQuickRestoreLocalBackup,
+                onRefreshState = onRefreshAutoLocalBackupState
+            )
 
             GroupedCard {
                 // Export Local File Row

@@ -182,13 +182,23 @@ fun CataloguesManagementSection(
         }
 
         for (actor in allActors) {
-            val sourceLabel = if (actor.isJavStash) "JAVStash.org  |  Performer" else "StashDB  |  Performer"
+            val isSexMexActor = com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)
+            val cleanActorTitle = if (isSexMexActor) {
+                com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+            } else {
+                actor.name
+            }
+            val sourceLabel = when {
+                isSexMexActor -> "SexMex  |  Performer"
+                actor.isJavStash -> "JAVStash.org  |  Performer"
+                else -> "StashDB  |  Performer"
+            }
             list.add(
                 ManageableCatalogItem(
                     id = "ACTOR:${actor.name}",
-                    title = "${actor.name} - Latest",
+                    title = if (isSexMexActor) "$cleanActorTitle - SexMex" else "${actor.name} - Latest",
                     subtitle = sourceLabel,
-                    badge = "Actor"
+                    badge = if (isSexMexActor) "SexMex" else "Actor"
                 )
             )
         }

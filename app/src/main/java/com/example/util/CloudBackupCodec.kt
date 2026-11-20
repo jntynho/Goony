@@ -55,6 +55,7 @@ data class BackupEncodingResult(
     val historyScenesCount: Int = 0,
     val savedOnlyhavenCreatorsCount: Int = 0,
     val savedOnlyhavenPostsCount: Int = 0,
+    val customPornhubCataloguesCount: Int = 0,
     val includesSettings: Boolean = false
 ) {
     val totalItemsCount: Int
@@ -66,7 +67,8 @@ data class BackupEncodingResult(
             bookmarksCount +
             historyScenesCount +
             savedOnlyhavenCreatorsCount +
-            savedOnlyhavenPostsCount
+            savedOnlyhavenPostsCount +
+            customPornhubCataloguesCount
 }
 
 data class DecodedBackupData(
@@ -86,11 +88,13 @@ data class DecodedBackupData(
         get() = links.size +
             actors.size +
             studios.size +
+            bookmarkedIds.size +
             savedCatalogScenes.size +
             savedChaturbateModels.size +
             historyScenes.size +
             savedOnlyhavenCreators.size +
-            savedOnlyhavenPosts.size
+            savedOnlyhavenPosts.size +
+            (uiPrefs?.customPornhubCatalogues?.size ?: 0)
 }
 
 /**
@@ -660,6 +664,7 @@ object CloudBackupCodec {
             historyScenesCount = historyScenes.size,
             savedOnlyhavenCreatorsCount = savedOnlyhavenCreators.size,
             savedOnlyhavenPostsCount = savedOnlyhavenPosts.size,
+            customPornhubCataloguesCount = uiPrefs?.customPornhubCatalogues?.size ?: 0,
             includesSettings = settings != null
         )
     }

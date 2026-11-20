@@ -853,6 +853,206 @@ class CloudSyncSafetyTest {
         )
         assertEquals("Comatozze", ranked.first().name)
     }
+
+    @Test
+    fun computeRealUserItemsCount_excludesSampleScenesEvenInSavedCatalogScenes() {
+        val leakedSampleCatalogScenes = SampleTestDataset.sampleScenes.map { link ->
+            StashScene(id = link.id, title = link.title)
+        }
+        val count = CloudSyncSafetyEngine.computeRealUserItemsCount(
+            links = SampleTestDataset.sampleScenes,
+            actors = SampleTestDataset.sampleActors,
+            studios = SampleTestDataset.sampleStudios,
+            bookmarkedIds = emptySet(),
+            savedCatalogScenes = leakedSampleCatalogScenes,
+            savedChaturbateModels = emptyList(),
+            historyScenes = emptyList()
+        )
+        assertEquals(0, count)
+    }
+
+    @Test
+    fun evaluateUploadSafety_blocksTransientErrorsAuthExpiredAndEmptyAutoUpload() {
+        val transient431 = CloudSyncSafetyEngine.evaluateUploadSafety(
+            isAutoSync = true,
+            allowDestructiveOverwrite = false,
+            isHydratedForUser = true,
+            localTotalItemsCount = 15,
+            localRealUserItemsCount = 15,
+            localPayloadHash = "hash-local",
+            lastSyncedCloudHash = "hash-old",
+            lastKnownCloudItemsCount = 15,
+            remoteMeta = null,
+            remoteFetchSucceeded = false,
+            probeResult = com.example.network.CloudVaultProbeResult.TransientError("Request Header Fields Too Large", 431)
+        )
+        assertTrue(transient431 is CloudUploadSafetyDecision.BlockSilentWipeRisk)
+
+        val authExpired = CloudSyncSafetyEngine.evaluateUploadSafety(
+            isAutoSync = false,
+            allowDestructiveOverwrite = false,
+            isHydratedForUser = true,
+            localTotalItemsCount = 15,
+            localRealUserItemsCount = 15,
+            localPayloadHash = "hash-local",
+            lastSyncedCloudHash = "hash-old",
+            lastKnownCloudItemsCount = 15,
+            remoteMeta = null,
+            remoteFetchSucceeded = false,
+            probeResult = com.example.network.CloudVaultProbeResult.AuthExpired("Session expired")
+        )
+        assertTrue(authExpired is CloudUploadSafetyDecision.BlockSilentWipeRisk)
+
+        // ConfirmedEmpty + AutoSync + 0 real local items -> MUST NEVER upload an empty vault
+        val emptyFreshAuto = CloudSyncSafetyEngine.evaluateUploadSafety(
+            isAutoSync = true,
+            allowDestructiveOverwrite = false,
+            isHydratedForUser = true,
+            localTotalItemsCount = 14,
+            localRealUserItemsCount = 0,
+            localPayloadHash = "sample-only-hash",
+            lastSyncedCloudHash = "",
+            lastKnownCloudItemsCount = 0,
+            remoteMeta = null,
+            remoteFetchSucceeded = true,
+            probeResult = com.example.network.CloudVaultProbeResult.ConfirmedEmpty
+        )
+        assertTrue(emptyFreshAuto is CloudUploadSafetyDecision.BlockSilentWipeRisk)
+
+        // ConfirmedEmpty + AutoSync + previously had 25 cloud items -> MUST block
+        val vanishedCloudAuto = CloudSyncSafetyEngine.evaluateUploadSafety(
+            isAutoSync = true,
+            allowDestructiveOverwrite = false,
+            isHydratedForUser = true,
+            localTotalItemsCount = 5,
+            localRealUserItemsCount = 5,
+            localPayloadHash = "local-5-hash",
+            lastSyncedCloudHash = "prev-hash",
+            lastKnownCloudItemsCount = 25,
+            remoteMeta = null,
+            remoteFetchSucceeded = true,
+            probeResult = com.example.network.CloudVaultProbeResult.ConfirmedEmpty
+        )
+        assertTrue(vanishedCloudAuto is CloudUploadSafetyDecision.BlockSilentWipeRisk)
+    }
+
+    @Test
+    fun smartMergeBackup_stripsSamplesIsolatesSexMexAndMergesJsonSettings() {
+        val local = DecodedBackupData(
+            links = SampleTestDataset.sampleScenes,
+            actors = SampleTestDataset.sampleActors + ActorEntity(
+                id = "a-stash-1",
+                stashDbId = "stash-1",
+                name = "Sophia",
+                imageUrl = "https://cdn.example/sophia_stash.jpg"
+            ),
+            studios = SampleTestDataset.sampleStudios,
+            bookmarkedIds = emptySet(),
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            settings = SettingsEntity(
+                catalogOrder = listOf("TRENDING", "LATEST"),
+                disabledCatalogIds = listOf("JAV"),
+                studioLogoConfigsJson = """{"vixen":{"bg":"#111111"}}""",
+                cardDepthConfigJson = """{"vixen":0.4}"""
+            )
+        )
+        val remote = DecodedBackupData(
+            links = listOf(LinkEntity(id = "real-cloud-scene", title = "Real Cloud Scene", createdAt = 5000L)),
+            actors = listOf(
+                ActorEntity(
+                    id = "a-sexmex-1",
+                    stashDbId = "sexmex:sophia",
+                    name = "Sophia",
+                    imageUrl = "https://cdn.example/sophia_sexmex.jpg"
+                )
+            ),
+            studios = listOf(StudioEntity(id = "real-studio-1", name = "Brazzers")),
+            bookmarkedIds = setOf("real-cloud-scene"),
+            savedCatalogScenes = emptyList(),
+            savedChaturbateModels = emptyList(),
+            settings = SettingsEntity(
+                catalogOrder = listOf("SEXMEX", "TRENDING"),
+                disabledCatalogIds = listOf("PORNHUB"),
+                studioLogoConfigsJson = """{"brazzers":{"bg":"#222222"}}""",
+                cardDepthConfigJson = """{"brazzers":0.8}"""
+            )
+        )
+
+        val merged = CloudSyncSafetyEngine.smartMergeBackup(
+            local = local,
+            remote = remote,
+            preferCloudSettingsWhenLocalUnchanged = true,
+            maxHistoryCount = 500,
+            stripUntouchedSampleDataWhenRemoteHasRealData = true
+        ).mergedData
+
+        // Untouched sample rows stripped
+        assertEquals(listOf("real-cloud-scene"), merged.links.map { it.id })
+        assertEquals(listOf("real-studio-1"), merged.studios.map { it.id })
+
+        // SexMex actor & StashDB actor with same display name stay distinct
+        assertEquals(2, merged.actors.size)
+        assertTrue(merged.actors.any { it.stashDbId == "stash-1" })
+        assertTrue(merged.actors.any { it.stashDbId == "sexmex:sophia" })
+
+        // Settings JSON configs and catalogOrder merged cleanly without losing entries
+        val sett = merged.settings!!
+        assertTrue(sett.catalogOrder.containsAll(listOf("SEXMEX", "TRENDING", "LATEST")))
+        assertTrue(sett.disabledCatalogIds.contains("PORNHUB"))
+        assertTrue(sett.studioLogoConfigsJson.contains("vixen"))
+        assertTrue(sett.studioLogoConfigsJson.contains("brazzers"))
+        assertTrue(sett.cardDepthConfigJson.contains("vixen"))
+        assertTrue(sett.cardDepthConfigJson.contains("brazzers"))
+    }
+
+    @Test
+    fun backupCodec_totalItemsCountMatchesBetweenEncodeAndDecode() {
+        val customCat = com.example.network.CustomPornhubCatalogue(
+            id = "PORNHUB_MODEL:https://www.pornhub.com/model/test",
+            modelName = "Test Model",
+            profileUrl = "https://www.pornhub.com/model/test",
+            avatarUrl = "",
+            badgeType = "Model",
+            addedAt = 1000L
+        )
+        val encoded = CloudBackupCodec.encode(
+            links = listOf(LinkEntity(id = "l1", title = "Scene 1")),
+            actors = listOf(ActorEntity(id = "a1", name = "Actor 1")),
+            studios = listOf(StudioEntity(id = "s1", name = "Studio 1")),
+            bookmarkedIds = setOf("l1", "l2"),
+            savedCatalogScenes = listOf(StashScene(id = "cat-1", title = "Cat 1")),
+            savedChaturbateModels = emptyList(),
+            historyScenes = listOf(StashScene(id = "h1", title = "Hist 1")),
+            uiPrefs = com.example.util.VaultUiPreferences(customPornhubCatalogues = listOf(customCat)),
+            compress = true
+        )
+        val decoded = CloudBackupCodec.decode(encoded.payload).getOrThrow()
+        assertEquals(encoded.totalItemsCount, decoded.totalItemCount)
+        assertEquals(8, decoded.totalItemCount) // 1 link + 1 actor + 1 studio + 2 bookmarks + 1 saved + 1 history + 1 custom PH catalogue
+    }
+
+    @Test
+    fun mainViewModel_locksAutoSyncWhenHydratedDbEpochMismatchesCurrentDbEpoch() {
+        // Simulate Android Auto Backup restoring stale sb_hydrated_user_id + sb_sync_blocked=false over a fresh install DB epoch
+        app.getSharedPreferences("supabase_sync_prefs", Context.MODE_PRIVATE).edit()
+            .putString("sb_access_token", "token-123")
+            .putString("sb_refresh_token", "refresh-123")
+            .putString("sb_user_id", "user-reinstalled")
+            .putString("sb_email", "user@example.com")
+            .putString("sb_hydrated_user_id", "user-reinstalled")
+            .putString("sb_hydrated_db_epoch", "stale-previous-install-epoch")
+            .putBoolean("sb_sync_blocked", false)
+            .putBoolean("sb_auto_sync", true)
+            .commit()
+
+        val vm = MainViewModel(app)
+        val initialSyncState = vm.supabaseSyncState.value
+        assertTrue(initialSyncState.isAuthenticated)
+        assertFalse(initialSyncState.isCloudHydrated)
+        assertTrue(initialSyncState.isSyncBlockedByProtection)
+    }
 }
+
 
 

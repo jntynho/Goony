@@ -6,8 +6,10 @@ import com.example.data.local.entity.LinkEntity
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
 import com.example.network.ChaturbateRoomItem
+import com.example.network.CloudVaultProbeResult
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenSavedPost
+import com.example.network.SexMexScraper
 import com.example.network.StashScene
 import com.example.network.SupabaseCloudVaultMeta
 import com.example.network.SupabaseRemoteSnapshot
@@ -136,11 +138,12 @@ object CloudSyncSafetyEngine {
         val realLinks = links.count { it.id !in sampleSceneIds }
         val realActors = actors.count { hasCustomActorEdits(it) }
         val realStudios = studios.count { hasCustomStudioEdits(it) }
+        val realSavedCatalogScenes = savedCatalogScenes.count { it.id.trim() !in sampleSceneIds }
         return realLinks +
             realActors +
             realStudios +
             bookmarkedIds.size +
-            savedCatalogScenes.size +
+            realSavedCatalogScenes +
             savedChaturbateModels.size +
             historyScenes.size +
             savedOnlyhavenCreators.size +
@@ -161,23 +164,44 @@ object CloudSyncSafetyEngine {
         lastSyncedCloudHash: String,
         lastKnownCloudItemsCount: Int,
         remoteMeta: SupabaseCloudVaultMeta?,
-        remoteFetchSucceeded: Boolean
+        remoteFetchSucceeded: Boolean,
+        probeResult: CloudVaultProbeResult? = null
     ): CloudUploadSafetyDecision {
         if (allowDestructiveOverwrite) {
             return CloudUploadSafetyDecision.AllowUpload
         }
 
-        if (!remoteFetchSucceeded) {
+        if (!remoteFetchSucceeded ||
+            probeResult is CloudVaultProbeResult.TransientError ||
+            probeResult is CloudVaultProbeResult.AuthExpired
+        ) {
             val knownRemote = maxOf(lastKnownCloudItemsCount, 0)
+            val errDetail = when (probeResult) {
+                is CloudVaultProbeResult.TransientError -> " (${probeResult.message})"
+                is CloudVaultProbeResult.AuthExpired -> " (${probeResult.message})"
+                else -> ""
+            }
             return CloudUploadSafetyDecision.BlockSilentWipeRisk(
-                reason = "Auto Sync paused: could not verify your cloud backup over the network. Please check your connection and try Restore or Upload.",
+                reason = "Auto Sync paused: could not verify your cloud backup over the network$errDetail. Please check your connection and try Restore or Upload.",
                 localItemsCount = localTotalItemsCount,
                 remoteItemsCount = knownRemote
             )
         }
 
-        // Genuinely empty cloud slot (no backup uploaded yet) -> safe to upload
+        // Genuinely empty cloud slot (no backup uploaded yet)
         if (remoteMeta == null || remoteMeta.compressedBytes <= 0 || (remoteMeta.payloadHash.isBlank() && remoteMeta.itemsCount == 0)) {
+            // Never silently auto-upload a 0-custom-item fresh/empty install, or overwrite a previously known populated cloud slot
+            if (isAutoSync && (localRealUserItemsCount == 0 || lastKnownCloudItemsCount > 0)) {
+                return CloudUploadSafetyDecision.BlockSilentWipeRisk(
+                    reason = if (lastKnownCloudItemsCount > 0) {
+                        "Auto Sync paused: cloud backup previously had $lastKnownCloudItemsCount items but now appears empty. Please verify before uploading."
+                    } else {
+                        "Auto Sync waiting: add or customize at least one item before creating your first cloud backup."
+                    },
+                    localItemsCount = localTotalItemsCount,
+                    remoteItemsCount = maxOf(lastKnownCloudItemsCount, 0)
+                )
+            }
             return CloudUploadSafetyDecision.AllowUpload
         }
 
@@ -290,38 +314,84 @@ object CloudSyncSafetyEngine {
         local: DecodedBackupData,
         remote: DecodedBackupData,
         preferCloudSettingsWhenLocalUnchanged: Boolean,
-        maxHistoryCount: Int = 500
+        maxHistoryCount: Int = 500,
+        stripUntouchedSampleDataWhenRemoteHasRealData: Boolean = false
     ): MergedVaultResult {
         var addedFromRemote = 0
         var preservedLocal = 0
 
-        // 1. Merge Actors (match by id, fallback stashDbId or normalized name)
+        val remoteHasRealData = computeRealUserItemsCount(
+            links = remote.links,
+            actors = remote.actors,
+            studios = remote.studios,
+            bookmarkedIds = remote.bookmarkedIds,
+            savedCatalogScenes = remote.savedCatalogScenes,
+            savedChaturbateModels = remote.savedChaturbateModels,
+            historyScenes = remote.historyScenes,
+            savedOnlyhavenCreators = remote.savedOnlyhavenCreators,
+            savedOnlyhavenPosts = remote.savedOnlyhavenPosts,
+            customPornhubCataloguesCount = remote.uiPrefs?.customPornhubCatalogues?.size ?: 0
+        ) > 0
+        val stripLocalUntouchedSamples = stripUntouchedSampleDataWhenRemoteHasRealData && remoteHasRealData
+
+        val effectiveLocalActors = if (stripLocalUntouchedSamples) {
+            local.actors.filter { hasCustomActorEdits(it) }
+        } else {
+            local.actors
+        }
+        val effectiveLocalStudios = if (stripLocalUntouchedSamples) {
+            local.studios.filter { hasCustomStudioEdits(it) }
+        } else {
+            local.studios
+        }
+        val effectiveLocalLinks = if (stripLocalUntouchedSamples) {
+            local.links.filter { it.id !in sampleSceneIds }
+        } else {
+            local.links
+        }
+        val effectiveLocalSavedScenes = if (stripLocalUntouchedSamples) {
+            local.savedCatalogScenes.filter { it.id.trim() !in sampleSceneIds }
+        } else {
+            local.savedCatalogScenes
+        }
+
+        // 1. Merge Actors (match by id, fallback stashDbId or normalized name; isolate SexMex from StashDB)
         val mergedActors = LinkedHashMap<String, ActorEntity>()
         val actorKeyByStashId = HashMap<String, String>()
-        val actorKeyByName = HashMap<String, String>()
+        val actorKeyByScopedName = HashMap<String, String>()
+
+        fun actorNameScopeKey(actor: ActorEntity): String {
+            val rawStashId = actor.stashDbId?.trim().orEmpty()
+            val isSexMex = SexMexScraper.isSexMexActorId(rawStashId) ||
+                rawStashId.startsWith("sexmex:", ignoreCase = true) ||
+                actor.name.trim().endsWith(SexMexScraper.SEXMEX_CATALOG_NAME_SUFFIX, ignoreCase = true)
+            val prefix = if (isSexMex) "sexmex:" else "std:"
+            return prefix + actor.name.trim().lowercase()
+        }
 
         fun registerActorKey(key: String, actor: ActorEntity) {
             actor.stashDbId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
                 actorKeyByStashId[it] = key
             }
-            actor.name.trim().lowercase().takeIf { it.isNotEmpty() }?.let {
-                actorKeyByName.putIfAbsent(it, key)
+            actor.name.trim().takeIf { it.isNotEmpty() }?.let {
+                actorKeyByScopedName.putIfAbsent(actorNameScopeKey(actor), key)
             }
         }
 
-        for (a in local.actors) {
+        for (a in effectiveLocalActors) {
             mergedActors[a.id] = a
             registerActorKey(a.id, a)
         }
 
         val actorIdRemap = HashMap<String, String>()
         for (r in remote.actors) {
+            val scopedNameKey = actorNameScopeKey(r)
             val matchedKey = when {
                 mergedActors.containsKey(r.id) -> r.id
                 !r.stashDbId.isNullOrBlank() && actorKeyByStashId.containsKey(r.stashDbId.trim().lowercase()) ->
                     actorKeyByStashId[r.stashDbId.trim().lowercase()]!!
-                actorKeyByName.containsKey(r.name.trim().lowercase()) ->
-                    actorKeyByName[r.name.trim().lowercase()]!!
+                actorKeyByScopedName.containsKey(scopedNameKey) ->
+                    actorKeyByScopedName[scopedNameKey]!!
                 else -> null
             }
 
@@ -359,7 +429,7 @@ object CloudSyncSafetyEngine {
             }
         }
 
-        for (s in local.studios) {
+        for (s in effectiveLocalStudios) {
             mergedStudios[s.id] = s
             registerStudioKey(s.id, s)
         }
@@ -414,7 +484,7 @@ object CloudSyncSafetyEngine {
             }
         }
 
-        for (l in local.links) {
+        for (l in effectiveLocalLinks) {
             mergedLinks[l.id] = l
             registerLinkKey(l.id, l)
         }
@@ -453,7 +523,7 @@ object CloudSyncSafetyEngine {
 
         // 5. Merge Saved Catalog Scenes (union preserving order, enriching sparse fields)
         val savedByLowerId = LinkedHashMap<String, StashScene>()
-        for (sc in local.savedCatalogScenes) {
+        for (sc in effectiveLocalSavedScenes) {
             savedByLowerId[sc.id.trim().lowercase()] = sc
         }
         for (sc in remote.savedCatalogScenes) {
@@ -706,6 +776,26 @@ object CloudSyncSafetyEngine {
         )
     }
 
+    private fun mergeJsonObjectStrings(primaryJson: String, secondaryJson: String): String {
+        val pClean = primaryJson.trim()
+        val sClean = secondaryJson.trim()
+        val pEmpty = pClean.isEmpty() || pClean == "{}"
+        val sEmpty = sClean.isEmpty() || sClean == "{}"
+        if (pEmpty && sEmpty) return "{}"
+        if (pEmpty) return sClean
+        if (sEmpty) return pClean
+        return runCatching {
+            val merged = JSONObject(sClean)
+            val primaryObj = JSONObject(pClean)
+            val keys = primaryObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                merged.put(k, primaryObj.get(k))
+            }
+            merged.toString()
+        }.getOrDefault(pClean)
+    }
+
     private fun mergeSettings(
         localSettings: SettingsEntity?,
         remoteSettings: SettingsEntity?,
@@ -716,11 +806,29 @@ object CloudSyncSafetyEngine {
         val primary = if (preferCloudSettings) remoteSettings else local
         val secondary = if (preferCloudSettings) local else remoteSettings
 
+        val mergedCatalogOrder = if (primary.catalogOrder.isNotEmpty()) {
+            (primary.catalogOrder + secondary.catalogOrder).distinct()
+        } else {
+            secondary.catalogOrder
+        }
+        val mergedDisabledCatalogs = if (primary.disabledCatalogIds.isNotEmpty()) {
+            primary.disabledCatalogIds
+        } else if (preferCloudSettings) {
+            primary.disabledCatalogIds
+        } else {
+            secondary.disabledCatalogIds
+        }
+
         return primary.copy(
             id = 1,
             // Passcode remains strictly device-local
             isPasscodeEnabled = local.isPasscodeEnabled,
             passcodeHash = local.passcodeHash,
+            // Preserve catalog ordering, disabled catalogs, studio logos & card depth configs cleanly
+            catalogOrder = mergedCatalogOrder,
+            disabledCatalogIds = mergedDisabledCatalogs,
+            studioLogoConfigsJson = mergeJsonObjectStrings(primary.studioLogoConfigsJson, secondary.studioLogoConfigsJson),
+            cardDepthConfigJson = mergeJsonObjectStrings(primary.cardDepthConfigJson, secondary.cardDepthConfigJson),
             // Preserve blocked studios union so filters never silently disappear
             blockedStudioNames = (primary.blockedStudioNames + secondary.blockedStudioNames).distinct(),
             blockedStudioIds = (primary.blockedStudioIds + secondary.blockedStudioIds).distinct(),

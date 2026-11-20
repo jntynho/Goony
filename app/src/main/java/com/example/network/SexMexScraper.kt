@@ -26,6 +26,57 @@ object SexMexScraper {
     private const val TAG = "SexMexScraper"
     private const val BASE_URL = "https://sexmex.xxx"
     const val SEXMEX_LOGO_URL = "https://stashdb.org/images/f55cf841-b26a-4499-83bb-fd39af87b442"
+    const val ACTOR_CATALOG_ID_PREFIX = "sexmex_actor:"
+    const val SEXMEX_CATALOG_NAME_SUFFIX = " (SexMex)"
+
+    fun isSexMexActorId(id: String?): Boolean {
+        return id?.trim()?.startsWith(ACTOR_CATALOG_ID_PREFIX, ignoreCase = true) == true
+    }
+
+    fun stripSexMexCatalogSuffix(name: String): String {
+        val trimmed = name.trim()
+        return if (trimmed.endsWith(SEXMEX_CATALOG_NAME_SUFFIX, ignoreCase = true)) {
+            trimmed.dropLast(SEXMEX_CATALOG_NAME_SUFFIX.length).trim()
+        } else {
+            trimmed
+        }
+    }
+
+    fun formatSexMexActorCatalogName(rawName: String): String {
+        val clean = normalizePerformerName(stripSexMexCatalogSuffix(rawName))
+            .ifBlank { stripSexMexCatalogSuffix(rawName) }
+            .ifBlank { "Performer" }
+        return "$clean$SEXMEX_CATALOG_NAME_SUFFIX"
+    }
+
+    fun buildSexMexActorId(rawPerformerId: String?, cleanName: String): String {
+        val cleanRaw = rawPerformerId?.trim().orEmpty()
+        val unwrapped = if (cleanRaw.startsWith(ACTOR_CATALOG_ID_PREFIX, ignoreCase = true)) {
+            cleanRaw.substring(ACTOR_CATALOG_ID_PREFIX.length).trim()
+        } else {
+            cleanRaw
+        }
+        val ref = when {
+            unwrapped.startsWith("http://", ignoreCase = true) ||
+                unwrapped.startsWith("https://", ignoreCase = true) -> unwrapped
+            unwrapped.startsWith("sexmex:", ignoreCase = true) -> unwrapped
+            else -> {
+                val slug = normalizePerformerName(stripSexMexCatalogSuffix(cleanName))
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                    .ifBlank { "performer" }
+                "sexmex:$slug"
+            }
+        }
+        return "$ACTOR_CATALOG_ID_PREFIX$ref"
+    }
+
+    fun extractSexMexActorRef(actorStashDbId: String?): String? {
+        val clean = actorStashDbId?.trim().orEmpty()
+        if (!clean.startsWith(ACTOR_CATALOG_ID_PREFIX, ignoreCase = true)) return null
+        return clean.substring(ACTOR_CATALOG_ID_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+    }
 
     // In-memory High-Performance Cache (10 min TTL for searches & scenes, 30 min for avatars)
     private data class CacheEntry<T>(val data: T, val timestamp: Long = System.currentTimeMillis()) {

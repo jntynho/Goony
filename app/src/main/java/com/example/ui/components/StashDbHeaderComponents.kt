@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -169,6 +170,62 @@ fun HorizontalActorCircleItem(
             lineHeight = 14.sp,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+/**
+ * Exact 1:1 geometric skeleton counterpart to [HorizontalActorCircleItem]
+ * (76.dp width, 60.dp circle with 4.dp vertical padding, 5.dp spacer, 28.dp 2-line name block).
+ */
+@Composable
+fun HorizontalActorCircleSkeletonItem(
+    shimmerBrush: androidx.compose.ui.graphics.Brush,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.width(76.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .size(60.dp)
+                .border(
+                    BorderStroke(1.2.dp, palette.border.copy(alpha = 0.45f)),
+                    CircleShape
+                )
+                .clip(CircleShape)
+                .background(palette.cardBg)
+                .background(shimmerBrush)
+        )
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(9.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.cardBg)
+                    .background(shimmerBrush)
+            )
+            Box(
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(9.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.cardBg)
+                    .background(shimmerBrush)
+            )
+        }
     }
 }
 

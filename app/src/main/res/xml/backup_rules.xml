@@ -6,8 +6,15 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- Exclude sync state, auth tokens, and local DB so reinstalls always start cleanly unhydrated and restore from Supabase -->
+    <exclude domain="sharedpref" path="supabase_sync_prefs.xml" />
+    <exclude domain="sharedpref" path="db_integrity_prefs.xml" />
+    <exclude domain="sharedpref" path="vault_prefs.xml" />
+    <exclude domain="sharedpref" path="vault_bookmarks_prefs.xml" />
+    <exclude domain="sharedpref" path="onlyhaven_saved_creators_prefs.xml" />
+    <exclude domain="sharedpref" path="onlyhaven_saved_posts_prefs.xml" />
+    <exclude domain="sharedpref" path="auto_local_backup_prefs.xml" />
+    <exclude domain="database" path="goony_database" />
+    <exclude domain="database" path="goony_database-wal" />
+    <exclude domain="database" path="goony_database-shm" />
 </full-backup-content>

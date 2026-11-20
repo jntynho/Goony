@@ -24,6 +24,10 @@ object SampleTestDataset {
         }
     }
 
+    val sampleActorIds: Set<String> by lazy { sampleActors.map { it.id }.toSet() }
+    val sampleStudioIds: Set<String> by lazy { sampleStudios.map { it.id }.toSet() }
+    val sampleSceneIds: Set<String> by lazy { sampleScenes.map { it.id }.toSet() }
+
     // Actors present in this updated dataset
     val sampleActors: List<ActorEntity> = listOf(
         ActorEntity(id = "actor_payton_preslee", name = "Payton Preslee", imageUrl = ""),

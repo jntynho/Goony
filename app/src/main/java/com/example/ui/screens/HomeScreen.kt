@@ -559,24 +559,34 @@ fun HomeScreen(
                                 val actorName = catalogId.removePrefix("ACTOR:")
                                 val actor = actorsByName[actorName]
                                 if (actor != null) {
+                                    val isSexMexActor = com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)
+                                    val actorDisplayTitle = if (isSexMexActor) {
+                                        com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+                                    } else {
+                                        actor.name
+                                    }
                                     val actorScenes = savedActorCatalogs[actor.name].orEmpty()
                                     val isActorLoading = loadingCatalogIds.contains(actor.name)
                                     val sectionTag = "home_saved_actor_${actor.name.hashCode()}"
                                     if (actorScenes.isNotEmpty() || isActorLoading) {
-                                        val actorSortLabel = when (viewModel.getActorSortModeForHome(actor)) {
-                                            com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
-                                            com.example.network.StashSceneSortMode.TRENDING -> "Trending"
-                                            com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
-                                            com.example.network.StashSceneSortMode.TITLE -> "Title"
-                                            com.example.network.StashSceneSortMode.DURATION -> "Duration"
-                                            else -> "Latest"
+                                        val actorSortLabel = if (isSexMexActor) {
+                                            "SexMex"
+                                        } else {
+                                            when (viewModel.getActorSortModeForHome(actor)) {
+                                                com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
+                                                com.example.network.StashSceneSortMode.TRENDING -> "Trending"
+                                                com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
+                                                com.example.network.StashSceneSortMode.TITLE -> "Title"
+                                                com.example.network.StashSceneSortMode.DURATION -> "Duration"
+                                                else -> "Latest"
+                                            }
                                         }
                                         HomeCatalogCarouselSection(
-                                            title = actor.name,
+                                            title = actorDisplayTitle,
                                             subtitle = actorSortLabel,
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,
-                                            isJavStash = actorScenes.firstOrNull()?.isJavStash ?: actor.isJavStash,
+                                            isJavStash = if (isSexMexActor) false else (actorScenes.firstOrNull()?.isJavStash ?: actor.isJavStash),
                                             scenes = actorScenes,
                                             isLoading = isActorLoading,
                                             isLoadingMore = false,
@@ -599,7 +609,13 @@ fun HomeScreen(
                                             },
                                             onActorClick = { scene, perf ->
                                                 activeOverlayCardId = null
-                                                if (perf != null) viewModel.openHomeCatalogActor(scene, perf)
+                                                if (perf != null) {
+                                                    if (isSexMexActor) {
+                                                        viewModel.openSexMexPerformer(perf)
+                                                    } else {
+                                                        viewModel.openHomeCatalogActor(scene, perf)
+                                                    }
+                                                }
                                             },
                                             onStudioClick = { scene ->
                                                 activeOverlayCardId = null
@@ -608,16 +624,28 @@ fun HomeScreen(
                                             onRefresh = { viewModel.syncSavedCatalogsOnStartup() },
                                             onLoadMore = {},
                                             onHeaderClick = {
-                                                viewModel.navigateTo(
-                                                    ScreenState.HomeActor(
+                                                if (isSexMexActor) {
+                                                    viewModel.openSexMexPerformer(
                                                         StashPerformer(
-                                                            id = actor.stashDbId.orEmpty(),
-                                                            name = actor.name,
+                                                            id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                                                                ?: actor.stashDbId.orEmpty(),
+                                                            name = actorDisplayTitle,
                                                             imageUrl = actor.imageUrl,
-                                                            isJavStash = actor.isJavStash
+                                                            isJavStash = false
                                                         )
                                                     )
-                                                )
+                                                } else {
+                                                    viewModel.navigateTo(
+                                                        ScreenState.HomeActor(
+                                                            StashPerformer(
+                                                                id = actor.stashDbId.orEmpty(),
+                                                                name = actor.name,
+                                                                imageUrl = actor.imageUrl,
+                                                                isJavStash = actor.isJavStash
+                                                            )
+                                                        )
+                                                    )
+                                                }
                                             },
                                             onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
                                             initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),

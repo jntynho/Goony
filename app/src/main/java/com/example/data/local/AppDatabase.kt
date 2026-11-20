@@ -313,10 +313,35 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private const val INTEGRITY_PREFS_NAME = "db_integrity_prefs"
+        private const val KEY_DB_EPOCH_ID = "db_epoch_id"
+        private const val KEY_DB_DESTRUCTIVE_MIGRATION_COUNT = "db_destructive_migration_count"
+
+        fun getCurrentDbEpochId(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences(INTEGRITY_PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_DB_EPOCH_ID, "").orEmpty().trim()
+            if (existing.isNotEmpty()) return existing
+            val created = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_DB_EPOCH_ID, created).commit()
+            return created
+        }
+
+        private fun rotateDbEpochId(context: Context, isDestructiveMigration: Boolean) {
+            val prefs = context.applicationContext.getSharedPreferences(INTEGRITY_PREFS_NAME, Context.MODE_PRIVATE)
+            val nextEpoch = java.util.UUID.randomUUID().toString()
+            val editor = prefs.edit().putString(KEY_DB_EPOCH_ID, nextEpoch)
+            if (isDestructiveMigration) {
+                val prevCount = prefs.getInt(KEY_DB_DESTRUCTIVE_MIGRATION_COUNT, 0)
+                editor.putInt(KEY_DB_DESTRUCTIVE_MIGRATION_COUNT, prevCount + 1)
+            }
+            editor.commit()
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
+                val appContext = context.applicationContext
                 val instance = Room.databaseBuilder(
-                    context.applicationContext,
+                    appContext,
                     AppDatabase::class.java,
                     "goony_database"
                 )
@@ -345,8 +370,21 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_32_33,
                         MIGRATION_33_34
                     )
+                    .addCallback(object : RoomDatabase.Callback() {
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            super.onCreate(db)
+                            rotateDbEpochId(appContext, isDestructiveMigration = false)
+                        }
+
+                        override fun onDestructiveMigration(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            super.onDestructiveMigration(db)
+                            rotateDbEpochId(appContext, isDestructiveMigration = true)
+                        }
+                    })
                     .fallbackToDestructiveMigration(true)
                     .build()
+                // Ensure an epoch exists for pre-existing databases upgrading to this build
+                getCurrentDbEpochId(appContext)
                 INSTANCE = instance
                 instance
             }

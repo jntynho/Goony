@@ -84,6 +84,16 @@ object NotificationSyncEngine {
     fun actorBaselineKey(actorName: String): String =
         "ACTOR:${cleanPerformerName(actorName).ifBlank { actorName.trim() }.lowercase()}"
 
+    fun actorBaselineKey(actor: ActorEntity): String {
+        return if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
+            val stripped = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+            val clean = cleanPerformerName(stripped).ifBlank { stripped.trim() }.lowercase()
+            "SEXMEX_ACTOR:$clean"
+        } else {
+            actorBaselineKey(actor.name)
+        }
+    }
+
     fun studioBaselineKey(studioName: String): String =
         "STUDIO:${studioName.trim().lowercase()}"
 
@@ -627,6 +637,78 @@ object NotificationSyncEngine {
         useMicroProbe: Boolean = false,
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null
     ): Pair<Int, List<StashScene>> {
+        if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
+            return try {
+                val strippedName = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+                val cleanName = com.example.network.SexMexScraper.normalizePerformerName(strippedName)
+                    .ifBlank { cleanPerformerName(strippedName).ifBlank { strippedName } }
+                val rawRef = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                val page = com.example.network.SexMexScraper.scrapePerformerScenes(
+                    performerName = cleanName,
+                    rawPerformerId = rawRef
+                )
+                val fetched = page.scenes
+                    .filterNot { scene ->
+                        isStudioBlocked(scene.studioId, scene.studioName, settings) ||
+                            isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                    }
+                    .map { scene ->
+                        StashDbApiService.applyBlockMalePerformersToScene(scene, settings.blockMalePerformers)
+                    }
+
+                var resolvedImageUrl = actor.imageUrl.trim()
+                val updatedSexMexId = page.resolvedUrl?.takeIf { it.isNotBlank() }?.let { resolvedUrl ->
+                    com.example.network.SexMexScraper.buildSexMexActorId(resolvedUrl, cleanName)
+                } ?: actor.stashDbId
+                if (resolvedImageUrl.isBlank() && cleanName.isNotBlank()) {
+                    val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
+                    val fallbackImg = StashDbApiService.resolvePerformerAvatarFromStashDb(
+                        performerName = cleanName,
+                        apiKey = stashApiKey,
+                        isJavStash = false
+                    ).orEmpty().trim()
+                    if (fallbackImg.isNotBlank()) {
+                        resolvedImageUrl = fallbackImg
+                    }
+                }
+                if (resolvedImageUrl != actor.imageUrl || updatedSexMexId != actor.stashDbId) {
+                    repository.insertActor(
+                        actor.copy(
+                            stashDbId = updatedSexMexId,
+                            imageUrl = resolvedImageUrl.ifBlank { actor.imageUrl }
+                        )
+                    )
+                }
+
+                if (fetched.isNotEmpty()) {
+                    val sourceKey = actorBaselineKey(actor)
+                    val inserted = processFetchedScenesForSavedSource(
+                        context = context,
+                        repository = repository,
+                        settings = settings,
+                        sourceKey = sourceKey,
+                        sourceType = "ACTOR",
+                        sourceId = updatedSexMexId ?: actor.id,
+                        sourceName = cleanName,
+                        sourceImageUrl = resolvedImageUrl,
+                        isJavStash = false,
+                        fetchedScenes = fetched,
+                        actorPositionX = actor.imagePositionX,
+                        actorPositionY = actor.imagePositionY,
+                        actorZoom = actor.imageZoom,
+                        pendingAlertsOut = pendingAlertsOut
+                    )
+                    inserted to fetched
+                } else {
+                    0 to emptyList()
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "SexMex actor sync error for ${actor.name}", e)
+                -1 to emptyList()
+            }
+        }
+
         val isJav = actor.isJavStash
         val apiKey = if (isJav) {
             settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
