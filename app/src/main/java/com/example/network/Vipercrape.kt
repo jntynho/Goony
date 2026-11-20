@@ -282,14 +282,6 @@ object Vipercrape {
         return "${scene.id.trim()}|$codePart|${scene.title.trim().lowercase(Locale.US)}|${scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()}|${scene.date?.trim().orEmpty()}|$performers"
     }
 
-    /**
-     * Returns true ONLY if the scene is NOT a JAV scene.
-     * Any JAV scene (from JAVStash or StashDB) is strictly excluded from ViperGirls and routed to JavTrailers.
-     */
-    fun isEligibleForViperGirls(scene: StashScene): Boolean {
-        return !StashDbApiService.isJavScene(scene)
-    }
-
     fun getCachedPhotosetForScene(scene: StashScene): ViperPhotosetResult? {
         return resultCache[buildCacheKey(scene)] ?: resultCache[scene.id.trim()]
     }

@@ -152,13 +152,3 @@ fun SelectorOptionRow(
         }
     }
 }
-
-@Composable
-fun UnifiedGroupedCard(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) = GroupedCard(modifier = modifier, content = content)
-
-@Composable
-fun UnifiedSettingsDivider() = SettingsDivider()
-

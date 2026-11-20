@@ -11,7 +11,7 @@ import com.example.ui.theme.icons.AppIconRole
 data class LiquidGlassNavItem(
     val id: String,
     val title: String,
-    @StringRes val titleRes: Int = 0,
+    @param:StringRes val titleRes: Int = 0,
     val iconRole: AppIconRole,
     val targetScreen: ScreenState
 ) {

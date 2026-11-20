@@ -54,6 +54,8 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.example.data.TestDefaults
 import com.example.data.local.entity.ActorEntity
+import com.example.network.PornhubProfileSort
+import com.example.network.PornhubScraper
 import com.example.network.SexMexScraper
 import com.example.network.StashDbApiService
 import com.example.network.StashPerformer
@@ -117,15 +119,27 @@ fun ActorScreen(
         cleanPerformerName(performer.name).ifBlank { "Actor" }
     }
 
-    val isJavStash = performer.isJavStash
+    val pornhubProfileUrl = remember(performer.id) {
+        PornhubScraper.extractActorProfileUrl(performer.id)
+    }
+    var isJavActorMode by rememberSaveable(performer.id, performer.name, performer.isJavStash) {
+        mutableStateOf(performer.isJavStash)
+    }
+    val isJavStash = isJavActorMode
+    val isPornhubMode = pornhubProfileUrl != null && !isJavStash
     val hideJavCompilations by viewModel.hideJavCompilations.collectAsStateWithLifecycle()
     val hideJavVr by viewModel.hideJavVr.collectAsStateWithLifecycle()
     val effectiveHideCompilations = isJavStash && hideJavCompilations
     val effectiveHideVr = isJavStash && hideJavVr
     val effectiveHideUpcoming = settings.hideUpcomingJavScenes
 
-    val actorCacheKey = remember(performer.id, cleanDisplayName, isJavStash) {
-        "${if (isJavStash) "jav" else "stash"}_${performer.id.trim()}_${cleanDisplayName.lowercase()}"
+    val actorCacheKey = remember(performer.id, cleanDisplayName, isJavStash, isPornhubMode) {
+        val sourcePrefix = when {
+            isJavStash -> "jav"
+            isPornhubMode -> "ph"
+            else -> "stash"
+        }
+        "${sourcePrefix}_${performer.id.trim()}_${cleanDisplayName.lowercase()}"
     }
     val scrollKey = remember(actorCacheKey) { "actor_screen_grid_$actorCacheKey" }
     val initialCache = remember(actorCacheKey) { viewModel.getActorScreenCache(actorCacheKey) }
@@ -158,10 +172,16 @@ fun ActorScreen(
         val cachedId = initialCache?.resolvedPerformerId.orEmpty()
         if (cachedId.isNotBlank()) {
             mutableStateOf(cachedId)
+        } else if (isPornhubMode) {
+            mutableStateOf(pornhubProfileUrl.orEmpty())
+        } else if (isJavStash != performer.isJavStash) {
+            // Source switched between StashDB and JAVStash: resolve the ID against the active source
+            mutableStateOf("")
         } else {
             val rawId = performer.id.trim()
             val isStashUuid = rawId.isNotEmpty() &&
                 !rawId.startsWith("sexmex:", ignoreCase = true) &&
+                !rawId.startsWith("ph_profile:", ignoreCase = true) &&
                 !rawId.startsWith("http", ignoreCase = true) &&
                 !rawId.startsWith("actor_", ignoreCase = true) &&
                 (rawId.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) || rawId.length >= 32)
@@ -196,6 +216,8 @@ fun ActorScreen(
     var currentPage by remember(actorCacheKey) { mutableIntStateOf(initialCache?.currentPage ?: 1) }
     var canLoadMore by remember(actorCacheKey) { mutableStateOf(initialCache?.canLoadMore ?: false) }
     var errorMessage by remember(actorCacheKey) { mutableStateOf<String?>(null) }
+    var resolvedAvatarUrl by remember(actorCacheKey) { mutableStateOf<String?>(null) }
+    var isResolvingAvatar by remember(actorCacheKey) { mutableStateOf(false) }
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
@@ -245,6 +267,90 @@ fun ActorScreen(
     }
 
     suspend fun loadPage(startPage: Int, append: Boolean, requestToken: Int) {
+        if (isPornhubMode) {
+            isFetchingPage = true
+            if (append) {
+                isLoadingMore = true
+            } else {
+                isLoading = true
+                errorMessage = null
+                lastRequestedNextPage = 1
+            }
+            try {
+                val phSort = when (currentSort) {
+                    StashSceneSortMode.POPULARITY,
+                    StashSceneSortMode.TRENDING -> PornhubProfileSort.MOST_VIEWED
+                    StashSceneSortMode.DURATION -> PornhubProfileSort.LONGEST
+                    else -> PornhubProfileSort.MOST_RECENT
+                }
+                val pageData = PornhubScraper.fetchProfileVideos(
+                    profileName = cleanDisplayName,
+                    profileUrl = pornhubProfileUrl,
+                    sort = phSort,
+                    page = startPage
+                )
+                currentCoroutineContext().ensureActive()
+                if (requestToken != activeRequestToken) return
+
+                val fetched = pageData.items
+                    .map { viewModel.mapPornhubItemToStashScene(it) }
+                    .distinctBy { it.id }
+
+                val fetchedAvatar = pageData.profileDetails?.avatarUrl?.trim().orEmpty()
+                if (fetchedAvatar.isNotBlank() && resolvedAvatarUrl.isNullOrBlank()) {
+                    resolvedAvatarUrl = fetchedAvatar
+                }
+
+                val accumulated = if (append) {
+                    (scenes + fetched).distinctBy { it.id }
+                } else {
+                    fetched
+                }
+
+                rawScenes = accumulated
+                scenes = accumulated
+                currentPage = startPage
+                lastRequestedNextPage = startPage
+                canLoadMore = pageData.hasNextPage && fetched.isNotEmpty()
+                if (!append && accumulated.isEmpty()) {
+                    errorMessage = "No scenes found for $effectiveDisplayName"
+                }
+
+                viewModel.putActorScreenCache(
+                    actorCacheKey,
+                    MainViewModel.ActorScreenCacheEntry(
+                        resolvedPerformerId = pornhubProfileUrl.orEmpty(),
+                        scenes = accumulated,
+                        rawScenes = accumulated,
+                        currentPage = startPage,
+                        canLoadMore = canLoadMore,
+                        sortMode = currentSort,
+                        studioQuery = debouncedStudioQuery,
+                        blockMalePerformers = settings.blockMalePerformers,
+                        hideCompilations = false,
+                        hideVr = false,
+                        hideUpcoming = effectiveHideUpcoming,
+                        studioFilterSignature = currentStudioFilterSignature
+                    )
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (!append && requestToken == activeRequestToken) {
+                    errorMessage = e.message ?: "Failed to load Pornhub scenes"
+                }
+            } finally {
+                if (requestToken == activeRequestToken) {
+                    if (lastRequestedNextPage > currentPage) {
+                        lastRequestedNextPage = currentPage
+                    }
+                    isLoading = false
+                    isLoadingMore = false
+                    isFetchingPage = false
+                }
+            }
+            return
+        }
+
         val apiKey = if (isJavStash) {
             settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
         } else {
@@ -277,6 +383,9 @@ fun ActorScreen(
                 if (matched != null) {
                     targetId = matched.id
                     resolvedPerformerId = matched.id
+                    if (!matched.imageUrl.isNullOrBlank() && resolvedAvatarUrl.isNullOrBlank()) {
+                        resolvedAvatarUrl = matched.imageUrl
+                    }
                 }
             }
 
@@ -479,11 +588,12 @@ fun ActorScreen(
         }
     }
 
-    // Instant client-side studio block + search + release/JAVStash filtering & released-first ordering
+    // Instant client-side studio block + search + release/JAVStash filtering & natural ordering
     val displayedScenes = remember(
         scenes,
         studioSearchQuery,
         currentSort,
+        isPornhubMode,
         effectiveHideCompilations,
         effectiveHideVr,
         effectiveHideUpcoming,
@@ -493,23 +603,39 @@ fun ActorScreen(
     ) {
         val q = studioSearchQuery.trim().lowercase()
         val filtered = scenes.filter { scene ->
-            val isAllowedStudio = !viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) &&
-                !viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
-            val matchesStudio = q.isEmpty() ||
-                scene.studioName?.lowercase()?.contains(q) == true ||
-                scene.parentStudioName?.lowercase()?.contains(q) == true ||
-                scene.title.lowercase().contains(q)
-            val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
-            val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
-            val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
-            isAllowedStudio && matchesStudio && matchesComp && matchesVr && matchesUpcoming
+            if (isPornhubMode) {
+                q.isEmpty() ||
+                    scene.title.lowercase().contains(q) ||
+                    scene.studioName?.lowercase()?.contains(q) == true ||
+                    scene.allPerformers.any { it.name.lowercase().contains(q) }
+            } else {
+                val isAllowedStudio = !viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) &&
+                    !viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                val matchesStudio = q.isEmpty() ||
+                    scene.studioName?.lowercase()?.contains(q) == true ||
+                    scene.parentStudioName?.lowercase()?.contains(q) == true ||
+                    scene.title.lowercase().contains(q)
+                val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
+                val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
+                val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
+                isAllowedStudio && matchesStudio && matchesComp && matchesVr && matchesUpcoming
+            }
         }
-        when (currentSort) {
-            StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
-            StashSceneSortMode.RELEASE_DATE_ASC -> com.example.data.util.SceneReleasePolicy.sortWithOldestFirst(filtered)
-            StashSceneSortMode.TRENDING,
-            StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
-            else -> filtered
+        if (isPornhubMode) {
+            when (currentSort) {
+                StashSceneSortMode.TITLE -> filtered.sortedBy { it.title.lowercase() }
+                StashSceneSortMode.DURATION -> filtered.sortedByDescending { it.durationSeconds ?: 0 }
+                StashSceneSortMode.RELEASE_DATE_ASC -> com.example.data.util.SceneReleasePolicy.sortWithOldestFirst(filtered)
+                else -> filtered
+            }
+        } else {
+            when (currentSort) {
+                StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
+                StashSceneSortMode.RELEASE_DATE_ASC -> com.example.data.util.SceneReleasePolicy.sortWithOldestFirst(filtered)
+                StashSceneSortMode.TRENDING,
+                StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
+                else -> filtered
+            }
         }
     }
 
@@ -588,11 +714,8 @@ fun ActorScreen(
             ?: performer.imageUrl?.trim()?.takeIf { it.isNotEmpty() && !it.contains("sexmex", ignoreCase = true) }
             ?: scenePerformerAvatar
     }
-    var resolvedAvatarUrl by remember(actorCacheKey) { mutableStateOf<String?>(null) }
-    var isResolvingAvatar by remember(actorCacheKey) { mutableStateOf(false) }
-
-    LaunchedEffect(actorCacheKey, cleanDisplayName, isJavStash, immediateAvatarUrl) {
-        if (immediateAvatarUrl.isNullOrBlank() && cleanDisplayName.isNotBlank()) {
+    LaunchedEffect(actorCacheKey, cleanDisplayName, isJavStash, isPornhubMode, immediateAvatarUrl) {
+        if (!isPornhubMode && immediateAvatarUrl.isNullOrBlank() && cleanDisplayName.isNotBlank()) {
             isResolvingAvatar = true
             try {
                 val apiKey = if (isJavStash) {
@@ -659,7 +782,11 @@ fun ActorScreen(
                 onSearchQueryChange = { studioSearchQuery = it },
                 isSearchExpanded = isSearchExpanded,
                 onSearchExpandedChange = { isSearchExpanded = it },
-                searchPlaceholder = "Search studio in $effectiveDisplayName...",
+                searchPlaceholder = if (isPornhubMode) {
+                    "Search in $effectiveDisplayName..."
+                } else {
+                    "Search studio in $effectiveDisplayName..."
+                },
                 searchTestTag = "actor_screen_studio_search_input",
                 onSearchSubmit = {
                     focusManager.clearFocus()
@@ -692,7 +819,12 @@ fun ActorScreen(
                                 contentDescription = "Sort Scenes",
                                 tint = palette.textPrimary
                             )
-                            if (currentSort != StashSceneSortMode.RELEASE_DATE || effectiveHideCompilations || effectiveHideVr || effectiveHideUpcoming) {
+                            if (currentSort != StashSceneSortMode.RELEASE_DATE ||
+                                isJavActorMode != performer.isJavStash ||
+                                effectiveHideCompilations ||
+                                effectiveHideVr ||
+                                effectiveHideUpcoming
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -754,7 +886,11 @@ fun ActorScreen(
                         ) {
                             Text(
                                 text = if (studioSearchQuery.isNotBlank()) {
-                                    "No scenes found for studio \"$studioSearchQuery\""
+                                    if (isPornhubMode) {
+                                        "No scenes found for \"$studioSearchQuery\""
+                                    } else {
+                                        "No scenes found for studio \"$studioSearchQuery\""
+                                    }
                                 } else {
                                     errorMessage ?: "No scenes found for $effectiveDisplayName"
                                 },
@@ -765,7 +901,11 @@ fun ActorScreen(
                             )
                             if (studioSearchQuery.isNotBlank()) {
                                 TextButton(onClick = { studioSearchQuery = "" }) {
-                                    Text("Clear Studio Filter", color = accent, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (isPornhubMode) "Clear Search" else "Clear Studio Filter",
+                                        color = accent,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             } else {
                                 TextButton(
@@ -940,7 +1080,10 @@ fun ActorScreen(
                         color = palette.textPrimary
                     )
                     AnimatedVisibility(
-                        visible = currentSort != StashSceneSortMode.RELEASE_DATE || (isJavStash && (effectiveHideCompilations || effectiveHideVr)) || effectiveHideUpcoming,
+                        visible = currentSort != StashSceneSortMode.RELEASE_DATE ||
+                            isJavActorMode != performer.isJavStash ||
+                            (isJavStash && (effectiveHideCompilations || effectiveHideVr)) ||
+                            effectiveHideUpcoming,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150))
                     ) {
@@ -953,6 +1096,10 @@ fun ActorScreen(
                                     if (currentSort != StashSceneSortMode.RELEASE_DATE) {
                                         currentSort = StashSceneSortMode.RELEASE_DATE
                                         viewModel.setActorSceneSortMode(actorCacheKey, StashSceneSortMode.RELEASE_DATE)
+                                    }
+                                    if (isJavActorMode != performer.isJavStash) {
+                                        activeLoadJob?.cancel()
+                                        isJavActorMode = performer.isJavStash
                                     }
                                     viewModel.setJavHideCompilations(false)
                                     viewModel.setJavHideVr(false)
@@ -1023,7 +1170,7 @@ fun ActorScreen(
                 )
 
                 Text(
-                    text = if (isJavStash) "JAVStash Filters" else "Release Filters",
+                    text = if (isJavStash) "JAVStash Filters" else "Source & Filters",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.textMuted,
@@ -1037,6 +1184,23 @@ fun ActorScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    ActorSheetToggleRow(
+                        label = "Jav Actor",
+                        checked = isJavActorMode,
+                        onCheckedChange = { enabled ->
+                            if (isJavActorMode != enabled) {
+                                activeLoadJob?.cancel()
+                                activeOverlayCardId = null
+                                isJavActorMode = enabled
+                            }
+                        },
+                        accent = accent,
+                        textColor = palette.textPrimary,
+                        trackOffColor = palette.surface,
+                        borderOffColor = palette.border,
+                        testTag = "actor_toggle_jav_actor"
+                    )
+
                     if (isJavStash) {
                         ActorSheetToggleRow(
                             label = "Hide Compilations",
@@ -1061,16 +1225,18 @@ fun ActorScreen(
                         )
                     }
 
-                    ActorSheetToggleRow(
-                        label = "Hide Upcoming",
-                        checked = effectiveHideUpcoming,
-                        onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
-                        accent = accent,
-                        textColor = palette.textPrimary,
-                        trackOffColor = palette.surface,
-                        borderOffColor = palette.border,
-                        testTag = "javstash_toggle_hide_upcoming"
-                    )
+                    if (!isPornhubMode) {
+                        ActorSheetToggleRow(
+                            label = "Hide Upcoming",
+                            checked = effectiveHideUpcoming,
+                            onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                            accent = accent,
+                            textColor = palette.textPrimary,
+                            trackOffColor = palette.surface,
+                            borderOffColor = palette.border,
+                            testTag = "javstash_toggle_hide_upcoming"
+                        )
+                    }
                 }
             }
         }
@@ -1396,19 +1562,3 @@ internal fun PaginationLoadingMoreBanner(
     }
 }
 
-internal fun sortScenesLocally(scenes: List<StashScene>, sortMode: StashSceneSortMode): List<StashScene> {
-    return when (sortMode) {
-        StashSceneSortMode.RELEASE_DATE,
-        StashSceneSortMode.CREATED_AT,
-        StashSceneSortMode.UPDATED_AT -> scenes.sortedByDescending {
-            StashDbApiService.parseDateToMillis(it.date) ?: 0L
-        }
-        StashSceneSortMode.RELEASE_DATE_ASC -> scenes.sortedBy {
-            StashDbApiService.parseDateToMillis(it.date) ?: Long.MAX_VALUE
-        }
-        StashSceneSortMode.TITLE -> scenes.sortedBy { it.title.lowercase() }
-        StashSceneSortMode.DURATION -> scenes.sortedByDescending { it.durationSeconds ?: 0 }
-        StashSceneSortMode.TRENDING,
-        StashSceneSortMode.POPULARITY -> scenes
-    }
-}

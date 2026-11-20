@@ -98,10 +98,6 @@ object MagnetParser {
         "udp://tracker.coppersurfer.tk:6969/announce"
     )
 
-    fun extractInfoHash(input: String?): String? = parseHash(input)
-
-    fun isInfoHash(input: String?): Boolean = parseHash(input) != null
-
     fun isValidMagnetUri(input: String?): Boolean = parseHash(input) != null
 
     fun toCanonicalMagnet(hash: String, displayName: String? = null, trackers: List<String> = emptyList()): String {

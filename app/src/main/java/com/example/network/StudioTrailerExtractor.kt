@@ -123,13 +123,24 @@ object StudioTrailerExtractor {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
     internal const val AGE_GATE_COOKIES =
-        "age_verified=yes; age_verified=1; age_gate=1; over18=1; disclaimer=1; enter=true; atc=1; " +
-            "accessAgeDisclaimerPH=1; accessPH=1; is_age_verified=true; ageVerified=true; " +
+        "age_verified=yes; age_verified=1; age_gate=1; over18=1; over_18=1; disclaimer=1; enter=true; enter=1; atc=1; " +
+            "ageConfirmed=true; agecheck=1; age_check=1; agree=1; adult_verified=1; legal_age=1; is18=1; verified18=1; " +
+            "accessAgeDisclaimerPH=1; accessPH=1; is_age_verified=true; ageVerified=true; confirm_age=1; " +
             "agreedToTerms=true; warning_accepted=1; adult_Confirmed=1; cookieconsent_status=dismissed; sfw=0"
 
+    private const val MAX_TRAILER_CACHE_ENTRIES = 150
     private val trailerCache = ConcurrentHashMap<String, ResolvedTrailer>()
     private val instanceTokenCache = ConcurrentHashMap<String, String>()
     private val algoliaCredsCache = ConcurrentHashMap<String, Pair<String, String>>()
+
+    private fun putCachedTrailer(key: String, value: ResolvedTrailer) {
+        if (trailerCache.size >= MAX_TRAILER_CACHE_ENTRIES && !trailerCache.containsKey(key)) {
+            trailerCache.keys.take(trailerCache.size - MAX_TRAILER_CACHE_ENTRIES + 1).forEach {
+                trailerCache.remove(it)
+            }
+        }
+        trailerCache[key] = value
+    }
 
     private val BLOCKED_URL_KEYWORDS = listOf(
         "doubleclick.net", "googlesyndication", "google-analytics", "googletagmanager",
@@ -155,7 +166,12 @@ object StudioTrailerExtractor {
         "highwinds.com", "hwcdn.net", "akamaized.net", "cloudfront.net", "b-cdn.net",
         "bunnycdn.com", "jwplatform.com", "jwpcdn.com", "mux.com", "fastly.net",
         "cdn77.org", "gammacdn.com", "psmcdn.net", "videodelivery.net",
-        "cloudflarestream.com", "centauricdn.com", "phncdn.com", "xhcdn.com"
+        "cloudflarestream.com", "centauricdn.com", "phncdn.com", "xhcdn.com",
+        "naughtyamerica.com", "naughtymedia.com", "adultempire.com",
+        "aebn.net", "aebn.com", "aebn.io", "teamskeet.com", "mylf.com",
+        "familystrokes.com", "theporndb.net", "metadataapi.net", "mediadelivery.net",
+        "bitmovin.com", "azureedge.net", "edgesuite.net", "edgekey.net",
+        "llnwd.net", "limelight.com", "stackpathcdn.com", "vimeocdn.com"
     )
 
     internal val VMG_DOMAINS = listOf(
@@ -182,8 +198,12 @@ object StudioTrailerExtractor {
 
     internal val PAPER_STREET_DOMAINS = listOf(
         "freeuse.com", "teamskeet.com", "mylf.com", "pervmom.com", "reptyle.com",
-        "sis.com", "shoplyfter.com", "stepSiblings.com", "familyStrokes.com",
-        "daughterSwap.com", "dadCrush.com", "thickumz.com", "dyked.com"
+        "sis.com", "sislovesme.com", "shoplyfter.com", "stepSiblings.com", "familyStrokes.com",
+        "daughterSwap.com", "dadCrush.com", "thickumz.com", "dyked.com",
+        "exxxtrasmall.com", "teensloveblackcocks.com", "badmilfs.com", "mylfwood.com",
+        "mylfdom.com", "gotmylf.com", "milfbody.com", "momswap.com",
+        "myfamilypies.com", "brattysis.com", "fostertapes.com", "tiny4k.com",
+        "povlife.com", "shewillcheat.com", "badteenspunished.com", "teamskeetselects.com"
     )
 
     private val RELATED_CONTAINER_TOKENS = listOf(
@@ -203,7 +223,9 @@ object StudioTrailerExtractor {
     )
 
     private val CLOUDFLARE_STREAM_KEYS = setOf(
-        "video", "videosrc", "trailer", "trailerid", "streamid", "cloudflareid", "previewid"
+        "video", "videosrc", "videoid", "trailer", "trailerid", "trailersrc", "trailervideo",
+        "streamid", "cloudflareid", "cfid", "cfvideoid", "previewid", "previewsrc",
+        "previewvideo", "mediaid", "playbackid", "uid"
     )
 
     private val STOP_WORDS = setOf(
@@ -214,7 +236,19 @@ object StudioTrailerExtractor {
     private val HEX_32_REGEX = Regex("^[a-f0-9]{32}$", RegexOption.IGNORE_CASE)
 
     fun getCachedTrailer(sceneIdOrUrl: String): ResolvedTrailer? {
-        return trailerCache[sceneIdOrUrl.trim()]
+        val trimmed = sceneIdOrUrl.trim()
+        if (trimmed.isEmpty()) return null
+        val lookupKey = when {
+            trailerCache.containsKey(trimmed) -> trimmed
+            !trimmed.startsWith("scene_") && !trimmed.startsWith("http", ignoreCase = true) -> "scene_$trimmed"
+            else -> trimmed
+        }
+        val cached = trailerCache[lookupKey] ?: return null
+        if (VideoResolvers.isPornhubStreamUrlExpired(cached.url)) {
+            trailerCache.remove(lookupKey)
+            return null
+        }
+        return cached
     }
 
     fun isPornhubScene(scene: StashScene): Boolean {
@@ -229,28 +263,88 @@ object StudioTrailerExtractor {
         previewUrl: String?,
         pageUrl: String? = null
     ) {
-        val cleanPreview = previewUrl?.trim().orEmpty()
-        if (cleanPreview.isBlank() || (!cleanPreview.startsWith("http://", ignoreCase = true) && !cleanPreview.startsWith("https://", ignoreCase = true))) {
+        val raw = previewUrl?.replace("\\/", "/")?.trim().orEmpty()
+        val cleanPreview = if (raw.startsWith("//")) "https:$raw" else raw
+        if (cleanPreview.isBlank() ||
+            (!cleanPreview.startsWith("http://", ignoreCase = true) &&
+                !cleanPreview.startsWith("https://", ignoreCase = true)) ||
+            cleanPreview.contains("view_video.php", ignoreCase = true) ||
+            VideoResolvers.isPornhubStreamUrlExpired(cleanPreview)
+        ) {
             return
         }
         val cleanId = sceneId.trim()
         if (cleanId.isBlank()) return
         val cacheKey = if (cleanId.startsWith("scene_")) cleanId else "scene_$cleanId"
-        if (trailerCache.containsKey(cacheKey)) return
+        val existing = trailerCache[cacheKey]
+        if (existing != null && !VideoResolvers.isPornhubStreamUrlExpired(existing.url)) return
+
         val referer = pageUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
             ?: "https://www.pornhub.com/"
         val resolved = ResolvedTrailer(
             url = cleanPreview,
             format = detectFormat(cleanPreview),
-            headers = mapOf(
-                "User-Agent" to DEFAULT_UA,
-                "Referer" to referer,
-                "Cookie" to AGE_GATE_COOKIES
-            ),
+            headers = VideoResolvers.buildPornhubCdnHeaders(referer = referer),
             qualityLabel = "PornHub Trailer",
             fromWebView = false
         )
-        trailerCache[cacheKey] = resolved
+        putCachedTrailer(cacheKey, resolved)
+    }
+
+    private suspend fun extractPornhubUnifiedTrailer(
+        sceneId: String?,
+        rawPageUrl: String
+    ): ResolvedTrailer? {
+        val bundle = runCatching {
+            VideoResolvers.extractPornhubBundle(rawPageUrl, includeStreams = true)
+        }.getOrNull() ?: return null
+
+        val headers = bundle.headers.ifEmpty {
+            VideoResolvers.buildPornhubCdnHeaders(referer = bundle.pageUrl)
+        }
+
+        val preview = bundle.previewVideoUrl?.trim()?.takeIf {
+            it.startsWith("http", ignoreCase = true) &&
+                !it.contains("view_video.php", ignoreCase = true) &&
+                !VideoResolvers.isPornhubStreamUrlExpired(it)
+        }
+        if (preview != null) {
+            val previewCandidate = ScoredTrailerCandidate(
+                url = preview,
+                format = detectFormat(preview),
+                score = 950,
+                qualityLabel = "PornHub Preview",
+                headers = headers
+            )
+            verifyPlayableStream(previewCandidate)?.let { verified ->
+                if (!sceneId.isNullOrBlank()) {
+                    val key = if (sceneId.startsWith("scene_")) sceneId else "scene_$sceneId"
+                    putCachedTrailer(key, verified)
+                }
+                return verified
+            }
+        }
+
+        val bestStream = bundle.resolvedVideo?.qualities?.firstOrNull {
+            !it.url.contains("view_video.php", ignoreCase = true) &&
+                !VideoResolvers.isPornhubStreamUrlExpired(it.url)
+        }
+        if (bestStream != null) {
+            val resolved = ResolvedTrailer(
+                url = bestStream.url,
+                format = bestStream.format,
+                headers = bestStream.headers.ifEmpty { headers },
+                qualityLabel = bestStream.quality,
+                fromWebView = false
+            )
+            if (!sceneId.isNullOrBlank()) {
+                val key = if (sceneId.startsWith("scene_")) sceneId else "scene_$sceneId"
+                putCachedTrailer(key, resolved)
+            }
+            return resolved
+        }
+
+        return null
     }
 
     internal fun buildSceneAnchor(
@@ -293,12 +387,11 @@ object StudioTrailerExtractor {
     ): ResolvedTrailer? = withContext(Dispatchers.IO) {
         val cacheKey = "scene_${scene.id}"
         if (!forceWebView) {
-            trailerCache[cacheKey]?.let { return@withContext it }
+            getCachedTrailer(cacheKey)?.let { return@withContext it }
         }
 
-        // Pornhub scenes: play Pornhub mediabook/preview clip (cached or resolved via Pornhub metadata)
+        // Pornhub scenes: resolved via unified single-flight Pornhub bundle engine
         if (isPornhubScene(scene)) {
-            trailerCache[cacheKey]?.let { return@withContext it }
             val phVideoUrl = scene.sceneUrls.firstOrNull {
                 it.url.contains("pornhub.com/view_video", ignoreCase = true) ||
                     it.url.contains("pornhub.com/embed", ignoreCase = true)
@@ -309,14 +402,7 @@ object StudioTrailerExtractor {
                     "https://www.pornhub.com/view_video.php?viewkey=$vk"
                 }
             if (!phVideoUrl.isNullOrBlank()) {
-                val meta = runCatching { VideoResolvers.extractPornhubMetadata(phVideoUrl) }.getOrNull()
-                val preview = meta?.previewVideoUrl?.trim()?.takeIf {
-                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
-                }
-                if (preview != null) {
-                    seedTrailerCacheIfPresent(scene.id, preview, phVideoUrl)
-                    trailerCache[cacheKey]?.let { return@withContext it }
-                }
+                return@withContext extractPornhubUnifiedTrailer(sceneId = scene.id, rawPageUrl = phVideoUrl)
             }
             return@withContext null
         }
@@ -332,7 +418,7 @@ object StudioTrailerExtractor {
                 scene = scene,
                 forceWebView = forceWebView
             )?.let { javTrailer ->
-                trailerCache[cacheKey] = javTrailer
+                putCachedTrailer(cacheKey, javTrailer)
                 return@withContext javTrailer
             }
             return@withContext null
@@ -343,7 +429,7 @@ object StudioTrailerExtractor {
             for (url in candidates) {
                 val urlCacheKey = "$url|${scene.title}"
                 trailerCache[urlCacheKey]?.let { cached ->
-                    trailerCache[cacheKey] = cached
+                    putCachedTrailer(cacheKey, cached)
                     return@withContext cached
                 }
                 try {
@@ -354,28 +440,29 @@ object StudioTrailerExtractor {
                         performerNames = performerNames
                     )
                     if (fastResolved != null) {
-                        trailerCache[urlCacheKey] = fastResolved
-                        trailerCache[cacheKey] = fastResolved
+                        putCachedTrailer(urlCacheKey, fastResolved)
+                        putCachedTrailer(cacheKey, fastResolved)
                         return@withContext fastResolved
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Fast HTTP trailer extraction failed for $url: ${e.message}")
                 }
             }
-            return@withContext null
         }
 
-        // Phase 2: Explicit Headless WebView Sniffer only when forceWebView is explicitly requested
-        for (url in candidates.take(1)) {
+        // Phase 2: Automatic Layer 5 Headless WebView Sniffer fallback for JS-hydrated / SPA / Cloudflare / modal-player studio sites
+        val webViewCandidates = candidates.take(if (forceWebView) 1 else 2)
+        for (url in webViewCandidates) {
             try {
                 val sniffed = HeadlessWebViewTrailerSniffer.sniffTrailer(
                     context = context,
                     targetUrl = url,
-                    sceneTitle = scene.title
+                    sceneTitle = scene.title,
+                    timeoutMs = 8_500L
                 )
                 if (sniffed != null) {
-                    trailerCache["$url|${scene.title}"] = sniffed
-                    trailerCache[cacheKey] = sniffed
+                    putCachedTrailer("$url|${scene.title}", sniffed)
+                    putCachedTrailer(cacheKey, sniffed)
                     return@withContext sniffed
                 }
             } catch (e: Exception) {
@@ -653,59 +740,12 @@ object StudioTrailerExtractor {
         return expanded.distinct()
     }
 
-    suspend fun extractTrailer(
-        context: Context?,
-        rawUrl: String,
-        sceneTitle: String? = null,
-        studioName: String? = null,
-        forceWebView: Boolean = false
-    ): ResolvedTrailer? = withContext(Dispatchers.IO) {
-        val pageUrl = normalizePageUrl(rawUrl) ?: return@withContext null
-        val cacheKey = "$pageUrl|${sceneTitle.orEmpty()}"
-
-        if (!forceWebView) {
-            trailerCache[cacheKey]?.let { return@withContext it }
-        }
-
-        // 1. Try fast HTTP + API + SSR JSON + DOM extraction first (unless forceWebView is requested)
-        if (!forceWebView) {
-            try {
-                val staticResolved = extractFromHtmlAndApis(pageUrl, sceneTitle, studioName)
-                if (staticResolved != null) {
-                    trailerCache[cacheKey] = staticResolved
-                    return@withContext staticResolved
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Fast HTTP trailer extraction failed for $pageUrl: ${e.message}")
-            }
-            return@withContext null
-        }
-
-        // 2. Explicit Headless WebView Stream & API Sniffer only when forceWebView is true
-        if (context != null) {
-            try {
-                val sniffed = HeadlessWebViewTrailerSniffer.sniffTrailer(
-                    context = context,
-                    targetUrl = pageUrl,
-                    sceneTitle = sceneTitle
-                )
-                if (sniffed != null) {
-                    trailerCache[cacheKey] = sniffed
-                    return@withContext sniffed
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "WebView trailer sniffer failed for $pageUrl: ${e.message}")
-            }
-        }
-
-        null
-    }
-
     suspend fun extractFromHtmlAndApis(
         rawUrl: String,
         sceneTitle: String? = null,
         studioName: String? = null,
-        performerNames: List<String> = emptyList()
+        performerNames: List<String> = emptyList(),
+        hopDepth: Int = 0
     ): ResolvedTrailer? = withContext(Dispatchers.IO) {
         val pageUrl = normalizePageUrl(rawUrl) ?: return@withContext null
         val origin = extractOrigin(pageUrl)
@@ -729,27 +769,10 @@ object StudioTrailerExtractor {
             return@withContext verifyPlayableStream(directCandidate)
         }
 
-        // Existing specialized resolvers
+        // Unified Pornhub URL resolution (shared preview & stream bundle)
         if (VideoResolvers.isPornhubUrl(pageUrl)) {
-            val meta = VideoResolvers.extractPornhubMetadata(pageUrl)
-            if (!meta?.previewVideoUrl.isNullOrBlank()) {
-                val cand = ScoredTrailerCandidate(
-                    url = meta!!.previewVideoUrl!!,
-                    format = detectFormat(meta.previewVideoUrl),
-                    score = 900,
-                    qualityLabel = "Trailer",
-                    headers = baseHeaders
-                )
-                verifyPlayableStream(cand)?.let { return@withContext it }
-            }
-            val resolved = VideoResolvers.resolvePornhub(pageUrl)
-            val best = resolved.qualities.firstOrNull { !it.url.contains("view_video.php") }
-            if (best != null) {
-                return@withContext ResolvedTrailer(
-                    url = best.url,
-                    format = best.format,
-                    headers = best.headers.ifEmpty { resolved.headers }
-                )
+            extractPornhubUnifiedTrailer(sceneId = null, rawPageUrl = pageUrl)?.let {
+                return@withContext it
             }
         }
 
@@ -928,18 +951,21 @@ object StudioTrailerExtractor {
                 allCandidates.addAll(gammaCandidates)
             }
 
-            // Layer 2c: Paper Street Media / TeamSkeet / Freeuse Firebase Realtime DB lookup when redirected or missing
-            if (isPaperStreetSite && (redirectedToGenericLanding || !html.contains("moviesContent"))) {
-                val psmCandidates = queryPaperStreetFirebaseFallback(
-                    pageUrl = pageUrl,
-                    studioName = studioName,
+            // Layer 2d: ThePornDB (theporndb.net / metadataapi.net) Inertia & external studio URL hop
+            if (isThePornDbSceneUrl(pageUrl) || isThePornDbSceneUrl(finalPageUrl)) {
+                resolveThePornDbTrailer(
+                    pageUrl = finalPageUrl,
+                    html = html,
                     playbackHeaders = playbackHeaders,
-                    anchor = effectiveAnchor
-                )
-                allCandidates.addAll(psmCandidates)
+                    sceneTitle = sceneTitle,
+                    studioName = studioName,
+                    performerNames = performerNames,
+                    anchor = effectiveAnchor,
+                    hopDepth = hopDepth
+                )?.let { return@coroutineScope it }
             }
 
-            // Layer 3 & 4: Parse HTML (Next.js __NEXT_DATA__, __next_f RSC, JSON-LD, OpenGraph, Main <video>, KVS/JWPlayer, Regex)
+            // Layer 3 & 4: Parse HTML (Next.js __NEXT_DATA__, __next_f RSC, Inertia data-page, JSON-LD, OpenGraph, Main <video>/<dl8-video>, KVS/JWPlayer, Regex)
             if (html.isNotBlank()) {
                 val htmlCandidates = extractFromHtmlDocument(
                     html = html,
@@ -950,6 +976,33 @@ object StudioTrailerExtractor {
                     requireStrictAnchorMatch = redirectedToGenericLanding
                 )
                 allCandidates.addAll(htmlCandidates)
+            }
+
+            // Layer 2c: Paper Street Media / TeamSkeet / MYLF / FamilyStrokes / Freeuse Firebase Realtime DB lookup
+            // Run whenever redirected OR HTML parsing did not yield a high-confidence scene-matched stream
+            if (isPaperStreetSite && (redirectedToGenericLanding || allCandidates.none { it.score >= 700 })) {
+                val psmCandidates = queryPaperStreetFirebaseFallback(
+                    pageUrl = pageUrl,
+                    studioName = studioName,
+                    html = html,
+                    playbackHeaders = playbackHeaders,
+                    anchor = effectiveAnchor
+                )
+                allCandidates.addAll(psmCandidates)
+            }
+
+            // Layer 2e: AdultEmpire white-label storefronts (*-streaming-scene-video.html, jayspov.net, elegantangel.com, etc.)
+            if ((isAdultEmpireStyleUrl(pageUrl) || isAdultEmpireStyleHtml(html)) && allCandidates.none { it.score >= 650 }) {
+                val aeCandidates = queryAdultEmpirePreviewEndpoints(
+                    pageUrl = finalPageUrl,
+                    html = html,
+                    releaseId = finalReleaseId,
+                    mergedCookies = mergedCookies,
+                    playbackHeaders = playbackHeaders,
+                    sceneTitle = sceneTitle,
+                    anchor = effectiveAnchor
+                )
+                allCandidates.addAll(aeCandidates)
             }
 
             // Layer 3b: VMG GraphQL API fallback if URL redirected to a VMG domain
@@ -1000,7 +1053,7 @@ object StudioTrailerExtractor {
 
     /**
      * Detects when a request for a specific scene URL (e.g. `/updates/...`, `/movies/...`, `/video/...`)
-     * was HTTP-redirected by the studio server to a generic `/en/join`, `/verify`, `/censorship`, or `/tour_..._sfw/` homepage.
+     * was HTTP-redirected by the studio server to a generic `/en/join`, `/verify`, `/age-verification`, `/censorship`, or `/tour_..._sfw/` homepage.
      * On such redirected landing pages, generic site promo videos must NOT be mistaken for the scene's trailer!
      */
     internal fun wasRedirectedToGenericLandingPage(requestedUrl: String, finalUrl: String): Boolean {
@@ -1013,6 +1066,16 @@ object StudioTrailerExtractor {
         if (finalLower.isEmpty() ||
             finalLower == "verify" ||
             finalLower.startsWith("verify/") ||
+            finalLower.endsWith("/verify") ||
+            finalLower.contains("age-verif") ||
+            finalLower.contains("ageverif") ||
+            finalLower.contains("age-gate") ||
+            finalLower.contains("agegate") ||
+            finalLower.contains("agecheck") ||
+            finalLower.contains("age-check") ||
+            finalLower.contains("disclaimer") ||
+            finalLower.contains("18plus") ||
+            finalLower.contains("over18") ||
             finalLower.contains("censorship") ||
             finalLower.endsWith("/join") ||
             finalLower == "join" ||
@@ -1074,159 +1137,204 @@ object StudioTrailerExtractor {
         candidate: ScoredTrailerCandidate,
         fromWebView: Boolean = false
     ): ResolvedTrailer? = withContext(Dispatchers.IO) {
-        try {
-            val reqBuilder = Request.Builder()
-                .url(candidate.url)
-                .header("Range", "bytes=0-1023")
-            var hasUa = false
-            for ((k, v) in candidate.headers) {
-                if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-                reqBuilder.header(k, v)
-            }
-            if (!hasUa) {
-                reqBuilder.header("User-Agent", DEFAULT_UA)
-            }
+        val isManifestUrl = candidate.format == "HLS" ||
+            candidate.format == "DASH" ||
+            candidate.url.contains(".m3u8", ignoreCase = true) ||
+            candidate.url.contains(".mpd", ignoreCase = true) ||
+            candidate.url.contains("format=m3u8", ignoreCase = true) ||
+            candidate.url.contains("/manifest", ignoreCase = true)
 
-            val res = NetworkClient.okHttpClient.newCall(reqBuilder.build()).await()
-            res.use { response ->
-                val code = response.code
-                if (code !in 200..299) {
-                    return@withContext null
-                }
-
-                val finalUrl = response.request.url.toString()
-                val setCookies = response.headers("Set-Cookie").map { it.substringBefore(';') }
-                val mergedCookieHeader = mergeCookieStrings(
-                    candidate.headers["Cookie"],
-                    NetworkClient.getCookieHeader(finalUrl),
-                    setCookies.joinToString("; ")
-                )
-                val verifiedHeaders = if (mergedCookieHeader.isNotBlank()) {
-                    candidate.headers + ("Cookie" to mergedCookieHeader)
-                } else {
-                    candidate.headers
-                }
-
-                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
-                val bodySource = response.body?.source()
-                bodySource?.request(1024)
-                val peekBytes = bodySource?.buffer?.clone()?.readByteArray(
-                    minOf(1024L, bodySource.buffer.size)
-                ) ?: ByteArray(0)
-
-                val firstText = String(
-                    peekBytes,
-                    0,
-                    minOf(peekBytes.size, 512),
-                    Charsets.UTF_8
-                ).trimStart { it <= ' ' || it == '\uFEFF' }
-
-                // 1. Check for HLS manifest (#EXTM3U) even if URL had no .m3u8 extension
-                if (contentType.contains("mpegurl") ||
-                    contentType.contains("m3u") ||
-                    firstText.startsWith("#EXTM3U", ignoreCase = true)
-                ) {
-                    return@withContext ResolvedTrailer(
-                        url = finalUrl,
-                        format = "HLS",
-                        headers = verifiedHeaders,
-                        qualityLabel = candidate.qualityLabel,
-                        fromWebView = fromWebView
-                    )
-                }
-
-                // 2. Check for DASH manifest (<MPD)
-                if (contentType.contains("dash+xml") ||
-                    firstText.contains("<MPD", ignoreCase = true)
-                ) {
-                    return@withContext ResolvedTrailer(
-                        url = finalUrl,
-                        format = "DASH",
-                        headers = verifiedHeaders,
-                        qualityLabel = candidate.qualityLabel,
-                        fromWebView = fromWebView
-                    )
-                }
-
-                // 3. Reject HTML, JSON, XML, plain text error messages, CSS, JS, or images
-                if (contentType.startsWith("text/html") ||
-                    contentType.startsWith("application/xhtml") ||
-                    contentType.startsWith("application/json") ||
-                    contentType.startsWith("text/plain") ||
-                    contentType.startsWith("text/xml") ||
-                    contentType.startsWith("application/xml") ||
-                    contentType.startsWith("image/") ||
-                    contentType.startsWith("text/css") ||
-                    contentType.contains("javascript")
-                ) {
-                    return@withContext null
-                }
-
-                if (firstText.startsWith("<!doctype", ignoreCase = true) ||
-                    firstText.startsWith("<html", ignoreCase = true) ||
-                    firstText.startsWith("<head", ignoreCase = true) ||
-                    firstText.startsWith("<body", ignoreCase = true) ||
-                    firstText.startsWith("<script", ignoreCase = true) ||
-                    firstText.startsWith("<?xml", ignoreCase = true) ||
-                    firstText.startsWith("<error", ignoreCase = true) ||
-                    firstText.startsWith("{") ||
-                    firstText.startsWith("[")
-                ) {
-                    return@withContext null
-                }
-
-                // 4. Check binary container magic bytes (MP4/MOV, WebM/MKV, MPEG-TS, FLV)
-                val isWebmMagic = peekBytes.size >= 4 &&
-                    peekBytes[0] == 0x1A.toByte() &&
-                    peekBytes[1] == 0x45.toByte() &&
-                    peekBytes[2] == 0xDF.toByte() &&
-                    peekBytes[3] == 0xA3.toByte()
-
-                if (isWebmMagic || contentType.contains("webm")) {
-                    return@withContext ResolvedTrailer(
-                        url = finalUrl,
-                        format = "WEBM",
-                        headers = verifiedHeaders,
-                        qualityLabel = candidate.qualityLabel,
-                        fromWebView = fromWebView
-                    )
-                }
-
-                val boxType = if (peekBytes.size >= 8) {
-                    String(peekBytes, 4, 4, Charsets.US_ASCII)
-                } else {
-                    ""
-                }
-                val isMp4Magic = boxType in setOf("ftyp", "moov", "mdat", "wide", "free", "skip", "styp", "pnot")
-                val isTsMagic = peekBytes.isNotEmpty() && peekBytes[0] == 0x47.toByte()
-                val isFlvMagic = peekBytes.size >= 3 &&
-                    peekBytes[0] == 'F'.code.toByte() &&
-                    peekBytes[1] == 'L'.code.toByte() &&
-                    peekBytes[2] == 'V'.code.toByte()
-
-                if (isMp4Magic || isTsMagic || isFlvMagic ||
-                    (contentType.startsWith("video/") && peekBytes.size >= 16) ||
-                    ((contentType.contains("octet-stream") || contentType.contains("mp4")) && isDirectMediaFileUrl(finalUrl) && peekBytes.size >= 16)
-                ) {
-                    val detectedFmt = when {
-                        candidate.format == "HLS" || candidate.format == "DASH" || candidate.format == "WEBM" -> candidate.format
-                        else -> detectFormat(finalUrl)
-                    }
-                    return@withContext ResolvedTrailer(
-                        url = finalUrl,
-                        format = detectedFmt,
-                        headers = verifiedHeaders,
-                        qualityLabel = candidate.qualityLabel,
-                        fromWebView = fromWebView
-                    )
-                }
-
-                null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Stream verification failed for ${candidate.url}: ${e.message}")
-            null
+        // Build progressive header attempts:
+        // 1) Full headers (Referer + Origin + Cookie)
+        // 2) Clean CDN headers (User-Agent + Referer, without foreign Cookie/Origin that many CDNs reject with 403)
+        // 3) Minimal User-Agent only (works for Cloudflare Stream, signed CDN URLs, and CORS-strict hosts)
+        val ua = candidate.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            ?: DEFAULT_UA
+        val referer = candidate.headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+        val hasCookieOrOrigin = candidate.headers.keys.any {
+            it.equals("Cookie", ignoreCase = true) || it.equals("Origin", ignoreCase = true)
         }
+        val headerAttempts = buildList {
+            add(candidate.headers)
+            if (hasCookieOrOrigin && !referer.isNullOrBlank()) {
+                add(mapOf("User-Agent" to ua, "Referer" to referer))
+            }
+            if (candidate.headers.size > 1 || hasCookieOrOrigin) {
+                add(mapOf("User-Agent" to ua))
+            }
+        }
+
+        for (attemptHeaders in headerAttempts) {
+            val probePlans = if (isManifestUrl) listOf(false) else listOf(true, false)
+            for (useRange in probePlans) {
+                try {
+                    val reqBuilder = Request.Builder().url(candidate.url)
+                    if (useRange) {
+                        reqBuilder.header("Range", "bytes=0-1023")
+                    }
+                    var hasUa = false
+                    for ((k, v) in attemptHeaders) {
+                        if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+                        reqBuilder.header(k, v)
+                    }
+                    if (!hasUa) {
+                        reqBuilder.header("User-Agent", DEFAULT_UA)
+                    }
+
+                    val res = NetworkClient.okHttpClient.newCall(reqBuilder.build()).await()
+                    var shouldRetryWithoutRange = false
+                    val verified = res.use { response ->
+                        val code = response.code
+                        if (code == 416 && useRange) {
+                            shouldRetryWithoutRange = true
+                            return@use null
+                        }
+                        if (code !in 200..299) {
+                            return@use null
+                        }
+
+                        val finalUrl = response.request.url.toString()
+                        val setCookies = response.headers("Set-Cookie").map { it.substringBefore(';') }
+                        val existingCookie = attemptHeaders["Cookie"]
+                        val mergedCookieHeader = if (existingCookie != null || setCookies.isNotEmpty()) {
+                            mergeCookieStrings(
+                                existingCookie,
+                                setCookies.joinToString("; ")
+                            )
+                        } else {
+                            ""
+                        }
+                        val verifiedHeaders = if (mergedCookieHeader.isNotBlank()) {
+                            attemptHeaders + ("Cookie" to mergedCookieHeader)
+                        } else {
+                            attemptHeaders
+                        }
+
+                        val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                        val bodySource = response.body?.source()
+                        bodySource?.request(1024)
+                        val peekBytes = bodySource?.buffer?.clone()?.readByteArray(
+                            minOf(1024L, bodySource.buffer.size)
+                        ) ?: ByteArray(0)
+
+                        val firstText = String(
+                            peekBytes,
+                            0,
+                            minOf(peekBytes.size, 512),
+                            Charsets.UTF_8
+                        ).trimStart { it <= ' ' || it == '\uFEFF' }
+
+                        // 1. Check for HLS manifest (#EXTM3U) even if URL had no .m3u8 extension
+                        if (contentType.contains("mpegurl") ||
+                            contentType.contains("m3u") ||
+                            firstText.startsWith("#EXTM3U", ignoreCase = true)
+                        ) {
+                            return@use ResolvedTrailer(
+                                url = finalUrl,
+                                format = "HLS",
+                                headers = verifiedHeaders,
+                                qualityLabel = candidate.qualityLabel,
+                                fromWebView = fromWebView
+                            )
+                        }
+
+                        // 2. Check for DASH manifest (<MPD)
+                        if (contentType.contains("dash+xml") ||
+                            firstText.contains("<MPD", ignoreCase = true)
+                        ) {
+                            return@use ResolvedTrailer(
+                                url = finalUrl,
+                                format = "DASH",
+                                headers = verifiedHeaders,
+                                qualityLabel = candidate.qualityLabel,
+                                fromWebView = fromWebView
+                            )
+                        }
+
+                        // 3. Reject HTML, JSON, XML, plain text error messages, CSS, JS, or images
+                        if (contentType.startsWith("text/html") ||
+                            contentType.startsWith("application/xhtml") ||
+                            contentType.startsWith("application/json") ||
+                            contentType.startsWith("text/plain") ||
+                            contentType.startsWith("text/xml") ||
+                            contentType.startsWith("application/xml") ||
+                            contentType.startsWith("image/") ||
+                            contentType.startsWith("text/css") ||
+                            contentType.contains("javascript")
+                        ) {
+                            return@use null
+                        }
+
+                        if (firstText.startsWith("<!doctype", ignoreCase = true) ||
+                            firstText.startsWith("<html", ignoreCase = true) ||
+                            firstText.startsWith("<head", ignoreCase = true) ||
+                            firstText.startsWith("<body", ignoreCase = true) ||
+                            firstText.startsWith("<script", ignoreCase = true) ||
+                            firstText.startsWith("<?xml", ignoreCase = true) ||
+                            firstText.startsWith("<error", ignoreCase = true) ||
+                            firstText.startsWith("{") ||
+                            firstText.startsWith("[")
+                        ) {
+                            return@use null
+                        }
+
+                        // 4. Check binary container magic bytes (MP4/MOV, WebM/MKV, MPEG-TS, FLV)
+                        val isWebmMagic = peekBytes.size >= 4 &&
+                            peekBytes[0] == 0x1A.toByte() &&
+                            peekBytes[1] == 0x45.toByte() &&
+                            peekBytes[2] == 0xDF.toByte() &&
+                            peekBytes[3] == 0xA3.toByte()
+
+                        if (isWebmMagic || contentType.contains("webm")) {
+                            return@use ResolvedTrailer(
+                                url = finalUrl,
+                                format = "WEBM",
+                                headers = verifiedHeaders,
+                                qualityLabel = candidate.qualityLabel,
+                                fromWebView = fromWebView
+                            )
+                        }
+
+                        val boxType = if (peekBytes.size >= 8) {
+                            String(peekBytes, 4, 4, Charsets.US_ASCII)
+                        } else {
+                            ""
+                        }
+                        val isMp4Magic = boxType in setOf("ftyp", "moov", "mdat", "wide", "free", "skip", "styp", "pnot")
+                        val isTsMagic = peekBytes.isNotEmpty() && peekBytes[0] == 0x47.toByte()
+                        val isFlvMagic = peekBytes.size >= 3 &&
+                            peekBytes[0] == 'F'.code.toByte() &&
+                            peekBytes[1] == 'L'.code.toByte() &&
+                            peekBytes[2] == 'V'.code.toByte()
+
+                        if (isMp4Magic || isTsMagic || isFlvMagic ||
+                            (contentType.startsWith("video/") && peekBytes.size >= 16) ||
+                            ((contentType.contains("octet-stream") || contentType.contains("mp4")) && isDirectMediaFileUrl(finalUrl) && peekBytes.size >= 16)
+                        ) {
+                            val detectedFmt = when {
+                                candidate.format == "HLS" || candidate.format == "DASH" || candidate.format == "WEBM" -> candidate.format
+                                else -> detectFormat(finalUrl)
+                            }
+                            return@use ResolvedTrailer(
+                                url = finalUrl,
+                                format = detectedFmt,
+                                headers = verifiedHeaders,
+                                qualityLabel = candidate.qualityLabel,
+                                fromWebView = fromWebView
+                            )
+                        }
+
+                        null
+                    }
+                    if (verified != null) return@withContext verified
+                    if (!shouldRetryWithoutRange) break
+                } catch (e: Exception) {
+                    Log.w(TAG, "Stream verification failed for ${candidate.url}: ${e.message}")
+                    break
+                }
+            }
+        }
+        null
     }
 
     internal fun extractNumericReleaseId(url: String): String? {
@@ -1236,7 +1344,13 @@ object StudioTrailerExtractor {
         ).matcher(url)
         if (m.find()) return m.group(1)
         val mEnd = Pattern.compile("""/(\d{4,12})(?:/|$|\?)""").matcher(url)
-        return if (mEnd.find()) mEnd.group(1) else null
+        if (mEnd.find()) return mEnd.group(1)
+        // Match trailing numeric ID on slug URLs (e.g. naughtyamerica.com/scene/title-slug-34079)
+        val mTrailingSlug = Pattern.compile(
+            """/(?:video|videos|scene|scenes|release|releases|watch|movie|movies|trailer|trailers|update|updates)/[^/?#]*?-(\d{4,10})(?:\.html?)?(?:/|$|\?)""",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(url)
+        return if (mTrailingSlug.find()) mTrailingSlug.group(1) else null
     }
 
     internal fun extractUrlSlug(url: String): String? {
@@ -1577,18 +1691,39 @@ object StudioTrailerExtractor {
     }
 
     /**
-     * Queries Paper Street Media / TeamSkeet / Freeuse public Firebase Realtime Database
-     * when the main tour page redirects to `/verify`.
+     * Queries Paper Street Media / TeamSkeet / MYLF / FamilyStrokes / Freeuse public Firebase Realtime Database
+     * when the main tour page redirects to `/verify` or hydrates client-side.
      */
     internal suspend fun queryPaperStreetFirebaseFallback(
         pageUrl: String,
         studioName: String?,
+        html: String = "",
         playbackHeaders: Map<String, String>,
         anchor: SceneIdentityAnchor
     ): List<ScoredTrailerCandidate> {
         val slug = anchor.urlSlug ?: anchor.titleSlug ?: return emptyList()
         val studioLower = studioName.orEmpty().lowercase()
         val hostLower = pageUrl.lowercase()
+
+        // 1. Dynamically discover any firebaseio.com/<siteKey> embedded in page HTML/config
+        val dynamicBases = mutableListOf<String>()
+        if (html.isNotBlank()) {
+            val fbMatcher = Pattern.compile(
+                """https?://([a-z0-9-]+\.firebaseio\.com)(?:/([a-zA-Z0-9_-]{4,40}))?""",
+                Pattern.CASE_INSENSITIVE
+            ).matcher(html)
+            while (fbMatcher.find()) {
+                val host = fbMatcher.group(1)?.trim().orEmpty()
+                val prefix = fbMatcher.group(2)?.trim().orEmpty()
+                if (host.isNotEmpty()) {
+                    if (prefix.isNotEmpty() && !prefix.equals("moviesContent", ignoreCase = true)) {
+                        dynamicBases.add("https://$host/$prefix")
+                    } else {
+                        dynamicBases.add("https://$host")
+                    }
+                }
+            }
+        }
 
         val firebaseKeys = when {
             hostLower.contains("freeuse") || studioLower.contains("freeuse") -> listOf(
@@ -1597,42 +1732,314 @@ object StudioTrailerExtractor {
                 "organic-fut-Nie954s3Q"
             )
             hostLower.contains("mylf") || studioLower.contains("mylf") -> listOf(
-                "mylf-network-2020"
+                "mylf-network-2020",
+                "mylf-organic",
+                "organic-mylf",
+                "ts-organic-UNieTh9i"
+            )
+            hostLower.contains("familystrokes") || studioLower.contains("familystrokes") -> listOf(
+                "ts-organic-UNieTh9i",
+                "organic-fs-eiBei5In",
+                "fs-organic",
+                "SLM-organic-b75inmn9fu",
+                "mylf-network-2020",
+                "organic-fuf-eiBei5In"
             )
             else -> listOf(
                 "ts-organic-UNieTh9i",
                 "SLM-organic-b75inmn9fu",
+                "mylf-network-2020",
                 "organic-fuf-eiBei5In"
             )
         }
 
-        val out = mutableListOf<ScoredTrailerCandidate>()
-        for (fbKey in firebaseKeys) {
-            val endpoint = "https://tms-fuel-1.firebaseio.com/$fbKey/moviesContent/$slug.json"
+        val candidateEndpoints = buildList {
+            for (base in dynamicBases.distinct().take(3)) {
+                add("$base/moviesContent/$slug.json")
+                add("$base/videosContent/$slug.json")
+            }
+            for (fbKey in firebaseKeys.distinct()) {
+                add("https://tms-fuel-1.firebaseio.com/$fbKey/moviesContent/$slug.json")
+            }
+        }.distinct()
+
+        return coroutineScope {
+            candidateEndpoints.map { endpoint ->
+                async {
+                    try {
+                        val req = Request.Builder()
+                            .url(endpoint)
+                            .header("User-Agent", DEFAULT_UA)
+                            .header("Accept", "application/json")
+                            .build()
+                        val res = NetworkClient.apiClient.newCall(req).await()
+                        val body = res.body?.string().orEmpty().trim()
+                        res.close()
+                        if (body.isNotEmpty() && body != "null" && body.startsWith("{")) {
+                            extractFromJsonString(
+                                jsonStr = body,
+                                baseUrl = pageUrl,
+                                defaultHeaders = playbackHeaders,
+                                baseKeyPath = "psm_firebase.scene_slug_match",
+                                anchor = anchor
+                            )
+                        } else {
+                            emptyList()
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+    }
+
+    internal fun isThePornDbSceneUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return (lower.contains("theporndb.net/scenes/") || lower.contains("metadataapi.net/scenes/"))
+    }
+
+    internal fun extractThePornDbScenePayload(html: String): Pair<List<String>, String?> {
+        if (html.isBlank()) return emptyList<String>() to null
+        val trailerUrls = mutableListOf<String>()
+        var externalStudioUrl: String? = null
+
+        fun inspectSceneJson(obj: JSONObject) {
+            val target = obj.optJSONObject("scene")
+                ?: obj.optJSONObject("data")
+                ?: obj.optJSONObject("props")?.optJSONObject("scene")
+                ?: obj.optJSONObject("props")?.optJSONObject("data")
+                ?: obj
+
+            when (val trailerVal = target.opt("trailer")) {
+                is String -> trailerVal.trim().takeIf { it.startsWith("http", ignoreCase = true) }?.let { trailerUrls.add(it) }
+                is JSONObject -> {
+                    listOf("src", "url", "mp4", "hls", "stream").forEach { k ->
+                        trailerVal.optString(k).trim().takeIf { it.startsWith("http", ignoreCase = true) }?.let { trailerUrls.add(it) }
+                    }
+                }
+            }
+
+            if (externalStudioUrl == null) {
+                listOf("url", "external_url", "site_url", "source_url").forEach { k ->
+                    val candidateUrl = target.optString(k).trim()
+                    if (externalStudioUrl == null &&
+                        candidateUrl.startsWith("http", ignoreCase = true) &&
+                        !isThePornDbSceneUrl(candidateUrl) &&
+                        !candidateUrl.contains("theporndb.net", ignoreCase = true) &&
+                        !candidateUrl.contains("metadataapi.net", ignoreCase = true)
+                    ) {
+                        externalStudioUrl = candidateUrl
+                    }
+                }
+            }
+        }
+
+        try {
+            val trimmed = html.trim()
+            if (trimmed.startsWith("{")) {
+                inspectSceneJson(JSONObject(trimmed))
+            } else {
+                val doc = Jsoup.parse(html)
+                for (el in doc.select("[data-page]")) {
+                    val raw = Parser.unescapeEntities(el.attr("data-page"), false).trim()
+                    if (raw.startsWith("{")) {
+                        runCatching { inspectSceneJson(JSONObject(raw)) }
+                    }
+                }
+                for (scriptEl in doc.select("script#__NEXT_DATA__, script#__NUXT_DATA__, script[type=application/json], script[type=application/ld+json]")) {
+                    val raw = scriptEl.data().trim()
+                    if (raw.startsWith("{")) {
+                        runCatching { inspectSceneJson(JSONObject(raw)) }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        return trailerUrls.distinct() to externalStudioUrl
+    }
+
+    private suspend fun resolveThePornDbTrailer(
+        pageUrl: String,
+        html: String,
+        playbackHeaders: Map<String, String>,
+        sceneTitle: String?,
+        studioName: String?,
+        performerNames: List<String>,
+        anchor: SceneIdentityAnchor,
+        hopDepth: Int
+    ): ResolvedTrailer? {
+        val (directTrailers, discoveredStudioUrl) = extractThePornDbScenePayload(html)
+
+        // 1. Verify any direct trailer URL embedded in ThePornDB's Inertia/JSON payload
+        if (directTrailers.isNotEmpty()) {
+            val candidates = directTrailers.map { tUrl ->
+                ScoredTrailerCandidate(
+                    url = tUrl,
+                    format = detectFormat(tUrl),
+                    score = 780 + scoreResolutionAndKeywords(tUrl, "tpdb.type_trailer", anchor),
+                    qualityLabel = detectQualityLabel(tUrl, "Trailer"),
+                    headers = mapOf("User-Agent" to DEFAULT_UA)
+                )
+            }
+            selectAndVerifyPlayableCandidate(candidates, anchor)?.let { return it }
+        }
+
+        // 2. Follow the original official studio URL discovered on ThePornDB (max 1 hop)
+        if (hopDepth < 1 && !discoveredStudioUrl.isNullOrBlank()) {
+            extractFromHtmlAndApis(
+                rawUrl = discoveredStudioUrl,
+                sceneTitle = sceneTitle,
+                studioName = studioName,
+                performerNames = performerNames,
+                hopDepth = hopDepth + 1
+            )?.let { return it }
+        }
+
+        return null
+    }
+
+    internal fun isAdultEmpireStyleUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("-streaming-scene-video.html") ||
+            lower.contains("-porn-videos.html") ||
+            lower.contains("-vod-scene") ||
+            lower.contains("adultempire.com/") ||
+            lower.contains("jayspov.net/") ||
+            lower.contains("elegantangel.com/")
+    }
+
+    internal fun isAdultEmpireStyleHtml(html: String): Boolean {
+        if (html.isBlank()) return false
+        return html.contains("adultempire", ignoreCase = true) ||
+            html.contains("imgs1cdn.adultempire", ignoreCase = true) ||
+            html.contains("ageConfirmed", ignoreCase = true) ||
+            html.contains("streaming-scene-video", ignoreCase = true) ||
+            html.contains("/unlimited/clip", ignoreCase = true)
+    }
+
+    internal fun extractAdultEmpirePreviewUrls(
+        html: String,
+        pageUrl: String,
+        releaseId: String?
+    ): List<String> {
+        val out = mutableListOf<String>()
+        val origin = extractOrigin(pageUrl)
+
+        if (html.isNotBlank()) {
+            try {
+                val doc = Jsoup.parse(html, pageUrl)
+                val selectors = listOf(
+                    "a[href*='trailer']",
+                    "a[href*='preview']",
+                    "a[href*='/clip']",
+                    "a.btn-trailer",
+                    "a.btn-preview",
+                    "[data-href*='trailer']",
+                    "[data-href*='preview']",
+                    "[data-href*='clip']",
+                    "[data-url*='trailer']",
+                    "[data-url*='preview']",
+                    "[data-preview-url]",
+                    "[data-trailer-url]"
+                )
+                for (el in doc.select(selectors.joinToString(", "))) {
+                    val raw = el.attr("data-trailer-url")
+                        .ifBlank { el.attr("data-preview-url") }
+                        .ifBlank { el.attr("data-href") }
+                        .ifBlank { el.attr("data-url") }
+                        .ifBlank { el.attr("href") }
+                        .trim()
+                    val resolved = resolveStreamUrl(raw, pageUrl) ?: continue
+                    val lower = resolved.lowercase()
+                    if (!lower.contains("/join") && !lower.contains("/signup") && !lower.contains("/cart") &&
+                        !lower.contains("/login") && BLOCKED_URL_KEYWORDS.none { lower.contains(it) }
+                    ) {
+                        out.add(resolved)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (!releaseId.isNullOrBlank() && releaseId.all { it.isDigit() }) {
+            out.add("$origin/item/trailer/$releaseId")
+            out.add("$origin/movie/trailer/$releaseId")
+            out.add("$origin/scene/trailer/$releaseId")
+            out.add("$origin/video/trailer/$releaseId")
+            out.add("$origin/Stream/Preview/$releaseId")
+        }
+
+        return out.distinct().take(6)
+    }
+
+    private suspend fun queryAdultEmpirePreviewEndpoints(
+        pageUrl: String,
+        html: String,
+        releaseId: String?,
+        mergedCookies: String,
+        playbackHeaders: Map<String, String>,
+        sceneTitle: String?,
+        anchor: SceneIdentityAnchor
+    ): List<ScoredTrailerCandidate> {
+        val endpoints = extractAdultEmpirePreviewUrls(html, pageUrl, releaseId)
+        if (endpoints.isEmpty()) return emptyList()
+
+        val candidates = mutableListOf<ScoredTrailerCandidate>()
+        for (endpoint in endpoints) {
+            if (isDirectMediaFileUrl(endpoint)) {
+                candidates.add(
+                    ScoredTrailerCandidate(
+                        url = endpoint,
+                        format = detectFormat(endpoint),
+                        score = 760 + scoreResolutionAndKeywords(endpoint, "adultempire.type_trailer", anchor),
+                        qualityLabel = detectQualityLabel(endpoint, "Trailer"),
+                        headers = playbackHeaders
+                    )
+                )
+                continue
+            }
             try {
                 val req = Request.Builder()
                     .url(endpoint)
                     .header("User-Agent", DEFAULT_UA)
-                    .header("Accept", "application/json")
+                    .header("Accept", "application/json, text/html, */*")
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("Referer", pageUrl)
+                    .header("Cookie", mergeCookieStrings("ageConfirmed=true", mergedCookies))
                     .build()
                 val res = NetworkClient.apiClient.newCall(req).await()
-                val body = res.body?.string().orEmpty().trim()
+                val ok = res.isSuccessful
+                val body = res.body?.string().orEmpty()
                 res.close()
-                if (body.isNotEmpty() && body != "null" && body.startsWith("{")) {
-                    out.addAll(
-                        extractFromJsonString(
-                            jsonStr = body,
-                            baseUrl = pageUrl,
-                            defaultHeaders = playbackHeaders,
-                            baseKeyPath = "psm_firebase.scene_slug_match",
-                            anchor = anchor
+                if (ok && body.isNotBlank()) {
+                    val trimmed = body.trim()
+                    val epHeaders = playbackHeaders + ("Referer" to endpoint)
+                    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                        candidates.addAll(
+                            extractFromJsonString(
+                                jsonStr = trimmed,
+                                baseUrl = endpoint,
+                                defaultHeaders = epHeaders,
+                                baseKeyPath = "adultempire.type_trailer",
+                                anchor = anchor
+                            )
                         )
-                    )
-                    if (out.isNotEmpty()) break
+                    } else {
+                        candidates.addAll(
+                            extractFromHtmlDocument(
+                                html = body,
+                                pageUrl = endpoint,
+                                defaultHeaders = epHeaders,
+                                sceneTitle = sceneTitle,
+                                anchor = anchor
+                            )
+                        )
+                    }
+                    if (candidates.any { it.score >= 650 }) break
                 }
             } catch (_: Exception) {}
         }
-        return out
+        return candidates
     }
 
     internal fun detectVmgSiteName(pageUrl: String): String {
@@ -1826,9 +2233,9 @@ object StudioTrailerExtractor {
             }
         }
 
-        // 3. Direct HTML5 <video> and <source> elements + data-trailer / data-preview / data-video attributes
+        // 3. Direct HTML5 <video>, <source>, <dl8-video> and data-trailer / data-preview / data-video attributes
         val domVideoElements = doc.select(
-            "video, source, [data-trailer], [data-trailer-url], [data-preview], [data-preview-url], [data-video], [data-video-url], [data-video-src], [data-mp4], [data-hls]"
+            "video, source, dl8-video, dl8-source, [data-trailer], [data-trailer-url], [data-preview], [data-preview-url], [data-video], [data-video-url], [data-video-src], [data-source], [data-file], [data-stream], [data-clip], [data-mp4], [data-hls], a[href*='.mp4'], a[href*='.m3u8']"
         )
         for (videoEl in domVideoElements) {
             val isInsideRelated = isElementInRelatedOrCardList(videoEl, effectiveAnchor)
@@ -1836,8 +2243,9 @@ object StudioTrailerExtractor {
 
             val attrNames = listOf(
                 "data-trailer", "data-trailer-url", "data-video-src", "data-video-url",
-                "data-video", "data-mp4", "data-hls", "src", "data-src",
-                "data-preview", "data-preview-url"
+                "data-video", "data-source", "data-file", "data-stream", "data-clip",
+                "data-mp4", "data-hls", "src", "data-src",
+                "data-preview", "data-preview-url", "href"
             )
             val labelHint = videoEl.attr("label")
                 .ifBlank { videoEl.attr("res") }
@@ -1849,6 +2257,7 @@ object StudioTrailerExtractor {
             for (attr in attrNames) {
                 val rawVal = videoEl.attr(attr).trim()
                 if (rawVal.isEmpty()) continue
+                if (attr == "href" && !isDirectMediaFileUrl(rawVal)) continue
                 if (rawVal.startsWith("{") || rawVal.startsWith("[")) {
                     if (!isInsideRelated) {
                         candidates.addAll(
@@ -1896,7 +2305,7 @@ object StudioTrailerExtractor {
             }
         }
 
-        // 4. Next.js (__NEXT_DATA__), Nuxt (__NUXT_DATA__), and other JSON script blocks
+        // 4. Next.js (__NEXT_DATA__), Nuxt (__NUXT_DATA__), Inertia.js ([data-page]), and JSON script blocks
         for (scriptEl in doc.select("script#__NEXT_DATA__, script#__NUXT_DATA__, script[type=application/json]")) {
             val data = scriptEl.data().trim().ifEmpty { scriptEl.html().trim() }
             if (data.isNotEmpty()) {
@@ -1906,6 +2315,21 @@ object StudioTrailerExtractor {
                         baseUrl = pageUrl,
                         defaultHeaders = defaultHeaders,
                         baseKeyPath = "next_data",
+                        anchor = effectiveAnchor
+                    )
+                )
+            }
+        }
+
+        for (inertiaEl in doc.select("[data-page]")) {
+            val rawDataPage = Parser.unescapeEntities(inertiaEl.attr("data-page"), false).trim()
+            if (rawDataPage.startsWith("{")) {
+                candidates.addAll(
+                    extractFromJsonString(
+                        jsonStr = rawDataPage,
+                        baseUrl = pageUrl,
+                        defaultHeaders = defaultHeaders,
+                        baseKeyPath = "inertia_page",
                         anchor = effectiveAnchor
                     )
                 )
@@ -1925,7 +2349,8 @@ object StudioTrailerExtractor {
             )
         }
 
-        val fullSearchText = if (scriptContents.isNotBlank()) scriptContents else html
+        // Scan the full HTML (including inline scripts AND body data-* attributes) so embedded stream URLs are never missed
+        val fullSearchText = html
 
         // 5a. Extract balanced JSON assignments (window.__INITIAL_STATE__, window.__DATA__, flashvars, playerConfig, videoData)
         val jsonMarkers = listOf(
@@ -2522,17 +2947,23 @@ object StudioTrailerExtractor {
             pathLower.contains("streamurl") ||
             pathLower.contains("contenturl") ||
             pathLower.contains("og:video") ||
+            pathLower.contains("network_intercept") ||
             (pathLower.contains("files") && pathLower.contains("urls.view"))
 
         val isKnownVideoCdn = KNOWN_VIDEO_CDN_DOMAINS.any { urlLower.contains(it) }
         val hasStreamQueryIndicators = urlLower.contains("mime=video") ||
             urlLower.contains("format=mp4") ||
             urlLower.contains("format=hls") ||
+            urlLower.contains("format=m3u8") ||
+            urlLower.contains("m3u8-aapl") ||
+            urlLower.contains("m3u8-cmaf") ||
+            urlLower.contains(".ism/manifest") ||
             urlLower.contains("/hls/") ||
             urlLower.contains("/manifest") ||
             urlLower.contains("/deliver/")
 
-        return (hasStrongVideoContext && (isKnownVideoCdn || hasStreamQueryIndicators))
+        return (hasStrongVideoContext && (isKnownVideoCdn || hasStreamQueryIndicators)) ||
+            (isKnownVideoCdn && hasStreamQueryIndicators)
     }
 
     internal fun isPlayableCandidateUrl(url: String): Boolean {
@@ -2581,8 +3012,13 @@ object StudioTrailerExtractor {
             lower.contains("/master.m3u8") ||
             lower.contains("/playlist.m3u8") ||
             lower.contains("/index.m3u8") ||
+            lower.contains("/manifest.m3u8") ||
             lower.contains("/manifest/video.m3u8") ||
-            lower.contains("/manifest/video.mpd")
+            lower.contains("/manifest/video.mpd") ||
+            lower.contains("format=m3u8") ||
+            lower.contains("m3u8-aapl") ||
+            lower.contains("m3u8-cmaf") ||
+            lower.contains(".ism/manifest")
     }
 
     private fun hasMediaExtension(path: String): Boolean {
@@ -2598,7 +3034,8 @@ object StudioTrailerExtractor {
     internal fun detectFormat(url: String): String {
         val lower = url.lowercase()
         return when {
-            lower.contains(".m3u8") || lower.contains("format=hls") || lower.contains("/hls/") -> "HLS"
+            lower.contains(".m3u8") || lower.contains("format=hls") || lower.contains("format=m3u8") ||
+                lower.contains("m3u8-aapl") || lower.contains("m3u8-cmaf") || lower.contains("/hls/") -> "HLS"
             lower.contains(".mpd") || lower.contains("format=dash") -> "DASH"
             lower.contains(".webm") -> "WEBM"
             else -> "MP4"

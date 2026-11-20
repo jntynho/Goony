@@ -285,15 +285,23 @@ object HeadlessWebViewTrailerSniffer {
                             reportJson(window.location.href, JSON.stringify(window.__next_f));
                         } catch (e) {}
                     }
+                    if (!window.__vaultInertiaReported) {
+                        var inertiaEl = document.querySelector('[data-page]');
+                        var dataPage = inertiaEl && inertiaEl.getAttribute('data-page');
+                        if (dataPage && dataPage.length > 20) {
+                            window.__vaultInertiaReported = true;
+                            reportJson(window.location.href, dataPage);
+                        }
+                    }
 
-                    // Scan all <video>, <source>, and Cloudflare <stream> elements (excluding Related Movies grids!)
-                    var mediaEls = document.querySelectorAll('video, video source, stream[src], [data-trailer], [data-trailer-url], [data-preview], [data-video-src], [data-video-url], [data-mp4], [data-hls]');
+                    // Scan all <video>, <source>, <dl8-video>, and Cloudflare <stream> elements (excluding Related Movies grids!)
+                    var mediaEls = document.querySelectorAll('video, video source, dl8-video, dl8-source, stream[src], [data-trailer], [data-trailer-url], [data-preview], [data-preview-url], [data-video-src], [data-video-url], [data-source], [data-file], [data-stream], [data-clip], [data-mp4], [data-hls]');
                     for (var i = 0; i < mediaEls.length; i++) {
                         var el = mediaEls[i];
                         if (isInsideRelatedContainer(el)) continue;
                         var isMain = isMainPlayerElement(el);
                         var prefix = isMain ? 'main_player_trailer_' : 'dom_';
-                        var attrs = ['currentSrc', 'src', 'data-trailer', 'data-trailer-url', 'data-video-src', 'data-video-url', 'data-mp4', 'data-hls', 'data-src', 'data-preview'];
+                        var attrs = ['currentSrc', 'src', 'data-trailer', 'data-trailer-url', 'data-video-src', 'data-video-url', 'data-source', 'data-file', 'data-stream', 'data-clip', 'data-mp4', 'data-hls', 'data-src', 'data-preview', 'data-preview-url'];
                         for (var j = 0; j < attrs.length; j++) {
                             var a = attrs[j];
                             var val = (a === 'currentSrc' || a === 'src') ? (el[a] || (el.getAttribute && el.getAttribute(a))) : (el.getAttribute && el.getAttribute(a));
@@ -307,19 +315,35 @@ object HeadlessWebViewTrailerSniffer {
                         }
                     }
 
-                    // Auto-click Age Verification & Main Trailer/Play buttons safely (ignoring related cards)
-                    var clickables = document.querySelectorAll('button, a, div[role="button"], span[role="button"], [class*="trailer"], [data-testid*="trailer"], [class*="preview"], [class*="play-btn"], [class*="playButton"]');
+                    // Auto-click Age Verification & Main Trailer/Play buttons safely (ignoring related cards & signup links)
+                    var clickables = document.querySelectorAll('button, a, div[role="button"], span[role="button"], [class*="trailer"], [data-testid*="trailer"], [class*="preview"], [class*="play-btn"], [class*="playButton"], [id*="age"], [class*="age-confirm"], [data-action*="trailer"], [data-action*="preview"]');
                     for (var k = 0; k < clickables.length; k++) {
                         var btn = clickables[k];
                         if (btn.__vaultClicked) continue;
                         if (isInsideRelatedContainer(btn)) continue;
-                        var txt = ((btn.innerText || btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.className || '')).toLowerCase();
+                        var rawText = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+                        var txt = (rawText + ' ' + (btn.id || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.className || '')).toLowerCase();
                         var href = (btn.getAttribute('href') || '').toLowerCase();
-                        if (href.indexOf('join') !== -1 || href.indexOf('signup') !== -1 || href.indexOf('register') !== -1 || href.indexOf('login') !== -1) {
+                        if (href.indexOf('join') !== -1 || href.indexOf('signup') !== -1 || href.indexOf('register') !== -1 ||
+                            href.indexOf('login') !== -1 || href.indexOf('/cart') !== -1 || href.indexOf('/buy') !== -1 ||
+                            href.indexOf('download') !== -1) {
                             continue;
                         }
-                        var isAgeGate = (txt.indexOf('18+') !== -1 || txt.indexOf('i am 18') !== -1 || txt.indexOf('over 18') !== -1 || txt.indexOf('enter site') !== -1 || txt.indexOf('i agree') !== -1);
-                        var isTrailerBtn = (txt.indexOf('trailer') !== -1 || txt.indexOf('watch preview') !== -1 || txt.indexOf('play preview') !== -1 || (isMainPlayerElement(btn) && txt.indexOf('play') !== -1));
+                        var isAgeGate = (
+                            txt.indexOf('18+') !== -1 || txt.indexOf('i am 18') !== -1 || txt.indexOf('over 18') !== -1 ||
+                            txt.indexOf('enter site') !== -1 || txt.indexOf('i agree') !== -1 ||
+                            txt.indexOf('ageconfirm') !== -1 || txt.indexOf('age-confirm') !== -1 ||
+                            txt.indexOf('age_confirm') !== -1 || txt.indexOf('confirm age') !== -1 ||
+                            txt.indexOf('yes, i am') !== -1 ||
+                            (rawText === 'enter' && (txt.indexOf('age') !== -1 || txt.indexOf('modal') !== -1 || txt.indexOf('disclaimer') !== -1 || txt.indexOf('verify') !== -1))
+                        );
+                        var isTrailerBtn = (
+                            txt.indexOf('trailer') !== -1 || txt.indexOf('watch preview') !== -1 ||
+                            txt.indexOf('play preview') !== -1 || txt.indexOf('free preview') !== -1 ||
+                            txt.indexOf('scene preview') !== -1 || txt.indexOf('btn-preview') !== -1 ||
+                            rawText === 'preview' ||
+                            (isMainPlayerElement(btn) && txt.indexOf('play') !== -1)
+                        );
                         if (isAgeGate || isTrailerBtn) {
                             btn.__vaultClicked = true;
                             try { btn.click(); } catch (e) {}
@@ -427,11 +451,21 @@ object HeadlessWebViewTrailerSniffer {
                 cookieManager.setAcceptCookie(true)
                 cookieManager.setAcceptThirdPartyCookies(webView, true)
 
-                // Seed age verification cookies on the target domain
+                // Seed age verification cookies on both the target origin and root domain (for subdomains)
+                val rootDomain = try {
+                    val host = java.net.URI(origin).host?.lowercase().orEmpty()
+                    val parts = host.split('.')
+                    if (parts.size >= 2) ".${parts[parts.size - 2]}.${parts[parts.size - 1]}" else null
+                } catch (_: Exception) {
+                    null
+                }
                 for (cookiePair in StudioTrailerExtractor.AGE_GATE_COOKIES.split(";")) {
                     val trimmed = cookiePair.trim()
                     if (trimmed.isNotEmpty()) {
                         cookieManager.setCookie(origin, "$trimmed; path=/")
+                        if (!rootDomain.isNullOrBlank()) {
+                            cookieManager.setCookie(origin, "$trimmed; domain=$rootDomain; path=/")
+                        }
                     }
                 }
 
@@ -630,7 +664,7 @@ object HeadlessWebViewTrailerSniffer {
                         if (!anchor.conflictsWithOtherNumericId(reqUrl) &&
                             (StudioTrailerExtractor.isDirectMediaFileUrl(reqUrl) ||
                                 (isVideoDestination && StudioTrailerExtractor.isPlayableCandidateUrl(reqUrl)) ||
-                                StudioTrailerExtractor.isLikelyVideoStreamUrl(reqUrl, "network_intercept"))
+                                StudioTrailerExtractor.isLikelyVideoStreamUrl(reqUrl, "network_intercept_video_stream"))
                         ) {
                             val cookies = try {
                                 cookieManager.getCookie(reqUrl) ?: cookieManager.getCookie(targetUrl) ?: ""
@@ -643,7 +677,7 @@ object HeadlessWebViewTrailerSniffer {
                                 put("Origin", reqHeaders["Origin"] ?: origin)
                                 if (cookies.isNotBlank()) put("Cookie", cookies)
                             }
-                            val score = 600 + StudioTrailerExtractor.scoreResolutionAndKeywords(reqUrl, "network_intercept", anchor)
+                            val score = 600 + StudioTrailerExtractor.scoreResolutionAndKeywords(reqUrl, "network_intercept_video_stream", anchor)
                             evaluateAndMaybeComplete(
                                 ScoredTrailerCandidate(
                                     url = reqUrl,

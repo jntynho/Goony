@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -13,6 +14,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -62,6 +66,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.R
 import com.example.network.StashDbApiService
 import com.example.network.StashScene
 import com.example.network.StudioTrailerExtractor
@@ -375,34 +380,72 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
             }
         }
 
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setKeepContentOnPlayerReset(false)
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    player = activePlayer
-                    playerViewRef = this
-                }
-            },
-            update = { view ->
-                playerViewRef = view
-                if (view.player !== activePlayer) {
-                    view.player = activePlayer
-                }
-            },
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
-                .alpha(videoAlpha)
-                .privacyImageBlur(isBetaTest)
-                .testTag("scene_details_trailer_player")
-        )
+                .clipToBounds(),
+            contentAlignment = Alignment.Center
+        ) {
+            val targetAspectRatio = 16f / 9f
+            val containerAspectRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else targetAspectRatio
+            val trailerFrameModifier = if (containerAspectRatio > targetAspectRatio) {
+                Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(targetAspectRatio, matchHeightConstraintsFirst = true)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(targetAspectRatio)
+            }
+
+            Box(
+                modifier = trailerFrameModifier
+                    .clipToBounds()
+                    .background(Color.Black.copy(alpha = videoAlpha))
+                    .testTag("scene_details_trailer_frame"),
+                contentAlignment = Alignment.Center
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        (LayoutInflater.from(ctx).inflate(
+                            R.layout.view_trailer_texture_player,
+                            null,
+                            false
+                        ) as PlayerView).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setKeepContentOnPlayerReset(false)
+                            clipChildren = true
+                            clipToPadding = true
+                            clipToOutline = true
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            player = activePlayer
+                            playerViewRef = this
+                        }
+                    },
+                    update = { view ->
+                        playerViewRef = view
+                        if (view.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) {
+                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                        if (view.player !== activePlayer) {
+                            view.player = activePlayer
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .alpha(videoAlpha)
+                        .privacyImageBlur(isBetaTest)
+                        .testTag("scene_details_trailer_player")
+                )
+            }
+        }
 
         // Finger gesture layer to scrub trailer forward or backward
         Box(

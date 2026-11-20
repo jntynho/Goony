@@ -717,8 +717,17 @@ class SceneSavePolicyTest {
             todayDateKey = todayKey
         )
         assertEquals(
-            listOf("rel-today", "rel-past", "up-soon", "up-late", "no-date"),
+            listOf("up-late", "up-soon", "rel-today", "rel-past", "no-date"),
             sortedLatest.map { it.id }
+        )
+
+        val sortedOldest = SceneReleasePolicy.sortWithOldestFirst(
+            listOf(sceneFutureLate, sceneNoDate, scenePast, sceneFutureSoon, sceneToday),
+            todayDateKey = todayKey
+        )
+        assertEquals(
+            listOf("rel-past", "rel-today", "up-soon", "up-late", "no-date"),
+            sortedOldest.map { it.id }
         )
 
         val trendingOrderPreserved = SceneReleasePolicy.demoteUpcomingAfterReleased(
@@ -726,7 +735,7 @@ class SceneSavePolicyTest {
             todayDateKey = todayKey
         )
         assertEquals(
-            listOf("rel-past", "no-date", "rel-today", "up-soon", "up-late"),
+            listOf("up-late", "rel-past", "no-date", "up-soon", "rel-today"),
             trendingOrderPreserved.map { it.id }
         )
     }
@@ -1171,6 +1180,70 @@ class SceneSavePolicyTest {
         val studiosCount = db.studioDao().getAllStudios().first().size
         assertEquals(0, actorsCount)
         assertEquals(0, studiosCount)
+    }
+
+    @Test
+    fun pornhubUnifiedExtractionHelpers_parseBalancedFlashvarsValidateExpiryAndProfileIds() {
+        val sampleHtml = """
+            <script>
+            var flashvars_991122 = {"video_title":"Test }; Title \"Quoted\" {Brace}","image_url":"https:\/\/ci.phncdn.com\/thumb.jpg","mediaDefinitions":[{"quality":"720","videoUrl":"https:\/\/cv.phncdn.com\/video.mp4?validto=1999999999"}]};
+            var nextVar = 1;
+            </script>
+        """.trimIndent()
+        val parsed = com.example.network.VideoResolvers.extractBalancedFlashvarsJson(sampleHtml)
+        assertTrue("Balanced flashvars JSON should be extracted", parsed != null)
+        assertEquals("Test }; Title \"Quoted\" {Brace}", parsed!!.optString("video_title"))
+        assertEquals(1, parsed.optJSONArray("mediaDefinitions")?.length())
+
+        val windowFlashvarsHtml = """
+            <script>
+            window.FLASHVARS = {"video_title":"Mobile Title","video_duration":612};
+            </script>
+        """.trimIndent()
+        val parsedWindow = com.example.network.VideoResolvers.extractBalancedFlashvarsJson(windowFlashvarsHtml)
+        assertEquals("Mobile Title", parsedWindow?.optString("video_title"))
+
+        val expiredUrl = "https://cv-h.phncdn.com/hls/videos/test.m3u8?validfrom=1000000000&validto=1000000100&ttl=100"
+        val validFutureSeconds = (System.currentTimeMillis() / 1000L) + 3600L
+        val validUrl = "https://cv-h.phncdn.com/hls/videos/test.m3u8?validfrom=1700000000&validto=$validFutureSeconds"
+        assertTrue(com.example.network.VideoResolvers.isPornhubStreamUrlExpired(expiredUrl))
+        assertFalse(com.example.network.VideoResolvers.isPornhubStreamUrlExpired(validUrl))
+
+        val sceneKey = "ph_test_cache_123"
+        val pageKey = "https://www.pornhub.com/view_video.php?viewkey=phTestCache123"
+        com.example.network.StudioTrailerExtractor.seedTrailerCacheIfPresent(
+            sceneId = sceneKey,
+            previewUrl = "https://www.pornhub.com/view_video.php?viewkey=phTestCache123",
+            pageUrl = pageKey
+        )
+        assertNull(
+            "view_video.php page URL must never be cached as playable trailer",
+            com.example.network.StudioTrailerExtractor.getCachedTrailer(sceneKey)
+        )
+
+        com.example.network.StudioTrailerExtractor.seedTrailerCacheIfPresent(
+            sceneId = sceneKey,
+            previewUrl = expiredUrl,
+            pageUrl = pageKey
+        )
+        assertNull(
+            "Expired Pornhub preview URL must never be cached",
+            com.example.network.StudioTrailerExtractor.getCachedTrailer(sceneKey)
+        )
+
+        val validPreview = "https://ew.phncdn.com/videos/202611/17/test/preview.webm?validto=$validFutureSeconds"
+        com.example.network.StudioTrailerExtractor.seedTrailerCacheIfPresent(
+            sceneId = sceneKey,
+            previewUrl = validPreview,
+            pageUrl = pageKey
+        )
+        val cached = com.example.network.StudioTrailerExtractor.getCachedTrailer(sceneKey)
+        assertEquals(validPreview, cached?.url)
+
+        val profileUrl = "https://www.pornhub.com/pornstar/eva-elfie"
+        val encodedId = com.example.network.PornhubScraper.buildActorProfilePerformerId(profileUrl)
+        assertEquals(profileUrl, com.example.network.PornhubScraper.extractActorProfileUrl(encodedId))
+        assertNull(com.example.network.PornhubScraper.extractActorProfileUrl("stash-uuid-1234"))
     }
 
     private suspend fun waitUntil(timeoutMs: Long = 8000L, condition: suspend () -> Boolean) {

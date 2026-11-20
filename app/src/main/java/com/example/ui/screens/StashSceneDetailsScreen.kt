@@ -654,6 +654,7 @@ fun StashSceneDetailsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(heroAspectRatio)
+                    .clipToBounds()
                     .background(palette.cardBg)
                     .pointerInput(currentScene.id, isAnyVideoActive, isTrailerActivated) {
                         if (isAnyVideoActive || isTrailerActivated) return@pointerInput
@@ -775,7 +776,7 @@ fun StashSceneDetailsScreen(
                         val logoConfig = remember(landscapeLogoState.configs, studioKey, parentKey) {
                             landscapeLogoState.configs[studioKey]
                                 ?: landscapeLogoState.configs[parentKey]
-                                ?: com.example.data.local.entity.StudioLogoConfig()
+                                ?: com.example.data.local.entity.defaultStudioLogoConfigFor(studioKey)
                         }
 
                         if (logoConfig.enabled) {
@@ -1022,36 +1023,13 @@ fun StashSceneDetailsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = dateText ?: "",
-                                color = if (isUpcomingScene) accent else palette.textSecondary,
-                                fontSize = 14.sp,
-                                fontWeight = if (isUpcomingScene) FontWeight.SemiBold else FontWeight.Medium,
-                                modifier = Modifier.testTag("scene_details_date_text")
-                            )
-                            if (isUpcomingScene) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(accent.copy(alpha = 0.14f))
-                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                        .testTag("scene_details_upcoming_badge")
-                                ) {
-                                    Text(
-                                        text = "UPCOMING",
-                                        color = accent,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = dateText ?: "",
+                            color = if (isUpcomingScene) accent else palette.textSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = if (isUpcomingScene) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier.testTag("scene_details_date_text")
+                        )
                         Text(
                             text = formattedDuration ?: "",
                             color = palette.textSecondary,
@@ -1779,8 +1757,6 @@ fun StashSceneDetailsScreen(
 
         selectedSexMexPerformerForBrowse?.let { browseTarget ->
             SexMexPerformerBrowseBottomSheet(
-                target = browseTarget,
-                isBetaTest = isBetaTest,
                 onDismiss = { selectedSexMexPerformerForBrowse = null },
                 onBrowseStashDb = {
                     val chosen = browseTarget.performer
@@ -1806,8 +1782,6 @@ private data class SexMexPerformerBrowseTarget(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SexMexPerformerBrowseBottomSheet(
-    target: SexMexPerformerBrowseTarget,
-    isBetaTest: Boolean,
     onDismiss: () -> Unit,
     onBrowseStashDb: () -> Unit,
     onBrowseSexMex: () -> Unit
@@ -1838,185 +1812,73 @@ private fun SexMexPerformerBrowseBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 8.dp, bottom = 24.dp)
+                .padding(horizontal = 12.dp)
+                .padding(top = 4.dp, bottom = 16.dp)
                 .testTag("sexmex_performer_browse_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(palette.cardBg)
-                        .border(1.dp, palette.border.copy(alpha = 0.5f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (target.avatarUrl.isNotEmpty()) {
-                        val req = remember(target.avatarUrl, context) {
-                            ImageRequest.Builder(context)
-                                .data(target.avatarUrl)
-                                .size(160, 160)
-                                .crossfade(true)
-                                .build()
-                        }
-                        AsyncImage(
-                            model = req,
-                            contentDescription = target.displayName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .privacyImageBlur(isBetaTest)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.ACTOR),
-                            contentDescription = target.displayName,
-                            tint = palette.textSecondary.copy(alpha = 0.6f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = target.displayName,
-                        color = palette.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Choose where to browse performer scenes",
-                        color = palette.textSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Option 1: Browse on StashDB
+            // Option 1: Browse on StashDB (Flat list row)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface.copy(alpha = 0.6f))
-                    .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onBrowseStashDb)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("sexmex_browse_option_stashdb"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.STORAGE),
-                        contentDescription = "StashDB",
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Browse on StashDB",
-                        color = palette.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Full filmography, studios & metadata",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
                 Icon(
-                    imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
+                    imageVector = appIcon(AppIconRole.STORAGE),
+                    contentDescription = "StashDB",
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+
+                Text(
+                    text = "Browse on StashDB",
+                    color = palette.textPrimary,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
-            // Option 2: Browse on SexMex
+            // Option 2: Browse on SexMex (Flat list row)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface.copy(alpha = 0.6f))
-                    .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onBrowseSexMex)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("sexmex_browse_option_sexmex"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.cardBg)
-                        .border(1.dp, palette.border.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val sexMexLogoReq = remember(context) {
-                        ImageRequest.Builder(context)
-                            .data(com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
-                            .size(120, 120)
-                            .crossfade(true)
-                            .build()
-                    }
-                    AsyncImage(
-                        model = sexMexLogoReq,
-                        contentDescription = "SexMex",
-                        placeholder = painterResource(id = R.drawable.ic_sexmex),
-                        error = painterResource(id = R.drawable.ic_sexmex),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                val sexMexLogoReq = remember(context) {
+                    ImageRequest.Builder(context)
+                        .data(com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
+                        .size(96, 96)
+                        .crossfade(true)
+                        .build()
                 }
+                AsyncImage(
+                    model = sexMexLogoReq,
+                    contentDescription = "SexMex",
+                    placeholder = painterResource(id = R.drawable.ic_sexmex),
+                    error = painterResource(id = R.drawable.ic_sexmex),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(24.dp)
+                )
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Browse on SexMex",
-                        color = palette.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Official SexMex scenes for ${target.displayName}",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Icon(
-                    imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = "Browse on SexMex",
+                    color = palette.textPrimary,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }

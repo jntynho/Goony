@@ -128,6 +128,10 @@ object NetworkClient {
                     pathLower.endsWith(".mpd")
 
                 val existingAccept = original.header("Accept")
+                val isAjaxRequest = original.header("X-Requested-With")
+                    .equals("XMLHttpRequest", ignoreCase = true) ||
+                    (existingAccept?.contains("application/json", ignoreCase = true) == true)
+
                 if (existingAccept == null) {
                     if (isImageRequest) {
                         requestBuilder.header("Accept", "image/webp,image/apng,image/svg+xml,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5")
@@ -143,29 +147,38 @@ object NetworkClient {
                         .replace("image/heic,", "", ignoreCase = true)
                     requestBuilder.header("Accept", sanitizedAccept)
                 }
+                if (original.header("Accept-Language") == null) {
+                    requestBuilder.header("Accept-Language", "en-US,en;q=0.9")
+                }
                 requestBuilder
-                    .header("Accept-Language", "en-US,en;q=0.9")
                     .header("Sec-Ch-Ua", "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"")
                     .header("Sec-Ch-Ua-Mobile", "?0")
                     .header("Sec-Ch-Ua-Platform", "\"Windows\"")
 
-                if (isImageRequest) {
-                    requestBuilder
-                        .header("Sec-Fetch-Dest", "image")
-                        .header("Sec-Fetch-Mode", "no-cors")
-                        .header("Sec-Fetch-Site", "cross-site")
-                } else if (isSubtitleOrManifestRequest) {
-                    requestBuilder
-                        .header("Sec-Fetch-Dest", "empty")
-                        .header("Sec-Fetch-Mode", "cors")
-                        .header("Sec-Fetch-Site", "cross-site")
-                } else {
-                    requestBuilder
-                        .header("Sec-Fetch-Dest", "document")
-                        .header("Sec-Fetch-Mode", "navigate")
-                        .header("Sec-Fetch-Site", "none")
-                        .header("Sec-Fetch-User", "?1")
-                        .header("Upgrade-Insecure-Requests", "1")
+                if (original.header("Sec-Fetch-Dest") == null && original.header("Sec-Fetch-Mode") == null) {
+                    if (isImageRequest) {
+                        requestBuilder
+                            .header("Sec-Fetch-Dest", "image")
+                            .header("Sec-Fetch-Mode", "no-cors")
+                            .header("Sec-Fetch-Site", "cross-site")
+                    } else if (isAjaxRequest) {
+                        requestBuilder
+                            .header("Sec-Fetch-Dest", "empty")
+                            .header("Sec-Fetch-Mode", "cors")
+                            .header("Sec-Fetch-Site", "same-origin")
+                    } else if (isSubtitleOrManifestRequest) {
+                        requestBuilder
+                            .header("Sec-Fetch-Dest", "empty")
+                            .header("Sec-Fetch-Mode", "cors")
+                            .header("Sec-Fetch-Site", "cross-site")
+                    } else {
+                        requestBuilder
+                            .header("Sec-Fetch-Dest", "document")
+                            .header("Sec-Fetch-Mode", "navigate")
+                            .header("Sec-Fetch-Site", "none")
+                            .header("Sec-Fetch-User", "?1")
+                            .header("Upgrade-Insecure-Requests", "1")
+                    }
                 }
 
                 val host = original.url.host
@@ -182,6 +195,26 @@ object NetworkClient {
                 val request = requestBuilder.build()
                 chain.proceed(request)
             }
+            .build()
+    }
+
+    /**
+     * Dedicated streaming HTTP client for ExoPlayer and stream reachability probing.
+     * Shares ipv4FirstDns and the connection pool with okHttpClient so IP-bound signed CDN tokens
+     * (such as Pornhub `ipa=` HLS/MP4 URLs) always connect over the exact same IP family & TLS stack,
+     * while avoiding HTML-navigation headers (e.g. Sec-Fetch-Dest: document) on binary media requests.
+     */
+    val mediaHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(defaultDispatcher)
+            .dns(ipv4FirstDns)
+            .connectionPool(sharedConnectionPool)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
             .build()
     }
 

@@ -44,11 +44,6 @@ val VaultSortMenuCornerRadius = 16.dp
 val VaultSortMenuShape = RoundedCornerShape(VaultSortMenuCornerRadius)
 
 /**
- * Modern dark dialog background color (#1A1F25)
- */
-val VaultDialogContainerColor = Color(0xFF1A1F25)
-
-/**
  * Renders an ultra-subtle, high-end fading frame border around dialogs.
  * 
  * 1. Base color: Pure White in Dark themes, pure Black in Light theme, matching the reference image.

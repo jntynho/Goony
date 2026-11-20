@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -327,44 +326,3 @@ fun StudioFallbackEmblem(name: String, accentColor: Color) {
     }
 }
 
-@Composable
-fun EmptyStateView(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    content: (@Composable () -> Unit)? = null
-) {
-    val palette = LocalVaultPalette.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = palette.textMuted.copy(alpha = 0.5f),
-            modifier = Modifier.size(54.dp)
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = palette.textPrimary,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            textAlign = TextAlign.Center
-        )
-        if (content != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            content()
-        }
-    }
-}

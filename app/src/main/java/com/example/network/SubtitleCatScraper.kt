@@ -120,10 +120,6 @@ object SubtitleCatScraper {
         return null
     }
 
-    fun isJavVideo(vararg candidates: String?): Boolean {
-        return extractFirstJavCode(*candidates) != null
-    }
-
     /**
      * Converts SubtitleCat SRT or compacted text into a clean, standard WebVTT format.
      */

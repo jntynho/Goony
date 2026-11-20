@@ -489,15 +489,6 @@ fun LinkCard(
         label = "inline_player_crossfade"
     )
 
-    val resolvingOverlayAlpha by animateFloatAsState(
-        targetValue = if (isResolvingThisCard && (resolvingStatus != null || resolutionError != null)) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 220,
-            easing = FastOutSlowInEasing
-        ),
-        label = "resolving_overlay_crossfade"
-    )
-
     val edgeEffectEnabled = LocalCardEdgeEffectEnabled.current
 
     Column(

@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +68,7 @@ import com.example.R
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioLogoConfig
 import com.example.data.local.entity.StudioLogoCorner
+import com.example.data.local.entity.defaultStudioLogoConfigFor
 import com.example.data.local.entity.normalizeStudioConfigKey
 import com.example.data.local.entity.parseStudioLogoConfigs
 import com.example.data.local.entity.serializeStudioLogoConfigs
@@ -904,9 +906,9 @@ fun CataloguesManagementSection(
 
                         fun toggleStudioLogoEnabled(studioKey: String, enabled: Boolean) {
                             val updatedMap = parseStudioLogoConfigs(currentSettingsUpdated.studioLogoConfigsJson).toMutableMap()
-                            val existing = updatedMap[studioKey] ?: StudioLogoConfig()
+                            val existing = updatedMap[studioKey] ?: defaultStudioLogoConfigFor(studioKey)
                             val nextConfig = existing.copy(enabled = enabled)
-                            if (nextConfig.isDefault()) {
+                            if (nextConfig.isDefaultFor(studioKey)) {
                                 updatedMap.remove(studioKey)
                             } else {
                                 updatedMap[studioKey] = nextConfig
@@ -966,7 +968,7 @@ fun CataloguesManagementSection(
                                     items = displayedStudios,
                                     key = { _, studioItem -> studioItem.key }
                                 ) { idx, studioItem ->
-                                    val cfg = studioLogoConfigs[studioItem.key] ?: StudioLogoConfig()
+                                    val cfg = studioLogoConfigs[studioItem.key] ?: defaultStudioLogoConfigFor(studioItem.key)
                                     val isLogoEnabled = cfg.enabled
                                     val pct = (cfg.scale * 100f).roundToInt().coerceAtLeast(1)
                                     val shadowPct = (cfg.shadowIntensity * 100f).roundToInt()
@@ -1156,7 +1158,7 @@ fun CataloguesManagementSection(
 
     // 3. Live Preview Studio Logo Customizer Modal Bottom Sheet
     selectedStudioForLogoDialog?.let { targetStudio ->
-        val currentCfg = studioLogoConfigs[targetStudio.key] ?: StudioLogoConfig()
+        val currentCfg = studioLogoConfigs[targetStudio.key] ?: defaultStudioLogoConfigFor(targetStudio.key)
         StudioLogoCustomizerBottomSheet(
             studioItem = targetStudio,
             initialConfig = currentCfg,
@@ -1169,7 +1171,7 @@ fun CataloguesManagementSection(
             onDismiss = { selectedStudioForLogoDialog = null },
             onSave = { updatedConfig ->
                 val updatedMap = studioLogoConfigs.toMutableMap()
-                if (updatedConfig.isDefault()) {
+                if (updatedConfig.isDefaultFor(targetStudio.key)) {
                     updatedMap.remove(targetStudio.key)
                 } else {
                     updatedMap[targetStudio.key] = updatedConfig
@@ -2354,7 +2356,10 @@ fun StudioLogoCustomizerContent(
                 }
 
                 // Pinned Dialog Actions (Reset / Cancel / Save)
-                val isCurrentlyDefault = draftConfig.isDefault()
+                val studioDefaultConfig = remember(studioItem.key) {
+                    defaultStudioLogoConfigFor(studioItem.key)
+                }
+                val isCurrentlyDefault = draftConfig.isDefaultFor(studioItem.key)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2362,12 +2367,12 @@ fun StudioLogoCustomizerContent(
                 ) {
                     TextButton(
                         onClick = {
-                            selectedEnabled = true
-                            selectedCorner = StudioLogoCorner.BOTTOM_LEFT
-                            selectedXPos = StudioLogoCorner.BOTTOM_LEFT.defaultX
-                            selectedYPos = StudioLogoCorner.BOTTOM_LEFT.defaultY
-                            selectedScale = 1.0f
-                            selectedShadowIntensity = 0.45f
+                            selectedEnabled = studioDefaultConfig.enabled
+                            selectedCorner = studioDefaultConfig.corner
+                            selectedXPos = studioDefaultConfig.xPos
+                            selectedYPos = studioDefaultConfig.yPos
+                            selectedScale = studioDefaultConfig.scale
+                            selectedShadowIntensity = studioDefaultConfig.shadowIntensity
                         },
                         enabled = !isCurrentlyDefault,
                         modifier = Modifier.testTag("studio_logo_reset_button")
@@ -2431,6 +2436,7 @@ private fun AddCatalogueBottomSheet(
     val searchResults by viewModel.phPerformerSearchResults.collectAsStateWithLifecycle()
     val isSearching by viewModel.isPhPerformerSearching.collectAsStateWithLifecycle()
     val searchError by viewModel.phPerformerSearchError.collectAsStateWithLifecycle()
+    val isSearchNetworkError by viewModel.phPerformerSearchIsNetworkError.collectAsStateWithLifecycle()
 
     var isPornhubSearchExpanded by remember { mutableStateOf(false) }
     var pendingPerformerForConfirm by remember { mutableStateOf<PornhubPerformerSearchResult?>(null) }
@@ -2469,86 +2475,39 @@ private fun AddCatalogueBottomSheet(
                 .padding(bottom = 24.dp)
         ) {
             if (!isPornhubSearchExpanded) {
-                Text(
-                    text = "Add Catalogue",
-                    color = palette.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Choose a platform to add a new catalogue row to Home",
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Surface(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        isPornhubSearchExpanded = true
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    color = palette.cardBg,
-                    border = BorderStroke(1.dp, palette.border.copy(alpha = 0.65f)),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 68.dp)
-                        .testTag("add_catalogue_from_pornhub_option")
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isPornhubSearchExpanded = true
+                        }
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .testTag("add_catalogue_from_pornhub_option"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Pornhub Logo",
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF141414))
-                                .border(1.dp, Color(0xFFFF9000).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Pornhub Logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp)
-                            )
-                        }
+                            .height(26.dp)
+                            .width(46.dp)
+                    )
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Add From Pornhub",
-                                color = palette.textPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Search Pornhub performers & models",
-                                color = palette.textSecondary,
-                                fontSize = 12.5.sp
-                            )
-                        }
-
-                        Icon(
-                            imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
-                            contentDescription = "Open Pornhub performer search",
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    Text(
+                        text = "Add From Pornhub",
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             } else {
                 // Expanded Search Mode
@@ -2617,7 +2576,7 @@ private fun AddCatalogueBottomSheet(
                     },
                     placeholder = {
                         Text(
-                            text = "Search actors or models on Pornhub...",
+                            text = "Search model name or paste profile URL...",
                             color = palette.textMuted,
                             fontSize = 14.sp
                         )
@@ -2668,7 +2627,30 @@ private fun AddCatalogueBottomSheet(
                         .testTag("pornhub_model_search_input")
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "Tip: Paste a direct URL like pornhub.com/model/name if needed",
+                    color = palette.textMuted,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .testTag("pornhub_direct_url_hint")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (isSearching && searchResults.isNotEmpty()) {
+                    LinearProgressIndicator(
+                        color = accent,
+                        trackColor = accent.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .padding(bottom = 6.dp)
+                    )
+                }
 
                 Box(
                     modifier = Modifier
@@ -2713,7 +2695,7 @@ private fun AddCatalogueBottomSheet(
                                     modifier = Modifier.size(28.dp)
                                 )
                                 Text(
-                                    text = "Searching Pornhub performers...",
+                                    text = "Searching Pornhub models & performers...",
                                     color = palette.textSecondary,
                                     fontSize = 13.sp
                                 )
@@ -2724,21 +2706,45 @@ private fun AddCatalogueBottomSheet(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 34.dp, horizontal = 12.dp),
+                                    .padding(vertical = 26.dp, horizontal = 12.dp)
+                                    .testTag("pornhub_search_empty_or_error"),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = appIcon(AppIconRole.SEARCH_OFF),
+                                    imageVector = appIcon(
+                                        if (isSearchNetworkError) AppIconRole.WARNING else AppIconRole.SEARCH_OFF
+                                    ),
                                     contentDescription = null,
-                                    tint = palette.textMuted.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(32.dp)
+                                    tint = if (isSearchNetworkError) accent else palette.textMuted.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(34.dp)
                                 )
                                 Text(
-                                    text = searchError ?: "No performers found",
-                                    color = palette.textSecondary,
-                                    fontSize = 13.5.sp
+                                    text = searchError ?: "No models or performers found",
+                                    color = palette.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center
                                 )
+                                Text(
+                                    text = "Try another spelling or paste the model's full profile link above.",
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = { viewModel.retryPornhubPerformerSearch() },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accent,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("pornhub_search_retry_button")
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
 
@@ -2870,90 +2876,48 @@ private fun PornhubPerformerSearchResultCard(
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
 
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = palette.cardBg,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isAdded) accent.copy(alpha = 0.55f) else palette.border.copy(alpha = 0.45f)
-        ),
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            PerformerAvatarBadge(
-                name = performer.name,
-                avatarUrl = performer.avatarUrl,
-                isBetaTest = isBetaTest,
-                size = 48.dp
+        PerformerAvatarBadge(
+            name = performer.name,
+            avatarUrl = performer.avatarUrl,
+            isBetaTest = isBetaTest,
+            size = 42.dp
+        )
+
+        Text(
+            text = performer.name,
+            color = palette.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        if (isAdded) {
+            Text(
+                text = "Added",
+                color = accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 6.dp)
             )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = performer.name,
-                    color = palette.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                val detailsParts = buildList {
-                    if (performer.badgeType.isNotBlank()) add(performer.badgeType)
-                    if (performer.rank.isNotBlank()) add("Rank ${performer.rank}")
-                    if (performer.videosCount.isNotBlank()) add(performer.videosCount)
-                }
-                if (detailsParts.isNotEmpty()) {
-                    Text(
-                        text = detailsParts.joinToString("  •  "),
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (isAdded) {
-                Surface(
-                    shape = CircleShape,
-                    color = accent.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = "Added",
-                        color = accent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.ADD),
-                        contentDescription = "Add ${performer.name}",
-                        tint = accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+        } else {
+            Icon(
+                imageVector = appIcon(AppIconRole.ADD),
+                contentDescription = "Add ${performer.name}",
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

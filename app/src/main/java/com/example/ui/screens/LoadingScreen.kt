@@ -1,35 +1,20 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.ui.components.AppLottieLoadingAnimation
-import com.example.ui.components.UiEngineWarmupSandbox
-import com.example.ui.theme.LocalVaultPalette
+import kotlinx.coroutines.delay
 
 /**
- * Minimalist Loading Screen (Resource loading & UI Engine Pre-Warmup interface).
- * 1. Runs the active offscreen UiEngineWarmupSandbox behind the opaque backdrop to pre-compile
- *    Compose JIT functions, GPU Shaders, LiquidGlassNavigationBar, Ripples, LazyGrids, and Transitions.
- * 2. Visually displays ONLY:
- *    - Centered app icon.
- *    - Lottie loading animation directly beneath it.
+ * Opaque startup loading curtain that signals warmup completion once the initial frame settles.
  */
 @Composable
 fun LoadingScreen(
@@ -39,59 +24,21 @@ fun LoadingScreen(
     onWarmupComplete: () -> Unit = {},
     onDismiss: (() -> Unit)? = null
 ) {
-    val palette = LocalVaultPalette.current
+    LaunchedEffect(Unit) {
+        onProgressUpdate(statusText.ifBlank { "Starting..." })
+        delay(250L)
+        onWarmupComplete()
+        onDismiss?.invoke()
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.bg),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
-        // Layer 0 (Behind opaque foreground): Active UI & Shader Warm-up Sandbox
-        UiEngineWarmupSandbox(
-            onProgressUpdate = onProgressUpdate,
-            onWarmupComplete = onWarmupComplete
+        AppLottieLoadingAnimation(
+            modifier = Modifier.size(96.dp)
         )
-
-        // Layer 1 (Opaque visual foreground): Covers the sandbox completely while keeping the exact clean UI
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.bg),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                // Prominent circular app icon with enlarged center emblem
-                Box(
-                    modifier = Modifier
-                        .size(108.dp)
-                        .clip(CircleShape)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_app_icon_full),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // Smooth Lottie Animation directly underneath
-                Box(
-                    modifier = Modifier
-                        .size(width = 180.dp, height = 72.dp)
-                        .clip(RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AppLottieLoadingAnimation(
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
     }
 }

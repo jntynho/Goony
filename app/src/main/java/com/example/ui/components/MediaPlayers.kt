@@ -442,17 +442,32 @@ fun CoreMediaPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     BindPlayerLifecycle(lifecycleOwner, activeExoPlayer, activity)
 
-    val activeHeaders = remember(primaryQuality, defaultHeaders) {
-        val streamHeaders = primaryQuality?.headers ?: emptyMap()
+    var activeFallbackIndex by remember(qualities, activeQualityIndex) { mutableIntStateOf(-1) }
+    var httpForceRefreshCount by remember(qualities, activeQualityIndex) { mutableIntStateOf(0) }
+    var forceReResolveFromSource by remember(qualities, activeQualityIndex) { mutableStateOf(false) }
+
+    val effectiveQuality = remember(primaryQuality, activeFallbackIndex) {
+        val base = primaryQuality
+        if (base != null && activeFallbackIndex in base.fallbackCandidates.indices) {
+            base.fallbackCandidates[activeFallbackIndex].let { fb ->
+                if (fb.sourcePageUrl == null) fb.copy(sourcePageUrl = base.sourcePageUrl) else fb
+            }
+        } else {
+            base
+        }
+    }
+
+    val activeHeaders = remember(effectiveQuality, defaultHeaders) {
+        val streamHeaders = effectiveQuality?.headers ?: emptyMap()
         defaultHeaders + streamHeaders
     }
 
-    var resolvedPlaybackUrl by remember(primaryQuality) {
-        val sessionUrl = if (playerSession.lastRawUrl == primaryQuality?.url) playerSession.lastResolvedStreamUrl else null
-        mutableStateOf(sessionUrl ?: primaryQuality?.url)
+    var resolvedPlaybackUrl by remember(effectiveQuality) {
+        val sessionUrl = if (playerSession.lastRawUrl == effectiveQuality?.url) playerSession.lastResolvedStreamUrl else null
+        mutableStateOf(sessionUrl ?: effectiveQuality?.url)
     }
-    var resolvedPlaybackHeaders by remember(primaryQuality, defaultHeaders) {
-        val sessionHdrs = if (playerSession.lastRawUrl == primaryQuality?.url && playerSession.lastResolvedHeaders.isNotEmpty()) {
+    var resolvedPlaybackHeaders by remember(effectiveQuality, defaultHeaders) {
+        val sessionHdrs = if (playerSession.lastRawUrl == effectiveQuality?.url && playerSession.lastResolvedHeaders.isNotEmpty()) {
             playerSession.lastResolvedHeaders
         } else {
             activeHeaders
@@ -471,6 +486,32 @@ fun CoreMediaPlayer(
         },
         onFormatChanged = {
             isRealHdrStream = checkIsVideoRealHdr(activeExoPlayer)
+        },
+        onHttpBadStatus = { _, _ ->
+            val currentBase = primaryQuality
+            val nextFallbackIdx = activeFallbackIndex + 1
+            when {
+                currentBase != null && nextFallbackIdx < currentBase.fallbackCandidates.size -> {
+                    PlayerSessionTracker.clearSession(activeExoPlayer)
+                    activeFallbackIndex = nextFallbackIdx
+                    true
+                }
+                !currentBase?.sourcePageUrl.isNullOrBlank() && httpForceRefreshCount < 1 -> {
+                    httpForceRefreshCount++
+                    com.example.network.VideoResolvers.invalidatePornhubCache(currentBase?.sourcePageUrl)
+                    PlayerSessionTracker.clearSession(activeExoPlayer)
+                    activeFallbackIndex = -1
+                    forceReResolveFromSource = true
+                    retryTrigger++
+                    true
+                }
+                activeQualityIndex < qualities.lastIndex -> {
+                    PlayerSessionTracker.clearSession(activeExoPlayer)
+                    activeQualityIndex += 1
+                    true
+                }
+                else -> false
+            }
         },
         onError = { title, details ->
             isBuffering = false
@@ -500,7 +541,7 @@ fun CoreMediaPlayer(
         isScrubbing = isScrubbing,
         isGestureSeeking = isGestureSeeking,
         lastSeekTime = lastSeekTime,
-        primaryQuality = primaryQuality,
+        primaryQuality = effectiveQuality,
         onTick = { dur, buf, pos ->
             if (dur > 0) duration = dur
             bufferedPos = buf
@@ -512,15 +553,17 @@ fun CoreMediaPlayer(
     PreparePlayerMediaSource(
         context = context,
         player = activeExoPlayer,
-        primaryQuality = primaryQuality,
+        primaryQuality = effectiveQuality,
         subtitles = effectiveSubtitles,
         activeHeaders = activeHeaders,
         initialPositionMs = initialPositionMs,
         retryTrigger = retryTrigger,
+        forceReResolveFromSource = forceReResolveFromSource,
         episodeHint = title.takeIf { it.isNotBlank() && it != "Media Stream" },
         onStreamResolved = { url, hdrs ->
             resolvedPlaybackUrl = url
             resolvedPlaybackHeaders = hdrs
+            forceReResolveFromSource = false
         },
         onBufferingChanged = { isBuffering = it },
         onDurationChanged = { duration = it },
@@ -840,7 +883,13 @@ fun CoreMediaPlayer(
                     isBuffering = true
                     com.example.network.debrid.DebridManager.invalidateCache(primaryQuality?.url)
                     com.example.network.debrid.DebridManager.invalidateCache(resolvedPlaybackUrl)
+                    com.example.network.VideoResolvers.invalidatePornhubCache(
+                        primaryQuality?.sourcePageUrl ?: primaryQuality?.url
+                    )
                     PlayerSessionTracker.clearSession(activeExoPlayer)
+                    activeFallbackIndex = -1
+                    httpForceRefreshCount = 0
+                    forceReResolveFromSource = !primaryQuality?.sourcePageUrl.isNullOrBlank()
                     if (isVrMode) {
                         isVrMode = false // Graceful fallback to 2D view on decoder failure
                     }

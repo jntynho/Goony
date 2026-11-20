@@ -73,35 +73,6 @@ val LocalLandscapeLogoState = compositionLocalOf { LandscapeLogoOverlayState() }
 
 private val SmoothScreenTransitionEasing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-private fun getRootTabOrder(screen: ScreenState): Int? {
-    return when (screen) {
-        is ScreenState.Home -> 0
-        is ScreenState.Actors -> 1
-        is ScreenState.Studios -> 2
-        is ScreenState.Chaturbate -> 3
-        is ScreenState.Settings -> 4
-        else -> null
-    }
-}
-
-private fun getTabGroupOrder(screen: ScreenState): Int? {
-    return when (screen) {
-        is ScreenState.Home,
-        is ScreenState.CatalogFeed,
-        is ScreenState.StashSceneDetails,
-        is ScreenState.Photoset,
-        is ScreenState.HomeActor,
-        is ScreenState.SexMexPerformer,
-        is ScreenState.HomeStudio,
-        is ScreenState.Saved -> 0
-        is ScreenState.Actors, is ScreenState.ActorScenes -> 1
-        is ScreenState.Studios, is ScreenState.StudioScenes -> 2
-        is ScreenState.Chaturbate -> 3
-        is ScreenState.Settings -> 4
-        else -> null
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainAppShell(viewModel: MainViewModel) {
@@ -420,13 +391,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                             )
 
                             VaultDrawerItem(
-                                label = "Pornhub",
-                                brandIconRes = R.drawable.ic_pornhub,
-                                selected = currentScreen is ScreenState.Pornhub,
-                                targetScreen = ScreenState.Pornhub
-                            )
-
-                            VaultDrawerItem(
                                 label = "Onlyhaven",
                                 brandIconRes = R.drawable.ic_onlyhaven,
                                 selected = currentScreen is ScreenState.Onlyhaven ||
@@ -492,7 +456,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                         val shouldShowBottomBar = activeVideo == null &&
                             currentScreen !is ScreenState.AddEditLink &&
                             currentScreen !is ScreenState.Photoset &&
-                            currentScreen !is ScreenState.Pornhub &&
                             currentScreen !is ScreenState.OnlyhavenCreatorsFeed &&
                             currentScreen !is ScreenState.OnlyhavenPopularPosts &&
                             currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
@@ -622,9 +585,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                          is ScreenState.Chaturbate -> ChaturbateScreen(
                                              viewModel = viewModel,
                                              onOpenDrawer = openDrawerLambda
-                                         )
-                                         is ScreenState.Pornhub -> PornhubScreen(
-                                             viewModel = viewModel
                                          )
                                          is ScreenState.Settings -> SettingsScreen(viewModel)
                                          is ScreenState.CatalogFeed -> CatalogFeedScreen(
@@ -899,7 +859,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                         if (!isInPipMode) {
                             activeSceneActionsTarget?.let { target ->
                                 val savedCfg = landscapeLogoState.configs[target.logoStudioItem.key]
-                                    ?: com.example.data.local.entity.StudioLogoConfig()
+                                    ?: com.example.data.local.entity.defaultStudioLogoConfigFor(target.logoStudioItem.key)
                                 val isLogoCurrentlyVisibleOnCard = currentSettings.logoOnLandscape && savedCfg.enabled
                                 val effectiveInitialConfig = savedCfg.copy(
                                     enabled = isLogoCurrentlyVisibleOnCard
@@ -922,7 +882,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         } else {
                                             currentSettings.logoOnLandscape
                                         }
-                                        if (updatedConfig.isDefault()) {
+                                        if (updatedConfig.isDefaultFor(target.logoStudioItem.key)) {
                                             updatedMap.remove(target.logoStudioItem.key)
                                         } else if (!nextLogoOnLandscape && !updatedConfig.enabled && !updatedMap.containsKey(target.logoStudioItem.key)) {
                                             // Keep map untouched when global Logo on Landscape remains Off
@@ -955,7 +915,7 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                             activeStudioLogoSheetTarget?.let { targetStudio ->
                                 val savedConfig = landscapeLogoState.configs[targetStudio.key]
-                                    ?: com.example.data.local.entity.StudioLogoConfig()
+                                    ?: com.example.data.local.entity.defaultStudioLogoConfigFor(targetStudio.key)
                                 val effectiveInitialConfig = savedConfig.copy(
                                     enabled = currentSettings.logoOnLandscape && savedConfig.enabled
                                 )
@@ -976,7 +936,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         } else {
                                             currentSettings.logoOnLandscape
                                         }
-                                        if (updatedConfig.isDefault()) {
+                                        if (updatedConfig.isDefaultFor(targetStudio.key)) {
                                             updatedMap.remove(targetStudio.key)
                                         } else if (!nextLogoOnLandscape && !updatedConfig.enabled && !updatedMap.containsKey(targetStudio.key)) {
                                             // Keep map untouched when global Logo on Landscape remains Off

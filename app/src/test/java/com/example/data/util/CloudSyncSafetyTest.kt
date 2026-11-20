@@ -771,6 +771,88 @@ class CloudSyncSafetyTest {
         assertEquals("Hilary Rhodes", sexMexScreen.performer.name)
         assertFalse(sexMexScreen.performer.isJavStash)
     }
+
+    @Test
+    fun pornhubModelSearchParsersAndRankingWork() {
+        // 1. Autocomplete "models" array uses /model/ prefix (not /pornstar/) when slug-only
+        val autocompleteJson = """
+            {
+              "queries": ["comatozze", "comatozze anal"],
+              "models": [
+                {"name": "Comatozze", "slug": "comatozze"}
+              ],
+              "pornstars": [
+                {"name": "Mia Malkova", "url": "/pornstar/mia-malkova"}
+              ]
+            }
+        """.trimIndent()
+        val suggestions = com.example.network.PornhubScraper.parseSearchSuggestionsJson(autocompleteJson)
+        val comatozzeSuggestion = suggestions.performers.firstOrNull { it.first == "Comatozze" }
+        assertNotNull(comatozzeSuggestion)
+        assertEquals("https://www.pornhub.com/model/comatozze", comatozzeSuggestion?.second)
+
+        // 2. Directory HTML parser extracts /model/ entries via broad anchor fallback too
+        val directoryHtml = """
+            <html><body>
+              <div class="sectionWrapper">
+                <div class="wrap">
+                  <a href="/model/comatozze" title="Comatozze">
+                    <img data-src="https://di.phncdn.com/pics/users/comatozze.jpg" alt="Comatozze" />
+                    <span>Comatozze</span>
+                  </a>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val dirResults = com.example.network.PornhubScraper.parsePerformerDirectoryFromHtml(directoryHtml, "comatozze")
+        assertEquals(1, dirResults.size)
+        assertEquals("Comatozze", dirResults.first().name)
+        assertEquals("Model", dirResults.first().badgeType)
+        assertEquals("https://www.pornhub.com/model/comatozze", dirResults.first().profileUrl)
+
+        // 3. Video search extraction picks up verified /model/comatozze uploader/performer from video cards
+        val videoSearchHtml = """
+            <html><body>
+              <ul id="videoSearchResult">
+                <li class="pcVideoListItem" data-video-vkey="ph66123abc">
+                  <div class="phimage">
+                    <a href="/view_video.php?viewkey=ph66123abc" title="Comatozze Evening Stream">
+                      <img data-mediumthumb="https://di.phncdn.com/videos/thumb1.jpg" />
+                    </a>
+                  </div>
+                  <span class="title"><a href="/view_video.php?viewkey=ph66123abc" title="Comatozze Evening Stream">Comatozze Evening Stream</a></span>
+                  <div class="usernameWrap"><a href="/model/comatozze">Comatozze</a></div>
+                </li>
+              </ul>
+            </body></html>
+        """.trimIndent()
+        val extractedFromVideos = com.example.network.PornhubScraper.extractPerformersFromVideoSearchHtml(
+            html = videoSearchHtml,
+            query = "comatozze"
+        )
+        assertEquals(1, extractedFromVideos.size)
+        assertEquals("https://www.pornhub.com/model/comatozze", extractedFromVideos.first().profileUrl)
+        assertEquals("Model", extractedFromVideos.first().badgeType)
+
+        // 4. Ranking places exact Model match ahead of partial matches
+        val ranked = com.example.network.PornhubScraper.rankPerformerSearchResults(
+            results = listOf(
+                com.example.network.PornhubPerformerSearchResult(
+                    name = "Comatozze Fan",
+                    profileUrl = "https://www.pornhub.com/channels/comatozze-fan",
+                    badgeType = "Channel"
+                ),
+                com.example.network.PornhubPerformerSearchResult(
+                    name = "Comatozze",
+                    profileUrl = "https://www.pornhub.com/model/comatozze",
+                    avatarUrl = "https://di.phncdn.com/pics/users/comatozze.jpg",
+                    badgeType = "Model"
+                )
+            ),
+            query = "comatozze"
+        )
+        assertEquals("Comatozze", ranked.first().name)
+    }
 }
 
 

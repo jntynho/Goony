@@ -1,9 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,7 +56,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,8 +109,11 @@ enum class NotificationFilterTab(val label: String) {
     ALL("All"),
     UNREAD("Unread"),
     ACTORS("Actors"),
-    STUDIOS("Studios")
+    STUDIOS("Studios"),
+    LIVE("Live")
 }
+
+private val failedNotificationBackfillKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +123,7 @@ fun NotificationsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val onAccentColor = if (accent.luminance() > 0.65f) Color(0xFF111418) else Color.White
@@ -149,11 +155,40 @@ fun NotificationsScreen(
         }
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasSystemNotificationPermission = SceneNotificationHelper.hasNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(Unit) {
         SceneNotificationHelper.ensureChannelCreated(context)
         hasSystemNotificationPermission = SceneNotificationHelper.hasNotificationPermission(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasSystemNotificationPermission) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasSystemNotificationPermission &&
+            !SceneNotificationHelper.hasRequestedRuntimePermission(context)
+        ) {
+            SceneNotificationHelper.markRuntimePermissionRequested(context)
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val runManualRefreshCheck: () -> Unit = {
+        if (!isChecking) {
+            viewModel.checkNewScenesForNotifications { newFound ->
+                val msg = if (newFound > 0) {
+                    "Found $newFound new notification${if (newFound > 1) "s" else ""}!"
+                } else {
+                    "Everything is up to date"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -163,6 +198,9 @@ fun NotificationsScreen(
     val studioCount = remember(notifications) {
         notifications.count { it.sourceType.equals("STUDIO", ignoreCase = true) }
     }
+    val liveCount = remember(notifications) {
+        notifications.count { it.sourceType.equals("LIVE_MODEL", ignoreCase = true) }
+    }
 
     val filteredNotifications = remember(notifications, selectedTab) {
         when (selectedTab) {
@@ -170,6 +208,7 @@ fun NotificationsScreen(
             NotificationFilterTab.UNREAD -> notifications.filter { !it.isRead }
             NotificationFilterTab.ACTORS -> notifications.filter { it.sourceType.equals("ACTOR", ignoreCase = true) }
             NotificationFilterTab.STUDIOS -> notifications.filter { it.sourceType.equals("STUDIO", ignoreCase = true) }
+            NotificationFilterTab.LIVE -> notifications.filter { it.sourceType.equals("LIVE_MODEL", ignoreCase = true) }
         }
     }
 
@@ -348,15 +387,13 @@ fun NotificationsScreen(
                         }
                         Button(
                             onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !SceneNotificationHelper.shouldOpenSettingsForPermission(context)
+                                ) {
+                                    SceneNotificationHelper.markRuntimePermissionRequested(context)
                                     permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
-                                    runCatching {
-                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        }
-                                        context.startActivity(intent)
-                                    }
+                                    SceneNotificationHelper.openAppNotificationSettings(context)
                                 }
                             },
                             shape = CircleShape,
@@ -383,18 +420,7 @@ fun NotificationsScreen(
             PullToRefreshBox(
                 state = pullRefreshState,
                 isRefreshing = isChecking,
-                onRefresh = {
-                    if (!isChecking) {
-                        viewModel.checkNewScenesForNotifications { newFound ->
-                            val msg = if (newFound > 0) {
-                                "Found $newFound new notification${if (newFound > 1) "s" else ""}!"
-                            } else {
-                                "Everything is up to date"
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                },
+                onRefresh = runManualRefreshCheck,
                 indicator = {
                     PullToRefreshDefaults.Indicator(
                         state = pullRefreshState,
@@ -447,6 +473,7 @@ fun NotificationsScreen(
                                 NotificationFilterTab.UNREAD -> "No Unread Notifications"
                                 NotificationFilterTab.ACTORS -> "No Actor Notifications Yet"
                                 NotificationFilterTab.STUDIOS -> "No Studio Notifications Yet"
+                                NotificationFilterTab.LIVE -> "No Live Model Notifications Yet"
                                 NotificationFilterTab.ALL -> "No Notifications Yet"
                             },
                             color = palette.textPrimary,
@@ -467,18 +494,7 @@ fun NotificationsScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Button(
-                            onClick = {
-                                if (!isChecking) {
-                                    viewModel.checkNewScenesForNotifications { newFound ->
-                                        val msg = if (newFound > 0) {
-                                            "Found $newFound new notification${if (newFound > 1) "s" else ""}!"
-                                        } else {
-                                            "Everything is up to date"
-                                        }
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
+                            onClick = runManualRefreshCheck,
                             enabled = !isChecking,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
@@ -634,6 +650,7 @@ fun NotificationsScreen(
                             NotificationFilterTab.UNREAD -> unreadCount
                             NotificationFilterTab.ACTORS -> actorCount
                             NotificationFilterTab.STUDIOS -> studioCount
+                            NotificationFilterTab.LIVE -> liveCount
                         }
                         val isSelected = selectedTab == tab
                         Row(
@@ -722,10 +739,11 @@ private fun NotificationFlatRow(
     val isStudioSource = !isActorSource && !isLiveModelSource
     val isPortraitAvatar = isActorSource || isLiveModelSource
 
-    val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isPortraitAvatar, notification.sourceId, notification.sourceName) {
+    val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isActorSource, isLiveModelSource, notification.sourceId, notification.sourceName) {
         extractFallbackImageFromSceneJson(
             sceneJson = notification.sceneJson,
-            isActorSource = isPortraitAvatar,
+            isActorSource = isActorSource,
+            isLiveModelSource = isLiveModelSource,
             sourceId = notification.sourceId,
             sourceName = notification.sourceName
         )
@@ -775,34 +793,38 @@ private fun NotificationFlatRow(
     LaunchedEffect(notification.id, primaryImageUrl, isImageLoadError) {
         if (!isLiveModelSource && (primaryImageUrl.isNullOrBlank() || isImageLoadError) && fetchedLiveImageUrl == null && !isSexMexStudio) {
             val isJav = notification.isJavStash || matchedActor?.isJavStash == true || matchedStudio?.isJavStash == true
-            val apiKey = if (isJav) {
-                javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+            val lookupName = if (isActorSource) {
+                cleanPerformerName(notification.sourceName).ifBlank { notification.sourceName.trim() }
             } else {
-                stashDbApiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
+                notification.sourceName.trim().ifBlank { notification.studioName?.trim().orEmpty() }
             }
-            val resolved = if (isActorSource) {
-                val cleanName = cleanPerformerName(notification.sourceName).ifBlank { notification.sourceName.trim() }
-                if (cleanName.isNotBlank()) {
+            val backfillCacheKey = "${if (isActorSource) "A" else "S"}:${if (isJav) "J" else "M"}:${lookupName.lowercase()}"
+            if (lookupName.isNotBlank() && backfillCacheKey !in failedNotificationBackfillKeys) {
+                val apiKey = if (isJav) {
+                    javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+                } else {
+                    stashDbApiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
+                }
+                val resolved = if (isActorSource) {
                     com.example.network.StashDbApiService.resolvePerformerAvatarFromStashDb(
-                        performerName = cleanName,
+                        performerName = lookupName,
                         apiKey = apiKey,
                         isJavStash = isJav
                     )
-                } else null
-            } else {
-                val studioName = notification.sourceName.trim().ifBlank { notification.studioName?.trim().orEmpty() }
-                if (studioName.isNotBlank()) {
+                } else {
                     com.example.network.StashDbApiService.resolveStudioLogoFromStashDb(
-                        studioName = studioName,
+                        studioName = lookupName,
                         apiKey = apiKey,
                         isJavStash = isJav
                     )
-                } else null
-            }
-            val cleanResolved = resolved?.trim()?.replace("http://", "https://")?.takeIf { it.isNotEmpty() }
-            if (!cleanResolved.isNullOrBlank() && cleanResolved != primaryImageUrl) {
-                fetchedLiveImageUrl = cleanResolved
-                onBackfillSourceImage(cleanResolved)
+                }
+                val cleanResolved = resolved?.trim()?.replace("http://", "https://")?.takeIf { it.isNotEmpty() }
+                if (!cleanResolved.isNullOrBlank() && cleanResolved != primaryImageUrl) {
+                    fetchedLiveImageUrl = cleanResolved
+                    onBackfillSourceImage(cleanResolved)
+                } else {
+                    failedNotificationBackfillKeys.add(backfillCacheKey)
+                }
             }
         } else if (!primaryImageUrl.isNullOrBlank() && notification.sourceImageUrl.isBlank()) {
             onBackfillSourceImage(primaryImageUrl)
@@ -1091,13 +1113,17 @@ private fun extractFirstPerformerNameFromSceneJson(sceneJson: String): String? {
 private fun extractFallbackImageFromSceneJson(
     sceneJson: String,
     isActorSource: Boolean,
+    isLiveModelSource: Boolean,
     sourceId: String,
     sourceName: String
 ): String? {
     if (sceneJson.isBlank()) return null
     return try {
         val obj = org.json.JSONObject(sceneJson)
-        if (!isActorSource) {
+        if (isLiveModelSource) {
+            obj.optString("avatarUrl").trim().takeIf { it.isNotEmpty() }
+                ?: obj.optString("thumbnailUrl").trim().takeIf { it.isNotEmpty() }
+        } else if (!isActorSource) {
             obj.optString("studioLogo").trim().takeIf { it.isNotEmpty() }
         } else {
             val cleanTarget = cleanPerformerName(sourceName).trim()

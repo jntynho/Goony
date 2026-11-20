@@ -61,10 +61,6 @@ class DebridManager(
         }
     }
 
-    fun hasAnyProviderConfigured(): Boolean {
-        return torboxProvider.isConfigured() || realDebridProvider.isConfigured()
-    }
-
     suspend fun resolve(
         queryOrMagnet: String,
         episodeHint: String? = null,

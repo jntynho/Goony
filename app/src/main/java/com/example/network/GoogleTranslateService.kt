@@ -204,6 +204,12 @@ object GoogleTranslateService {
                 return@withContext Result.failure(IllegalStateException("No translated text produced"))
             }
 
+            if (translationCache.size >= 200) {
+                translationCache.clear()
+            }
+            if (translationCache.size >= 200) {
+                translationCache.clear()
+            }
             translationCache[cacheKey] = finalTranslated
             Result.success(finalTranslated)
         } catch (e: Exception) {

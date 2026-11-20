@@ -63,7 +63,6 @@ enum class HistorySceneSortOption(
 ) {
     RECENTLY_WATCHED("Recently Watched", "Most recently played scenes first", AppIconRole.HISTORY),
     JAV_ONLY("Jav Only", "Show only watched JAV scenes", AppIconRole.SUBTITLE_CAT),
-    PORNHUB_ONLY("PornHub Only", "Show only watched PornHub videos", AppIconRole.VIDEOCAM),
     RELEASE_DATE_NEWEST("Release Date (Newest)", "Newest release date first", AppIconRole.CALENDAR),
     RELEASE_DATE_OLDEST("Release Date (Oldest)", "Oldest release date first", AppIconRole.CALENDAR),
     TITLE_AZ("Title (A - Z)", "Alphabetical order from A to Z", AppIconRole.SORT),
@@ -73,7 +72,7 @@ enum class HistorySceneSortOption(
 
 /**
  * Dedicated Watch History screen navigated from the History icon in the Home top bar or Navigation Drawer.
- * Automatically records scenes only when video playback starts, across StashDB, JAVStash, SexMex, PornHub, and manual links.
+ * Automatically records scenes only when video playback starts, across StashDB, JAVStash, SexMex, custom catalogues, and manual links.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -257,7 +256,6 @@ fun HistoryScreen(
                 title = "History",
                 subtitle = when (currentSort) {
                     HistorySceneSortOption.JAV_ONLY -> "Jav Only"
-                    HistorySceneSortOption.PORNHUB_ONLY -> "PornHub Only"
                     else -> null
                 },
                 navIconType = NavIconType.BACK,
@@ -365,7 +363,6 @@ fun HistoryScreen(
                 when (activeSortMode) {
                     HistorySceneSortOption.RECENTLY_WATCHED -> searchFilteredScenes
                     HistorySceneSortOption.JAV_ONLY -> searchFilteredScenes.filter { scene -> isSceneJav(scene) }
-                    HistorySceneSortOption.PORNHUB_ONLY -> searchFilteredScenes.filter { scene -> isScenePornhub(scene) }
                     HistorySceneSortOption.RELEASE_DATE_NEWEST -> searchFilteredScenes.sortedByDescending {
                         StashDbApiService.parseDateToMillis(it.date) ?: 0L
                     }
@@ -393,7 +390,6 @@ fun HistoryScreen(
                             imageVector = appIcon(
                                 when (activeSortMode) {
                                     HistorySceneSortOption.JAV_ONLY -> AppIconRole.SUBTITLE_CAT
-                                    HistorySceneSortOption.PORNHUB_ONLY -> AppIconRole.VIDEOCAM
                                     else -> AppIconRole.HISTORY
                                 }
                             ),
@@ -405,7 +401,6 @@ fun HistoryScreen(
                             text = when {
                                 searchQuery.isNotBlank() -> "No watched scenes found for \"$searchQuery\""
                                 activeSortMode == HistorySceneSortOption.JAV_ONLY -> "No watched JAV scenes yet"
-                                activeSortMode == HistorySceneSortOption.PORNHUB_ONLY -> "No watched PornHub videos yet"
                                 else -> "No watch history yet"
                             },
                             color = palette.textPrimary,
@@ -426,7 +421,7 @@ fun HistoryScreen(
                             }
                             else -> {
                                 Text(
-                                    text = "Play any scene from Home, Catalog, JAV, or PornHub and it will automatically appear here.",
+                                    text = "Play any scene from Home, Catalog, or JAV and it will automatically appear here.",
                                     color = palette.textMuted,
                                     fontSize = 13.sp,
                                     textAlign = TextAlign.Center

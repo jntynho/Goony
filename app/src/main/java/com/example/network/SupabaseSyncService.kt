@@ -106,24 +106,6 @@ object SupabaseSyncService {
     const val DEFAULT_PROJECT_URL = "https://iduroxvkdefsjcnfmttu.supabase.co"
     const val DEFAULT_PUBLISHABLE_KEY = "sb_publishable_km-pSAZrnRRCMHgRDEBaLA_P3vpxMVF"
 
-    const val SQL_SETUP_SCRIPT = """create table if not exists public.user_vault_sync (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  payload text not null,
-  payload_hash text not null,
-  compressed_bytes integer not null default 0,
-  raw_bytes integer not null default 0,
-  items_count integer not null default 0,
-  updated_at timestamptz not null default now()
-);
-
-alter table public.user_vault_sync enable row level security;
-
-create policy "Users manage own vault sync"
-  on public.user_vault_sync
-  for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);"""
-
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private fun normalizeBaseUrl(rawUrl: String): String {

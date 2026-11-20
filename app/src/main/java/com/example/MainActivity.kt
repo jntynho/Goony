@@ -112,7 +112,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(latestIntent) {
+            val isAppResourcesLoading by viewModel.isAppResourcesLoading.collectAsStateWithLifecycle()
+            val isBackendWarmupReady by viewModel.isBackendWarmupReady.collectAsStateWithLifecycle()
+            val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
+
+            LaunchedEffect(latestIntent, isBackendWarmupReady, isAppLocked) {
+                if (!isBackendWarmupReady || isAppLocked) return@LaunchedEffect
                 val activeIntent = latestIntent ?: return@LaunchedEffect
                 val startScreen = activeIntent.getStringExtra("start_screen")
                 if (startScreen == "settings") {
@@ -121,18 +126,23 @@ class MainActivity : ComponentActivity() {
                     viewModel.navigateTo(ScreenState.Settings)
                     activeIntent.removeExtra("start_screen")
                 }
+                val openInbox = activeIntent.getBooleanExtra(
+                    com.example.data.util.SceneNotificationHelper.EXTRA_OPEN_NOTIFICATIONS_INBOX,
+                    false
+                )
                 val notifId = activeIntent.getStringExtra(com.example.data.util.SceneNotificationHelper.EXTRA_NOTIFICATION_ID)
                 val notifSceneId = activeIntent.getStringExtra(com.example.data.util.SceneNotificationHelper.EXTRA_NOTIFICATION_SCENE_ID)
-                if (!notifId.isNullOrBlank() || !notifSceneId.isNullOrBlank()) {
-                    viewModel.handleNotificationIntent(notifId, notifSceneId)
+                if (openInbox || !notifId.isNullOrBlank() || !notifSceneId.isNullOrBlank()) {
+                    viewModel.handleNotificationIntent(
+                        notificationId = notifId,
+                        sceneId = notifSceneId,
+                        openInbox = openInbox
+                    )
+                    activeIntent.removeExtra(com.example.data.util.SceneNotificationHelper.EXTRA_OPEN_NOTIFICATIONS_INBOX)
                     activeIntent.removeExtra(com.example.data.util.SceneNotificationHelper.EXTRA_NOTIFICATION_ID)
                     activeIntent.removeExtra(com.example.data.util.SceneNotificationHelper.EXTRA_NOTIFICATION_SCENE_ID)
                 }
             }
-
-            val isAppResourcesLoading by viewModel.isAppResourcesLoading.collectAsStateWithLifecycle()
-            val isBackendWarmupReady by viewModel.isBackendWarmupReady.collectAsStateWithLifecycle()
-            val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
 
             GoonyTheme(
                 paletteName = safeSettings.currentTheme,

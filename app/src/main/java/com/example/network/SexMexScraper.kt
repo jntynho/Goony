@@ -10,22 +10,17 @@ import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-data class SexMexSearchResult(
-    val models: List<StashPerformer>,
-    val scenes: List<StashScene>,
-    val nextPageUrl: String? = null
-)
-
 data class SexMexScenesPage(
     val scenes: List<StashScene>,
     val nextPageUrl: String? = null,
     val resolvedUrl: String? = null
 )
 
-enum class SexMexSortMode(val displayName: String) {
-    LEAST("Least"),
-    HOTTEST_VIDEOS("Hottest Videos")
-}
+data class SexMexSearchResult(
+    val actors: List<StashPerformer>,
+    val scenes: List<StashScene>,
+    val nextPageUrl: String? = null
+)
 
 object SexMexScraper {
     private const val TAG = "SexMexScraper"
@@ -37,15 +32,13 @@ object SexMexScraper {
         fun isValid(ttlMs: Long = 10 * 60 * 1000L): Boolean = System.currentTimeMillis() - timestamp < ttlMs
     }
 
-    private val searchCache = ConcurrentHashMap<String, CacheEntry<SexMexSearchResult>>()
     private val scenesPageCache = ConcurrentHashMap<String, CacheEntry<SexMexScenesPage>>()
     private val performerScenesCache = ConcurrentHashMap<String, CacheEntry<SexMexScenesPage>>()
-    private val modelAvatarCache = ConcurrentHashMap<String, String>()
-    private val sortedScenesPageCache = ConcurrentHashMap<SexMexSortMode, CacheEntry<SexMexScenesPage>>()
+    private val searchResultsCache = ConcurrentHashMap<String, CacheEntry<SexMexSearchResult>>()
+    @Volatile
+    private var latestScenesPageCache: CacheEntry<SexMexScenesPage>? = null
 
     // Pre-compiled fast Regexes to avoid full DOM overhead on single-value extractions
-    private val FAST_AVATAR_REGEX = Regex("""class=[\"'][^\"']*model_bio_thumb[^\"']*[\"'][^>]*src=[\"']([^\"']+)[\"']""", RegexOption.IGNORE_CASE)
-    private val FAST_AVATAR_FALLBACK_REGEX = Regex("""src=[\"']([^\"']+)[\"'][^>]*class=[\"'][^\"']*model_bio_thumb""", RegexOption.IGNORE_CASE)
     private val FAST_CONTENTTHUMBS_REGEX = Regex("""src=[\"']([^\"']*contentthumbs[^\"']*)[\"']""", RegexOption.IGNORE_CASE)
     private val FAST_PICTURE_SRCSET_REGEX = Regex("""<picture[^>]*>[\s\S]*?<source[^>]+srcset=[\"']([^\"']+)[\"']""", RegexOption.IGNORE_CASE)
     private val NUMERIC_DATE_REGEX = Regex("""\b(\d{1,4})[/\.-](\d{1,2})[/\.-](\d{2,4})\b""")
@@ -326,118 +319,6 @@ object SexMexScraper {
             ?: normalizedCandidates.firstOrNull()
     }
 
-    suspend fun searchSexMex(query: String): SexMexSearchResult {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) return SexMexSearchResult(emptyList(), emptyList(), null)
-
-        val cacheKey = cleanQuery.lowercase()
-        searchCache[cacheKey]?.takeIf { it.isValid() }?.let {
-            Log.d(TAG, "Serving SexMex search from in-memory cache: $cleanQuery")
-            return it.data
-        }
-
-        // Direct SexMex URL handling
-        if (cleanQuery.startsWith("http://", ignoreCase = true) || cleanQuery.startsWith("https://", ignoreCase = true)) {
-            val pageResult = scrapeSexMexPageWithPagination(cleanQuery)
-            val result = SexMexSearchResult(emptyList(), pageResult.scenes, pageResult.nextPageUrl)
-            searchCache[cacheKey] = CacheEntry(result)
-            return result
-        }
-
-        val directScenes = mutableListOf<StashScene>()
-        var directNextPageUrl: String? = null
-
-        try {
-            val searchUrl = "$BASE_URL/tour/search.php?query=${URLEncoder.encode(cleanQuery, "UTF-8")}"
-            Log.d(TAG, "Fetching SexMex search: $searchUrl")
-            val html = NetworkClient.getHtml(searchUrl)
-            if (html.isNotEmpty()) {
-                val doc = Jsoup.parse(html, searchUrl)
-                val pageText = doc.text()
-                val spacedLookup = mutableMapOf<String, String>()
-                if (cleanQuery.contains(" ")) {
-                    spacedLookup[collapseAlphanumeric(cleanQuery)] = toCleanTitleCase(cleanQuery)
-                }
-
-                // 1. Extract models matching search query
-                val modelLinks = doc.select("a[href*='/models/'], a.modelnamesut")
-                val modelsMap = linkedMapOf<String, Pair<String, String>>() // collapsedName -> (displayName, url)
-                val normQuery = collapseAlphanumeric(cleanQuery)
-
-                for (link in modelLinks) {
-                    val href = link.attr("href")
-                    if (href.contains("models.html", ignoreCase = true) || href.contains("/updates/", ignoreCase = true)) continue
-                    val resolvedName = extractCandidateNameFromLink(link, spacedLookup, listOf(cleanQuery, pageText)) ?: continue
-                    val normName = collapseAlphanumeric(resolvedName)
-                    if (normName.length > 1 && (normName.contains(normQuery) || normQuery.contains(normName))) {
-                        val fullUrl = normalizeUrl(href) ?: continue
-                        val existing = modelsMap[normName]
-                        if (existing == null || (!existing.first.contains(" ") && resolvedName.contains(" "))) {
-                            modelsMap[normName] = Pair(resolvedName, fullUrl)
-                        }
-                        if (resolvedName.contains(" ")) {
-                            spacedLookup[normName] = resolvedName
-                        }
-                    }
-                }
-
-                val topModels = modelsMap.values.take(6).toList()
-
-                if (topModels.isNotEmpty()) {
-                    val result = coroutineScope {
-                        // Launch parallel avatar fetching for all matched models
-                        val modelsDeferred = topModels.map { (displayName, modelUrl) ->
-                            async(Dispatchers.IO) {
-                                val slugName = modelUrl.substringAfterLast("/").substringBefore(".html").substringBefore("?")
-                                val bestModelName = if (displayName.contains(" ")) {
-                                    displayName
-                                } else {
-                                    normalizePerformerName(
-                                        rawInput = slugName.ifBlank { displayName },
-                                        spacedLookup = spacedLookup,
-                                        contextTexts = listOf(displayName, cleanQuery, pageText)
-                                    )
-                                }
-
-                                val finalModelName = bestModelName.ifBlank { toCleanTitleCase(displayName) }
-                                val avatarUrl = StashDbApiService.resolvePerformerAvatarFromStashDb(finalModelName)
-                                StashPerformer(
-                                    id = modelUrl,
-                                    name = finalModelName,
-                                    gender = "FEMALE",
-                                    imageUrl = avatarUrl
-                                )
-                            }
-                        }
-
-                        // Concurrently fetch the first model's scenes in the SAME parallel batch
-                        val firstModelUrl = topModels.first().second
-                        val firstModelScenesDeferred = async(Dispatchers.IO) {
-                            scrapeSexMexPageWithPagination(firstModelUrl)
-                        }
-
-                        val resolvedModels = modelsDeferred.awaitAll()
-                        val resolvedPage = firstModelScenesDeferred.await()
-                        SexMexSearchResult(resolvedModels, resolvedPage.scenes, resolvedPage.nextPageUrl)
-                    }
-
-                    searchCache[cacheKey] = CacheEntry(result)
-                    return result
-                } else {
-                    // When no performer name matched, parse scenes directly from search page
-                    directScenes.addAll(parseScenesFromHtml(doc, searchUrl))
-                    directNextPageUrl = extractNextPageUrl(doc, searchUrl)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in SexMex search for '$cleanQuery'", e)
-        }
-
-        val finalResult = SexMexSearchResult(emptyList(), directScenes.distinctBy { it.id }, directNextPageUrl)
-        searchCache[cacheKey] = CacheEntry(finalResult)
-        return finalResult
-    }
-
     suspend fun scrapeSexMexPageWithPagination(pageUrl: String): SexMexScenesPage {
         scenesPageCache[pageUrl]?.takeIf { it.isValid() }?.let {
             return it.data
@@ -462,10 +343,6 @@ object SexMexScraper {
             scenesPageCache[pageUrl] = CacheEntry(pageResult)
         }
         return pageResult
-    }
-
-    suspend fun scrapeSexMexPage(pageUrl: String): List<StashScene> {
-        return scrapeSexMexPageWithPagination(pageUrl).scenes
     }
 
     internal fun resolveBestModelUrlFromSearchHtml(
@@ -644,182 +521,210 @@ object SexMexScraper {
         return finalPage
     }
 
-    suspend fun getLatestSexMexScenesWithPagination(): SexMexScenesPage {
-        return getSexMexScenesWithPagination(SexMexSortMode.LEAST)
+    internal fun parseSexMexSearchHtml(
+        html: String,
+        baseUrl: String,
+        query: String
+    ): SexMexSearchResult {
+        if (html.isBlank()) return SexMexSearchResult(emptyList(), emptyList(), null)
+        val doc = Jsoup.parse(html, baseUrl)
+        val scenes = parseScenesFromHtml(doc, baseUrl).distinctBy { it.id }
+        val nextPageUrl = extractNextPageUrl(doc, baseUrl)
+
+        val cleanQuery = query.trim()
+        val normQuery = collapseAlphanumeric(cleanQuery)
+        val queryTokens = cleanQuery.lowercase()
+            .split(Regex("\\s+"))
+            .map { collapseAlphanumeric(it) }
+            .filter { it.length >= 2 }
+
+        val pageText = doc.text()
+        val spacedLookup = mutableMapOf<String, String>()
+        if (cleanQuery.contains(" ")) {
+            spacedLookup[normQuery] = toCleanTitleCase(cleanQuery)
+        }
+
+        // Collect all performers with relevance scores (keyed by collapsed alphanumeric name)
+        data class ActorCandidate(
+            val performer: StashPerformer,
+            val score: Int,
+            val hasDirectProfileUrl: Boolean
+        )
+        val actorMap = LinkedHashMap<String, ActorCandidate>()
+
+        fun computeActorScore(name: String, slugOrUrl: String = ""): Int {
+            val normName = collapseAlphanumeric(name)
+            val normSlug = collapseAlphanumeric(slugOrUrl)
+            if (normName.length < 2) return 0
+            if (normQuery.isEmpty()) return 10
+            return when {
+                normName == normQuery || normSlug == normQuery -> 100
+                normName.startsWith(normQuery) || normSlug.startsWith(normQuery) -> 85
+                normQuery.length >= 2 && (normName.contains(normQuery) || normSlug.contains(normQuery)) -> 70
+                queryTokens.isNotEmpty() && queryTokens.all { tok -> normName.contains(tok) || normSlug.contains(tok) } -> 65
+                queryTokens.any { tok -> tok.length >= 3 && (normName.contains(tok) || normSlug.contains(tok)) } -> 45
+                normQuery.length >= 4 && (normQuery.contains(normName) && normName.length >= 4) -> 40
+                else -> 0
+            }
+        }
+
+        fun offerActor(name: String, profileUrl: String?, avatarUrl: String?, fromDirectModelLink: Boolean) {
+            val cleanName = normalizePerformerName(name, spacedLookup, listOf(cleanQuery, pageText)).trim()
+            val key = collapseAlphanumeric(cleanName)
+            if (cleanName.length <= 2 || key.length < 3 || cleanName.equals("Models", ignoreCase = true)) return
+
+            val slugFromUrl = profileUrl?.substringAfterLast("/")?.substringBefore(".html")?.substringBefore("?").orEmpty()
+            val relevance = computeActorScore(cleanName, slugFromUrl)
+            // Keep actors that either match the query OR came directly from a dedicated /models/ search result card
+            val effectiveScore = when {
+                relevance > 0 -> relevance + if (fromDirectModelLink) 5 else 0
+                fromDirectModelLink && scenes.isEmpty() -> 20
+                else -> 0
+            }
+            if (effectiveScore <= 0) return
+
+            val slug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            val performerId = profileUrl?.takeIf { it.isNotBlank() } ?: "sexmex:${slug.ifBlank { key }}"
+            val candidate = ActorCandidate(
+                performer = StashPerformer(
+                    id = performerId,
+                    name = cleanName,
+                    gender = "FEMALE",
+                    imageUrl = avatarUrl?.takeIf { it.isNotBlank() },
+                    isJavStash = false
+                ),
+                score = effectiveScore,
+                hasDirectProfileUrl = !profileUrl.isNullOrBlank()
+            )
+            val existing = actorMap[key]
+            if (existing == null ||
+                candidate.score > existing.score ||
+                (candidate.hasDirectProfileUrl && !existing.hasDirectProfileUrl) ||
+                (existing.performer.imageUrl.isNullOrBlank() && !candidate.performer.imageUrl.isNullOrBlank())
+            ) {
+                val mergedAvatar = candidate.performer.imageUrl ?: existing?.performer?.imageUrl
+                val mergedId = if (candidate.hasDirectProfileUrl) {
+                    candidate.performer.id
+                } else {
+                    existing?.performer?.id ?: candidate.performer.id
+                }
+                val mergedName = if (cleanName.contains(" ")) cleanName else (existing?.performer?.name ?: cleanName)
+                actorMap[key] = ActorCandidate(
+                    performer = candidate.performer.copy(id = mergedId, name = mergedName, imageUrl = mergedAvatar),
+                    score = maxOf(candidate.score, existing?.score ?: 0),
+                    hasDirectProfileUrl = candidate.hasDirectProfileUrl || (existing?.hasDirectProfileUrl == true)
+                )
+            }
+        }
+
+        // 1. Extract model links directly from search HTML
+        for (link in doc.select("a[href*='/models/'], a.modelnamesut")) {
+            val href = link.attr("abs:href").ifBlank { link.attr("href") }
+            if (href.isBlank() || href.contains("models.html", ignoreCase = true) || href.contains("/updates/", ignoreCase = true)) {
+                continue
+            }
+            val fullUrl = normalizeUrl(href)
+            val resolvedName = extractCandidateNameFromLink(link, spacedLookup, listOf(cleanQuery, pageText)) ?: continue
+            val rawImg = extractCleanUrlFromSrcset(link.selectFirst("picture source")?.attr("srcset"))
+                ?: link.selectFirst("img")?.let { img -> img.attr("data-src").ifBlank { img.attr("src") } }
+            val avatarUrl = normalizeUrl(rawImg)
+            offerActor(
+                name = resolvedName,
+                profileUrl = fullUrl,
+                avatarUrl = avatarUrl,
+                fromDirectModelLink = true
+            )
+        }
+
+        // 2. Also include matching performers parsed from returned scenes
+        for (scene in scenes) {
+            for (perf in scene.femalePerformers) {
+                offerActor(
+                    name = perf.name,
+                    profileUrl = perf.id.takeIf { it.startsWith("http", ignoreCase = true) },
+                    avatarUrl = perf.imageUrl,
+                    fromDirectModelLink = false
+                )
+            }
+        }
+
+        val rankedActors = actorMap.values
+            .sortedWith(
+                compareByDescending<ActorCandidate> { it.score }
+                    .thenByDescending { it.hasDirectProfileUrl }
+                    .thenBy { it.performer.name.lowercase() }
+            )
+            .map { it.performer }
+
+        return SexMexSearchResult(
+            actors = rankedActors,
+            scenes = scenes,
+            nextPageUrl = nextPageUrl
+        )
     }
 
-    suspend fun getSexMexScenesWithPagination(
-        sortMode: SexMexSortMode = SexMexSortMode.LEAST
-    ): SexMexScenesPage {
-        sortedScenesPageCache[sortMode]?.takeIf { it.isValid(5 * 60 * 1000L) }?.let {
+    suspend fun searchSexMexActorsAndScenes(query: String): SexMexSearchResult {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) return SexMexSearchResult(emptyList(), emptyList(), null)
+
+        val cacheKey = cleanQuery.lowercase()
+        searchResultsCache[cacheKey]?.takeIf { it.isValid() }?.let {
             return it.data
         }
 
-        if (sortMode == SexMexSortMode.LEAST) {
-            val scenes = mutableListOf<StashScene>()
-            var nextPageUrl: String? = null
-            val candidateUrls = listOf(
-                "$BASE_URL/tour/categories/movies.html",
-                "$BASE_URL/tour/"
-            )
-            for (url in candidateUrls) {
-                try {
-                    Log.d(TAG, "Fetching Least SexMex scenes from: $url")
-                    val html = NetworkClient.getHtml(url)
-                    if (html.isNotEmpty()) {
-                        val doc = Jsoup.parse(html, url)
-                        val parsed = parseScenesFromHtml(doc, url)
-                        if (parsed.isNotEmpty()) {
-                            scenes.addAll(parsed)
-                            nextPageUrl = extractNextPageUrl(doc, url)
-                            break
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error fetching Least SexMex scenes from $url", e)
-                }
-            }
-
-            val distinct = scenes.distinctBy { it.id }
-            val pageResult = SexMexScenesPage(distinct, nextPageUrl)
-            if (distinct.isNotEmpty()) {
-                sortedScenesPageCache[SexMexSortMode.LEAST] = CacheEntry(pageResult)
-            }
-            return pageResult
+        val searchUrl = "$BASE_URL/tour/search.php?query=${URLEncoder.encode(cleanQuery, "UTF-8")}"
+        Log.d(TAG, "Searching SexMex actors & scenes: $searchUrl")
+        val html = NetworkClient.getHtml(searchUrl)
+        if (html.isBlank()) {
+            return SexMexSearchResult(emptyList(), emptyList(), null)
         }
 
-        // HOTTEST_VIDEOS: discover Hottest / Most Viewed link from landing/movies HTML first, then fallbacks
-        val discoveredLinks = linkedSetOf<String>()
-        var fallbackLeastPage: SexMexScenesPage? = null
-        val leastIds = sortedScenesPageCache[SexMexSortMode.LEAST]?.data?.scenes?.map { it.id }?.toList().orEmpty()
+        val result = parseSexMexSearchHtml(html, searchUrl, cleanQuery)
+        if (result.actors.isNotEmpty() || result.scenes.isNotEmpty()) {
+            searchResultsCache[cacheKey] = CacheEntry(result)
+        }
+        return result
+    }
 
-        for (seedUrl in listOf("$BASE_URL/tour/categories/movies.html", "$BASE_URL/tour/")) {
+    suspend fun getSexMexScenesWithPagination(): SexMexScenesPage {
+        latestScenesPageCache?.takeIf { it.isValid(5 * 60 * 1000L) }?.let {
+            return it.data
+        }
+
+        val scenes = mutableListOf<StashScene>()
+        var nextPageUrl: String? = null
+        val candidateUrls = listOf(
+            "$BASE_URL/tour/categories/movies.html",
+            "$BASE_URL/tour/"
+        )
+        for (url in candidateUrls) {
             try {
-                val html = NetworkClient.getHtml(seedUrl)
-                if (html.isNotEmpty()) {
-                    val doc = Jsoup.parse(html, seedUrl)
-                    val anchors = doc.select("a[href]")
-                    val prioritized = anchors.mapNotNull { el ->
-                        val text = el.text().trim().lowercase()
-                        val href = (el.attr("abs:href").ifBlank { el.attr("href") }).trim()
-                        val full = normalizeUrl(href) ?: return@mapNotNull null
-                        if (!full.contains("sexmex.xxx", ignoreCase = true) || full.contains("/updates/", ignoreCase = true)) {
-                            return@mapNotNull null
-                        }
-                        val score = when {
-                            text.contains("hottest video") || full.contains("hottest-video", ignoreCase = true) -> 100
-                            text.contains("hottest") || full.contains("hottest", ignoreCase = true) -> 90
-                            text.contains("most viewed") || full.contains("most-viewed", ignoreCase = true) || full.contains("most_viewed", ignoreCase = true) -> 80
-                            full.contains("_v.html", ignoreCase = true) || full.contains("sort=views", ignoreCase = true) -> 75
-                            text.contains("popular") || full.contains("popular", ignoreCase = true) || text.contains("top rated") -> 65
-                            else -> 0
-                        }
-                        if (score > 0) score to full else null
-                    }.sortedByDescending { it.first }
-                    prioritized.forEach { discoveredLinks.add(it.second) }
-
-                    if (fallbackLeastPage == null) {
-                        val parsedLeast = parseScenesFromHtml(doc, seedUrl).distinctBy { it.id }
-                        if (parsedLeast.isNotEmpty()) {
-                            fallbackLeastPage = SexMexScenesPage(parsedLeast, extractNextPageUrl(doc, seedUrl))
-                            if (sortedScenesPageCache[SexMexSortMode.LEAST] == null) {
-                                sortedScenesPageCache[SexMexSortMode.LEAST] = CacheEntry(fallbackLeastPage)
-                            }
-                        }
-                    }
-                    if (discoveredLinks.isNotEmpty()) break
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error inspecting SexMex links from $seedUrl", e)
-            }
-        }
-
-        val candidateHottestUrls = linkedSetOf<String>().apply {
-            addAll(discoveredLinks)
-            add("$BASE_URL/tour/categories/movies_1_v.html")
-            add("$BASE_URL/tour/categories/hottest.html")
-            add("$BASE_URL/tour/categories/hottest-videos.html")
-            add("$BASE_URL/tour/categories/most-viewed.html")
-            add("$BASE_URL/tour/categories/popular.html")
-            add("$BASE_URL/tour/categories/movies.html?sort=views")
-            add("$BASE_URL/tour/categories/movies.html?sort=popular")
-            add("$BASE_URL/tour/hottest/")
-            add("$BASE_URL/tour/most-viewed/")
-        }
-
-        var bestPage: SexMexScenesPage? = null
-        var hasDistinctHottest = false
-        val baselineIds = leastIds.ifEmpty { fallbackLeastPage?.scenes?.map { it.id }.orEmpty() }
-
-        for (url in candidateHottestUrls) {
-            try {
-                Log.d(TAG, "Fetching Hottest Videos SexMex scenes from: $url")
+                Log.d(TAG, "Fetching latest SexMex scenes from: $url")
                 val html = NetworkClient.getHtml(url)
                 if (html.isNotEmpty()) {
                     val doc = Jsoup.parse(html, url)
-                    val parsed = parseScenesFromHtml(doc, url).distinctBy { it.id }
+                    val parsed = parseScenesFromHtml(doc, url)
                     if (parsed.isNotEmpty()) {
-                        val candidatePage = SexMexScenesPage(parsed, extractNextPageUrl(doc, url))
-                        if (bestPage == null) bestPage = candidatePage
-                        val parsedIds = parsed.map { it.id }
-                        if (baselineIds.isNotEmpty() && parsedIds != baselineIds) {
-                            bestPage = candidatePage
-                            hasDistinctHottest = true
-                            break
-                        } else if (baselineIds.isEmpty() && url !in listOf("$BASE_URL/tour/categories/movies.html", "$BASE_URL/tour/")) {
-                            bestPage = candidatePage
-                            hasDistinctHottest = true
-                            break
-                        }
+                        scenes.addAll(parsed)
+                        nextPageUrl = extractNextPageUrl(doc, url)
+                        break
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error fetching Hottest Videos SexMex scenes from $url", e)
+                Log.e(TAG, "Error fetching latest SexMex scenes from $url", e)
             }
         }
 
-        val finalPage = bestPage ?: fallbackLeastPage ?: SexMexScenesPage(emptyList(), null)
-        if (finalPage.scenes.isNotEmpty() && hasDistinctHottest) {
-            sortedScenesPageCache[SexMexSortMode.HOTTEST_VIDEOS] = CacheEntry(finalPage)
+        val distinct = scenes.distinctBy { it.id }
+        val pageResult = SexMexScenesPage(distinct, nextPageUrl)
+        if (distinct.isNotEmpty()) {
+            latestScenesPageCache = CacheEntry(pageResult)
         }
-        return finalPage
+        return pageResult
     }
 
     suspend fun getLatestSexMexScenes(): List<StashScene> {
-        return getSexMexScenesWithPagination(SexMexSortMode.LEAST).scenes
-    }
-
-    private suspend fun fetchModelAvatarFast(modelUrl: String, modelName: String): String? {
-        modelAvatarCache[modelUrl]?.let { return it }
-
-        var avatarUrl: String? = null
-        try {
-            val html = NetworkClient.getHtml(modelUrl)
-            if (html.isNotEmpty()) {
-                // 1. Ultra-fast Regex match (0.1ms)
-                val m = FAST_AVATAR_REGEX.find(html) ?: FAST_AVATAR_FALLBACK_REGEX.find(html) ?: FAST_CONTENTTHUMBS_REGEX.find(html)
-                if (m != null && m.groupValues.size > 1) {
-                    avatarUrl = extractCleanUrlFromSrcset(m.groupValues[1]) ?: m.groupValues[1]
-                }
-
-                // 2. Fallback to Jsoup only if regex didn't find it
-                if (avatarUrl.isNullOrBlank()) {
-                    val modelDoc = Jsoup.parse(html, modelUrl)
-                    val imgEl = modelDoc.selectFirst("img.model_bio_thumb, .profile-pic img, img[alt*='$modelName'], img[src*='contentthumbs']")
-                    avatarUrl = imgEl?.attr("src")?.ifEmpty { null }
-                        ?: extractCleanUrlFromSrcset(modelDoc.selectFirst("picture source")?.attr("srcset"))
-                }
-
-                avatarUrl = normalizeUrl(avatarUrl)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching model avatar for $modelName", e)
-        }
-
-        if (!avatarUrl.isNullOrBlank()) {
-            modelAvatarCache[modelUrl] = avatarUrl
-        }
-        return avatarUrl
+        return getSexMexScenesWithPagination().scenes
     }
 
     private fun parseScenesFromHtml(doc: org.jsoup.nodes.Document, sourceUrl: String): List<StashScene> {

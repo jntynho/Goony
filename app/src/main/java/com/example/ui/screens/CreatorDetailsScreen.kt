@@ -70,8 +70,6 @@ enum class CreatorMediaTab {
     VIDEOS
 }
 
-typealias ModelMediaTab = CreatorMediaTab
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreatorDetailsScreen(
@@ -955,11 +953,3 @@ private data class CreatorGridCell(
     val showMultiBadge: Boolean
 )
 
-/**
- * ModelDetailsScreen is the modern name for CreatorDetailsScreen.
- */
-@Composable
-fun ModelDetailsScreen(
-    viewModel: MainViewModel,
-    model: OnlyhavenCreator
-) = CreatorDetailsScreen(viewModel = viewModel, creator = model)

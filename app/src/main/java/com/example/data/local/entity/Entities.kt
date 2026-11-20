@@ -145,19 +145,32 @@ data class StudioLogoConfig(
     val enabled: Boolean = true,
     val circleBgColorHex: String? = null
 ) {
-    fun isDefault(): Boolean {
-        return enabled &&
-            corner == StudioLogoCorner.BOTTOM_LEFT &&
-            kotlin.math.abs(scale - 1.0f) < 0.005f &&
-            kotlin.math.abs(shadowIntensity - 0.45f) < 0.005f &&
-            kotlin.math.abs(xPos - StudioLogoCorner.BOTTOM_LEFT.defaultX) < 0.005f &&
-            kotlin.math.abs(yPos - StudioLogoCorner.BOTTOM_LEFT.defaultY) < 0.005f &&
+    fun isDefault(): Boolean = isDefaultFor("")
+
+    fun isDefaultFor(studioKey: String): Boolean {
+        val defaultCfg = defaultStudioLogoConfigFor(studioKey)
+        return enabled == defaultCfg.enabled &&
+            corner == defaultCfg.corner &&
+            kotlin.math.abs(scale - defaultCfg.scale) < 0.005f &&
+            kotlin.math.abs(shadowIntensity - defaultCfg.shadowIntensity) < 0.005f &&
+            kotlin.math.abs(xPos - defaultCfg.xPos) < 0.005f &&
+            kotlin.math.abs(yPos - defaultCfg.yPos) < 0.005f &&
             circleBgColorHex.isNullOrBlank()
     }
 }
 
 fun normalizeStudioConfigKey(studioName: String): String {
     return studioName.trim().lowercase()
+}
+
+fun defaultStudioLogoConfigFor(studioKeyOrName: String): StudioLogoConfig {
+    val normKey = normalizeStudioConfigKey(studioKeyOrName)
+    val compactKey = normKey.replace(Regex("[^a-z0-9]"), "")
+    return if (normKey == "sexmex" || compactKey == "sexmex") {
+        StudioLogoConfig(corner = StudioLogoCorner.BOTTOM_RIGHT)
+    } else {
+        StudioLogoConfig()
+    }
 }
 
 fun parseStudioLogoConfigs(json: String?): Map<String, StudioLogoConfig> {
@@ -169,7 +182,8 @@ fun parseStudioLogoConfigs(json: String?): Map<String, StudioLogoConfig> {
         while (keys.hasNext()) {
             val key = keys.next()
             val itemObj = obj.optJSONObject(key) ?: continue
-            val corner = StudioLogoCorner.fromName(itemObj.optString("corner", StudioLogoCorner.BOTTOM_LEFT.name))
+            val fallbackCorner = defaultStudioLogoConfigFor(key).corner
+            val corner = StudioLogoCorner.fromName(itemObj.optString("corner", fallbackCorner.name))
             val scale = itemObj.optDouble("scale", 1.0).toFloat().coerceIn(0.01f, 1.6f)
             val shadowIntensity = itemObj.optDouble("shadowIntensity", 0.45).toFloat().coerceIn(0f, 1f)
             val enabled = itemObj.optBoolean("enabled", true)

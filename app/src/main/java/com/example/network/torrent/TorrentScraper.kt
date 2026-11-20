@@ -36,7 +36,6 @@ object TorrentScraper {
     private val DETAIL_QUALITY_PATTERN = Pattern.compile("(?i)(\\d{3,4}p|4K|8K|2160p)")
     private val JAV_CLEANUP_REGEX = Regex("[-_\\s]")
     private val TITLE_CLEANUP_REGEX = Regex("(?i)\\s*-\\s*XXXCLUB.*")
-    private val MULTI_SPACE_REGEX = Regex("\\s+")
 
     private val hostSemaphores = ConcurrentHashMap<String, Semaphore>()
     // Serialize headless WebView usage to at most 1 instance at a time to prevent Chromium renderer OOM/crashes
@@ -635,13 +634,13 @@ object TorrentScraper {
                         }
                     }.awaitAll().toMap()
 
-                    if (fetch1080Needed && url1080 != null) {
+                    if (fetch1080Needed) {
                         mag1080 = fetchedDetails[url1080]?.magnet1080p ?: fetchedDetails[url1080]?.magnetVR ?: fetchedDetails[url1080]?.magnet2160p
                     }
-                    if (fetch4kNeeded && url4k != null) {
+                    if (fetch4kNeeded) {
                         mag4k = fetchedDetails[url4k]?.magnet2160p
                     }
-                    if (fetchVrNeeded && urlVr != null) {
+                    if (fetchVrNeeded) {
                         magVr = fetchedDetails[urlVr]?.magnetVR ?: fetchedDetails[urlVr]?.magnet2160p
                     }
                 }

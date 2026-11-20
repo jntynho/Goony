@@ -115,6 +115,7 @@ fun SettingsScreen(
         mutableStateOf(viewModel.isBatteryOptimizationIgnored())
     }
     var testNotificationStatus by remember { mutableStateOf("") }
+    var pendingTestNotificationAfterGrant by remember { mutableStateOf(false) }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -133,11 +134,27 @@ fun SettingsScreen(
     val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasNotificationPermission = granted && com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-        testNotificationStatus = if (granted) {
-            "Notification permission granted!"
+        val effectiveGranted = granted && com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+        hasNotificationPermission = effectiveGranted
+        if (pendingTestNotificationAfterGrant) {
+            pendingTestNotificationAfterGrant = false
+            if (effectiveGranted) {
+                viewModel.sendRandomTestNotification { entity ->
+                    testNotificationStatus = if (entity != null) {
+                        "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
+                    } else {
+                        "Could not fetch a random scene for test notification."
+                    }
+                }
+            } else {
+                testNotificationStatus = "Permission denied. Enable notifications in System Settings to receive phone alerts."
+            }
         } else {
-            "Notification permission denied. You can enable it in System Settings."
+            testNotificationStatus = if (effectiveGranted) {
+                "Notification permission granted!"
+            } else {
+                "Notification permission denied. You can enable it in System Settings."
+            }
         }
     }
 
@@ -465,24 +482,17 @@ fun SettingsScreen(
                             smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
                             isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                             onRequestPermission = {
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                    !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
+                                ) {
+                                    com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
                                     notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
-                                    runCatching {
-                                        val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        }
-                                        context.startActivity(intent)
-                                    }
+                                    com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
                                 }
                             },
                             onOpenSystemSettings = {
-                                runCatching {
-                                    val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    }
-                                    context.startActivity(intent)
-                                }
+                                com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
                             },
                             onRunBackgroundCheckNow = {
                                 com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
@@ -502,14 +512,20 @@ fun SettingsScreen(
                             },
                             onSendTestNotification = {
                                 hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                                if (!hasNotificationPermission &&
+                                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                    !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
+                                ) {
+                                    pendingTestNotificationAfterGrant = true
+                                    com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
                                     notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                viewModel.sendRandomTestNotification { entity ->
-                                    testNotificationStatus = if (entity != null) {
-                                        "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
-                                    } else {
-                                        "Could not fetch a random scene for test notification."
+                                } else {
+                                    viewModel.sendRandomTestNotification { entity ->
+                                        testNotificationStatus = when {
+                                            entity == null -> "Could not fetch a random scene for test notification."
+                                            !hasNotificationPermission -> "Saved to in-app history only (phone notifications disabled): \"${entity.sceneTitle}\""
+                                            else -> "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
+                                        }
                                     }
                                 }
                             },

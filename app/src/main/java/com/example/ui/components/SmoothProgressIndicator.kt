@@ -1,11 +1,9 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -37,23 +35,6 @@ fun AppLottieLoadingAnimation(
     LottieAnimation(
         composition = composition,
         progress = { progress },
-        modifier = modifier
-    )
-}
-
-/**
- * Default App Loading Indicator: uses AppLottieLoadingAnimation
- */
-@Composable
-fun SmoothProgressIndicator(
-    modifier: Modifier = Modifier.size(48.dp),
-    color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = color.copy(alpha = 0.16f),
-    strokeWidth: Dp = 3.dp,
-    durationMillis: Int = 1200,
-    dotCount: Int = 12
-) {
-    AppLottieLoadingAnimation(
         modifier = modifier
     )
 }

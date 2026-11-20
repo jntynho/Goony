@@ -19,8 +19,6 @@ data class OnlyhavenCreator(
     val gender: String = ""
 )
 
-typealias OnlyhavenModel = OnlyhavenCreator
-
 data class OnlyhavenMediaItem(
     val id: String,
     val sha256: String,
@@ -193,29 +191,6 @@ object OnlyhavenScraper {
         }
         return urlBuilder.toString()
     }
-
-    suspend fun getModels(
-        page: Int = 1,
-        query: String = "",
-        sort: String = "bookmarked",
-        gender: String = DEFAULT_GENDER
-    ): List<OnlyhavenModel> = getCreators(page = page, query = query, sort = sort, gender = gender)
-
-    suspend fun getModelMedia(
-        service: String = "onlyfans",
-        modelId: String = "",
-        modelName: String = "",
-        page: Int = 1,
-        limit: Int = 40,
-        sort: String = OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue
-    ): List<OnlyhavenMediaItem> = getCreatorMedia(
-        service = service,
-        creatorId = modelId,
-        creatorName = modelName,
-        page = page,
-        limit = limit,
-        sort = sort
-    )
 
     suspend fun getCreators(
         page: Int = 1,

@@ -3161,11 +3161,6 @@ object StashDbApiService {
         return if (raw.equals("null", ignoreCase = true)) "" else raw.uppercase(Locale.US)
     }
 
-    fun isMalePerformer(performer: StashPerformer): Boolean {
-        val g = performer.gender?.trim()?.uppercase(Locale.US).orEmpty()
-        return g == "MALE" || g == "TRANSGENDER_MALE"
-    }
-
     fun isPerformerAllowed(performer: StashPerformer, blockMalePerformers: Boolean): Boolean {
         if (!blockMalePerformers) return true
         val rawGender = performer.gender?.trim()?.uppercase(Locale.US) ?: return true

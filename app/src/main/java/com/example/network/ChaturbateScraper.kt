@@ -603,8 +603,8 @@ object ChaturbateScraper {
                     val isRiwPlaceholder = candidate.contains("thumb.live.mmcdn.com") && bytes.size in 4300..4500
                     if (!isRiwPlaceholder && bytes.size > 1200) {
                         localFile.writeBytes(bytes)
-                        val finalBio = if (socialAvatarUrl != null && bio != null) {
-                            bio.copy(avatarUrl = Uri.fromFile(localFile).toString())
+                        val finalBio = if (socialAvatarUrl != null) {
+                            bio?.copy(avatarUrl = Uri.fromFile(localFile).toString())
                         } else bio
                         return@withContext Uri.fromFile(localFile).toString() to finalBio
                     }
@@ -669,10 +669,6 @@ object ChaturbateScraper {
         } catch (_: Exception) {
             RoomLiveStatus.INDETERMINATE
         }
-    }
-
-    suspend fun checkRoomOnlineStatus(username: String): Boolean {
-        return checkRoomLiveStatus(username) == RoomLiveStatus.ONLINE_PUBLIC
     }
 
     suspend fun resolveRoomStream(

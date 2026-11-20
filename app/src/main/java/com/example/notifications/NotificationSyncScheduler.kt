@@ -5,9 +5,7 @@ import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -19,7 +17,6 @@ import java.util.concurrent.TimeUnit
 object NotificationSyncScheduler {
     private const val TAG = "NotificationSyncSched"
     const val UNIQUE_PERIODIC_WORK_NAME = "goony_periodic_scene_monitor"
-    const val UNIQUE_MANUAL_WORK_NAME = "goony_manual_scene_monitor"
     const val PERIODIC_INTERVAL_MINUTES = 15L
 
     fun ensurePeriodicSyncScheduled(context: Context, updateExisting: Boolean = false) {
@@ -57,33 +54,6 @@ object NotificationSyncScheduler {
             )
         }.onFailure { err ->
             Log.e(TAG, "Failed to enqueue periodic notification sync", err)
-        }
-    }
-
-    fun triggerImmediateBackgroundCheck(context: Context) {
-        runCatching {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-            val oneTimeRequest = OneTimeWorkRequestBuilder<NotificationSyncWorker>()
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
-                .setInputData(
-                    workDataOf(
-                        NotificationSyncWorker.KEY_TRIGGER_SOURCE to NotificationSyncWorker.SOURCE_MANUAL
-                    )
-                )
-                .addTag(UNIQUE_MANUAL_WORK_NAME)
-                .build()
-
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                UNIQUE_MANUAL_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                oneTimeRequest
-            )
-        }.onFailure { err ->
-            Log.e(TAG, "Failed to trigger immediate background notification check", err)
         }
     }
 

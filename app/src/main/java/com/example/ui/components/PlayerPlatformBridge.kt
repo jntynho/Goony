@@ -253,6 +253,22 @@ fun BindPlayerLifecycle(
 }
 
 /**
+ * Extracts the HTTP status code from a Media3 PlaybackException cause chain when an
+ * InvalidResponseCodeException (ERROR_CODE_IO_BAD_HTTP_STATUS) occurred.
+ */
+@OptIn(UnstableApi::class)
+fun extractBadHttpStatusCode(error: Throwable?): Int? {
+    var cur = error
+    while (cur != null) {
+        if (cur is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+            return cur.responseCode
+        }
+        cur = cur.cause
+    }
+    return null
+}
+
+/**
  * Creates and attaches an ExoPlayer state & error listener
  */
 @OptIn(UnstableApi::class)
@@ -262,8 +278,15 @@ fun BindPlayerStateListener(
     onStateChanged: (isBuffering: Boolean, isPlaying: Boolean, duration: Long) -> Unit,
     onFormatChanged: () -> Unit,
     onError: (title: String, details: String) -> Unit,
-    onClearError: () -> Unit
+    onClearError: () -> Unit,
+    onHttpBadStatus: ((httpStatusCode: Int, error: PlaybackException) -> Boolean)? = null
 ) {
+    val currentOnStateChanged by androidx.compose.runtime.rememberUpdatedState(onStateChanged)
+    val currentOnFormatChanged by androidx.compose.runtime.rememberUpdatedState(onFormatChanged)
+    val currentOnError by androidx.compose.runtime.rememberUpdatedState(onError)
+    val currentOnClearError by androidx.compose.runtime.rememberUpdatedState(onClearError)
+    val currentOnHttpBadStatus by androidx.compose.runtime.rememberUpdatedState(onHttpBadStatus)
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             private fun dispatchStateUpdate() {
@@ -275,9 +298,9 @@ fun BindPlayerStateListener(
                 val isPlaying = player.isPlaying
 
                 if (state == Player.STATE_READY) {
-                    onClearError()
+                    currentOnClearError()
                 }
-                onStateChanged(isBuffering, isPlaying, dur)
+                currentOnStateChanged(isBuffering, isPlaying, dur)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -294,11 +317,11 @@ fun BindPlayerStateListener(
 
             override fun onTracksChanged(tracks: Tracks) {
                 dispatchStateUpdate()
-                onFormatChanged()
+                currentOnFormatChanged()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                onFormatChanged()
+                currentOnFormatChanged()
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -319,11 +342,30 @@ fun BindPlayerStateListener(
             override fun onPlayerError(error: PlaybackException) {
                 if (isBehindLiveWindow(error)) {
                     android.util.Log.w("PlayerPlatformBridge", "Behind live window detected, seeking to live edge...")
-                    onClearError()
-                    onStateChanged(true, false, 0L)
+                    currentOnClearError()
+                    currentOnStateChanged(true, false, 0L)
                     player.seekToDefaultPosition()
                     player.prepare()
                     player.play()
+                    return
+                }
+
+                val badHttpStatus = extractBadHttpStatusCode(error)
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || badHttpStatus != null) {
+                    val statusCode = badHttpStatus ?: 0
+                    android.util.Log.w("PlayerPlatformBridge", "HTTP bad status detected (HTTP $statusCode): ${error.message}")
+                    if (currentOnHttpBadStatus?.invoke(statusCode, error) == true) {
+                        currentOnClearError()
+                        currentOnStateChanged(true, false, 0L)
+                        return
+                    }
+                    val statusLabel = if (statusCode > 0) "HTTP $statusCode" else error.errorCodeName
+                    val detailText = if (statusCode > 0) {
+                        "Server returned HTTP $statusCode while loading media stream. Tap Retry to refresh the stream link."
+                    } else {
+                        error.message ?: "Server rejected media stream request."
+                    }
+                    currentOnError("Playback Error ($statusLabel)", detailText)
                     return
                 }
 
@@ -344,9 +386,9 @@ fun BindPlayerStateListener(
                     } else {
                         "This device's hardware decoder does not support this video's codec or resolution$resString. Tap 'Open External' to play with VLC or MX Player."
                     }
-                    onError(title, desc)
+                    currentOnError(title, desc)
                 } else {
-                    onError("Playback Error (${error.errorCodeName})", error.message ?: "Failed to stream or decode video.")
+                    currentOnError("Playback Error (${error.errorCodeName})", error.message ?: "Failed to stream or decode video.")
                 }
             }
         }
@@ -356,7 +398,7 @@ fun BindPlayerStateListener(
         val d = player.duration
         val dur = if (d > 0 && d != C.TIME_UNSET) d else 0L
         val initialBuffering = player.playbackState == Player.STATE_BUFFERING || (player.playWhenReady && !player.isPlaying && player.playbackState != Player.STATE_ENDED)
-        onStateChanged(initialBuffering, player.isPlaying, dur)
+        currentOnStateChanged(initialBuffering, player.isPlaying, dur)
 
         onDispose { player.removeListener(listener) }
     }
@@ -462,6 +504,7 @@ fun PreparePlayerMediaSource(
     activeHeaders: Map<String, String>,
     initialPositionMs: Long,
     retryTrigger: Int = 0,
+    forceReResolveFromSource: Boolean = false,
     episodeHint: String? = null,
     onStreamResolved: ((resolvedUrl: String, resolvedHeaders: Map<String, String>) -> Unit)? = null,
     onBufferingChanged: (Boolean) -> Unit,
@@ -542,12 +585,18 @@ fun PreparePlayerMediaSource(
         try {
             var resolvedStreamHeaders: Map<String, String> = emptyMap()
             var resolvedFormatHint: String? = quality.format
+            val sourcePageUrl = quality.sourcePageUrl?.trim()?.takeIf { it.isNotBlank() }
             val isDirectStream = url.contains(".m3u8", ignoreCase = true) ||
                 url.contains(".mpd", ignoreCase = true) ||
                 url.contains("/hls/", ignoreCase = true) ||
                 (url.contains(".mp4", ignoreCase = true) && !url.contains("view_video.php", ignoreCase = true))
 
-            val needsDynamicResolution = !isDirectStream && (
+            val isExpiredSignedStream = com.example.network.VideoResolvers.isPornhubStreamUrlExpired(url)
+            val shouldRefreshFromSourcePage = sourcePageUrl != null &&
+                com.example.network.VideoResolvers.isPornhubUrl(sourcePageUrl) &&
+                (forceReResolveFromSource || isExplicitRetry || isExpiredSignedStream)
+
+            val needsDynamicResolution = shouldRefreshFromSourcePage || (!isDirectStream && (
                 url.startsWith("magnet:", ignoreCase = true) ||
                 com.example.network.torrent.MagnetParser.parseHash(url) != null ||
                 com.example.network.VideoResolvers.isHosterUrl(url) ||
@@ -555,10 +604,15 @@ fun PreparePlayerMediaSource(
                 com.example.network.CyberFileScraper.isCyberfileUrl(url) ||
                 com.example.network.VideoResolvers.isPornhubUrl(url) ||
                 com.example.network.Scraping.isSupportedUrl(url)
-            )
+            ))
 
             val streamUrl = if (needsDynamicResolution) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val targetRawUrl = if (shouldRefreshFromSourcePage) sourcePageUrl!! else url
+                    val shouldForce = shouldRefreshFromSourcePage || isExplicitRetry
+                    if (shouldForce && com.example.network.VideoResolvers.isPornhubUrl(targetRawUrl)) {
+                        com.example.network.VideoResolvers.invalidatePornhubCache(targetRawUrl)
+                    }
                     val db = com.example.data.local.AppDatabase.getInstance(context)
                     val settings = db.settingsDao().getSettingsOnce()
                     val order = when (settings?.debridOrder) {
@@ -567,18 +621,22 @@ fun PreparePlayerMediaSource(
                         else -> com.example.network.debrid.DebridOrder.AUTO
                     }
                     val resolved = com.example.network.VideoResolvers.resolve(
-                        rawUrl = url,
+                        rawUrl = targetRawUrl,
                         torboxApiKey = settings?.torboxApiKey.orEmpty(),
                         realDebridApiKey = settings?.realDebridApiKey.orEmpty(),
                         debridOrder = order,
-                        episodeHint = episodeHint
+                        episodeHint = episodeHint,
+                        forceRefresh = shouldForce
                     )
-                    val firstStream = resolved.qualities.firstOrNull { it.isDefault } ?: resolved.qualities.firstOrNull()
-                    resolvedStreamHeaders = resolved.headers + (firstStream?.headers ?: emptyMap())
-                    if (firstStream != null && firstStream.format.isNotBlank()) {
-                        resolvedFormatHint = firstStream.format
+                    val matchedStream = resolved.qualities.firstOrNull {
+                        it.quality.equals(quality.quality, ignoreCase = true)
+                    } ?: resolved.qualities.firstOrNull { it.isDefault }
+                        ?: resolved.qualities.firstOrNull()
+                    resolvedStreamHeaders = resolved.headers + (matchedStream?.headers ?: emptyMap())
+                    if (matchedStream != null && matchedStream.format.isNotBlank()) {
+                        resolvedFormatHint = matchedStream.format
                     }
-                    firstStream?.url ?: url
+                    matchedStream?.url ?: url
                 }
             } else {
                 url

@@ -72,11 +72,6 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
     private val prevDisplayRotationMatrix = FloatArray(9)
     private var hasPrevRotationMatrix = false
 
-    // Touch pan tracking
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
-    private var isTouchDragging = false
-
     init {
         setEGLContextClientVersion(2)
         preserveEGLContextOnPause = true

@@ -124,4 +124,125 @@ class BackgroundNotificationSchedulerTest {
         assertTrue(syncState.lastSyncAtMs > 0L)
         assertTrue(syncState.lastSuccess)
     }
+
+    @Test
+    fun sceneNotificationHelper_createsBothSceneAndLiveChannelsWithPrivateVisibility() {
+        com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+        val sceneChannel = manager.getNotificationChannel(com.example.data.util.SceneNotificationHelper.CHANNEL_ID)
+        val liveChannel = manager.getNotificationChannel(com.example.data.util.SceneNotificationHelper.LIVE_CHANNEL_ID)
+
+        assertTrue(sceneChannel != null)
+        assertTrue(liveChannel != null)
+        assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, liveChannel!!.importance)
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, sceneChannel!!.lockscreenVisibility)
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, liveChannel.lockscreenVisibility)
+    }
+
+    @Test
+    fun notificationIdFor_isDeterministicPositiveAndNeverCollidesWithSummaryId() {
+        val sampleIds = listOf("ACTOR_a_1", "STUDIO_b_2", "LIVE_MODEL_c_s1", "", "TEST_123")
+        sampleIds.forEach { raw ->
+            val id = com.example.data.util.SceneNotificationHelper.notificationIdFor(raw)
+            assertTrue("ID must be positive for $raw", id > 0)
+            assertTrue(
+                "ID must never equal SUMMARY_NOTIFICATION_ID",
+                id != com.example.data.util.SceneNotificationHelper.SUMMARY_NOTIFICATION_ID
+            )
+            assertEquals(id, com.example.data.util.SceneNotificationHelper.notificationIdFor(raw))
+        }
+    }
+
+    @Test
+    fun promoteDueUpcomingReleases_refreshesLatestStudioLogoAndBgColor() = runTest {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.AppDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val repo = com.example.data.repository.GoonyRepository(db)
+            val studioName = "Fresh Studio"
+            val sourceKey = NotificationSyncEngine.studioBaselineKey(studioName)
+            repo.insertStudio(
+                com.example.data.local.entity.StudioEntity(
+                    id = "st-1",
+                    name = studioName,
+                    logoUrl = "https://cdn.example.com/new-logo.png",
+                    logoBgColor = "#123456"
+                )
+            )
+            repo.upsertAllPendingUpcoming(
+                listOf(
+                    com.example.data.local.entity.PendingUpcomingReleaseEntity(
+                        id = "STUDIO_fresh_studio_scene-99",
+                        sourceKey = sourceKey,
+                        sourceType = "STUDIO",
+                        sourceId = "st-1",
+                        sourceName = studioName,
+                        sourceImageUrl = "https://cdn.example.com/old-logo.png",
+                        sceneId = "scene-99",
+                        sceneTitle = "Release Day Scene",
+                        sceneDate = "2026-11-19",
+                        releaseDateKey = 20261119,
+                        studioId = "st-1",
+                        studioName = studioName,
+                        studioLogo = "https://cdn.example.com/old-logo.png",
+                        studioBgColorHex = "#000000"
+                    )
+                )
+            )
+
+            val pendingAlerts = mutableListOf<com.example.data.util.PendingSystemNotification>()
+            val promoted = NotificationSyncEngine.promoteDueUpcomingReleases(
+                context = context,
+                repository = repo,
+                settings = com.example.data.local.entity.SettingsEntity(),
+                todayDateKey = 20261119,
+                pendingAlertsOut = pendingAlerts
+            )
+
+            assertEquals(1, promoted)
+            assertEquals(1, pendingAlerts.size)
+            assertEquals("https://cdn.example.com/new-logo.png", pendingAlerts.first().notification.sourceImageUrl)
+            assertEquals("https://cdn.example.com/new-logo.png", pendingAlerts.first().notification.studioLogo)
+            assertEquals("#123456", pendingAlerts.first().studioBgColorHex)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun pruneOldNotifications_keepsOnlyNewestEntries() = runTest {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.AppDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val repo = com.example.data.repository.GoonyRepository(db)
+            for (i in 1..5) {
+                repo.insertNotification(
+                    com.example.data.local.entity.NotificationEntity(
+                        id = "notif_$i",
+                        sceneId = "scene_$i",
+                        sceneTitle = "Scene $i",
+                        sourceType = "ACTOR",
+                        sourceId = "actor_1",
+                        sourceName = "Actor One",
+                        createdAt = i * 1_000L
+                    )
+                )
+            }
+
+            repo.pruneOldNotifications(keepCount = 3)
+
+            assertEquals(null, repo.getNotificationById("notif_1"))
+            assertEquals(null, repo.getNotificationById("notif_2"))
+            assertTrue(repo.getNotificationById("notif_3") != null)
+            assertTrue(repo.getNotificationById("notif_4") != null)
+            assertTrue(repo.getNotificationById("notif_5") != null)
+        } finally {
+            db.close()
+        }
+    }
 }

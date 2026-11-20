@@ -102,11 +102,11 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications WHERE sceneId = :sceneId ORDER BY createdAt DESC LIMIT 1")
     suspend fun getNotificationBySceneId(sceneId: String): NotificationEntity?
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertNotification(notification: NotificationEntity): Long
+    @Query("SELECT id FROM notifications WHERE sceneId = :sceneId")
+    suspend fun getNotificationIdsForScene(sceneId: String): List<String>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertNotifications(notifications: List<NotificationEntity>): List<Long>
+    suspend fun insertNotification(notification: NotificationEntity): Long
 
     @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
     suspend fun markAsRead(id: String)
@@ -125,6 +125,9 @@ interface NotificationDao {
 
     @Query("DELETE FROM notifications")
     suspend fun clearAllNotifications()
+
+    @Query("DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY createdAt DESC LIMIT :keepCount)")
+    suspend fun pruneOldNotifications(keepCount: Int)
 }
 
 @Dao
@@ -132,38 +135,20 @@ interface SavedCatalogBaselineDao {
     @Query("SELECT * FROM saved_catalog_baselines WHERE sourceKey = :sourceKey LIMIT 1")
     suspend fun getBaselineByKey(sourceKey: String): SavedCatalogBaselineEntity?
 
-    @Query("SELECT * FROM saved_catalog_baselines")
-    suspend fun getAllBaselinesOnce(): List<SavedCatalogBaselineEntity>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBaseline(baseline: SavedCatalogBaselineEntity)
 
     @Query("DELETE FROM saved_catalog_baselines WHERE sourceKey = :sourceKey")
     suspend fun deleteBaselineByKey(sourceKey: String)
-
-    @Query("DELETE FROM saved_catalog_baselines")
-    suspend fun deleteAllBaselines()
 }
 
 @Dao
 interface PendingUpcomingReleaseDao {
-    @Query("SELECT * FROM pending_upcoming_releases ORDER BY releaseDateKey ASC, discoveredAt ASC")
-    suspend fun getAllOnce(): List<PendingUpcomingReleaseEntity>
-
-    @Query("SELECT * FROM pending_upcoming_releases ORDER BY releaseDateKey ASC, discoveredAt ASC")
-    fun getAllFlow(): Flow<List<PendingUpcomingReleaseEntity>>
-
     @Query("SELECT * FROM pending_upcoming_releases WHERE sourceKey = :sourceKey")
     suspend fun getBySourceKey(sourceKey: String): List<PendingUpcomingReleaseEntity>
 
-    @Query("SELECT sceneId FROM pending_upcoming_releases WHERE sourceKey = :sourceKey")
-    suspend fun getSceneIdsForSourceKey(sourceKey: String): List<String>
-
     @Query("SELECT * FROM pending_upcoming_releases WHERE releaseDateKey <= :todayDateKey ORDER BY releaseDateKey ASC, discoveredAt ASC")
     suspend fun getDueReleases(todayDateKey: Int): List<PendingUpcomingReleaseEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(item: PendingUpcomingReleaseEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<PendingUpcomingReleaseEntity>)
@@ -173,7 +158,4 @@ interface PendingUpcomingReleaseDao {
 
     @Query("DELETE FROM pending_upcoming_releases WHERE sourceKey = :sourceKey")
     suspend fun deleteBySourceKey(sourceKey: String)
-
-    @Query("DELETE FROM pending_upcoming_releases")
-    suspend fun deleteAll()
 }

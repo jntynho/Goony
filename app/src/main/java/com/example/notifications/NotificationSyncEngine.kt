@@ -36,6 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 data class FullNotificationSyncResult(
     val newNotificationsCount: Int,
@@ -57,12 +58,28 @@ object NotificationSyncEngine {
     private const val KEY_SAVED_MODELS_JSON = "saved_models_json"
     private const val LIVE_NOTIF_PREFS = "cb_live_notif_prefs"
     private const val MIN_SYNC_COOLDOWN_MS = 20_000L
+    internal const val MAX_STORED_NOTIFICATIONS = 250
+
+    private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val SAFE_FILENAME_REGEX = Regex("[^a-zA-Z0-9_-]")
 
     private val fullSyncMutex = Mutex()
     private val liveModelCheckMutex = Mutex()
+    private val sourceMutexes = ConcurrentHashMap<String, Mutex>()
+
+    private fun sourceMutexFor(sourceKey: String): Mutex =
+        sourceMutexes.computeIfAbsent(sourceKey) { Mutex() }
+
+    private fun shouldRedactLockScreen(settings: SettingsEntity): Boolean =
+        settings.betaTestPrivacy || settings.isPasscodeEnabled
 
     @Volatile
     private var lastCompletedFullSyncMs: Long = 0L
+
+    fun markRecentSyncActivity(timestampMs: Long = System.currentTimeMillis()) {
+        lastCompletedFullSyncMs = timestampMs
+    }
 
     fun actorBaselineKey(actorName: String): String =
         "ACTOR:${cleanPerformerName(actorName).ifBlank { actorName.trim() }.lowercase()}"
@@ -91,7 +108,7 @@ object NotificationSyncEngine {
             clean.startsWith("pornhub", ignoreCase = true) ||
             clean.startsWith("http", ignoreCase = true)
         ) return false
-        return clean.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) ||
+        return clean.matches(UUID_REGEX) ||
             clean.length >= 32
     }
 
@@ -424,7 +441,7 @@ object NotificationSyncEngine {
         }
 
         val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
-        val (liveNew, updatedLiveModels) = syncSavedLiveModels(
+        val (liveNew, updatedLiveModels, anyLiveDeterminate) = syncSavedLiveModels(
             context = appContext,
             repository = repository,
             settings = settings,
@@ -432,7 +449,7 @@ object NotificationSyncEngine {
             pendingAlertsOut = pendingSystemNotifications
         )
         totalNew += liveNew
-        if (updatedLiveModels != null) anyStepSucceeded = true
+        if (anyLiveDeterminate) anyStepSucceeded = true
 
         val promotedUpcomingCount = promoteDueUpcomingReleases(
             context = appContext,
@@ -443,22 +460,31 @@ object NotificationSyncEngine {
         )
         totalNew += promotedUpcomingCount
 
+        if (totalNew > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
+
         if (pendingSystemNotifications.isNotEmpty()) {
             val hidePreview = settings.blurCovers || settings.betaTestPrivacy
             SceneNotificationHelper.postNotificationBatch(
                 context = appContext,
                 items = pendingSystemNotifications.toList(),
-                hidePreviewImage = hidePreview
+                hidePreviewImage = hidePreview,
+                redactLockScreen = shouldRedactLockScreen(settings)
             )
         }
 
         val completedAt = System.currentTimeMillis()
-        lastCompletedFullSyncMs = completedAt
+        val hasAnySources = actors.isNotEmpty() || studios.isNotEmpty() || updatedLiveModels != null
+        val overallSuccess = anyStepSucceeded || !hasAnySources
+        if (overallSuccess) {
+            lastCompletedFullSyncMs = completedAt
+        }
         NotificationSyncMetadata.recordSyncCompleted(
             context = appContext,
             source = triggerSource,
             newCount = totalNew,
-            success = anyStepSucceeded || (actors.isEmpty() && studios.isEmpty() && updatedLiveModels == null),
+            success = overallSuccess,
             timestampMs = completedAt
         )
 
@@ -468,7 +494,7 @@ object NotificationSyncEngine {
             studioCatalogUpdates = studioCatalogUpdates,
             updatedLiveModels = updatedLiveModels,
             timestampMs = completedAt,
-            success = true
+            success = overallSuccess
         )
     }
 
@@ -496,14 +522,19 @@ object NotificationSyncEngine {
             sourceKeyFilter = actorBaselineKey(actor.name),
             pendingAlertsOut = pendingAlerts
         )
+        val totalInserted = maxOf(0, delta) + promoted
+        if (totalInserted > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
         if (pendingAlerts.isNotEmpty()) {
             SceneNotificationHelper.postNotificationBatch(
                 context = appContext,
                 items = pendingAlerts,
-                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
+                redactLockScreen = shouldRedactLockScreen(settings)
             )
         }
-        return (maxOf(0, delta) + promoted) to scenes
+        return totalInserted to scenes
     }
 
     suspend fun syncSingleStudio(
@@ -530,14 +561,19 @@ object NotificationSyncEngine {
             sourceKeyFilter = studioBaselineKey(studio.name),
             pendingAlertsOut = pendingAlerts
         )
+        val totalInserted = maxOf(0, delta) + promoted
+        if (totalInserted > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
         if (pendingAlerts.isNotEmpty()) {
             SceneNotificationHelper.postNotificationBatch(
                 context = appContext,
                 items = pendingAlerts,
-                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
+                redactLockScreen = shouldRedactLockScreen(settings)
             )
         }
-        return (maxOf(0, delta) + promoted) to scenes
+        return totalInserted to scenes
     }
 
     suspend fun syncSavedLiveModelsOnly(
@@ -548,13 +584,14 @@ object NotificationSyncEngine {
         val appContext = context.applicationContext
         val repository = GoonyRepository(AppDatabase.getInstance(appContext))
         val settings = repository.getSettingsOnce()
-        return syncSavedLiveModels(
+        val (newCount, updated, _) = syncSavedLiveModels(
             context = appContext,
             repository = repository,
             settings = settings,
             inMemorySaved = inMemorySaved,
             activeLiveFeed = activeLiveFeed
         )
+        return newCount to updated
     }
 
     suspend fun handleSingleModelOnlineTransition(
@@ -563,11 +600,11 @@ object NotificationSyncEngine {
         wasOnline: Boolean,
         isNowOnline: Boolean,
         emitIfTransitioned: Boolean = true
-    ): Int {
+    ): Int = liveModelCheckMutex.withLock {
         val appContext = context.applicationContext
         val repository = GoonyRepository(AppDatabase.getInstance(appContext))
         val settings = repository.getSettingsOnce()
-        return handleSavedModelOnlineTransition(
+        val inserted = handleSavedModelOnlineTransition(
             context = appContext,
             repository = repository,
             settings = settings,
@@ -576,6 +613,10 @@ object NotificationSyncEngine {
             isNowOnline = isNowOnline,
             emitIfTransitioned = emitIfTransitioned
         )
+        if (inserted > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
+        inserted
     }
 
     private suspend fun syncSavedActorInternal(
@@ -869,8 +910,8 @@ object NotificationSyncEngine {
         studioBgColorHex: String? = null,
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
         todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
-    ): Int {
-        if (fetchedScenes.isEmpty()) return 0
+    ): Int = sourceMutexFor(sourceKey).withLock {
+        if (fetchedScenes.isEmpty()) return@withLock 0
 
         fun resolveSourceImageForScene(scene: StashScene): String {
             val sceneFallbackImageUrl = if (sourceType == "ACTOR") {
@@ -886,12 +927,13 @@ object NotificationSyncEngine {
             return sourceImageUrl.ifBlank { sceneFallbackImageUrl }
         }
 
+        val cleanSourceKey = sourceName.trim().lowercase().replace(WHITESPACE_REGEX, "_")
+
         fun buildPendingEntity(
             scene: StashScene,
             releaseDateKey: Int,
             existingDiscoveredAt: Long? = null
         ): PendingUpcomingReleaseEntity {
-            val cleanSourceKey = sourceName.trim().lowercase().replace(Regex("\\s+"), "_")
             val sceneIdClean = scene.id.trim()
             val finalSourceImageUrl = resolveSourceImageForScene(scene)
             val nowMs = System.currentTimeMillis()
@@ -950,7 +992,7 @@ object NotificationSyncEngine {
                     updatedAt = System.currentTimeMillis()
                 )
             )
-            return 0
+            return@withLock 0
         }
 
         val existingPendingBySceneId = repository.getPendingUpcomingBySourceKey(sourceKey)
@@ -1019,12 +1061,12 @@ object NotificationSyncEngine {
             )
         }
 
-        if (readyToNotify.isEmpty()) return 0
+        if (readyToNotify.isEmpty()) return@withLock 0
 
         var insertedCount = 0
         val hidePreview = settings.blurCovers || settings.betaTestPrivacy
+        val redactLockScreen = shouldRedactLockScreen(settings)
         for (scene in readyToNotify.reversed()) {
-            val cleanSourceKey = sourceName.trim().lowercase().replace(Regex("\\s+"), "_")
             val sceneIdClean = scene.id.trim()
             val notificationId = "${sourceType}_${cleanSourceKey}_$sceneIdClean"
             val finalSourceImageUrl = resolveSourceImageForScene(scene)
@@ -1070,12 +1112,16 @@ object NotificationSyncEngine {
                     SceneNotificationHelper.postNotificationBatch(
                         context = context,
                         items = listOf(pending),
-                        hidePreviewImage = hidePreview
+                        hidePreviewImage = hidePreview,
+                        redactLockScreen = redactLockScreen
                     )
                 }
             }
         }
-        return insertedCount
+        if (insertedCount > 0 && pendingAlertsOut == null) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
+        insertedCount
     }
 
     internal suspend fun promoteDueUpcomingReleases(
@@ -1093,101 +1139,122 @@ object NotificationSyncEngine {
 
         val activeActorsByKey = repository.allActors.first()
             .associateBy { actorBaselineKey(it.name) }
-        val activeStudioKeys = repository.allStudios.first()
-            .map { studioBaselineKey(it.name) }
-            .toHashSet()
+        val activeStudiosByKey = repository.allStudios.first()
+            .associateBy { studioBaselineKey(it.name) }
 
         var promotedCount = 0
         val hidePreview = settings.blurCovers || settings.betaTestPrivacy
+        val redactLockScreen = shouldRedactLockScreen(settings)
         val localBatch = mutableListOf<PendingSystemNotification>()
 
         for (item in dueItems) {
-            val isActorSource = item.sourceType.equals("ACTOR", ignoreCase = true)
-            val latestActor = if (isActorSource) activeActorsByKey[item.sourceKey] else null
-            val isSourceStillSaved = when {
-                isActorSource -> latestActor != null
-                item.sourceType.equals("STUDIO", ignoreCase = true) -> item.sourceKey in activeStudioKeys
-                else -> false
-            }
-            if (!isSourceStillSaved) {
-                repository.deletePendingUpcomingById(item.id)
-                continue
-            }
-
-            if (isStudioBlocked(item.studioId, item.studioName, settings)) {
-                repository.deletePendingUpcomingById(item.id)
-                continue
-            }
-
-            val latestSourceImageUrl = if (isActorSource) {
-                latestActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: item.sourceImageUrl
-            } else {
-                item.sourceImageUrl
-            }
-
-            val notificationEntity = NotificationEntity(
-                id = item.id,
-                sceneId = item.sceneId,
-                sceneTitle = item.sceneTitle,
-                sceneCode = item.sceneCode,
-                sceneCoverUrl = item.sceneCoverUrl,
-                sceneDate = item.sceneDate,
-                studioId = item.studioId,
-                studioName = item.studioName,
-                studioLogo = item.studioLogo,
-                durationSeconds = item.durationSeconds,
-                sourceType = item.sourceType,
-                sourceId = item.sourceId,
-                sourceName = item.sourceName,
-                sourceImageUrl = latestSourceImageUrl,
-                isJavStash = item.isJavStash,
-                isRead = false,
-                createdAt = System.currentTimeMillis(),
-                sceneJson = item.sceneJson
-            )
-
-            val rowId = repository.insertNotification(notificationEntity)
-            repository.deletePendingUpcomingById(item.id)
-
-            // Mark scene as known in baseline now that its release day has arrived
-            val baseline = repository.getBaselineByKey(item.sourceKey)
-            if (baseline != null) {
-                val updatedKnown = (listOf(item.sceneId) + baseline.knownSceneIds)
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .take(300)
-                if (updatedKnown != baseline.knownSceneIds) {
-                    repository.upsertBaseline(
-                        baseline.copy(
-                            knownSceneIds = updatedKnown,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
+            sourceMutexFor(item.sourceKey).withLock {
+                val isActorSource = item.sourceType.equals("ACTOR", ignoreCase = true)
+                val isStudioSource = item.sourceType.equals("STUDIO", ignoreCase = true)
+                val latestActor = if (isActorSource) activeActorsByKey[item.sourceKey] else null
+                val latestStudio = if (isStudioSource) activeStudiosByKey[item.sourceKey] else null
+                val isSourceStillSaved = when {
+                    isActorSource -> latestActor != null
+                    isStudioSource -> latestStudio != null
+                    else -> false
                 }
-            }
+                if (!isSourceStillSaved) {
+                    repository.deletePendingUpcomingById(item.id)
+                    return@withLock
+                }
 
-            if (rowId != -1L) {
-                promotedCount++
-                val pending = PendingSystemNotification(
-                    notification = notificationEntity,
-                    actorPositionX = if (isActorSource) (latestActor?.imagePositionX ?: item.actorPositionX) else item.actorPositionX,
-                    actorPositionY = if (isActorSource) (latestActor?.imagePositionY ?: item.actorPositionY) else item.actorPositionY,
-                    actorZoom = if (isActorSource) (latestActor?.imageZoom ?: item.actorZoom) else item.actorZoom,
-                    studioBgColorHex = item.studioBgColorHex
-                )
-                if (pendingAlertsOut != null) {
-                    pendingAlertsOut.add(pending)
+                if (isStudioBlocked(item.studioId, item.studioName, settings)) {
+                    repository.deletePendingUpcomingById(item.id)
+                    return@withLock
+                }
+
+                val latestSourceImageUrl = when {
+                    isActorSource -> latestActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: item.sourceImageUrl
+                    isStudioSource -> latestStudio?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: latestStudio?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: item.sourceImageUrl
+                    else -> item.sourceImageUrl
+                }
+                val latestStudioLogo = if (isStudioSource) {
+                    latestSourceImageUrl.takeIf { it.isNotBlank() } ?: item.studioLogo
                 } else {
-                    localBatch.add(pending)
+                    item.studioLogo
+                }
+                val latestStudioBgColorHex = if (isStudioSource) {
+                    latestStudio?.logoBgColor?.takeIf { it.isNotBlank() } ?: item.studioBgColorHex
+                } else {
+                    item.studioBgColorHex
+                }
+
+                val notificationEntity = NotificationEntity(
+                    id = item.id,
+                    sceneId = item.sceneId,
+                    sceneTitle = item.sceneTitle,
+                    sceneCode = item.sceneCode,
+                    sceneCoverUrl = item.sceneCoverUrl,
+                    sceneDate = item.sceneDate,
+                    studioId = item.studioId,
+                    studioName = item.studioName,
+                    studioLogo = latestStudioLogo,
+                    durationSeconds = item.durationSeconds,
+                    sourceType = item.sourceType,
+                    sourceId = item.sourceId,
+                    sourceName = item.sourceName,
+                    sourceImageUrl = latestSourceImageUrl,
+                    isJavStash = item.isJavStash,
+                    isRead = false,
+                    createdAt = System.currentTimeMillis(),
+                    sceneJson = item.sceneJson
+                )
+
+                val rowId = repository.insertNotification(notificationEntity)
+                repository.deletePendingUpcomingById(item.id)
+
+                // Mark scene as known in baseline now that its release day has arrived
+                val baseline = repository.getBaselineByKey(item.sourceKey)
+                if (baseline != null) {
+                    val updatedKnown = (listOf(item.sceneId) + baseline.knownSceneIds)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(300)
+                    if (updatedKnown != baseline.knownSceneIds) {
+                        repository.upsertBaseline(
+                            baseline.copy(
+                                knownSceneIds = updatedKnown,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+
+                if (rowId != -1L) {
+                    promotedCount++
+                    val pending = PendingSystemNotification(
+                        notification = notificationEntity,
+                        actorPositionX = if (isActorSource) (latestActor?.imagePositionX ?: item.actorPositionX) else item.actorPositionX,
+                        actorPositionY = if (isActorSource) (latestActor?.imagePositionY ?: item.actorPositionY) else item.actorPositionY,
+                        actorZoom = if (isActorSource) (latestActor?.imageZoom ?: item.actorZoom) else item.actorZoom,
+                        studioBgColorHex = latestStudioBgColorHex
+                    )
+                    if (pendingAlertsOut != null) {
+                        pendingAlertsOut.add(pending)
+                    } else {
+                        localBatch.add(pending)
+                    }
                 }
             }
+        }
+
+        if (promotedCount > 0 && pendingAlertsOut == null) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
         }
 
         if (pendingAlertsOut == null && localBatch.isNotEmpty()) {
             SceneNotificationHelper.postNotificationBatch(
                 context = context,
                 items = localBatch,
-                hidePreviewImage = hidePreview
+                hidePreviewImage = hidePreview,
+                redactLockScreen = redactLockScreen
             )
         }
 
@@ -1201,13 +1268,13 @@ object NotificationSyncEngine {
         inMemorySaved: List<ChaturbateRoomItem>? = null,
         activeLiveFeed: List<ChaturbateRoomItem> = emptyList(),
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null
-    ): Pair<Int, List<ChaturbateRoomItem>?> = liveModelCheckMutex.withLock {
+    ): Triple<Int, List<ChaturbateRoomItem>?, Boolean> = liveModelCheckMutex.withLock {
         val saved = if (!inMemorySaved.isNullOrEmpty()) {
             inMemorySaved
         } else {
             loadSavedChaturbateModelsFromPrefs(context)
         }
-        if (saved.isEmpty()) return@withLock 0 to null
+        if (saved.isEmpty()) return@withLock Triple(0, null, false)
 
         val activeMap = activeLiveFeed.associateBy { it.username.lowercase() }
         val semaphore = Semaphore(4)
@@ -1300,27 +1367,32 @@ object NotificationSyncEngine {
                     } else {
                         0
                     }
-                    freshModel to delta
+                    Triple(freshModel, delta, isDeterminateState)
                 }
             }.awaitAll()
         }
 
+        val newNotifs = updatedList.sumOf { it.second }
+        val anyDeterminate = updatedList.any { it.third }
+        if (newNotifs > 0 && pendingAlertsOut == null) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
         if (pendingAlertsOut == null && localBatchAlerts.isNotEmpty()) {
             SceneNotificationHelper.postNotificationBatch(
                 context = context,
                 items = localBatchAlerts.toList(),
-                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
+                redactLockScreen = shouldRedactLockScreen(settings)
             )
         }
 
-        val newNotifs = updatedList.sumOf { it.second }
         val sortedUpdated = updatedList.map { it.first }.sortedWith(
             compareByDescending<ChaturbateRoomItem> { it.isOnline }
                 .thenByDescending { it.numUsers }
                 .thenByDescending { it.savedAt }
         )
         persistSavedChaturbateModels(context, sortedUpdated)
-        newNotifs to sortedUpdated
+        Triple(newNotifs, sortedUpdated, anyDeterminate)
     }
 
     private suspend fun handleSavedModelOnlineTransition(
@@ -1358,7 +1430,7 @@ object NotificationSyncEngine {
 
         val avatarsDir = File(context.applicationContext.filesDir, "chaturbate_avatars")
         var avatarUrl = model.avatarUrl.trim()
-        val safeName = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val safeName = key.replace(SAFE_FILENAME_REGEX, "_")
         val localAvatarFile = File(avatarsDir, "cb_avatar_$safeName.jpg")
         var resolvedModel = model
         if (localAvatarFile.exists() && localAvatarFile.length() > 1200L) {
@@ -1425,7 +1497,8 @@ object NotificationSyncEngine {
                 SceneNotificationHelper.postNotificationBatch(
                     context = context,
                     items = listOf(pending),
-                    hidePreviewImage = hidePreview
+                    hidePreviewImage = hidePreview,
+                    redactLockScreen = shouldRedactLockScreen(settings)
                 )
             }
             1

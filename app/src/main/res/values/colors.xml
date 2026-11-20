@@ -1,3 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="splash_blue_light">#78B0FF</color>
+    <color name="splash_blue_mid">#4554E6</color>
+    <color name="splash_blue_deep">#151D8C</color>
+    <color name="splash_rabbit_eye">#2B3BC6</color>
 </resources>

@@ -43,8 +43,8 @@ class GoonyRepository(private val db: AppDatabase) {
     val unreadNotificationsCount: Flow<Int> = db.notificationDao().getUnreadCount()
     suspend fun getNotificationById(id: String): NotificationEntity? = db.notificationDao().getNotificationById(id)
     suspend fun getNotificationBySceneId(sceneId: String): NotificationEntity? = db.notificationDao().getNotificationBySceneId(sceneId)
+    suspend fun getNotificationIdsForScene(sceneId: String): List<String> = db.notificationDao().getNotificationIdsForScene(sceneId)
     suspend fun insertNotification(notification: NotificationEntity): Long = db.notificationDao().insertNotification(notification)
-    suspend fun insertNotifications(notifications: List<NotificationEntity>): List<Long> = db.notificationDao().insertNotifications(notifications)
     suspend fun markNotificationAsRead(id: String) = db.notificationDao().markAsRead(id)
     suspend fun markSceneNotificationsAsRead(sceneId: String) = db.notificationDao().markSceneNotificationsAsRead(sceneId)
     suspend fun markAllNotificationsAsRead() = db.notificationDao().markAllAsRead()
@@ -52,39 +52,26 @@ class GoonyRepository(private val db: AppDatabase) {
         db.notificationDao().updateSourceImageUrl(id, imageUrl)
     suspend fun deleteNotificationById(id: String) = db.notificationDao().deleteNotificationById(id)
     suspend fun clearAllNotifications() = db.notificationDao().clearAllNotifications()
+    suspend fun pruneOldNotifications(keepCount: Int) = db.notificationDao().pruneOldNotifications(keepCount)
 
     suspend fun getBaselineByKey(sourceKey: String): SavedCatalogBaselineEntity? =
         db.savedCatalogBaselineDao().getBaselineByKey(sourceKey)
-    suspend fun getAllBaselinesOnce(): List<SavedCatalogBaselineEntity> =
-        db.savedCatalogBaselineDao().getAllBaselinesOnce()
     suspend fun upsertBaseline(baseline: SavedCatalogBaselineEntity) =
         db.savedCatalogBaselineDao().upsertBaseline(baseline)
     suspend fun deleteBaselineByKey(sourceKey: String) =
         db.savedCatalogBaselineDao().deleteBaselineByKey(sourceKey)
-    suspend fun deleteAllBaselines() =
-        db.savedCatalogBaselineDao().deleteAllBaselines()
 
     // Pending Upcoming Pre-Release Notifications Queue
-    val allPendingUpcomingReleases: Flow<List<PendingUpcomingReleaseEntity>> =
-        db.pendingUpcomingReleaseDao().getAllFlow()
-    suspend fun getAllPendingUpcomingOnce(): List<PendingUpcomingReleaseEntity> =
-        db.pendingUpcomingReleaseDao().getAllOnce()
     suspend fun getPendingUpcomingBySourceKey(sourceKey: String): List<PendingUpcomingReleaseEntity> =
         db.pendingUpcomingReleaseDao().getBySourceKey(sourceKey)
-    suspend fun getPendingUpcomingSceneIdsForSourceKey(sourceKey: String): List<String> =
-        db.pendingUpcomingReleaseDao().getSceneIdsForSourceKey(sourceKey)
     suspend fun getDueUpcomingReleases(todayDateKey: Int): List<PendingUpcomingReleaseEntity> =
         db.pendingUpcomingReleaseDao().getDueReleases(todayDateKey)
-    suspend fun upsertPendingUpcoming(item: PendingUpcomingReleaseEntity) =
-        db.pendingUpcomingReleaseDao().upsert(item)
     suspend fun upsertAllPendingUpcoming(items: List<PendingUpcomingReleaseEntity>) =
         db.pendingUpcomingReleaseDao().upsertAll(items)
     suspend fun deletePendingUpcomingById(id: String) =
         db.pendingUpcomingReleaseDao().deleteById(id)
     suspend fun deletePendingUpcomingBySourceKey(sourceKey: String) =
         db.pendingUpcomingReleaseDao().deleteBySourceKey(sourceKey)
-    suspend fun deleteAllPendingUpcoming() =
-        db.pendingUpcomingReleaseDao().deleteAll()
 }
 
 // Backward-compatible alias for existing components

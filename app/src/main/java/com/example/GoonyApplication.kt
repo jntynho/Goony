@@ -18,8 +18,12 @@ class GoonyApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         StashDbApiService.initialize(this)
         NotificationSyncMetadata.initialize(this)
-        SceneNotificationHelper.ensureChannelCreated(this)
-        NotificationSyncScheduler.ensurePeriodicSyncScheduled(this)
+        Thread {
+            runCatching {
+                SceneNotificationHelper.ensureChannelCreated(this)
+                NotificationSyncScheduler.ensurePeriodicSyncScheduled(this)
+            }
+        }.start()
     }
 
     override fun newImageLoader(): ImageLoader {

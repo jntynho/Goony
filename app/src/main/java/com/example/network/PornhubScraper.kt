@@ -3,6 +3,7 @@ package com.example.network
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -14,38 +15,14 @@ import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 import java.net.URLEncoder
 
-enum class PornhubSortOption(
-    val displayName: String,
-    val feedOrderParam: String,
-    val searchOrderParam: String,
-    val supportsTimeFilter: Boolean = false
-) {
-    HOTTEST("Hottest", "ht", "ht", supportsTimeFilter = false),
-    MOST_VIEWED("Most Viewed", "mv", "mv", supportsTimeFilter = true),
-    TOP_RATED("Top Rated", "tr", "tr", supportsTimeFilter = true),
-    NEWEST("Newest", "cm", "mr", supportsTimeFilter = false),
-    LONGEST("Longest", "lg", "lg", supportsTimeFilter = false)
-}
-
-enum class PornhubTimeFilter(
-    val displayName: String,
-    val apiParam: String
-) {
-    DAILY("Today", "d"),
-    WEEKLY("This Week", "w"),
-    MONTHLY("This Month", "m"),
-    ALL_TIME("All Time", "a")
-}
-
 enum class PornhubProfileSort(
     val displayName: String,
-    val orderParam: String,
-    val fallbackSearchSort: PornhubSortOption
+    val orderParam: String
 ) {
-    MOST_RECENT("Newest", "mr", PornhubSortOption.NEWEST),
-    MOST_VIEWED("Most Viewed", "mv", PornhubSortOption.MOST_VIEWED),
-    TOP_RATED("Top Rated", "tr", PornhubSortOption.TOP_RATED),
-    LONGEST("Longest", "lg", PornhubSortOption.LONGEST)
+    MOST_RECENT("Newest", "mr"),
+    MOST_VIEWED("Most Viewed", "mv"),
+    TOP_RATED("Top Rated", "tr"),
+    LONGEST("Longest", "lg")
 }
 
 data class PornhubPerformerChip(
@@ -81,6 +58,12 @@ data class PornhubPerformerSearchResult(
     val badgeType: String = "Pornstar",
     val videosCount: String = "",
     val rank: String = ""
+)
+
+data class PornhubPerformerSearchOutcome(
+    val results: List<PornhubPerformerSearchResult>,
+    val errorMessage: String? = null,
+    val isNetworkOrBlockedError: Boolean = false
 )
 
 data class CustomPornhubCatalogue(
@@ -124,14 +107,37 @@ object PornhubScraper {
     private const val BASE_URL = "https://www.pornhub.com"
     const val PORNHUB_LANDSCAPE_LOGO_URL = "https://static.cdnlogo.com/logos/p/22/pornhub_thumb.png"
     const val CUSTOM_CATALOGUE_ID_PREFIX = "PORNHUB_MODEL:"
+    const val ACTOR_PROFILE_ID_PREFIX = "ph_profile:"
+
+    fun buildActorProfilePerformerId(profileUrl: String): String {
+        val cleanUrl = profileUrl.trim().substringBefore('?').trimEnd('/')
+        return "$ACTOR_PROFILE_ID_PREFIX$cleanUrl"
+    }
+
+    fun extractActorProfileUrl(performerId: String?): String? {
+        val raw = performerId?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return when {
+            raw.startsWith(ACTOR_PROFILE_ID_PREFIX, ignoreCase = true) -> {
+                raw.substring(ACTOR_PROFILE_ID_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+            }
+            raw.contains("pornhub.com/", ignoreCase = true) -> raw
+            else -> null
+        }
+    }
+
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
     private const val AGE_COOKIES = "accessAgeDisclaimerPH=1; accessPH=1; platform=pc"
 
     private data class HtmlPageResponse(
         val html: String,
-        val finalUrl: String
+        val finalUrl: String,
+        val statusCode: Int = 200
     )
+
+    @Volatile
+    private var cachedAutocompleteToken: Pair<String, Long>? = null
 
     private val dateFormatter = ThreadLocal.withInitial {
         java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.US)
@@ -178,48 +184,136 @@ object PornhubScraper {
         return null
     }
 
-    suspend fun fetchFeed(
-        sort: PornhubSortOption = PornhubSortOption.HOTTEST,
-        timeFilter: PornhubTimeFilter = PornhubTimeFilter.WEEKLY,
-        page: Int = 1
+    private suspend fun searchProfileFallbackVideos(
+        query: String,
+        orderParam: String,
+        page: Int
     ): PornhubFeedPage = withContext(Dispatchers.IO) {
-        val timeParam = if (sort.supportsTimeFilter) "&t=${timeFilter.apiParam}" else ""
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return@withContext PornhubFeedPage(emptyList(), false)
+        val encoded = URLEncoder.encode(trimmedQuery, "UTF-8")
+        val sortParam = if (orderParam.isNotBlank()) "&o=$orderParam" else ""
         val pageParam = if (page > 1) "&page=$page" else ""
-        val url = "$BASE_URL/video?o=${sort.feedOrderParam}$timeParam$pageParam"
+        val url = "$BASE_URL/video/search?search=$encoded$sortParam$pageParam"
         fetchAndParseVideoListing(url)
     }
 
-    suspend fun searchVideos(
-        query: String,
-        sort: PornhubSortOption = PornhubSortOption.HOTTEST,
-        timeFilter: PornhubTimeFilter = PornhubTimeFilter.ALL_TIME,
-        page: Int = 1
-    ): PornhubFeedPage = withContext(Dispatchers.IO) {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty()) {
-            return@withContext fetchFeed(sort = sort, timeFilter = timeFilter, page = page)
+    private fun buildCookieHeaderForUrl(url: String): String {
+        val jarCookies = NetworkClient.getCookieHeader(url).orEmpty()
+        return when {
+            jarCookies.isBlank() -> AGE_COOKIES
+            jarCookies.contains("accessAgeDisclaimerPH", ignoreCase = true) -> jarCookies
+            else -> "$AGE_COOKIES; $jarCookies"
+        }
+    }
+
+    private fun isChallengeOrBlockedHtml(statusCode: Int, html: String): Boolean {
+        if (statusCode == 403 || statusCode == 429 || statusCode == 503) return true
+        if (html.isBlank()) return statusCode !in 200..299
+        val sample = html.take(4096)
+        return sample.contains("cf-browser-verification", ignoreCase = true) ||
+            sample.contains("Attention Required! | Cloudflare", ignoreCase = true) ||
+            (sample.contains("<title>Just a moment", ignoreCase = true))
+    }
+
+    private suspend fun getAutocompleteTokenIfNeeded(forceRefresh: Boolean = false): String? {
+        val cached = cachedAutocompleteToken
+        if (!forceRefresh && cached != null && System.currentTimeMillis() - cached.second < 10 * 60_000L) {
+            return cached.first
+        }
+        return runCatching {
+            val resp = requestHtmlWithUrl(BASE_URL)
+            if (resp.html.isBlank()) return@runCatching null
+            val metaMatch = Regex(
+                """<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            ).find(resp.html)?.groupValues?.getOrNull(1)
+            val jsMatch = Regex(
+                """(?:autocompleteToken|token)\s*[:=]\s*["']([A-Za-z0-9._-]{8,})["']"""
+            ).find(resp.html)?.groupValues?.getOrNull(1)
+            val token = (metaMatch ?: jsMatch)?.trim()?.takeIf { it.isNotBlank() }
+            if (token != null) {
+                cachedAutocompleteToken = token to System.currentTimeMillis()
+            }
+            token
+        }.getOrNull()
+    }
+
+    internal fun parseSearchSuggestionsJson(body: String): PornhubSearchSuggestions {
+        val trimmedBody = body.trim()
+        if (trimmedBody.isBlank() || (!trimmedBody.startsWith("{") && !trimmedBody.startsWith("["))) {
+            return PornhubSearchSuggestions()
         }
 
-        // Check if query is a direct Pornhub video URL or viewkey
-        val directViewKey = extractViewKey(trimmedQuery)
-        if (directViewKey != null && page == 1) {
-            val directVideoUrl = "$BASE_URL/view_video.php?viewkey=$directViewKey"
-            val directPage = fetchDirectVideoAndRelated(directVideoUrl, directViewKey)
-            if (directPage.items.isNotEmpty()) {
-                return@withContext directPage
+        val queries = mutableListOf<String>()
+        val performers = mutableListOf<Pair<String, String>>()
+        val seenPerformerKeys = HashSet<String>()
+
+        if (trimmedBody.startsWith("{")) {
+            val root = JSONObject(trimmedBody)
+
+            // 1. Parse search term queries
+            val queriesArr = root.optJSONArray("queries") ?: root.optJSONArray("results")
+            if (queriesArr != null) {
+                for (i in 0 until queriesArr.length()) {
+                    val qItem = queriesArr.optString(i).trim().ifEmpty {
+                        queriesArr.optJSONObject(i)?.optString("query")?.trim().orEmpty()
+                    }
+                    if (qItem.isNotBlank() && queries.size < 8 && queries.none { it.equals(qItem, ignoreCase = true) }) {
+                        queries.add(Parser.unescapeEntities(qItem, false))
+                    }
+                }
+            }
+
+            // 2. Parse models / pornstars / channels / users with exact category path prefixes
+            val performerArrays = listOf(
+                root.optJSONArray("models") to "/model/",
+                root.optJSONArray("pornstars") to "/pornstar/",
+                root.optJSONArray("amateurs") to "/model/",
+                root.optJSONArray("channels") to "/channels/",
+                root.optJSONArray("users") to "/users/"
+            )
+
+            for ((arr, defaultPrefix) in performerArrays) {
+                if (arr == null) continue
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i)
+                    val (rawName, slugOrUrl) = if (obj != null) {
+                        val name = obj.optString("name").trim()
+                            .ifEmpty { obj.optString("title").trim() }
+                            .ifEmpty { obj.optString("username").trim() }
+                        val target = obj.optString("url").trim()
+                            .ifEmpty { obj.optString("link").trim() }
+                            .ifEmpty { obj.optString("slug").trim() }
+                        name to target
+                    } else {
+                        val strVal = arr.optString(i).trim()
+                        strVal to ""
+                    }
+
+                    if (rawName.isBlank()) continue
+                    val cleanName = Parser.unescapeEntities(rawName, false)
+                        .replace(Regex("""\s+"""), " ")
+                        .trim()
+                    val fullProfileUrl = when {
+                        slugOrUrl.startsWith("http", ignoreCase = true) -> slugOrUrl
+                        slugOrUrl.startsWith("/") -> "$BASE_URL$slugOrUrl"
+                        slugOrUrl.isNotBlank() -> "$BASE_URL$defaultPrefix$slugOrUrl"
+                        else -> buildSlugProfileUrl(cleanName, defaultPrefix)
+                    }.substringBefore('?').trimEnd('/')
+
+                    val dedupKey = normalizePerformerLookupKey(cleanName, fullProfileUrl)
+                    if (dedupKey.isNotBlank() && performers.size < 16 && seenPerformerKeys.add(dedupKey)) {
+                        performers.add(cleanName to fullProfileUrl)
+                    }
+                }
             }
         }
 
-        val encoded = URLEncoder.encode(trimmedQuery, "UTF-8")
-        val sortParam = if (sort != PornhubSortOption.HOTTEST) "&o=${sort.searchOrderParam}" else ""
-        val timeParam = if (sort.supportsTimeFilter && timeFilter != PornhubTimeFilter.ALL_TIME) {
-            "&t=${timeFilter.apiParam}"
-        } else {
-            ""
-        }
-        val pageParam = if (page > 1) "&page=$page" else ""
-        val url = "$BASE_URL/video/search?search=$encoded$sortParam$timeParam$pageParam"
-        fetchAndParseVideoListing(url)
+        return PornhubSearchSuggestions(
+            queries = queries,
+            performers = performers
+        )
     }
 
     suspend fun fetchSearchSuggestions(query: String): PornhubSearchSuggestions = withContext(Dispatchers.IO) {
@@ -228,77 +322,33 @@ object PornhubScraper {
             return@withContext PornhubSearchSuggestions()
         }
 
-        try {
+        suspend fun requestSuggestions(token: String?): PornhubSearchSuggestions {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val url = "$BASE_URL/video/search_autocomplete?q=$encoded&orientation=straight&pornstars=true&alt=0"
+            val tokenParam = if (!token.isNullOrBlank()) "&token=${URLEncoder.encode(token, "UTF-8")}" else ""
+            val url = "$BASE_URL/video/search_autocomplete?q=$encoded&orientation=straight&pornstars=true&alt=0$tokenParam"
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "application/json, text/javascript, */*; q=0.01")
                 .header("X-Requested-With", "XMLHttpRequest")
                 .header("Referer", "$BASE_URL/")
-                .header("Cookie", AGE_COOKIES)
+                .header("Cookie", buildCookieHeaderForUrl(url))
                 .build()
 
-            val res = NetworkClient.apiClient.newCall(req).await()
+            val res = NetworkClient.okHttpClient.newCall(req).await()
             val body = res.body?.string().orEmpty().trim()
             res.close()
+            return parseSearchSuggestionsJson(body)
+        }
 
-            if (body.isBlank() || (!body.startsWith("{") && !body.startsWith("["))) {
-                return@withContext PornhubSearchSuggestions()
+        try {
+            val initial = requestSuggestions(cachedAutocompleteToken?.first)
+            if (!initial.isEmpty) return@withContext initial
+            val refreshedToken = getAutocompleteTokenIfNeeded(forceRefresh = true)
+            if (!refreshedToken.isNullOrBlank()) {
+                return@withContext requestSuggestions(refreshedToken)
             }
-
-            val queries = mutableListOf<String>()
-            val performers = mutableListOf<Pair<String, String>>()
-
-            if (body.startsWith("{")) {
-                val root = JSONObject(body)
-
-                // 1. Parse search term queries
-                val queriesArr = root.optJSONArray("queries") ?: root.optJSONArray("results")
-                if (queriesArr != null) {
-                    for (i in 0 until queriesArr.length()) {
-                        val qItem = queriesArr.optString(i).trim().ifEmpty {
-                            queriesArr.optJSONObject(i)?.optString("query")?.trim().orEmpty()
-                        }
-                        if (qItem.isNotBlank() && queries.size < 6 && queries.none { it.equals(qItem, ignoreCase = true) }) {
-                            queries.add(Parser.unescapeEntities(qItem, false))
-                        }
-                    }
-                }
-
-                // 2. Parse models / pornstars / channels
-                val performerArrays = listOfNotNull(
-                    root.optJSONArray("models") to "/pornstar/",
-                    root.optJSONArray("pornstars") to "/pornstar/",
-                    root.optJSONArray("channels") to "/channels/"
-                )
-
-                for ((arr, defaultPrefix) in performerArrays) {
-                    if (arr == null) continue
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val name = obj.optString("name").trim()
-                            .ifEmpty { obj.optString("title").trim() }
-                        val slugOrUrl = obj.optString("url").trim()
-                            .ifEmpty { obj.optString("slug").trim() }
-                        if (name.isNotBlank() && performers.size < 5 && performers.none { it.first.equals(name, ignoreCase = true) }) {
-                            val fullProfileUrl = when {
-                                slugOrUrl.startsWith("http", ignoreCase = true) -> slugOrUrl
-                                slugOrUrl.startsWith("/") -> "$BASE_URL$slugOrUrl"
-                                slugOrUrl.isNotBlank() -> "$BASE_URL$defaultPrefix$slugOrUrl"
-                                else -> buildSlugProfileUrl(name, defaultPrefix)
-                            }
-                            performers.add(Parser.unescapeEntities(name, false) to fullProfileUrl)
-                        }
-                    }
-                }
-            }
-
-            PornhubSearchSuggestions(
-                queries = queries,
-                performers = performers
-            )
+            initial
         } catch (e: Exception) {
             Log.w(TAG, "Autocomplete suggestion fetch failed: ${e.message}")
             PornhubSearchSuggestions()
@@ -341,154 +391,589 @@ object PornhubScraper {
         }
     }
 
-    suspend fun searchPerformers(query: String): List<PornhubPerformerSearchResult> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
+    suspend fun searchPerformers(query: String): List<PornhubPerformerSearchResult> {
+        return searchPerformersWithStatus(query).results
+    }
 
-        // Direct profile URL support
-        if (trimmed.contains("pornhub.com/", ignoreCase = true) &&
-            (trimmed.contains("/pornstar/", ignoreCase = true) ||
-                trimmed.contains("/model/", ignoreCase = true) ||
-                trimmed.contains("/channels/", ignoreCase = true) ||
-                trimmed.contains("/user", ignoreCase = true))
+    suspend fun searchPerformersWithStatus(query: String): PornhubPerformerSearchOutcome = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            return@withContext PornhubPerformerSearchOutcome(emptyList())
+        }
+
+        // Direct profile URL support (e.g. https://www.pornhub.com/model/comatozze)
+        val normalizedDirectInput = if (!trimmed.startsWith("http", ignoreCase = true) &&
+            trimmed.contains("pornhub.com/", ignoreCase = true)
         ) {
-            val cleanUrl = trimmed.substringBefore('?').trimEnd('/')
-            runCatching {
+            "https://$trimmed"
+        } else {
+            trimmed
+        }
+        if (normalizedDirectInput.contains("pornhub.com/", ignoreCase = true) &&
+            (normalizedDirectInput.contains("/pornstar/", ignoreCase = true) ||
+                normalizedDirectInput.contains("/model/", ignoreCase = true) ||
+                normalizedDirectInput.contains("/channels/", ignoreCase = true) ||
+                normalizedDirectInput.contains("/user", ignoreCase = true))
+        ) {
+            val cleanUrl = normalizedDirectInput.substringBefore('?').trimEnd('/')
+            val directOutcome = runCatching {
                 val pageResp = requestHtmlWithUrl(cleanUrl)
-                if (pageResp.html.isNotBlank() && !isRedirectedToGenericDirectory(pageResp.finalUrl)) {
-                    val doc = Jsoup.parse(pageResp.html, BASE_URL)
-                    val details = parseProfileDetailsFromDoc(
-                        doc = doc,
-                        fallbackName = cleanUrl.substringAfterLast('/').replace("-", " "),
-                        profileUrl = pageResp.finalUrl.substringBefore('?')
-                    )
-                    return@withContext listOf(
-                        PornhubPerformerSearchResult(
-                            name = details.name,
-                            profileUrl = details.profileUrl,
-                            avatarUrl = details.avatarUrl,
-                            badgeType = inferBadgeLabel(details.profileUrl),
-                            videosCount = details.videosCount,
-                            rank = details.rank
-                        )
+                if (isChallengeOrBlockedHtml(pageResp.statusCode, pageResp.html)) {
+                    return@runCatching PornhubPerformerSearchOutcome(
+                        results = emptyList(),
+                        errorMessage = "Pornhub blocked or rate-limited this request (HTTP ${pageResp.statusCode}). Tap Retry or try again shortly.",
+                        isNetworkOrBlockedError = true
                     )
                 }
+                if (pageResp.statusCode in 200..299 &&
+                    pageResp.html.isNotBlank() &&
+                    !isRedirectedToGenericDirectory(pageResp.finalUrl)
+                ) {
+                    val doc = Jsoup.parse(pageResp.html, BASE_URL)
+                    val isErrorPage = doc.selectFirst("#errorPage, .errorPage, div.removed") != null ||
+                        doc.title().contains("Page Not Found", ignoreCase = true)
+                    if (!isErrorPage) {
+                        val details = parseProfileDetailsFromDoc(
+                            doc = doc,
+                            fallbackName = cleanUrl.substringAfterLast('/').replace("-", " "),
+                            profileUrl = pageResp.finalUrl.substringBefore('?')
+                        )
+                        return@runCatching PornhubPerformerSearchOutcome(
+                            results = listOf(
+                                PornhubPerformerSearchResult(
+                                    name = details.name,
+                                    profileUrl = details.profileUrl,
+                                    avatarUrl = details.avatarUrl,
+                                    badgeType = inferBadgeLabel(details.profileUrl),
+                                    videosCount = details.videosCount,
+                                    rank = details.rank
+                                )
+                            )
+                        )
+                    }
+                }
+                PornhubPerformerSearchOutcome(emptyList())
+            }.getOrElse { err ->
+                PornhubPerformerSearchOutcome(
+                    results = emptyList(),
+                    errorMessage = "Network error while loading profile: ${err.localizedMessage ?: "Connection failed"}",
+                    isNetworkOrBlockedError = true
+                )
+            }
+            if (directOutcome.results.isNotEmpty() || directOutcome.isNetworkOrBlockedError) {
+                return@withContext directOutcome
             }
         }
 
+        val hadNetworkOrBlockError = java.util.concurrent.atomic.AtomicBoolean(false)
+        val hadSuccessfulHttpResponse = java.util.concurrent.atomic.AtomicBoolean(false)
+
         coroutineScope {
             val directoryDeferred = async {
-                runCatching { fetchPerformerDirectorySearch(trimmed) }.getOrDefault(emptyList())
+                fetchPerformerDirectorySearchInternal(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
             }
             val suggestionsDeferred = async {
                 runCatching { fetchSearchSuggestions(trimmed) }.getOrDefault(PornhubSearchSuggestions())
             }
+            val directSlugDeferred = async {
+                probeDirectSlugProfiles(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
+            }
 
             val directoryResults = directoryDeferred.await()
             val suggestionResults = suggestionsDeferred.await()
+            val directSlugResults = directSlugDeferred.await()
 
             val merged = LinkedHashMap<String, PornhubPerformerSearchResult>()
-            for (item in directoryResults) {
+
+            fun mergeCandidate(item: PornhubPerformerSearchResult) {
                 val key = normalizePerformerLookupKey(item.name, item.profileUrl)
-                if (key.isNotBlank() && !merged.containsKey(key)) {
+                if (key.isBlank()) return
+                val existing = merged[key]
+                if (existing == null) {
                     merged[key] = item
+                } else {
+                    val preferModelUrl = item.profileUrl.contains("/model/", ignoreCase = true) &&
+                        !existing.profileUrl.contains("/model/", ignoreCase = true)
+                    val chosenUrl = if (preferModelUrl) item.profileUrl else existing.profileUrl.ifBlank { item.profileUrl }
+                    val chosenBadge = if (preferModelUrl) item.badgeType else existing.badgeType.ifBlank { item.badgeType }
+                    merged[key] = existing.copy(
+                        name = if (existing.name.contains(" ") || !item.name.contains(" ")) existing.name else item.name,
+                        profileUrl = chosenUrl,
+                        avatarUrl = existing.avatarUrl.ifBlank { item.avatarUrl },
+                        badgeType = chosenBadge,
+                        videosCount = existing.videosCount.ifBlank { item.videosCount },
+                        rank = existing.rank.ifBlank { item.rank }
+                    )
                 }
             }
 
+            // Priority merge: verified direct slug hits -> directory hits -> autocomplete suggestions
+            directSlugResults.forEach(::mergeCandidate)
+            directoryResults.forEach(::mergeCandidate)
             for ((sugName, sugUrl) in suggestionResults.performers) {
-                val key = normalizePerformerLookupKey(sugName, sugUrl)
-                if (key.isBlank()) continue
-                val existing = merged[key]
-                if (existing == null) {
-                    merged[key] = PornhubPerformerSearchResult(
+                mergeCandidate(
+                    PornhubPerformerSearchResult(
                         name = sugName,
                         profileUrl = sugUrl,
                         avatarUrl = "",
                         badgeType = inferBadgeLabel(sugUrl)
                     )
-                }
+                )
             }
 
-            // Enrich top results missing avatars by parsing video search cards' thumbnail/performer fallback only if directory returned nothing
-            merged.values.take(24)
+            val normalizedQueryKey = trimmed.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+            val hasExactHighConfidenceMatch = merged.values.any { cand ->
+                val nKey = normalizePerformerLookupKey(cand.name, cand.profileUrl)
+                val nameKey = cand.name.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+                (nKey == normalizedQueryKey || nameKey == normalizedQueryKey) &&
+                    (cand.profileUrl.contains("/model/", ignoreCase = true) || cand.profileUrl.contains("/pornstar/", ignoreCase = true))
+            }
+
+            // Video-search fallback: extract performers & uploaders from matching video cards whenever
+            // directory/slug didn't already yield a strong exact match
+            if (merged.isEmpty() || !hasExactHighConfidenceMatch) {
+                val videoExtracted = extractPerformersFromVideoSearch(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
+                videoExtracted.forEach(::mergeCandidate)
+            }
+
+            val ranked = rankPerformerSearchResults(merged.values.toList(), trimmed).take(24)
+
+            if (ranked.isEmpty()) {
+                val isBlockedOrNet = hadNetworkOrBlockError.get() && !hadSuccessfulHttpResponse.get()
+                val msg = if (isBlockedOrNet) {
+                    "Could not reach Pornhub search right now. Check your connection or paste the performer's direct URL."
+                } else {
+                    "No models or performers found for \"$trimmed\""
+                }
+                return@coroutineScope PornhubPerformerSearchOutcome(
+                    results = emptyList(),
+                    errorMessage = msg,
+                    isNetworkOrBlockedError = isBlockedOrNet
+                )
+            }
+
+            // Selectively enrich up to top 4 results missing avatars or video counts from their profile page
+            val toEnrichIndices = ranked.indices
+                .filter { idx -> ranked[idx].avatarUrl.isBlank() }
+                .take(4)
+
+            val enrichedList = if (toEnrichIndices.isEmpty()) {
+                ranked
+            } else {
+                val enrichedByIdx = toEnrichIndices.map { idx ->
+                    async {
+                        val item = ranked[idx]
+                        idx to enrichSinglePerformerResult(item)
+                    }
+                }.awaitAll().toMap()
+
+                ranked.mapIndexed { idx, item -> enrichedByIdx[idx] ?: item }
+            }
+
+            PornhubPerformerSearchOutcome(results = enrichedList)
         }
     }
 
-    private suspend fun fetchPerformerDirectorySearch(query: String): List<PornhubPerformerSearchResult> {
+    private suspend fun enrichSinglePerformerResult(item: PornhubPerformerSearchResult): PornhubPerformerSearchResult {
+        if (item.profileUrl.isBlank()) return item
+        return runCatching {
+            val resp = requestHtmlWithUrl(item.profileUrl)
+            if (resp.statusCode !in 200..299 || resp.html.isBlank() || isRedirectedToGenericDirectory(resp.finalUrl)) {
+                return@runCatching item
+            }
+            val doc = Jsoup.parse(resp.html, BASE_URL)
+            val details = parseProfileDetailsFromDoc(
+                doc = doc,
+                fallbackName = item.name,
+                profileUrl = resp.finalUrl.substringBefore('?')
+            )
+            item.copy(
+                name = details.name.ifBlank { item.name },
+                profileUrl = details.profileUrl.ifBlank { item.profileUrl },
+                avatarUrl = details.avatarUrl.ifBlank { item.avatarUrl },
+                badgeType = inferBadgeLabel(details.profileUrl),
+                videosCount = item.videosCount.ifBlank { details.videosCount },
+                rank = item.rank.ifBlank { details.rank }
+            )
+        }.getOrDefault(item)
+    }
+
+    private suspend fun probeDirectSlugProfiles(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<PornhubPerformerSearchResult> = coroutineScope {
+        val hyphenSlug = query.trim()
+            .lowercase()
+            .replace(Regex("""[^a-z0-9\s-]+"""), "")
+            .replace(Regex("""\s+"""), "-")
+            .trim('-')
+        val compactSlug = query.trim()
+            .lowercase()
+            .replace(Regex("""[^a-z0-9]+"""), "")
+        if (hyphenSlug.length < 2 && compactSlug.length < 2) return@coroutineScope emptyList()
+
+        val candidateUrls = linkedSetOf<String>().apply {
+            if (hyphenSlug.length >= 2) {
+                add("$BASE_URL/model/$hyphenSlug")
+                add("$BASE_URL/pornstar/$hyphenSlug")
+            }
+            if (compactSlug.length >= 2 && compactSlug != hyphenSlug) {
+                add("$BASE_URL/model/$compactSlug")
+                add("$BASE_URL/pornstar/$compactSlug")
+            }
+        }.toList()
+
+        candidateUrls.map { candidateUrl ->
+            async {
+                try {
+                    val resp = requestHtmlWithUrl(candidateUrl)
+                    if (isChallengeOrBlockedHtml(resp.statusCode, resp.html)) {
+                        onError()
+                        return@async null
+                    }
+                    if (resp.statusCode !in 200..299 || resp.html.isBlank() || isRedirectedToGenericDirectory(resp.finalUrl)) {
+                        onSuccess()
+                        return@async null
+                    }
+                    onSuccess()
+                    val doc = Jsoup.parse(resp.html, BASE_URL)
+                    val isErrorPage = doc.selectFirst("#errorPage, .errorPage, div.removed") != null ||
+                        doc.title().contains("Page Not Found", ignoreCase = true)
+                    if (isErrorPage) return@async null
+
+                    if (!verifyProfileIdentityOnPage(doc, resp.finalUrl, query)) {
+                        return@async null
+                    }
+                    val details = parseProfileDetailsFromDoc(
+                        doc = doc,
+                        fallbackName = query.trim(),
+                        profileUrl = resp.finalUrl.substringBefore('?')
+                    )
+                    val hasProfileEvidence = details.avatarUrl.isNotBlank() ||
+                        details.videosCount.isNotBlank() ||
+                        parseProfileVideosStrictly(doc).isNotEmpty()
+                    if (!hasProfileEvidence) return@async null
+
+                    PornhubPerformerSearchResult(
+                        name = details.name,
+                        profileUrl = details.profileUrl,
+                        avatarUrl = details.avatarUrl,
+                        badgeType = inferBadgeLabel(details.profileUrl),
+                        videosCount = details.videosCount,
+                        rank = details.rank
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Direct slug probe failed ($candidateUrl): ${e.message}")
+                    onError()
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    internal fun parsePerformerDirectoryFromHtml(
+        html: String,
+        query: String
+    ): List<PornhubPerformerSearchResult> {
+        if (html.isBlank()) return emptyList()
+        val doc = Jsoup.parse(html, BASE_URL)
+        val workingDoc = doc.clone()
+        workingDoc.select("header, #header, #headerWrapper, #headerContainer, #headerMenuContainer, nav, footer, script, style").remove()
+
+        val collected = mutableListOf<PornhubPerformerSearchResult>()
+        val seenKeys = HashSet<String>()
+
+        fun addPerformerMatch(
+            cleanName: String,
+            fullUrl: String,
+            avatar: String,
+            videosCount: String,
+            rank: String
+        ) {
+            if (cleanName.isBlank() || fullUrl.isBlank()) return
+            if (isRedirectedToGenericDirectory(fullUrl)) return
+            val key = normalizePerformerLookupKey(cleanName, fullUrl)
+            if (key.isNotBlank() && seenKeys.add(key)) {
+                collected.add(
+                    PornhubPerformerSearchResult(
+                        name = cleanName,
+                        profileUrl = fullUrl,
+                        avatarUrl = avatar,
+                        badgeType = inferBadgeLabel(fullUrl),
+                        videosCount = videosCount,
+                        rank = rank
+                    )
+                )
+            }
+        }
+
+        val cards = workingDoc.select(
+            "ul#pornstarsSearchResult li, ul#pornstarsFilterResult li, ul.pornstarList li, ul.modelList li, " +
+                "div.performerCard, li.performerCard, li.modelLi, ul.searchResultPornstars li, li[data-id], " +
+                "div.wrap:has(a[href*='/model/']), div.wrap:has(a[href*='/pornstar/'])"
+        )
+        for (card in cards) {
+            val anchor = card.selectFirst(
+                "a[href*='/model/'], a[href*='/pornstar/'], a[href*='/channels/'], a[href*='/users/'], a[href*='/user/']"
+            ) ?: continue
+            val rawHref = anchor.attr("href").trim()
+            if (rawHref.isBlank() || rawHref.contains("search?", ignoreCase = true)) continue
+            val fullUrl = when {
+                rawHref.startsWith("http", ignoreCase = true) -> rawHref
+                rawHref.startsWith("/") -> "$BASE_URL$rawHref"
+                else -> "$BASE_URL/$rawHref"
+            }.substringBefore('?').trimEnd('/')
+
+            val rawName = card.selectFirst(".performerCardName, .title a, span.title, .modelName, .pornStarName, .thumbnail-info-wrapper a")
+                ?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: anchor.attr("title").trim().takeIf { it.isNotBlank() }
+                ?: card.selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
+                ?: anchor.text().trim()
+            val cleanName = Parser.unescapeEntities(rawName, false)
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+
+            val imgEl = card.selectFirst("img")
+            val avatar = listOfNotNull(
+                imgEl?.attr("data-src"),
+                imgEl?.attr("data-thumb_url"),
+                imgEl?.attr("data-mediumthumb"),
+                imgEl?.attr("src")
+            ).map { it.trim() }
+                .firstOrNull { it.isNotBlank() && !it.startsWith("data:") && !it.contains("blank.gif") }
+                .orEmpty()
+
+            val videosCount = card.selectFirst(".videosNumber, .videoCount, span.videos")
+                ?.text()?.trim()
+                ?.replace(Regex("""\s+"""), " ")
+                .orEmpty()
+            val rank = card.selectFirst(".rank_number, .rankNumber, .rank")
+                ?.text()?.trim()
+                .orEmpty()
+
+            addPerformerMatch(cleanName, fullUrl, avatar, videosCount, rank)
+        }
+
+        // Broad anchor fallback inside stripped content in case Model cards use unexpected container wrappers
+        val queryNorm = query.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+        if (queryNorm.length >= 2) {
+            val allLinks = workingDoc.select("a[href*='/model/'], a[href*='/pornstar/'], a[href*='/channels/'], a[href*='/users/']")
+            for (anchor in allLinks) {
+                val rawHref = anchor.attr("href").trim()
+                if (rawHref.isBlank() || rawHref.contains("search?", ignoreCase = true) || rawHref.contains("view_video.php", ignoreCase = true)) {
+                    continue
+                }
+                val fullUrl = when {
+                    rawHref.startsWith("http", ignoreCase = true) -> rawHref
+                    rawHref.startsWith("/") -> "$BASE_URL$rawHref"
+                    else -> "$BASE_URL/$rawHref"
+                }.substringBefore('?').trimEnd('/')
+                if (isRedirectedToGenericDirectory(fullUrl)) continue
+
+                val slugPart = fullUrl.substringAfterLast('/').lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+                val rawText = anchor.attr("title").trim()
+                    .ifEmpty { anchor.text().trim() }
+                    .ifEmpty { anchor.selectFirst("img")?.attr("alt")?.trim().orEmpty() }
+                val cleanName = Parser.unescapeEntities(rawText, false)
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                    .ifBlank {
+                        fullUrl.substringAfterLast('/')
+                            .replace("-", " ")
+                            .replace("_", " ")
+                            .trim()
+                    }
+                val nameNorm = cleanName.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+                val matchesQuery = slugPart.contains(queryNorm) ||
+                    nameNorm.contains(queryNorm) ||
+                    (slugPart.length >= 4 && queryNorm.contains(slugPart))
+                if (!matchesQuery) continue
+
+                val imgEl = anchor.selectFirst("img") ?: anchor.parent()?.selectFirst("img")
+                val avatar = listOfNotNull(
+                    imgEl?.attr("data-src"),
+                    imgEl?.attr("data-thumb_url"),
+                    imgEl?.attr("data-mediumthumb"),
+                    imgEl?.attr("src")
+                ).map { it.trim() }
+                    .firstOrNull { it.isNotBlank() && !it.startsWith("data:") && !it.contains("blank.gif") }
+                    .orEmpty()
+
+                addPerformerMatch(cleanName, fullUrl, avatar, "", "")
+            }
+        }
+
+        return collected
+    }
+
+    internal fun extractPerformersFromVideoSearchHtml(
+        html: String,
+        query: String
+    ): List<PornhubPerformerSearchResult> {
+        if (html.isBlank() || query.trim().length < 2) return emptyList()
+        val doc = Jsoup.parse(html, BASE_URL)
+        val videoItems = parseVideoCardsFromDocument(doc, allowSidebar = false)
+        if (videoItems.isEmpty()) return emptyList()
+
+        val normQuery = query.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+        val queryTokens = query.trim().lowercase().split(Regex("""\s+""")).filter { it.length >= 2 }
+
+        data class Tally(
+            val result: PornhubPerformerSearchResult,
+            var count: Int
+        )
+        val tallies = LinkedHashMap<String, Tally>()
+
+        for (video in videoItems) {
+            for (chip in video.performers) {
+                val pUrl = chip.profileUrl?.substringBefore('?')?.trimEnd('/').orEmpty()
+                if (pUrl.isBlank() || isRedirectedToGenericDirectory(pUrl)) continue
+                val cleanName = chip.name.trim()
+                if (cleanName.isBlank() || cleanName.equals("Scene", ignoreCase = true) || cleanName.equals("PornHub", ignoreCase = true)) {
+                    continue
+                }
+                val nameNorm = cleanName.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+                val slugNorm = pUrl.substringAfterLast('/').lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+                val matches = (normQuery.length >= 2 && (nameNorm.contains(normQuery) || slugNorm.contains(normQuery))) ||
+                    (queryTokens.size >= 2 && queryTokens.all { tok -> cleanName.lowercase().contains(tok) || slugNorm.contains(tok) })
+                if (!matches) continue
+
+                val key = normalizePerformerLookupKey(cleanName, pUrl)
+                val existing = tallies[key]
+                if (existing == null) {
+                    tallies[key] = Tally(
+                        result = PornhubPerformerSearchResult(
+                            name = cleanName,
+                            profileUrl = pUrl,
+                            avatarUrl = chip.avatarUrl.orEmpty(),
+                            badgeType = inferBadgeLabel(pUrl)
+                        ),
+                        count = 1
+                    )
+                } else {
+                    existing.count += 1
+                }
+            }
+        }
+
+        return tallies.values
+            .sortedByDescending { it.count }
+            .map { it.result }
+    }
+
+    internal fun rankPerformerSearchResults(
+        results: List<PornhubPerformerSearchResult>,
+        query: String
+    ): List<PornhubPerformerSearchResult> {
+        val normQuery = query.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+        if (normQuery.isEmpty() || results.size <= 1) return results
+
+        return results.sortedByDescending { item ->
+            val normName = item.name.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+            val normSlug = item.profileUrl.substringBefore('?').trimEnd('/').substringAfterLast('/')
+                .lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+
+            val matchScore = when {
+                normName == normQuery || normSlug == normQuery -> 1000
+                normName.startsWith(normQuery) || normSlug.startsWith(normQuery) -> 500
+                normName.contains(normQuery) || normSlug.contains(normQuery) -> 220
+                else -> 50
+            }
+            val profileBonus = when {
+                item.profileUrl.contains("/model/", ignoreCase = true) -> 70
+                item.profileUrl.contains("/pornstar/", ignoreCase = true) -> 65
+                item.profileUrl.contains("/channels/", ignoreCase = true) -> 40
+                else -> 20
+            }
+            val avatarBonus = if (item.avatarUrl.isNotBlank()) 30 else 0
+            val countBonus = if (item.videosCount.isNotBlank()) 10 else 0
+
+            matchScore + profileBonus + avatarBonus + countBonus
+        }
+    }
+
+    private suspend fun extractPerformersFromVideoSearch(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<PornhubPerformerSearchResult> {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val searchUrl = "$BASE_URL/video/search?search=$encoded"
+            val resp = requestHtmlWithUrl(searchUrl)
+            if (isChallengeOrBlockedHtml(resp.statusCode, resp.html)) {
+                onError()
+                emptyList()
+            } else if (resp.statusCode in 200..299 && resp.html.isNotBlank()) {
+                onSuccess()
+                extractPerformersFromVideoSearchHtml(resp.html, query)
+            } else {
+                onError()
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Video search performer extraction failed: ${e.message}")
+            onError()
+            emptyList()
+        }
+    }
+
+    private suspend fun fetchPerformerDirectorySearchInternal(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<PornhubPerformerSearchResult> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val searchUrls = listOf(
             "$BASE_URL/pornstars/search?search=$encoded",
-            "$BASE_URL/models/search?search=$encoded"
+            "$BASE_URL/pornstars?search=$encoded",
+            "$BASE_URL/user/search?username=$encoded"
         )
         val collected = mutableListOf<PornhubPerformerSearchResult>()
         val seenKeys = HashSet<String>()
+        val normQuery = query.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "")
 
         for (url in searchUrls) {
             try {
                 val resp = requestHtmlWithUrl(url)
-                if (resp.html.isBlank()) continue
-                val doc = Jsoup.parse(resp.html, BASE_URL)
-                val cards = doc.select(
-                    "ul#pornstarsSearchResult li, ul.pornstarList li, div.performerCard, li.performerCard, li.modelLi, ul.searchResultPornstars li, li[data-id]"
-                )
-                for (card in cards) {
-                    val anchor = card.selectFirst(
-                        "a[href*='/pornstar/'], a[href*='/model/'], a[href*='/channels/'], a[href*='/user/']"
-                    ) ?: continue
-                    val rawHref = anchor.attr("href").trim()
-                    if (rawHref.isBlank() || rawHref.contains("search?", ignoreCase = true)) continue
-                    val fullUrl = when {
-                        rawHref.startsWith("http", ignoreCase = true) -> rawHref
-                        rawHref.startsWith("/") -> "$BASE_URL$rawHref"
-                        else -> "$BASE_URL/$rawHref"
-                    }.substringBefore('?').trimEnd('/')
-
-                    val rawName = card.selectFirst(".performerCardName, .title a, span.title, .modelName, .pornStarName")
-                        ?.text()?.trim()
-                        ?.takeIf { it.isNotBlank() }
-                        ?: anchor.attr("title").trim().takeIf { it.isNotBlank() }
-                        ?: card.selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
-                        ?: anchor.text().trim()
-                    val cleanName = Parser.unescapeEntities(rawName, false)
-                        .replace(Regex("""\s+"""), " ")
-                        .trim()
-                    if (cleanName.isBlank()) continue
-
-                    val imgEl = card.selectFirst("img")
-                    val avatar = listOfNotNull(
-                        imgEl?.attr("data-src"),
-                        imgEl?.attr("data-thumb_url"),
-                        imgEl?.attr("data-mediumthumb"),
-                        imgEl?.attr("src")
-                    ).map { it.trim() }
-                        .firstOrNull { it.isNotBlank() && !it.startsWith("data:") && !it.contains("blank.gif") }
-                        .orEmpty()
-
-                    val videosCount = card.selectFirst(".videosNumber, .videoCount, span.videos")
-                        ?.text()?.trim()
-                        ?.replace(Regex("""\s+"""), " ")
-                        .orEmpty()
-                    val rank = card.selectFirst(".rank_number, .rankNumber, .rank")
-                        ?.text()?.trim()
-                        .orEmpty()
-
-                    val key = normalizePerformerLookupKey(cleanName, fullUrl)
+                if (isChallengeOrBlockedHtml(resp.statusCode, resp.html)) {
+                    onError()
+                    continue
+                }
+                if (resp.statusCode !in 200..299 || resp.html.isBlank()) {
+                    if (resp.statusCode >= 500) onError()
+                    continue
+                }
+                onSuccess()
+                val parsed = parsePerformerDirectoryFromHtml(resp.html, query)
+                for (item in parsed) {
+                    val key = normalizePerformerLookupKey(item.name, item.profileUrl)
                     if (key.isNotBlank() && seenKeys.add(key)) {
-                        collected.add(
-                            PornhubPerformerSearchResult(
-                                name = cleanName,
-                                profileUrl = fullUrl,
-                                avatarUrl = avatar,
-                                badgeType = inferBadgeLabel(fullUrl),
-                                videosCount = videosCount,
-                                rank = rank
-                            )
-                        )
+                        collected.add(item)
                     }
                 }
-                if (collected.size >= 8) break
+                val hasExact = collected.any {
+                    normalizePerformerLookupKey(it.name, it.profileUrl) == normQuery ||
+                        it.name.lowercase().replace(Regex("""[^a-z0-9]+"""), "") == normQuery
+                }
+                if (collected.size >= 8 && hasExact) break
             } catch (e: Exception) {
                 Log.w(TAG, "Performer directory search failed ($url): ${e.message}")
+                onError()
             }
         }
         return collected
@@ -537,7 +1022,8 @@ object PornhubScraper {
             path.endsWith("/categories") ||
             path.endsWith("/channels") ||
             path.endsWith("/recommended") ||
-            path.endsWith("/Model")
+            path.endsWith("/model") ||
+            path.endsWith("/models")
     }
 
     private fun verifyProfileIdentityOnPage(
@@ -849,10 +1335,9 @@ object PornhubScraper {
             it.isNotBlank() && !it.equals("PornHub", ignoreCase = true)
         }
         if (cleanSearchName != null) {
-            val fallbackSearch = searchVideos(
+            val fallbackSearch = searchProfileFallbackVideos(
                 query = cleanSearchName,
-                sort = sort.fallbackSearchSort,
-                timeFilter = PornhubTimeFilter.ALL_TIME,
+                orderParam = sort.orderParam,
                 page = page
             )
             val relevantItems = filterSearchItemsForActorRelevance(
@@ -981,174 +1466,6 @@ object PornhubScraper {
         )
     }
 
-    suspend fun fetchRelatedVideos(
-        viewKey: String
-    ): PornhubFeedPage = withContext(Dispatchers.IO) {
-        val cleanKey = extractViewKey(viewKey) ?: viewKey.trim()
-        if (cleanKey.isBlank()) return@withContext PornhubFeedPage(emptyList(), false)
-        val videoUrl = "$BASE_URL/view_video.php?viewkey=$cleanKey"
-        try {
-            val html = requestHtml(videoUrl)
-            if (html.isBlank()) return@withContext PornhubFeedPage(emptyList(), false)
-            val doc = Jsoup.parse(html, BASE_URL)
-
-            val relatedContainers = doc.select(
-                "ul#relatedVideosCenter li.pcVideoListItem, " +
-                    "ul#recommendedVideos li.pcVideoListItem, " +
-                    "div#relatedVideosVPage li.pcVideoListItem, " +
-                    "div.relatedVideos li.pcVideoListItem"
-            )
-            val items = if (relatedContainers.isNotEmpty()) {
-                val list = mutableListOf<PornhubVideoItem>()
-                val seen = HashSet<String>()
-                for (el in relatedContainers) {
-                    val parsed = parseSingleVideoElement(el) ?: continue
-                    if (!parsed.id.equals(cleanKey, ignoreCase = true) && seen.add(parsed.id.lowercase())) {
-                        list.add(parsed)
-                    }
-                }
-                list
-            } else {
-                parseVideoCardsFromDocument(doc, allowSidebar = true)
-                    .filterNot { it.id.equals(viewKey, ignoreCase = true) }
-            }
-
-            PornhubFeedPage(
-                items = items,
-                hasNextPage = false
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch related videos for $cleanKey: ${e.message}")
-            PornhubFeedPage(emptyList(), false)
-        }
-    }
-
-    private suspend fun fetchDirectVideoAndRelated(
-        videoUrl: String,
-        viewKey: String
-    ): PornhubFeedPage = withContext(Dispatchers.IO) {
-        try {
-            val html = requestHtml(videoUrl)
-            if (html.isBlank()) return@withContext PornhubFeedPage(emptyList(), false)
-
-            val doc = Jsoup.parse(html, BASE_URL)
-
-            // Strict validation: ensure this viewkey page actually has a video player / valid metadata
-            val hasFlashvars = html.contains("flashvars_", ignoreCase = true)
-            val ogImage = doc.selectFirst("meta[property=og:image], meta[name=twitter:image]")
-                ?.attr("content")?.trim().orEmpty()
-            val h1Title = doc.selectFirst("h1.title span.inlineFree, h1.title")?.text()?.trim().orEmpty()
-
-            if (!hasFlashvars && ogImage.isBlank() && h1Title.isBlank()) {
-                return@withContext PornhubFeedPage(emptyList(), false)
-            }
-
-            val meta = VideoResolvers.extractPornhubMetadata(videoUrl)
-
-            val title = meta?.title
-                ?.takeIf { it.isNotBlank() }
-                ?: h1Title.takeIf { it.isNotBlank() }
-                ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
-                ?: return@withContext PornhubFeedPage(emptyList(), false)
-
-            val primaryCover = meta?.coverUrl
-                ?.takeIf { it.isNotBlank() }
-                ?: ogImage.takeIf { it.isNotBlank() }
-                ?: return@withContext PornhubFeedPage(emptyList(), false)
-
-            val backupCover = ogImage.takeIf { it.isNotBlank() && it != primaryCover }
-
-            // Extract all performers & channel links from the video page
-            val performerChips = mutableListOf<PornhubPerformerChip>()
-            if (!meta?.performerChips.isNullOrEmpty()) {
-                performerChips.addAll(meta!!.performerChips)
-            } else {
-                val htmlPerformerLinks = doc.select(
-                    ".pornstarsWrapper a.pstar-list-btn, a[data-mxptype=Pornstar], .pornstarsWrapper a[href*='/pornstar/'], .pornstarsWrapper a[href*='/model/'], .userInfo .usernameBadgesWrapper a, .userInfo .usernameWrap a"
-                )
-                for (link in htmlPerformerLinks) {
-                    val pName = link.text().trim()
-                        .ifEmpty { link.attr("data-mxptext").trim() }
-                        .ifEmpty { link.attr("title").trim() }
-                    val pHref = link.attr("href").trim()
-                    if (pName.isNotBlank() && performerChips.none { it.name.equals(pName, ignoreCase = true) }) {
-                        val fullHref = if (pHref.isNotBlank()) {
-                            if (pHref.startsWith("http", ignoreCase = true)) pHref else "$BASE_URL$pHref"
-                        } else {
-                            buildSlugProfileUrl(pName, "/pornstar/")
-                        }
-                        val matchingAvatar = meta?.performers?.firstOrNull {
-                            it.first.equals(pName, ignoreCase = true)
-                        }?.second
-                        performerChips.add(
-                            PornhubPerformerChip(
-                                name = Parser.unescapeEntities(pName, false),
-                                profileUrl = fullHref,
-                                avatarUrl = matchingAvatar
-                            )
-                        )
-                    }
-                }
-            }
-
-            val primaryPerformer = performerChips.firstOrNull()
-            val uploaderName = primaryPerformer?.name
-                ?: meta?.firstPerformerName?.takeIf { it.isNotBlank() }
-                ?: "Scene"
-            val uploaderHref = primaryPerformer?.profileUrl
-                ?: uploaderName.takeIf { !it.equals("Scene", ignoreCase = true) && !it.equals("PornHub", ignoreCase = true) }?.let {
-                    buildSlugProfileUrl(it, "/pornstar/")
-                }
-
-            val durationSec = doc.selectFirst("meta[property=video:duration]")?.attr("content")?.toIntOrNull()
-            val formattedDuration = if (durationSec != null && durationSec > 0) {
-                val mins = durationSec / 60
-                val secs = durationSec % 60
-                "%d:%02d".format(mins, secs)
-            } else {
-                ""
-            }
-
-            val viewsText = doc.selectFirst(".views .count, div.views span.count")?.text()?.trim().orEmpty()
-            val ratingText = doc.selectFirst(".ratingPercent .percent, span.percent")?.text()?.trim().orEmpty()
-
-            val dateMillis = meta?.uploadDateMillis
-            val formattedDate = formatMillisToCardDate(dateMillis)
-
-            val primaryItem = PornhubVideoItem(
-                id = viewKey,
-                title = Parser.unescapeEntities(title, false),
-                videoUrl = videoUrl,
-                coverUrl = primaryCover,
-                fallbackCoverUrl = backupCover,
-                previewVideoUrl = meta?.previewVideoUrl,
-                duration = formattedDuration,
-                views = viewsText,
-                rating = ratingText,
-                uploadDateText = formattedDate,
-                uploadDateMillis = dateMillis,
-                formattedDate = formattedDate,
-                studioName = "PornHub",
-                uploaderName = uploaderName,
-                uploaderUrl = uploaderHref,
-                performers = performerChips,
-                isMetadataEnriched = true
-            )
-
-            val relatedItems = parseVideoCardsFromDocument(doc, allowSidebar = true)
-                .filterNot { it.id.equals(viewKey, ignoreCase = true) }
-
-            PornhubFeedPage(
-                items = listOf(primaryItem) + relatedItems,
-                hasNextPage = false,
-                pageTitle = primaryItem.title
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch direct Pornhub video ($videoUrl): ${e.message}", e)
-            PornhubFeedPage(emptyList(), false)
-        }
-    }
-
     private suspend fun fetchAndParseVideoListing(
         url: String
     ): PornhubFeedPage {
@@ -1183,14 +1500,15 @@ object PornhubScraper {
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", "$BASE_URL/")
-            .header("Cookie", AGE_COOKIES)
+            .header("Cookie", buildCookieHeaderForUrl(url))
             .build()
 
-        val res = NetworkClient.apiClient.newCall(req).await()
+        val res = NetworkClient.okHttpClient.newCall(req).await()
         val finalUrl = res.request.url.toString()
+        val statusCode = res.code
         val body = res.body?.string().orEmpty()
         res.close()
-        return HtmlPageResponse(html = body, finalUrl = finalUrl)
+        return HtmlPageResponse(html = body, finalUrl = finalUrl, statusCode = statusCode)
     }
 
     private fun parseVideoCardsFromDocument(

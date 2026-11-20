@@ -249,32 +249,6 @@ fun LazyGridItemScope.OnlyhavenModelCard(
 }
 
 /**
- * Backward compatibility alias for OnlyhavenModelCard.
- */
-@Composable
-fun LazyGridItemScope.OnlyhavenCreatorCard(
-    creator: OnlyhavenCreator,
-    palette: VaultPalette,
-    accent: Color,
-    isLight: Boolean,
-    circleBorderColor: Color,
-    isSaved: Boolean,
-    onToggleSave: () -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) = OnlyhavenModelCard(
-    creator = creator,
-    palette = palette,
-    accent = accent,
-    isLight = isLight,
-    circleBorderColor = circleBorderColor,
-    isSaved = isSaved,
-    onToggleSave = onToggleSave,
-    onClick = onClick,
-    modifier = modifier
-)
-
-/**
  * Unified Media Grid Thumbnail Cell used across CreatorDetailsScreen and SavedCreatorsScreen.
  * Handles images, video badges, multi-attachment carousels, shimmering, and error states.
  */

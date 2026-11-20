@@ -431,5 +431,121 @@ class StudioTrailerExtractorUnitTest {
         val best = StudioTrailerExtractor.pickBestCandidate(candidates, anchor)
         assertNull(best)
     }
+
+    @Test
+    fun `extracts trailing numeric release ID and dl8 or inline trailer for NaughtyAmerica scene URLs`() {
+        val pageUrl = "https://www.naughtyamerica.com/scene/sample-scene-title-34079"
+        assertEquals("34079", StudioTrailerExtractor.extractNumericReleaseId(pageUrl))
+
+        val html = """
+            <html>
+            <head><script>console.log('analytics');</script></head>
+            <body>
+              <div class="main-player">
+                <dl8-video>
+                  <dl8-source src="https://trailers-ll.naughtyamerica.com/videos/34079/trailer_1080p.mp4" type="video/mp4" />
+                </dl8-video>
+              </div>
+              <section class="related-scenes">
+                <a href="/scene/other-scene-99999">
+                  <video src="https://trailers-ll.naughtyamerica.com/videos/99999/trailer_1080p.mp4"></video>
+                </a>
+              </section>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val anchor = StudioTrailerExtractor.buildSceneAnchor(pageUrl, "Sample Scene Title")
+        val candidates = StudioTrailerExtractor.extractFromHtmlDocument(
+            html = html,
+            pageUrl = pageUrl,
+            sceneTitle = "Sample Scene Title",
+            anchor = anchor
+        )
+        val best = StudioTrailerExtractor.pickBestCandidate(candidates, anchor)
+        assertNotNull(best)
+        assertEquals("https://trailers-ll.naughtyamerica.com/videos/34079/trailer_1080p.mp4", best!!.url)
+    }
+
+    @Test
+    fun `detects AdultEmpire storefronts jayspov and elegantangel extracts preview endpoints and recognizes m3u8-aapl streams`() {
+        val jaysUrl = "https://www.jayspov.net/1801088/sample-streaming-scene-video.html"
+        val elegantUrl = "https://www.elegantangel.com/1803000/sample-streaming-scene-video.html"
+
+        assertTrue(StudioTrailerExtractor.isAdultEmpireStyleUrl(jaysUrl))
+        assertTrue(StudioTrailerExtractor.isAdultEmpireStyleUrl(elegantUrl))
+        assertEquals("1801088", StudioTrailerExtractor.extractNumericReleaseId(jaysUrl))
+        assertEquals("1803000", StudioTrailerExtractor.extractNumericReleaseId(elegantUrl))
+        assertTrue(StudioTrailerExtractor.AGE_GATE_COOKIES.contains("ageConfirmed=true"))
+
+        val html = """
+            <html><body>
+              <a class="btn-trailer" data-href="/item/trailer/1801088">Watch Trailer</a>
+            </body></html>
+        """.trimIndent()
+        val previewUrls = StudioTrailerExtractor.extractAdultEmpirePreviewUrls(html, jaysUrl, "1801088")
+        assertTrue(previewUrls.contains("https://www.jayspov.net/item/trailer/1801088"))
+
+        val azureHls = "https://stream.adultempire.com/1801088/preview.ism/manifest(format=m3u8-aapl)"
+        assertTrue(StudioTrailerExtractor.isDirectMediaFileUrl(azureHls))
+        assertEquals("HLS", StudioTrailerExtractor.detectFormat(azureHls))
+    }
+
+    @Test
+    fun `extracts Inertia data-page trailer and fallback studio URL from ThePornDB scene pages`() {
+        val tpdbUrl = "https://theporndb.net/scenes/c0dbe6d1-2424-4d35-9a3a-dbfe4a4cb98d"
+        assertTrue(StudioTrailerExtractor.isThePornDbSceneUrl(tpdbUrl))
+
+        val html = """
+            <html>
+            <head><script>window.appReady = true;</script></head>
+            <body>
+              <div id="app" data-page="{&quot;component&quot;:&quot;Scene&quot;,&quot;props&quot;:{&quot;scene&quot;:{&quot;id&quot;:&quot;c0dbe6d1-2424-4d35-9a3a-dbfe4a4cb98d&quot;,&quot;title&quot;:&quot;Sample Scene&quot;,&quot;url&quot;:&quot;https://www.brazzers.com/video/123456/sample-scene&quot;,&quot;trailer&quot;:&quot;https://cdn.example.com/trailers/sample_1080p.mp4&quot;}}}"></div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val (trailers, studioUrl) = StudioTrailerExtractor.extractThePornDbScenePayload(html)
+        assertEquals(listOf("https://cdn.example.com/trailers/sample_1080p.mp4"), trailers)
+        assertEquals("https://www.brazzers.com/video/123456/sample-scene", studioUrl)
+
+        val candidates = StudioTrailerExtractor.extractFromHtmlDocument(html, tpdbUrl, sceneTitle = "Sample Scene")
+        val best = StudioTrailerExtractor.pickBestCandidate(candidates)
+        assertNotNull(best)
+        assertEquals("https://cdn.example.com/trailers/sample_1080p.mp4", best!!.url)
+    }
+
+    @Test
+    fun `supports MYLF and FamilyStrokes age-gate redirect detection and Cloudflare Stream trailer keys`() {
+        assertTrue(StudioTrailerExtractor.PAPER_STREET_DOMAINS.any { it.equals("mylf.com", ignoreCase = true) })
+        assertTrue(StudioTrailerExtractor.PAPER_STREET_DOMAINS.any { it.equals("familystrokes.com", ignoreCase = true) })
+        assertTrue(
+            StudioTrailerExtractor.wasRedirectedToGenericLandingPage(
+                "https://www.mylf.com/movies/sample-movie",
+                "https://www.mylf.com/age-verification"
+            )
+        )
+
+        val firebaseJson = """
+            {
+              "id": "sample-movie",
+              "title": "Sample Movie",
+              "trailerId": "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+            }
+        """.trimIndent()
+        val pageUrl = "https://www.familystrokes.com/movies/sample-movie"
+        val anchor = StudioTrailerExtractor.buildSceneAnchor(pageUrl, "Sample Movie")
+        val candidates = StudioTrailerExtractor.extractFromJsonString(
+            jsonStr = firebaseJson,
+            baseUrl = pageUrl,
+            baseKeyPath = "psm_firebase.scene_slug_match",
+            anchor = anchor
+        )
+        val best = StudioTrailerExtractor.pickBestCandidate(candidates, anchor)
+        assertNotNull(best)
+        assertEquals("https://videodelivery.net/a1b2c3d4e5f60718293a4b5c6d7e8f90/manifest/video.m3u8", best!!.url)
+        assertEquals("HLS", best.format)
+    }
 }
+
 

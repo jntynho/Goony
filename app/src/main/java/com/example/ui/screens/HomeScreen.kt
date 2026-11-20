@@ -71,7 +71,6 @@ import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 
 private val CompactLinkCardWidth = 224.dp
-val CompactLinkCardShape = RoundedCornerShape(12.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,7 +108,6 @@ fun HomeScreen(
     val isSexMexLoadingMore by viewModel.isHomeSexMexLoadingMore.collectAsStateWithLifecycle()
     val sexMexCanLoadMore by viewModel.homeSexMexCanLoadMore.collectAsStateWithLifecycle()
     val sexMexError by viewModel.homeSexMexError.collectAsStateWithLifecycle()
-    val sexMexSortMode by viewModel.homeSexMexSortMode.collectAsStateWithLifecycle()
 
     val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
     val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
@@ -517,7 +515,7 @@ fun HomeScreen(
                             catalogId == "SEXMEX_LATEST" -> {
                                 HomeCatalogCarouselSection(
                                     title = "SexMex",
-                                    subtitle = sexMexSortMode.displayName,
+                                    subtitle = "Latest",
                                     sectionTag = "home_section_sexmex",
                                     isDirectVideoSource = false,
                                     isJavStash = false,
@@ -2054,7 +2052,7 @@ fun CompactCatalogLinkCard(
     val logoConfig = remember(landscapeLogoState.configs, studioKey, parentKey) {
         landscapeLogoState.configs[studioKey]
             ?: landscapeLogoState.configs[parentKey]
-            ?: com.example.data.local.entity.StudioLogoConfig()
+            ?: com.example.data.local.entity.defaultStudioLogoConfigFor(studioKey)
     }
 
     val immediateLogoUrl = remember(
@@ -2238,7 +2236,7 @@ fun CompactCatalogLinkCard(
                     }
 
                     // Thumbnail Badges (native TopStart position)
-                    if (isDirectVideoSource || isUpcoming) {
+                    if (isDirectVideoSource) {
                         val badgeCoverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverImageAlpha
                         val badgeAlpha = (1f - menuProgress).coerceIn(0f, 1f) * badgeCoverReadyAlpha
                         Row(
@@ -2249,39 +2247,19 @@ fun CompactCatalogLinkCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isDirectVideoSource) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFFE50914))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "LIVE",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
-                            }
-                            if (isUpcoming) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.Black.copy(alpha = 0.72f))
-                                        .border(1.dp, accent.copy(alpha = 0.78f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                                        .testTag("upcoming_badge_${scene.id}")
-                                ) {
-                                    Text(
-                                        text = "UPCOMING",
-                                        color = Color.White,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.6.sp
-                                    )
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFFE50914))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "LIVE",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp
+                                )
                             }
                         }
                     }
@@ -2631,7 +2609,7 @@ fun LandscapeCardStudioLogoBadge(
 
     val intrinsic = when {
         painterState is coil.compose.AsyncImagePainter.State.Success -> painterState.painter.intrinsicSize
-        useFallback && fallbackPainter != null -> fallbackPainter.intrinsicSize
+        useFallback -> fallbackPainter?.intrinsicSize ?: androidx.compose.ui.geometry.Size.Unspecified
         else -> androidx.compose.ui.geometry.Size.Unspecified
     }
     val effectiveAspectRatio = if (intrinsic != androidx.compose.ui.geometry.Size.Unspecified && intrinsic.width > 0f && intrinsic.height > 0f) {

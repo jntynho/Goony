@@ -13,7 +13,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -115,12 +114,8 @@ object PlayerFactory {
         val url = rawUrl.trim().substringBefore("#res=")
         val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value ?: DEFAULT_UA
 
-        val httpFactory = DefaultHttpDataSource.Factory()
+        val httpFactory = OkHttpMediaDataSource.Factory(com.example.network.NetworkClient.mediaHttpClient)
             .setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(25000)
-            .setKeepPostFor302Redirects(true)
 
         val customHeaders = HashMap<String, String>()
         headers.forEach { (k, v) ->
@@ -131,9 +126,12 @@ object PlayerFactory {
             url.startsWith("file://", ignoreCase = true) ||
             url.startsWith("android.resource://", ignoreCase = true)
 
+        val isPornhubCdn = OkHttpMediaDataSource.isPornhubCdnHost(url)
+
         // Bridge session cookies from NetworkClient.inMemoryCookieJar into ExoPlayer requests
+        // (skip for Pornhub CDN hosts where cross-domain pornhub.com cookies cause HTTP 403/400)
         val hasExplicitCookie = customHeaders.keys.any { it.equals("Cookie", ignoreCase = true) }
-        if (!isLocalUri && !hasExplicitCookie) {
+        if (!isLocalUri && !isPornhubCdn && !hasExplicitCookie) {
             val jarCookies = com.example.network.NetworkClient.getCookieHeader(url)
             if (!jarCookies.isNullOrBlank()) {
                 customHeaders["Cookie"] = jarCookies
@@ -196,8 +194,7 @@ object PlayerFactory {
 
         if (url.contains("llhls.m3u8", ignoreCase = true) ||
             url.contains("mmcdn.com", ignoreCase = true) ||
-            url.contains("cb_live_", ignoreCase = true) ||
-            url.contains(".m3u8", ignoreCase = true)
+            url.contains("cb_live_", ignoreCase = true)
         ) {
             mediaItemBuilder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()

@@ -33,17 +33,6 @@ suspend fun Call.await(): Response {
 }
 
 /**
- * Redacts API keys, passwords, and sensitive query tokens for secure debug logging.
- */
-fun String?.redactSecret(): String {
-    if (this == null) return "<null>"
-    val trimmed = this.trim()
-    if (trimmed.isEmpty()) return "<empty>"
-    if (trimmed.length <= 8) return "***"
-    return trimmed.take(4) + "..." + trimmed.takeLast(4)
-}
-
-/**
  * Extracts the media file extension from a URL path, safely ignoring query strings and fragments.
  */
 fun mediaExtensionOf(url: String?): String {

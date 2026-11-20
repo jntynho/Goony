@@ -1,6 +1,7 @@
 package com.example.data.util
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -13,7 +14,9 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -24,6 +27,7 @@ import com.example.network.NetworkClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 
@@ -38,25 +42,42 @@ data class PendingSystemNotification(
 object SceneNotificationHelper {
     const val CHANNEL_ID = "new_scenes_channel"
     const val CHANNEL_NAME = "New Actor & Studio Scenes"
+    const val LIVE_CHANNEL_ID = "live_models_channel"
+    const val LIVE_CHANNEL_NAME = "Live Model Alerts"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_NOTIFICATION_SCENE_ID = "extra_notification_scene_id"
+    const val EXTRA_OPEN_NOTIFICATIONS_INBOX = "extra_open_notifications_inbox"
     private const val GROUP_KEY_SCENE_ALERTS = "com.example.GOONY_SCENE_ALERTS"
-    private const val SUMMARY_NOTIFICATION_ID = 900_001
+    internal const val SUMMARY_NOTIFICATION_ID = 900_001
+    private const val PREFS_NAME = "scene_notif_helper_prefs"
+    private const val KEY_RUNTIME_PERM_REQUESTED = "runtime_post_notif_requested"
 
     fun ensureChannelCreated(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            val existing = manager.getNotificationChannel(CHANNEL_ID)
-            if (existing == null) {
-                val channel = NotificationChannel(
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val sceneChannel = NotificationChannel(
                     CHANNEL_ID,
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Alerts when saved Actors or Studios release a new scene"
                     enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
-                manager.createNotificationChannel(channel)
+                manager.createNotificationChannel(sceneChannel)
+            }
+            if (manager.getNotificationChannel(LIVE_CHANNEL_ID) == null) {
+                val liveChannel = NotificationChannel(
+                    LIVE_CHANNEL_ID,
+                    LIVE_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Time-sensitive alerts when saved Models go live"
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                }
+                manager.createNotificationChannel(liveChannel)
             }
         }
     }
@@ -72,10 +93,131 @@ object SceneNotificationHelper {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    fun hasRequestedRuntimePermission(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_RUNTIME_PERM_REQUESTED, false)
+
+    fun markRuntimePermissionRequested(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_RUNTIME_PERM_REQUESTED, true)
+            .apply()
+    }
+
+    /**
+     * Returns true when tapping an "Enable/Allow" notifications CTA should jump directly
+     * to Android System Notification Settings instead of calling RequestPermission (which
+     * silently no-ops after permanent denial on Android 13+ or below API 33).
+     */
+    fun shouldOpenSettingsForPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        val grantedRuntime = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (grantedRuntime) {
+            // Runtime permission is granted, so notifications are disabled at the channel/app level in OS Settings
+            return true
+        }
+        if (!hasRequestedRuntimePermission(context)) return false
+        val activity = findHostActivity(context) ?: return true
+        return !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+            activity,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+    }
+
+    private fun findHostActivity(context: Context): android.app.Activity? {
+        var current: Context? = context
+        while (current is android.content.ContextWrapper) {
+            if (current is android.app.Activity) return current
+            current = current.baseContext
+        }
+        return null
+    }
+
+    /**
+     * Opens this app's system notification settings screen with a safe fallback to
+     * Application Details settings on devices whose OEM skins omit the notification screen.
+     */
+    fun openAppNotificationSettings(context: Context) {
+        val notifSettingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.startActivity(notifSettingsIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!opened) {
+            runCatching {
+                val fallbackIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+            }
+        }
+    }
+
+    /**
+     * Deterministic, non-zero Android notification ID guaranteed never to collide with
+     * [SUMMARY_NOTIFICATION_ID].
+     */
+    internal fun notificationIdFor(notificationId: String): Int {
+        val positiveHash = notificationId.hashCode() and 0x7FFFFFFF
+        val candidate = if (positiveHash == 0) 1 else positiveHash
+        return if (candidate == SUMMARY_NOTIFICATION_ID) candidate + 1 else candidate
+    }
+
+    fun cancelSystemNotification(context: Context, notificationId: String) {
+        if (notificationId.isBlank()) return
+        runCatching {
+            val compatManager = NotificationManagerCompat.from(context)
+            compatManager.cancel(notificationIdFor(notificationId))
+            pruneOrphanedGroupSummary(context, compatManager)
+        }
+    }
+
+    fun cancelSystemNotifications(context: Context, notificationIds: Collection<String>) {
+        if (notificationIds.isEmpty()) return
+        runCatching {
+            val compatManager = NotificationManagerCompat.from(context)
+            notificationIds.forEach { id ->
+                if (id.isNotBlank()) {
+                    compatManager.cancel(notificationIdFor(id))
+                }
+            }
+            pruneOrphanedGroupSummary(context, compatManager)
+        }
+    }
+
+    fun cancelAllSystemNotifications(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancelAll()
+        }
+    }
+
+    private fun pruneOrphanedGroupSummary(context: Context, compatManager: NotificationManagerCompat) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val systemManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val activeGroupItems = systemManager.activeNotifications.filter { sbn ->
+            sbn.notification.group == GROUP_KEY_SCENE_ALERTS
+        }
+        val remainingChildren = activeGroupItems.count { it.id != SUMMARY_NOTIFICATION_ID }
+        if (remainingChildren == 0 && activeGroupItems.any { it.id == SUMMARY_NOTIFICATION_ID }) {
+            compatManager.cancel(SUMMARY_NOTIFICATION_ID)
+        }
+    }
+
     suspend fun postNewSceneSystemNotification(
         context: Context,
         notification: NotificationEntity,
         hidePreviewImage: Boolean = false,
+        redactLockScreen: Boolean = false,
         actorPositionX: Float = 50f,
         actorPositionY: Float = 0f,
         actorZoom: Float = 1.0f,
@@ -92,14 +234,16 @@ object SceneNotificationHelper {
                     studioBgColorHex = studioBgColorHex
                 )
             ),
-            hidePreviewImage = hidePreviewImage
+            hidePreviewImage = hidePreviewImage,
+            redactLockScreen = redactLockScreen
         )
     }
 
     suspend fun postNotificationBatch(
         context: Context,
         items: List<PendingSystemNotification>,
-        hidePreviewImage: Boolean = false
+        hidePreviewImage: Boolean = false,
+        redactLockScreen: Boolean = false
     ) {
         if (items.isEmpty()) return
         ensureChannelCreated(context)
@@ -112,6 +256,8 @@ object SceneNotificationHelper {
         } else {
             NotificationCompat.GROUP_ALERT_ALL
         }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 
         for (item in items) {
             val notification = item.notification
@@ -137,16 +283,15 @@ object SceneNotificationHelper {
                 null
             }
 
+            val osNotificationId = notificationIdFor(notification.id)
             val tapIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(EXTRA_NOTIFICATION_ID, notification.id)
                 putExtra(EXTRA_NOTIFICATION_SCENE_ID, notification.sceneId)
             }
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                notification.id.hashCode(),
+                osNotificationId,
                 tapIntent,
                 pendingFlags
             )
@@ -170,13 +315,15 @@ object SceneNotificationHelper {
                 }
             }
 
-            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            val targetChannelId = if (isLiveModelSource) LIVE_CHANNEL_ID else CHANNEL_ID
+            val builder = NotificationCompat.Builder(context, targetChannelId)
                 .setSmallIcon(R.drawable.ic_notification_bell)
                 .setContentTitle(titleText)
                 .setContentText(bodyText)
                 .setSubText(sourceLabel)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setPriority(if (isLiveModelSource) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(if (isLiveModelSource) NotificationCompat.CATEGORY_SOCIAL else NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .setGroup(GROUP_KEY_SCENE_ALERTS)
@@ -188,12 +335,23 @@ object SceneNotificationHelper {
                         .setSummaryText(sourceLabel)
                 )
 
+            if (redactLockScreen) {
+                builder.setPublicVersion(
+                    NotificationCompat.Builder(context, targetChannelId)
+                        .setSmallIcon(R.drawable.ic_notification_bell)
+                        .setContentTitle("New Update")
+                        .setContentText("Unlock to view notification details")
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .build()
+                )
+            }
+
             if (avatarBitmap != null) {
                 builder.setLargeIcon(avatarBitmap)
             }
 
             try {
-                manager.notify(notification.id.hashCode(), builder.build())
+                manager.notify(osNotificationId, builder.build())
             } catch (_: SecurityException) {
                 return
             }
@@ -202,17 +360,17 @@ object SceneNotificationHelper {
         if (useGroupSummary) {
             val summaryTapIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_NOTIFICATION_ID, items.last().notification.id)
-                putExtra(EXTRA_NOTIFICATION_SCENE_ID, items.last().notification.sceneId)
+                putExtra(EXTRA_OPEN_NOTIFICATIONS_INBOX, true)
             }
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
             val summaryPendingIntent = PendingIntent.getActivity(
                 context,
                 SUMMARY_NOTIFICATION_ID,
                 summaryTapIntent,
                 pendingFlags
             )
+
+            val hasLiveAlerts = items.any { it.notification.sourceType.equals("LIVE_MODEL", ignoreCase = true) }
+            val summaryChannelId = if (hasLiveAlerts) LIVE_CHANNEL_ID else CHANNEL_ID
 
             val inboxStyle = NotificationCompat.InboxStyle()
                 .setBigContentTitle("${items.size} new alerts")
@@ -224,18 +382,30 @@ object SceneNotificationHelper {
                 inboxStyle.setSummaryText("+${items.size - 5} more alerts")
             }
 
-            val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
+            val summaryBuilder = NotificationCompat.Builder(context, summaryChannelId)
                 .setSmallIcon(R.drawable.ic_notification_bell)
                 .setContentTitle("${items.size} new alerts")
                 .setContentText(items.joinToString(", ") { it.notification.sourceName })
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setPriority(if (hasLiveAlerts) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
                 .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(summaryPendingIntent)
                 .setGroup(GROUP_KEY_SCENE_ALERTS)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
                 .setStyle(inboxStyle)
+
+            if (redactLockScreen) {
+                summaryBuilder.setPublicVersion(
+                    NotificationCompat.Builder(context, summaryChannelId)
+                        .setSmallIcon(R.drawable.ic_notification_bell)
+                        .setContentTitle("${items.size} new updates")
+                        .setContentText("Unlock to view details")
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .build()
+                )
+            }
 
             try {
                 manager.notify(SUMMARY_NOTIFICATION_ID, summaryBuilder.build())
@@ -249,10 +419,13 @@ object SceneNotificationHelper {
         context: Context,
         rawUrl: String
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val cleanUrl = rawUrl.trim().replace("http://", "https://")
-        if (cleanUrl.isBlank()) return@withContext null
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return@withContext null
 
-        // 1. Primary path: Use global Coil ImageLoader (supports SVG studio logos via SvgDecoder, AVIF/HEIF guard, and disk cache)
+        val isLocalFile = trimmed.startsWith("file://", ignoreCase = true) || trimmed.startsWith("/")
+        val cleanUrl = if (isLocalFile) trimmed else trimmed.replace("http://", "https://")
+
+        // 1. Primary path: Use global Coil ImageLoader (supports SVG studio logos via SvgDecoder, AVIF/HEIF guard, file:// URIs, and disk cache)
         try {
             val request = coil.request.ImageRequest.Builder(context)
                 .data(cleanUrl)
@@ -274,10 +447,35 @@ object SceneNotificationHelper {
                 return@withContext bmp
             }
         } catch (_: Exception) {
-            // Fallback to direct OkHttp decode below
+            // Fallback below
         }
 
-        // 2. Fallback path: Direct OkHttp + BitmapFactory
+        // 2a. Local file fallback: decode directly from disk without passing file:// to OkHttp
+        if (isLocalFile) {
+            return@withContext runCatching {
+                val path = if (cleanUrl.startsWith("file://", ignoreCase = true)) {
+                    Uri.parse(cleanUrl).path
+                } else {
+                    cleanUrl
+                } ?: return@runCatching null
+                val file = File(path)
+                if (!file.exists()) return@runCatching null
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+                var sampleSize = 1
+                val maxDim = max(boundsOpts.outWidth, boundsOpts.outHeight)
+                while (maxDim / (sampleSize * 2) >= 192) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            }.getOrNull()
+        }
+
+        // 2b. Network fallback path: Direct OkHttp + BitmapFactory
         try {
             val request = Request.Builder()
                 .url(cleanUrl)

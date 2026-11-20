@@ -123,11 +123,6 @@ object SceneReleasePolicy {
         todayDateKey: Int = currentLocalDateKey()
     ): ReleaseStatus = classifyDate(scene.date, todayDateKey)
 
-    fun isUpcomingDate(
-        dateStr: String?,
-        todayDateKey: Int = currentLocalDateKey()
-    ): Boolean = classifyDate(dateStr, todayDateKey) == ReleaseStatus.UPCOMING
-
     fun isUpcomingScene(
         scene: StashScene,
         todayDateKey: Int = currentLocalDateKey()
@@ -149,121 +144,84 @@ object SceneReleasePolicy {
 
     /**
      * Orders scenes for Release Date / Latest feeds:
-     * 1. Released scenes (date <= today) sorted newest-first.
-     * 2. Upcoming scenes (date > today) sorted soonest-to-release first.
-     * 3. Scenes without a parseable date at the bottom, preserving original order.
+     * All dated scenes (including upcoming pre-releases) are sorted naturally newest-first,
+     * followed by scenes without a parseable date at the bottom preserving original order.
      */
     fun sortWithReleasedFirst(
         scenes: List<StashScene>,
-        todayDateKey: Int = currentLocalDateKey()
+        @Suppress("UNUSED_PARAMETER") todayDateKey: Int = currentLocalDateKey()
     ): List<StashScene> {
         if (scenes.size <= 1) return scenes
-        val released = ArrayList<IndexedValue<StashScene>>(scenes.size)
-        val upcoming = ArrayList<IndexedValue<StashScene>>()
+        val dated = ArrayList<IndexedValue<StashScene>>(scenes.size)
         val unknown = ArrayList<IndexedValue<StashScene>>()
 
         for ((index, scene) in scenes.withIndex()) {
             val key = parseDateKey(scene.date)
-            when {
-                key == null -> unknown.add(IndexedValue(index, scene))
-                key > todayDateKey -> upcoming.add(IndexedValue(index, scene))
-                else -> released.add(IndexedValue(index, scene))
+            if (key == null) {
+                unknown.add(IndexedValue(index, scene))
+            } else {
+                dated.add(IndexedValue(index, scene))
             }
         }
 
-        if (upcoming.isEmpty() && unknown.isEmpty()) {
-            // Ensure released scenes preserve strict newest-first order
-            released.sortWith(
-                compareByDescending<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: 0 }
-                    .thenBy { it.index }
-            )
-            return released.map { it.value }
-        }
-
-        released.sortWith(
+        dated.sortWith(
             compareByDescending<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: 0 }
                 .thenBy { it.index }
         )
-        upcoming.sortWith(
-            compareBy<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: Int.MAX_VALUE }
-                .thenBy { it.index }
-        )
+
+        if (unknown.isEmpty()) {
+            return dated.map { it.value }
+        }
 
         return buildList(scenes.size) {
-            released.forEach { add(it.value) }
-            upcoming.forEach { add(it.value) }
+            dated.forEach { add(it.value) }
             unknown.forEach { add(it.value) }
         }
     }
 
     /**
      * Orders scenes for Oldest-first (`Old`) Release Date feeds:
-     * 1. Released scenes (date <= today) sorted oldest-first.
-     * 2. Upcoming scenes (date > today) sorted soonest-to-release first.
-     * 3. Scenes without a parseable date at the bottom, preserving original order.
+     * All dated scenes are sorted chronologically oldest-first,
+     * followed by scenes without a parseable date at the bottom preserving original order.
      */
     fun sortWithOldestFirst(
         scenes: List<StashScene>,
-        todayDateKey: Int = currentLocalDateKey()
+        @Suppress("UNUSED_PARAMETER") todayDateKey: Int = currentLocalDateKey()
     ): List<StashScene> {
         if (scenes.size <= 1) return scenes
-        val released = ArrayList<IndexedValue<StashScene>>(scenes.size)
-        val upcoming = ArrayList<IndexedValue<StashScene>>()
+        val dated = ArrayList<IndexedValue<StashScene>>(scenes.size)
         val unknown = ArrayList<IndexedValue<StashScene>>()
 
         for ((index, scene) in scenes.withIndex()) {
             val key = parseDateKey(scene.date)
-            when {
-                key == null -> unknown.add(IndexedValue(index, scene))
-                key > todayDateKey -> upcoming.add(IndexedValue(index, scene))
-                else -> released.add(IndexedValue(index, scene))
+            if (key == null) {
+                unknown.add(IndexedValue(index, scene))
+            } else {
+                dated.add(IndexedValue(index, scene))
             }
         }
 
-        released.sortWith(
-            compareBy<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: Int.MAX_VALUE }
-                .thenBy { it.index }
-        )
-        upcoming.sortWith(
+        dated.sortWith(
             compareBy<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: Int.MAX_VALUE }
                 .thenBy { it.index }
         )
 
+        if (unknown.isEmpty()) {
+            return dated.map { it.value }
+        }
+
         return buildList(scenes.size) {
-            released.forEach { add(it.value) }
-            upcoming.forEach { add(it.value) }
+            dated.forEach { add(it.value) }
             unknown.forEach { add(it.value) }
         }
     }
 
     /**
-     * Preserves the server order among already-released / dateless scenes (e.g. Trending feeds),
-     * while pushing any pre-release upcoming scenes below them (sorted soonest-to-release first).
+     * Preserves natural server/relevance order across Trending, Popularity, and Search feeds
+     * without demoting upcoming releases to the bottom.
      */
     fun demoteUpcomingAfterReleased(
         scenes: List<StashScene>,
-        todayDateKey: Int = currentLocalDateKey()
-    ): List<StashScene> {
-        if (scenes.size <= 1) return scenes
-        val releasedOrUnknown = ArrayList<StashScene>(scenes.size)
-        val upcoming = ArrayList<IndexedValue<StashScene>>()
-
-        for ((index, scene) in scenes.withIndex()) {
-            if (isUpcomingScene(scene, todayDateKey)) {
-                upcoming.add(IndexedValue(index, scene))
-            } else {
-                releasedOrUnknown.add(scene)
-            }
-        }
-        if (upcoming.isEmpty()) return scenes
-
-        upcoming.sortWith(
-            compareBy<IndexedValue<StashScene>> { parseDateKey(it.value.date) ?: Int.MAX_VALUE }
-                .thenBy { it.index }
-        )
-        return buildList(scenes.size) {
-            addAll(releasedOrUnknown)
-            upcoming.forEach { add(it.value) }
-        }
-    }
+        @Suppress("UNUSED_PARAMETER") todayDateKey: Int = currentLocalDateKey()
+    ): List<StashScene> = scenes
 }

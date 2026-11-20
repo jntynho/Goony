@@ -12,6 +12,7 @@ import android.provider.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class BackgroundSyncState(
     val lastSyncAtMs: Long = 0L,
@@ -30,6 +31,7 @@ object NotificationSyncMetadata {
     private const val KEY_LAST_SUCCESS = "last_success"
     private const val KEY_SMART_POWER_GUARD = "smart_power_guard_enabled"
     private const val KEY_LAST_PAUSE_REASON = "last_pause_reason"
+    private const val LOW_BATTERY_THRESHOLD_PCT = 15
 
     private val _state = MutableStateFlow(BackgroundSyncState())
     val state: StateFlow<BackgroundSyncState> = _state.asStateFlow()
@@ -57,12 +59,12 @@ object NotificationSyncMetadata {
     fun setSmartPowerGuardEnabled(context: Context, enabled: Boolean) {
         initialize(context)
         val appContext = context.applicationContext
-        val current = _state.value
-        val updated = current.copy(
-            smartPowerGuardEnabled = enabled,
-            lastPauseReason = if (enabled) current.lastPauseReason else ""
-        )
-        _state.value = updated
+        _state.update { current ->
+            current.copy(
+                smartPowerGuardEnabled = enabled,
+                lastPauseReason = if (enabled) current.lastPauseReason else ""
+            )
+        }
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_SMART_POWER_GUARD, enabled)
@@ -81,14 +83,15 @@ object NotificationSyncMetadata {
         timestampMs: Long = System.currentTimeMillis()
     ) {
         initialize(context)
-        val updated = _state.value.copy(
-            lastSyncAtMs = timestampMs,
-            lastSyncSource = source,
-            lastNewCount = newCount,
-            lastSuccess = success,
-            lastPauseReason = ""
-        )
-        _state.value = updated
+        _state.update { current ->
+            current.copy(
+                lastSyncAtMs = timestampMs,
+                lastSyncSource = source,
+                lastNewCount = newCount,
+                lastSuccess = success,
+                lastPauseReason = ""
+            )
+        }
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -106,12 +109,13 @@ object NotificationSyncMetadata {
         reason: String
     ) {
         initialize(context)
-        val updated = _state.value.copy(
-            lastSyncSource = source,
-            lastSuccess = true,
-            lastPauseReason = reason
-        )
-        _state.value = updated
+        _state.update { current ->
+            current.copy(
+                lastSyncSource = source,
+                lastSuccess = true,
+                lastPauseReason = reason
+            )
+        }
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -152,7 +156,18 @@ object NotificationSyncMetadata {
             } else {
                 false
             }
-            if (!isCharging && (batteryLowFlag || (level >= 0 && scale > 0 && (level * 100 / scale) <= 15))) {
+            if (!isCharging && (batteryLowFlag || (level >= 0 && scale > 0 && (level * 100 / scale) <= LOW_BATTERY_THRESHOLD_PCT))) {
+                return "Low battery"
+            }
+        } else {
+            val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val isCharging = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { bm?.isCharging == true }.getOrDefault(false)
+            } else {
+                false
+            }
+            val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1 }.getOrDefault(-1)
+            if (!isCharging && pct in 0..LOW_BATTERY_THRESHOLD_PCT) {
                 return "Low battery"
             }
         }

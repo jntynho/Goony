@@ -556,15 +556,6 @@ fun SavedCreatorsScreen(
     }
 }
 
-/**
- * Modern alias for SavedCreatorsScreen.
- */
-@Composable
-fun SavedModelsScreen(
-    viewModel: MainViewModel,
-    modifier: Modifier = Modifier
-) = SavedCreatorsScreen(viewModel = viewModel, modifier = modifier)
-
 @Composable
 fun EmptySavedState(
     itemType: String,
@@ -594,19 +585,4 @@ fun EmptySavedState(
     }
 }
 
-@Composable
-fun EmptyModelsState(accent: Color, palette: com.example.ui.theme.VaultPalette, onExplore: () -> Unit) =
-    EmptySavedState(itemType = "Model", palette = palette)
-
-@Composable
-fun EmptyCreatorsState(accent: Color, palette: com.example.ui.theme.VaultPalette, onExplore: () -> Unit) =
-    EmptySavedState(itemType = "Model", palette = palette)
-
-@Composable
-fun EmptyImagesState(accent: Color, palette: com.example.ui.theme.VaultPalette, onExplore: () -> Unit) =
-    EmptySavedState(itemType = "Image", palette = palette)
-
-@Composable
-fun EmptyVideosState(accent: Color, palette: com.example.ui.theme.VaultPalette, onExplore: () -> Unit) =
-    EmptySavedState(itemType = "Video", palette = palette)
 

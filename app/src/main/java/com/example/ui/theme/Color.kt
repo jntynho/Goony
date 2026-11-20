@@ -76,6 +76,3 @@ open class GoonyThemePalette(
         }
     }
 }
-
-// Backward-compatible alias for existing components
-typealias VaultThemePalette = GoonyThemePalette
