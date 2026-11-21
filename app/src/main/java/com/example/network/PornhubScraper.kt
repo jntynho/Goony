@@ -19,10 +19,21 @@ enum class PornhubProfileSort(
     val displayName: String,
     val orderParam: String
 ) {
-    MOST_RECENT("Newest", "mr"),
+    MOST_RECENT("Most Recent", "mr"),
     MOST_VIEWED("Most Viewed", "mv"),
-    TOP_RATED("Top Rated", "tr"),
-    LONGEST("Longest", "lg")
+    TOP_RATED("Higher Rated", "tr"),
+    LONGEST("The Longest", "lg");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): PornhubProfileSort {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    it.orderParam.equals(clean, ignoreCase = true) ||
+                    it.displayName.equals(clean, ignoreCase = true)
+            } ?: MOST_RECENT
+        }
+    }
 }
 
 data class PornhubPerformerChip(
@@ -123,6 +134,26 @@ object PornhubScraper {
             }
             raw.contains("pornhub.com/", ignoreCase = true) -> raw
             else -> null
+        }
+    }
+
+    fun buildProfileSortPreferenceKey(profileUrl: String?, profileName: String): String {
+        val extracted = extractActorProfileUrl(profileUrl)
+            ?: profileUrl?.trim()?.takeIf { it.isNotBlank() }
+        val normalizedUrl = extracted
+            ?.substringBefore('?')
+            ?.substringBefore('#')
+            ?.replace(Regex("""/videos(/upload|/public)?$""", RegexOption.IGNORE_CASE), "")
+            ?.trimEnd('/')
+            ?.lowercase()
+            ?.removePrefix("https://")
+            ?.removePrefix("http://")
+            ?.removePrefix("www.")
+            ?.takeIf { it.isNotBlank() }
+        return if (normalizedUrl != null) {
+            "ph_sort:$normalizedUrl"
+        } else {
+            "ph_sort:name:${profileName.trim().lowercase()}"
         }
     }
 
@@ -1084,7 +1115,9 @@ object PornhubScraper {
             "ul#pornstarVideoSection li.pcVideoListItem, #pornstarVideoSection li.pcVideoListItem, .pornstarVideosVPage li.pcVideoListItem",
             "ul#claimedMostRecentVideosSection li.pcVideoListItem, #claimedMostRecentVideosSection li.pcVideoListItem",
             "ul#modelMostRecentVideosSection li.pcVideoListItem, #modelMostRecentVideosSection li.pcVideoListItem",
+            "ul#uploadedVideosSection li.pcVideoListItem, #uploadedVideosSection li.pcVideoListItem",
             "ul#showAllChanelVideos li.pcVideoListItem, #showAllChanelVideos li.pcVideoListItem, #channelsBody li.pcVideoListItem",
+            "ul#moreData li.pcVideoListItem",
             "div.videoUList li.pcVideoListItem, section.videosDP li.pcVideoListItem"
         )
 
@@ -1168,6 +1201,80 @@ object PornhubScraper {
         return if (matched.isNotEmpty()) matched else items
     }
 
+    internal fun buildProfileVideoCandidateUrls(
+        cleanBase: String,
+        profileName: String,
+        sort: PornhubProfileSort,
+        page: Int
+    ): List<String> {
+        val normalizedBase = cleanBase
+            .trim()
+            .substringBefore('?')
+            .replace(Regex("""/videos(/upload|/public)?$""", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+        val lowerBase = normalizedBase.lowercase()
+        val slug = profileName.trim().lowercase()
+            .replace(Regex("""[^a-z0-9\s-]"""), "")
+            .replace(Regex("""\s+"""), "-")
+            .trim('-')
+
+        // Always prioritize the dedicated /videos listing with explicit ?o=<orderParam>
+        // (including o=mr for Most Recent) because root profile overview pages often show
+        // featured/popular highlights instead of strict chronological or chosen sort order.
+        val baseCandidates = buildList {
+            when {
+                lowerBase.contains("/pornstar/") -> {
+                    add("$normalizedBase/videos")
+                    add(normalizedBase)
+                    add("$normalizedBase/videos/upload")
+                    if (slug.isNotEmpty()) {
+                        add("$BASE_URL/model/$slug/videos")
+                        add("$BASE_URL/model/$slug")
+                        add("$BASE_URL/channels/$slug/videos")
+                    }
+                }
+                lowerBase.contains("/model/") -> {
+                    add("$normalizedBase/videos")
+                    add(normalizedBase)
+                    add("$normalizedBase/videos/upload")
+                    if (slug.isNotEmpty()) {
+                        add("$BASE_URL/pornstar/$slug/videos")
+                        add("$BASE_URL/pornstar/$slug")
+                    }
+                }
+                lowerBase.contains("/channels/") -> {
+                    add("$normalizedBase/videos")
+                    add(normalizedBase)
+                }
+                lowerBase.contains("/user/") || lowerBase.contains("/users/") -> {
+                    add("$normalizedBase/videos/public")
+                    add("$normalizedBase/videos")
+                    add(normalizedBase)
+                }
+                else -> {
+                    add("$normalizedBase/videos")
+                    add(normalizedBase)
+                    if (slug.isNotEmpty()) {
+                        add("$BASE_URL/pornstar/$slug/videos")
+                        add("$BASE_URL/pornstar/$slug")
+                        add("$BASE_URL/model/$slug/videos")
+                        add("$BASE_URL/model/$slug")
+                        add("$BASE_URL/channels/$slug/videos")
+                    }
+                }
+            }
+        }.distinct()
+
+        val queryParams = buildList {
+            add("o=${sort.orderParam}")
+            if (page > 1) {
+                add("page=$page")
+            }
+        }
+        val queryString = queryParams.joinToString("&")
+        return baseCandidates.map { candidate -> "$candidate?$queryString" }
+    }
+
     suspend fun fetchProfileVideos(
         profileName: String,
         profileUrl: String?,
@@ -1179,85 +1286,17 @@ object PornhubScraper {
             .replace(Regex("""/videos(/upload|/public)?$""", RegexOption.IGNORE_CASE), "")
             .trimEnd('/')
 
-        val lowerBase = cleanBase.lowercase()
-        val slug = profileName.trim().lowercase()
-            .replace(Regex("""[^a-z0-9\s-]"""), "")
-            .replace(Regex("""\s+"""), "-")
-            .trim('-')
-
-        // Build candidate base paths in priority order:
-        // For Pornstars: root `/pornstar/<slug>` and `/pornstar/<slug>/videos` hold all studio + tagged scenes.
-        val baseCandidates = buildList {
-            when {
-                lowerBase.contains("/pornstar/") -> {
-                    if (page == 1 && sort == PornhubProfileSort.MOST_RECENT) {
-                        add(cleanBase)
-                        add("$cleanBase/videos")
-                    } else {
-                        add("$cleanBase/videos")
-                        add(cleanBase)
-                    }
-                    add("$cleanBase/videos/upload")
-                    if (slug.isNotEmpty()) {
-                        add("$BASE_URL/model/$slug")
-                        add("$BASE_URL/model/$slug/videos")
-                        add("$BASE_URL/channels/$slug")
-                        add("$BASE_URL/channels/$slug/videos")
-                    }
-                }
-                lowerBase.contains("/model/") -> {
-                    if (page == 1 && sort == PornhubProfileSort.MOST_RECENT) {
-                        add(cleanBase)
-                        add("$cleanBase/videos")
-                    } else {
-                        add("$cleanBase/videos")
-                        add(cleanBase)
-                    }
-                    if (slug.isNotEmpty()) {
-                        add("$BASE_URL/pornstar/$slug")
-                        add("$BASE_URL/pornstar/$slug/videos")
-                    }
-                }
-                lowerBase.contains("/channels/") -> {
-                    add("$cleanBase/videos")
-                    add(cleanBase)
-                }
-                lowerBase.contains("/user/") || lowerBase.contains("/users/") -> {
-                    add("$cleanBase/videos/public")
-                    add("$cleanBase/videos")
-                    add(cleanBase)
-                }
-                else -> {
-                    add(cleanBase)
-                    add("$cleanBase/videos")
-                    if (slug.isNotEmpty()) {
-                        add("$BASE_URL/pornstar/$slug")
-                        add("$BASE_URL/pornstar/$slug/videos")
-                        add("$BASE_URL/model/$slug")
-                        add("$BASE_URL/model/$slug/videos")
-                        add("$BASE_URL/channels/$slug/videos")
-                    }
-                }
-            }
-        }.distinct()
+        val candidateUrls = buildProfileVideoCandidateUrls(
+            cleanBase = cleanBase,
+            profileName = profileName,
+            sort = sort,
+            page = page
+        )
 
         var extractedProfileDetails: PornhubProfileDetails? = null
         var bestResult: PornhubFeedPage? = null
 
-        for (candidate in baseCandidates) {
-            val queryParams = mutableListOf<String>()
-            if (sort != PornhubProfileSort.MOST_RECENT) {
-                queryParams.add("o=${sort.orderParam}")
-            }
-            if (page > 1) {
-                queryParams.add("page=$page")
-            }
-            val fullUrl = if (queryParams.isNotEmpty()) {
-                "$candidate?${queryParams.joinToString("&")}"
-            } else {
-                candidate
-            }
-
+        for (fullUrl in candidateUrls) {
             try {
                 val pageResp = requestHtmlWithUrl(fullUrl)
                 if (pageResp.html.isBlank()) continue

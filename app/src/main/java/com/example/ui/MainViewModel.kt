@@ -90,6 +90,7 @@ sealed class ScreenState {
     ) : ScreenState()
     data class HomeActor(val performer: StashPerformer) : ScreenState()
     data class SexMexPerformer(val performer: StashPerformer) : ScreenState()
+    data class PornhubPerformer(val performer: StashPerformer) : ScreenState()
     data class HomeStudio(val studioId: String?, val studioName: String, val isJavStash: Boolean = false) : ScreenState()
     data class HomeSearchScenes(val query: String, val isJavStash: Boolean) : ScreenState()
     object Saved : ScreenState()
@@ -248,6 +249,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val onlyhavenPostsHydratedSignal = CompletableDeferred<Unit>()
     private val bookmarksHydratedSignal = CompletableDeferred<Unit>()
     private val uiPrefsHydratedSignal = CompletableDeferred<Unit>()
+    private val _isUiPrefsHydrated = MutableStateFlow(false)
+    private val _hasStartedInitialSavedCatalogsSync = MutableStateFlow(false)
+    val hasStartedInitialSavedCatalogsSync: StateFlow<Boolean> = _hasStartedInitialSavedCatalogsSync.asStateFlow()
+
+    private val _homeSkeletonBlueprint = MutableStateFlow(loadHomeSkeletonBlueprintSync())
+    val homeSkeletonBlueprint: StateFlow<List<com.example.ui.util.HomeSkeletonCatalogSlot>> =
+        _homeSkeletonBlueprint.asStateFlow()
+
+    private fun loadHomeSkeletonBlueprintSync(): List<com.example.ui.util.HomeSkeletonCatalogSlot> {
+        return runCatching {
+            val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+            com.example.ui.util.HomeSkeletonBlueprint.fromJson(
+                prefs.getString(com.example.ui.util.HomeSkeletonBlueprint.PREFS_KEY, null)
+            )
+        }.getOrElse { com.example.ui.util.HomeSkeletonBlueprint.defaultSlots() }
+    }
+
+    fun updateHomeSkeletonBlueprint(slots: List<com.example.ui.util.HomeSkeletonCatalogSlot>) {
+        val normalized = slots
+            .filter { it.catalogId.isNotBlank() }
+            .distinctBy { it.catalogId }
+            .take(com.example.ui.util.HomeSkeletonBlueprint.MAX_SLOTS)
+        if (normalized.isEmpty() || normalized == _homeSkeletonBlueprint.value) return
+        _homeSkeletonBlueprint.value = normalized
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putString(
+                        com.example.ui.util.HomeSkeletonBlueprint.PREFS_KEY,
+                        com.example.ui.util.HomeSkeletonBlueprint.toJson(normalized)
+                    )
+                    .apply()
+            }
+        }
+    }
 
     // Suppresses auto-sync triggers while applying a remote restore or smart merge
     @Volatile
@@ -568,9 +605,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val nextPageUrl: String? = null
     )
 
+    data class PornhubPerformerCacheEntry(
+        val resolvedProfileUrl: String = "",
+        val profileDetails: PornhubProfileDetails? = null,
+        val scenes: List<StashScene> = emptyList(),
+        val currentPage: Int = 1,
+        val canLoadMore: Boolean = false,
+        val sort: PornhubProfileSort = PornhubProfileSort.MOST_RECENT
+    )
+
     private val actorScreenCache = ConcurrentHashMap<String, ActorScreenCacheEntry>()
     private val studioScreenCache = ConcurrentHashMap<String, StudioScreenCacheEntry>()
     private val sexMexPerformerCache = ConcurrentHashMap<String, SexMexPerformerCacheEntry>()
+    private val pornhubPerformerCache = ConcurrentHashMap<String, PornhubPerformerCacheEntry>()
     private val resolvedSceneMetadataMap = ConcurrentHashMap<String, StashScene>()
 
     fun updateResolvedSceneMetadata(scene: StashScene) {
@@ -609,6 +656,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sexMexPerformerCache[key] = entry
     }
 
+    fun getPornhubPerformerCache(key: String): PornhubPerformerCacheEntry? = pornhubPerformerCache[key]
+
+    fun putPornhubPerformerCache(key: String, entry: PornhubPerformerCacheEntry) {
+        if (pornhubPerformerCache.size >= 36 && !pornhubPerformerCache.containsKey(key)) {
+            pornhubPerformerCache.keys.firstOrNull()?.let { pornhubPerformerCache.remove(it) }
+        }
+        pornhubPerformerCache[key] = entry
+    }
+
     private val _actorSceneSortMode = MutableStateFlow(StashSceneSortMode.RELEASE_DATE)
     val actorSceneSortMode: StateFlow<StashSceneSortMode> = _actorSceneSortMode.asStateFlow()
 
@@ -616,6 +672,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val studioSceneSortMode: StateFlow<StashSceneSortMode> = _studioSceneSortMode.asStateFlow()
 
     private val perEntitySceneSortModes = ConcurrentHashMap<String, StashSceneSortMode>()
+    private val perPornhubProfileSortModes = ConcurrentHashMap<String, PornhubProfileSort>()
+
+    fun getPornhubProfileSortMode(profileUrl: String?, profileName: String): PornhubProfileSort {
+        val key = PornhubScraper.buildProfileSortPreferenceKey(profileUrl, profileName)
+        return perPornhubProfileSortModes[key] ?: PornhubProfileSort.MOST_RECENT
+    }
+
+    fun setPornhubProfileSortMode(
+        profileUrl: String?,
+        profileName: String,
+        sort: PornhubProfileSort
+    ) {
+        val key = PornhubScraper.buildProfileSortPreferenceKey(profileUrl, profileName)
+        if (perPornhubProfileSortModes.size >= MAX_PER_ENTITY_SORT_MODES && !perPornhubProfileSortModes.containsKey(key)) {
+            perPornhubProfileSortModes.keys.firstOrNull()?.let { perPornhubProfileSortModes.remove(it) }
+        }
+        val prev = perPornhubProfileSortModes.put(key, sort)
+        if (prev != sort) {
+            persistUiPreferencesToDisk()
+            findMatchingCustomPornhubCatalogue(profileUrl, profileName)?.let { matchedCat ->
+                loadScenesForCustomPornhubCatalogue(matchedCat, forceRefresh = true)
+            }
+        }
+    }
 
     fun getActorPreferredSortMode(actorCacheKey: String): StashSceneSortMode {
         return actorScreenCache[actorCacheKey]?.sortMode
@@ -714,6 +794,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 next is ScreenState.HomeActor ||
                 previous is ScreenState.SexMexPerformer ||
                 next is ScreenState.SexMexPerformer ||
+                previous is ScreenState.PornhubPerformer ||
+                next is ScreenState.PornhubPerformer ||
                 previous is ScreenState.HomeStudio ||
                 next is ScreenState.HomeStudio ||
                 previous is ScreenState.HomeSearchScenes ||
@@ -1624,6 +1706,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map { it ?: SettingsEntity() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsEntity())
 
+    val isHomeCatalogMetadataHydrated: StateFlow<Boolean> = combine(
+        repository.settings.map { true },
+        repository.allActors.map { true },
+        repository.allStudios.map { true },
+        _isUiPrefsHydrated
+    ) { settingsReady, actorsReady, studiosReady, prefsReady ->
+        settingsReady && actorsReady && studiosReady && prefsReady
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     // Management Sort States (persisted across navigation & synced with cloud backup)
     val actorManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
     val studioManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
@@ -1679,6 +1770,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            prefs.getString("per_pornhub_profile_sorts_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val obj = JSONObject(jsonStr)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        perPornhubProfileSortModes[k] = PornhubProfileSort.fromNameOrDefault(v)
+                    }
+                }
+            }
             prefs.getString("custom_pornhub_catalogues_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
                 val arr = JSONArray(jsonStr)
                 val loadedList = mutableListOf<CustomPornhubCatalogue>()
@@ -1705,6 +1807,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error loading UI preferences", e)
         } finally {
+            _isUiPrefsHydrated.value = true
             uiPrefsHydratedSignal.complete(Unit)
         }
     }
@@ -1751,6 +1854,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
+            val phProfileSortsJson = JSONObject()
+            perPornhubProfileSortModes.entries.take(200).forEach { (k, v) ->
+                if (k.isNotBlank()) {
+                    phProfileSortsJson.put(k, v.name)
+                }
+            }
             prefs.edit()
                 .putBoolean("jav_hide_compilations", snap.javHideCompilations)
                 .putBoolean("jav_hide_vr", snap.javHideVr)
@@ -1762,6 +1871,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putString("bookmarks_sort_mode", snap.bookmarksSortMode)
                 .putString("saved_sort_option", snap.savedCreatorsSortOption)
                 .putString("per_entity_scene_sorts_json", perEntityJson.toString())
+                .putString("per_pornhub_profile_sorts_json", phProfileSortsJson.toString())
                 .putString("custom_pornhub_catalogues_json", phCataloguesArr.toString())
                 .commit()
         } catch (e: Exception) {
@@ -7109,6 +7219,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun findMatchingCustomPornhubCatalogue(
+        profileUrl: String?,
+        profileName: String
+    ): CustomPornhubCatalogue? {
+        val targetKey = PornhubScraper.buildProfileSortPreferenceKey(profileUrl, profileName)
+        val cleanName = profileName.trim()
+        return _customPornhubCatalogues.value.firstOrNull { cat ->
+            PornhubScraper.buildProfileSortPreferenceKey(cat.profileUrl, cat.modelName) == targetKey ||
+                (cleanName.isNotBlank() && cat.modelName.equals(cleanName, ignoreCase = true))
+        }
+    }
+
+    fun toggleCustomPornhubCatalogueForPerformer(
+        name: String,
+        profileUrl: String,
+        avatarUrl: String = "",
+        badgeType: String = "Pornstar"
+    ): Boolean {
+        val existing = findMatchingCustomPornhubCatalogue(profileUrl, name)
+        return if (existing != null) {
+            deleteCustomPornhubCatalogue(existing.id)
+            false
+        } else {
+            val resolvedUrl = profileUrl.trim().ifBlank {
+                PornhubScraper.buildSlugProfileUrl(name, "/pornstar/")
+            }
+            addCustomPornhubCatalogue(
+                PornhubPerformerSearchResult(
+                    name = name.trim().ifBlank { "Model" },
+                    profileUrl = resolvedUrl,
+                    avatarUrl = avatarUrl.trim(),
+                    badgeType = badgeType.ifBlank { "Pornstar" }
+                )
+            )
+            true
+        }
+    }
+
     fun loadScenesForCustomPornhubCatalogue(
         catalogue: CustomPornhubCatalogue,
         forceRefresh: Boolean = false
@@ -7121,10 +7269,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _loadingCatalogIds.update { it + catalogue.id }
             _customPornhubCatalogErrors.update { it - catalogue.id }
             try {
+                val preferredSort = getPornhubProfileSortMode(catalogue.profileUrl, catalogue.modelName)
                 val pageData = PornhubScraper.fetchProfileVideos(
                     profileName = catalogue.modelName,
                     profileUrl = catalogue.profileUrl,
-                    sort = PornhubProfileSort.MOST_RECENT,
+                    sort = preferredSort,
                     page = 1
                 )
                 val mapped = pageData.items
@@ -7170,30 +7319,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             imageUrl = catalogue.avatarUrl.trim().takeIf { it.isNotEmpty() },
             isJavStash = false
         )
+        val preferredSort = getPornhubProfileSortMode(catalogue.profileUrl, cleanName)
         val existingScenes = _customPornhubCatalogScenes.value[catalogue.id].orEmpty()
         if (existingScenes.isNotEmpty()) {
-            val cacheKey = "ph_${performerId.trim()}_${cleanName.lowercase()}"
-            if (getActorScreenCache(cacheKey)?.scenes.isNullOrEmpty()) {
-                putActorScreenCache(
+            val profileKey = PornhubScraper.buildProfileSortPreferenceKey(catalogue.profileUrl, cleanName)
+            val cacheKey = "${profileKey}_${preferredSort.name}"
+            if (getPornhubPerformerCache(cacheKey)?.scenes.isNullOrEmpty()) {
+                putPornhubPerformerCache(
                     cacheKey,
-                    ActorScreenCacheEntry(
-                        resolvedPerformerId = catalogue.profileUrl.trim(),
+                    PornhubPerformerCacheEntry(
+                        resolvedProfileUrl = catalogue.profileUrl.trim(),
                         scenes = existingScenes,
-                        rawScenes = existingScenes,
                         currentPage = 1,
                         canLoadMore = existingScenes.size >= 12,
-                        sortMode = StashSceneSortMode.RELEASE_DATE,
-                        studioQuery = "",
-                        blockMalePerformers = settings.value.blockMalePerformers,
-                        hideCompilations = false,
-                        hideVr = false,
-                        hideUpcoming = settings.value.hideUpcomingJavScenes,
-                        studioFilterSignature = buildStudioFilterSignature(settings.value)
+                        sort = preferredSort
                     )
                 )
             }
         }
-        navigateTo(ScreenState.HomeActor(performer))
+        openPornhubPerformer(performer)
+    }
+
+    fun openPornhubPerformer(performer: StashPerformer) {
+        val cleanName = performer.name.trim().ifBlank { "Model" }
+        val extractedUrl = PornhubScraper.extractActorProfileUrl(performer.id)
+            ?: PornhubScraper.buildSlugProfileUrl(cleanName, "/pornstar/")
+        val normalizedPerformer = performer.copy(
+            id = PornhubScraper.buildActorProfilePerformerId(extractedUrl),
+            name = cleanName,
+            gender = performer.gender ?: "FEMALE",
+            isJavStash = false
+        )
+        navigateTo(ScreenState.PornhubPerformer(normalizedPerformer))
     }
 
     private var hasInitializedHomeCatalog = false
@@ -8542,6 +8699,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     loadScenesForCustomPornhubCatalogue(phCat, forceRefresh = forceCheckAll)
                 }
             }
+            _hasStartedInitialSavedCatalogsSync.value = true
             if (_savedChaturbateModels.value.isNotEmpty()) {
                 checkSavedLiveModelsForNotifications()
             }
@@ -10159,27 +10317,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openHomeCatalogActor(scene: StashScene, performer: StashPerformer? = scene.femalePerformers.firstOrNull()) {
         val phItem = _homePornhubItemsMap[scene.id]
-        if (phItem != null) {
+        val isPornhubScene = phItem != null ||
+            scene.studioId.equals("pornhub", ignoreCase = true) ||
+            scene.studioName.equals("PornHub", ignoreCase = true) ||
+            PornhubScraper.extractActorProfileUrl(performer?.id) != null
+        if (isPornhubScene) {
             val targetName = performer?.name?.trim()
                 ?.takeIf { it.isNotBlank() && !it.equals("PornHub", ignoreCase = true) }
-                ?: phItem.performers.firstOrNull { !it.name.equals("PornHub", ignoreCase = true) }?.name
-                ?: phItem.uploaderName.takeIf { it.isNotBlank() && !it.equals("PornHub", ignoreCase = true) }
+                ?: phItem?.performers?.firstOrNull { !it.name.equals("PornHub", ignoreCase = true) }?.name
+                ?: phItem?.uploaderName?.takeIf { it.isNotBlank() && !it.equals("PornHub", ignoreCase = true) }
+                ?: scene.femalePerformers.firstOrNull()?.name?.trim()?.takeIf { it.isNotBlank() }
                 ?: "Model"
-            val targetUrl = performer?.id?.takeIf { it.contains("pornhub.com/", ignoreCase = true) }
-                ?: phItem.performers.firstOrNull { it.name.equals(targetName, ignoreCase = true) }?.profileUrl
-                ?: phItem.uploaderUrl?.takeIf { it.contains("pornhub.com/", ignoreCase = true) }
+            val targetUrl = PornhubScraper.extractActorProfileUrl(performer?.id)
+                ?: phItem?.performers?.firstOrNull { it.name.equals(targetName, ignoreCase = true) }?.profileUrl
+                ?: phItem?.uploaderUrl?.takeIf { it.contains("pornhub.com/", ignoreCase = true) }
                 ?: PornhubScraper.buildSlugProfileUrl(targetName, "/pornstar/")
             val targetAvatar = performer?.imageUrl?.takeIf { it.isNotBlank() }
-                ?: phItem.performers.firstOrNull { it.name.equals(targetName, ignoreCase = true) }?.avatarUrl
-            navigateTo(
-                ScreenState.HomeActor(
-                    StashPerformer(
-                        id = PornhubScraper.buildActorProfilePerformerId(targetUrl),
-                        name = targetName,
-                        gender = "FEMALE",
-                        imageUrl = targetAvatar,
-                        isJavStash = false
-                    )
+                ?: phItem?.performers?.firstOrNull { it.name.equals(targetName, ignoreCase = true) }?.avatarUrl
+            openPornhubPerformer(
+                StashPerformer(
+                    id = PornhubScraper.buildActorProfilePerformerId(targetUrl),
+                    name = targetName,
+                    gender = "FEMALE",
+                    imageUrl = targetAvatar,
+                    isJavStash = false
                 )
             )
             return
