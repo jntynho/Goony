@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -442,7 +443,11 @@ fun CatalogFeedScreen(
                                             },
                                             onActorClick = { perf ->
                                                 activeOverlayCardId = null
-                                                viewModel.openHomeCatalogActor(scene, perf)
+                                                if (isSexMexFeed && perf != null) {
+                                                    viewModel.openSexMexPerformer(perf)
+                                                } else {
+                                                    viewModel.openHomeCatalogActor(scene, perf)
+                                                }
                                             },
                                             onStudioClick = {
                                                 activeOverlayCardId = null
@@ -486,6 +491,8 @@ fun CatalogFeedScreen(
                     }
                 } else {
                     // SexMex Inline Search Results (Actors horizontal strip + 2-column Scenes grid)
+                    val density = LocalDensity.current
+                    val headerLineHeightDp = remember(density) { with(density) { 22.sp.toDp() } }
                     val isPendingDebounce = !sexMexSearchExecutedQuery.equals(trimmedSearchQuery, ignoreCase = true)
                     val isSearchBusy = isSexMexSearching || isPendingDebounce
                     val searchDisplayState = when {
@@ -534,14 +541,21 @@ fun CatalogFeedScreen(
                                             ) {
                                                 Box(
                                                     modifier = Modifier
+                                                        .fillMaxWidth()
                                                         .padding(horizontal = 2.dp)
-                                                        .width(96.dp)
-                                                        .height(19.dp)
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(palette.cardBg)
-                                                        .background(sharedSearchShimmer)
-                                                        .testTag("sexmex_search_actors_skeleton_header")
-                                                )
+                                                        .height(headerLineHeightDp),
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(88.dp)
+                                                            .height(15.dp)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(palette.cardBg)
+                                                            .background(sharedSearchShimmer)
+                                                            .testTag("sexmex_search_actors_skeleton_header")
+                                                    )
+                                                }
                                                 LazyRow(
                                                     userScrollEnabled = false,
                                                     contentPadding = PaddingValues(horizontal = 2.dp),
@@ -567,14 +581,21 @@ fun CatalogFeedScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
+                                                    .fillMaxWidth()
                                                     .padding(start = 2.dp, end = 2.dp, top = 4.dp)
-                                                    .width(110.dp)
-                                                    .height(19.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(palette.cardBg)
-                                                    .background(sharedSearchShimmer)
-                                                    .testTag("sexmex_search_scenes_skeleton_header")
-                                            )
+                                                    .height(headerLineHeightDp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(96.dp)
+                                                        .height(15.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(palette.cardBg)
+                                                        .background(sharedSearchShimmer)
+                                                        .testTag("sexmex_search_scenes_skeleton_header")
+                                                )
+                                            }
                                         }
 
                                         items(6, key = { "sexmex_search_scene_skel_$it" }) {
@@ -694,15 +715,23 @@ fun CatalogFeedScreen(
                                                         .padding(top = 4.dp, bottom = 4.dp),
                                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Text(
-                                                        text = "Actors (${sexMexSearchActors.size})",
-                                                        color = palette.textPrimary,
-                                                        fontSize = 16.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                    Box(
                                                         modifier = Modifier
+                                                            .fillMaxWidth()
                                                             .padding(horizontal = 2.dp)
-                                                            .testTag("sexmex_search_actors_header")
-                                                    )
+                                                            .height(headerLineHeightDp),
+                                                        contentAlignment = Alignment.CenterStart
+                                                    ) {
+                                                        Text(
+                                                            text = "Actors (${sexMexSearchActors.size})",
+                                                            color = palette.textPrimary,
+                                                            fontSize = 16.sp,
+                                                            lineHeight = 22.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            modifier = Modifier.testTag("sexmex_search_actors_header")
+                                                        )
+                                                    }
                                                     LazyRow(
                                                         state = searchActorRowState,
                                                         contentPadding = PaddingValues(horizontal = 2.dp),
@@ -737,19 +766,27 @@ fun CatalogFeedScreen(
                                                 key = "sexmex_search_scenes_header",
                                                 span = { GridItemSpan(maxLineSpan) }
                                             ) {
-                                                Text(
-                                                    text = "Scenes (${sexMexSearchScenes.size})",
-                                                    color = palette.textPrimary,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                Box(
                                                     modifier = Modifier
+                                                        .fillMaxWidth()
                                                         .padding(
                                                             start = 2.dp,
                                                             end = 2.dp,
                                                             top = if (sexMexSearchActors.isNotEmpty()) 4.dp else 2.dp
                                                         )
-                                                        .testTag("sexmex_search_scenes_header")
-                                                )
+                                                        .height(headerLineHeightDp),
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    Text(
+                                                        text = "Scenes (${sexMexSearchScenes.size})",
+                                                        color = palette.textPrimary,
+                                                        fontSize = 16.sp,
+                                                        lineHeight = 22.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.testTag("sexmex_search_scenes_header")
+                                                    )
+                                                }
                                             }
 
                                             items(

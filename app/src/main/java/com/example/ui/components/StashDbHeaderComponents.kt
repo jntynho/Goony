@@ -183,6 +183,8 @@ fun HorizontalActorCircleSkeletonItem(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val nameLineHeightDp = remember(density) { with(density) { 14.sp.toDp() } }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.width(76.dp)
@@ -203,28 +205,39 @@ fun HorizontalActorCircleSkeletonItem(
         Spacer(modifier = Modifier.height(5.dp))
 
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .width(56.dp)
-                    .height(9.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(palette.cardBg)
-                    .background(shimmerBrush)
-            )
+                    .fillMaxWidth()
+                    .height(nameLineHeightDp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(56.dp)
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(palette.cardBg)
+                        .background(shimmerBrush)
+                )
+            }
             Box(
                 modifier = Modifier
-                    .width(38.dp)
-                    .height(9.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(palette.cardBg)
-                    .background(shimmerBrush)
-            )
+                    .fillMaxWidth()
+                    .height(nameLineHeightDp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(palette.cardBg)
+                        .background(shimmerBrush)
+                )
+            }
         }
     }
 }

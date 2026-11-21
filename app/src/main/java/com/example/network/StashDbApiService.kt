@@ -1415,153 +1415,213 @@ object StashDbApiService {
         return false
     }
 
+    internal fun normalizeGalleryImageUrlKey(rawUrl: String?): String {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val withoutFragment = trimmed.substringBefore('#').trim()
+        val schemeIdx = withoutFragment.indexOf("://")
+        if (schemeIdx <= 0) return withoutFragment
+        val scheme = withoutFragment.substring(0, schemeIdx).lowercase(Locale.US)
+        val rest = withoutFragment.substring(schemeIdx + 3)
+        val slashIdx = rest.indexOf('/')
+        val queryIdx = rest.indexOf('?')
+        val authorityEnd = when {
+            slashIdx >= 0 && queryIdx >= 0 -> minOf(slashIdx, queryIdx)
+            slashIdx >= 0 -> slashIdx
+            queryIdx >= 0 -> queryIdx
+            else -> rest.length
+        }
+        val authority = rest.substring(0, authorityEnd).lowercase(Locale.US)
+        val pathAndQuery = rest.substring(authorityEnd)
+        val normalizedPathAndQuery = if (pathAndQuery.contains('?')) {
+            val pathPart = pathAndQuery.substringBefore('?').trimEnd('/')
+            val queryPart = pathAndQuery.substringAfter('?')
+            "$pathPart?$queryPart"
+        } else {
+            pathAndQuery.trimEnd('/')
+        }
+        return "$scheme://$authority$normalizedPathAndQuery"
+    }
+
+    internal fun deduplicateOfficialImages(urls: Collection<String>): List<String> {
+        val seenKeys = HashSet<String>()
+        val result = ArrayList<String>(urls.size)
+        for (raw in urls) {
+            val clean = raw.trim()
+            if (clean.isEmpty()) continue
+            val key = normalizeGalleryImageUrlKey(clean)
+            if (key.isNotEmpty() && seenKeys.add(key)) {
+                result.add(clean)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Composes the final Adjust Photo gallery:
+     * - Exact official performer images in authoritative website order.
+     * - Prepends ONLY the currently selected custom image if it is not already in the official list.
+     * - Never injects stale originalImageUrl values or scene-scraped images.
+     */
+    fun composeAdjustPhotoGallery(
+        officialImages: List<String>,
+        activeSelectedUrl: String?
+    ): List<String> {
+        val cleanOfficial = deduplicateOfficialImages(officialImages)
+        val cleanActive = activeSelectedUrl?.trim().orEmpty()
+        if (cleanActive.isEmpty()) return cleanOfficial
+        val activeKey = normalizeGalleryImageUrlKey(cleanActive)
+        val alreadyInOfficial = cleanOfficial.any { normalizeGalleryImageUrlKey(it) == activeKey }
+        return if (alreadyInOfficial) {
+            cleanOfficial
+        } else {
+            listOf(cleanActive) + cleanOfficial
+        }
+    }
+
+    /**
+     * Picks at most ONE single best matching performer from search results on the same endpoint
+     * so multiple profiles sharing a partial name or alias are never merged together.
+     */
+    internal fun selectBestSinglePerformerMatch(
+        candidates: List<StashPerformer>,
+        stashDbId: String?,
+        targetVariants: List<String>
+    ): StashPerformer? {
+        if (candidates.isEmpty()) return null
+        val cleanId = stashDbId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanId != null) {
+            candidates.firstOrNull { it.id.equals(cleanId, ignoreCase = true) }?.let { return it }
+        }
+
+        val normalizedTargets = targetVariants.mapNotNull { variant ->
+            variant.trim().lowercase(Locale.US).takeIf { it.isNotEmpty() }
+        }.toSet()
+        val collapsedTargets = targetVariants.mapNotNull { variant ->
+            variant.lowercase(Locale.US).replace(Regex("[^a-z0-9\\p{L}]"), "").takeIf { it.length >= 2 }
+        }.toSet()
+
+        fun scoreCandidate(candidate: StashPerformer): Int {
+            val lowerName = candidate.name.trim().lowercase(Locale.US)
+            if (lowerName in normalizedTargets) return 4
+            val collapsedName = lowerName.replace(Regex("[^a-z0-9\\p{L}]"), "")
+            if (collapsedName.length >= 2 && collapsedName in collapsedTargets) return 3
+            for (alias in candidate.aliases) {
+                val lowerAlias = alias.trim().lowercase(Locale.US)
+                if (lowerAlias in normalizedTargets) return 2
+                val collapsedAlias = lowerAlias.replace(Regex("[^a-z0-9\\p{L}]"), "")
+                if (collapsedAlias.length >= 2 && collapsedAlias in collapsedTargets) return 1
+            }
+            return 0
+        }
+
+        return candidates
+            .map { it to scoreCandidate(it) }
+            .filter { it.second > 0 }
+            .maxWithOrNull(
+                compareBy<Pair<StashPerformer, Int>> { it.second }
+                    .thenBy { it.first.images.size }
+            )
+            ?.first
+    }
+
+    internal suspend fun resolveOfficialPerformerImages(
+        stashDbId: String?,
+        performerName: String,
+        lookupById: suspend (String) -> List<String>?,
+        searchByTerm: suspend (String) -> List<StashPerformer>
+    ): List<String> {
+        val cleanId = stashDbId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanName = performerName.trim()
+
+        // 1. Authoritative direct ID lookup on the actor's single source:
+        //    If the profile exists on the official site (even with 0, 1, or 2 images), stop immediately.
+        if (cleanId != null) {
+            val directImages = lookupById(cleanId)
+            if (directImages != null) {
+                return deduplicateOfficialImages(directImages)
+            }
+        }
+
+        // 2. Fallback ONLY when ID is absent or not found on the authoritative source:
+        //    Search the SAME source, pick ONE single best exact match, and return its exact images.
+        val targets = buildPerformerMatchTargets(cleanName)
+        if (targets.isEmpty()) return emptyList()
+
+        val candidates = ArrayList<StashPerformer>()
+        val seenIds = HashSet<String>()
+        for (term in targets.take(2)) {
+            val found = searchByTerm(term)
+            for (perf in found) {
+                if (seenIds.add(perf.id)) {
+                    candidates.add(perf)
+                }
+            }
+            // Stop searching extra name variants as soon as an exact primary-name match is found
+            val earlyBest = selectBestSinglePerformerMatch(candidates, cleanId, targets)
+            if (earlyBest != null && earlyBest.name.trim().lowercase(Locale.US) in targets.map { it.lowercase(Locale.US) }) {
+                break
+            }
+        }
+
+        val bestMatch = selectBestSinglePerformerMatch(candidates, cleanId, targets) ?: return emptyList()
+        val fullProfileImages = if (bestMatch.id.isNotBlank()) {
+            lookupById(bestMatch.id)
+        } else {
+            null
+        }
+        val rawImages = fullProfileImages ?: buildList {
+            addAll(bestMatch.images)
+            if (!bestMatch.imageUrl.isNullOrBlank()) add(bestMatch.imageUrl)
+        }
+        return deduplicateOfficialImages(rawImages)
+    }
+
     suspend fun fetchPerformerAllImages(
         stashDbId: String?,
         performerName: String,
         apiKey: String,
         isJavStash: Boolean = false,
-        secondaryApiKey: String = ""
+        @Suppress("UNUSED_PARAMETER") secondaryApiKey: String = ""
     ): List<String> = coroutineScope {
         val cleanId = stashDbId?.trim()?.takeIf { it.isNotBlank() }
         val cleanName = performerName.trim()
-        val cacheKey = "gallery:$isJavStash:${cleanId.orEmpty().lowercase(Locale.US)}:${cleanName.lowercase(Locale.US)}"
+        val cacheKey = "official_gallery_v2:$isJavStash:${cleanId.orEmpty().lowercase(Locale.US)}:${cleanName.lowercase(Locale.US)}"
         getCachedSearchValue(performerImagesGalleryCache, cacheKey)?.let { cached ->
-            if (cached.isNotEmpty()) return@coroutineScope cached
+            return@coroutineScope cached
         }
+        if (apiKey.isBlank()) return@coroutineScope emptyList()
 
-        val imagesSet = LinkedHashSet<String>()
-        val discoveredAliases = LinkedHashSet<String>()
-        if (cleanName.isNotEmpty()) {
-            discoveredAliases.add(cleanName)
-        }
-
-        // 1. Direct lookup on primary endpoint (JAVStash or StashDB) using performer ID
-        if (apiKey.isNotBlank() && cleanId != null) {
-            val vars = JSONObject().apply { put("id", cleanId) }
-            executeGraphQL(FIND_PERFORMER_QUERY, vars, apiKey, isJavStash).onSuccess { dataObj ->
-                val perfObj = dataObj.optJSONObject("findPerformer")
-                if (perfObj != null) {
-                    val foundName = perfObj.optString("name").trim()
-                    if (foundName.isNotEmpty()) {
-                        discoveredAliases.add(foundName)
-                        if (isJavStash) {
-                            val resolvedEng = resolveEnglishPerformerName(foundName, emptyList())
-                            if (resolvedEng.isNotBlank()) discoveredAliases.add(resolvedEng)
-                        }
-                    }
-                    val aliasesArr = perfObj.optJSONArray("aliases")
-                    if (aliasesArr != null) {
-                        for (i in 0 until aliasesArr.length()) {
-                            val alias = aliasesArr.optString(i).trim()
-                            if (alias.isNotEmpty()) discoveredAliases.add(alias)
-                        }
-                    }
-                    val imagesArr = perfObj.optJSONArray("images")
-                    if (imagesArr != null) {
-                        for (i in 0 until imagesArr.length()) {
-                            val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
-                            if (!url.isNullOrBlank()) imagesSet.add(url)
-                        }
-                    }
+        suspend fun fetchProfileImagesById(targetId: String): List<String>? {
+            val vars = JSONObject().apply { put("id", targetId) }
+            val result = executeGraphQL(FIND_PERFORMER_QUERY, vars, apiKey, isJavStash)
+            val dataObj = result.getOrNull() ?: return null
+            val perfObj = dataObj.optJSONObject("findPerformer") ?: return null
+            val imagesArr = perfObj.optJSONArray("images")
+            val urls = ArrayList<String>()
+            if (imagesArr != null) {
+                for (i in 0 until imagesArr.length()) {
+                    val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
+                    if (!url.isNullOrBlank()) urls.add(url)
                 }
             }
+            return urls
         }
 
-        // 2. Search primary endpoint with blockMalePerformers = false (essential for JAVStash performers
-        // whose gender field may be null/missing or when stashDbId is absent/mismatched)
-        val primaryTargets = buildPerformerMatchTargets(cleanName, discoveredAliases)
-        if (apiKey.isNotBlank() && primaryTargets.isNotEmpty()) {
-            val queriesToTry = primaryTargets.take(3)
-            val searchDeferreds = queriesToTry.map { term ->
-                async(Dispatchers.IO) {
-                    searchPerformers(
-                        query = term,
-                        apiKey = apiKey,
-                        blockMalePerformers = false,
-                        isJavStash = isJavStash
-                    ).getOrNull().orEmpty()
-                }
+        val finalImages = resolveOfficialPerformerImages(
+            stashDbId = cleanId,
+            performerName = cleanName,
+            lookupById = { id -> fetchProfileImagesById(id) },
+            searchByTerm = { term ->
+                searchPerformers(
+                    query = term,
+                    apiKey = apiKey,
+                    blockMalePerformers = false,
+                    isJavStash = isJavStash
+                ).getOrNull().orEmpty()
             }
-            val primarySearchResults = searchDeferreds.awaitAll().flatten().distinctBy { it.id }
-            val matchedPrimary = primarySearchResults.filter { candidate ->
-                doesPerformerMatchAnyTarget(candidate, cleanId, primaryTargets)
-            }
-            val effectiveMatches = if (matchedPrimary.isNotEmpty()) {
-                matchedPrimary
-            } else if (imagesSet.isEmpty()) {
-                listOfNotNull(primarySearchResults.firstOrNull())
-            } else {
-                emptyList()
-            }
-            for (match in effectiveMatches) {
-                discoveredAliases.add(match.name)
-                discoveredAliases.addAll(match.aliases)
-                match.images.forEach { url ->
-                    if (url.isNotBlank()) imagesSet.add(url)
-                }
-                if (!match.imageUrl.isNullOrBlank()) {
-                    imagesSet.add(match.imageUrl)
-                }
-            }
-        }
+        )
 
-        // 3. Cross-source enrichment: JAVStash performer profiles frequently have only 1 portrait,
-        // whereas StashDB (secondary endpoint) often holds a rich multi-photo gallery for the same actress.
-        val resolvedSecondaryKey = secondaryApiKey.trim().ifBlank {
-            if (isJavStash) com.example.data.TestDefaults.STASHDB_KEY else ""
-        }
-        if (resolvedSecondaryKey.isNotBlank() && imagesSet.size <= 3) {
-            val crossTargets = buildPerformerMatchTargets(cleanName, discoveredAliases)
-            // Prefer Latin/English queries first for StashDB, then any remaining aliases
-            val sortedQueries = (
-                crossTargets.filter { isLatinAsciiName(it) } +
-                    crossTargets.filterNot { isLatinAsciiName(it) }
-                ).distinct().take(4)
-
-            if (sortedQueries.isNotEmpty()) {
-                val crossDeferreds = sortedQueries.map { term ->
-                    async(Dispatchers.IO) {
-                        searchPerformers(
-                            query = term,
-                            apiKey = resolvedSecondaryKey,
-                            blockMalePerformers = false,
-                            isJavStash = !isJavStash
-                        ).getOrNull().orEmpty()
-                    }
-                }
-                val crossResults = crossDeferreds.awaitAll().flatten().distinctBy { it.id }
-                val matchedCross = crossResults.filter { candidate ->
-                    doesPerformerMatchAnyTarget(candidate, stashDbId = null, targetVariants = crossTargets)
-                }
-                for (match in matchedCross) {
-                    match.images.forEach { url ->
-                        if (url.isNotBlank()) imagesSet.add(url)
-                    }
-                    if (!match.imageUrl.isNullOrBlank()) {
-                        imagesSet.add(match.imageUrl)
-                    }
-                    // Also fetch full images from findPerformer on secondary endpoint if needed
-                    if (match.images.size <= 1 && match.id.isNotBlank()) {
-                        val vars = JSONObject().apply { put("id", match.id) }
-                        executeGraphQL(FIND_PERFORMER_QUERY, vars, resolvedSecondaryKey, !isJavStash)
-                            .onSuccess { dataObj ->
-                                val imagesArr = dataObj.optJSONObject("findPerformer")?.optJSONArray("images")
-                                if (imagesArr != null) {
-                                    for (i in 0 until imagesArr.length()) {
-                                        val url = imagesArr.optJSONObject(i)?.optString("url")?.trim()
-                                        if (!url.isNullOrBlank()) imagesSet.add(url)
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-
-        val finalImages = imagesSet
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.substringBefore('#').trim() }
         if (finalImages.isNotEmpty()) {
             putCachedSearchValue(performerImagesGalleryCache, cacheKey, finalImages)
         }

@@ -10188,14 +10188,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: if (!settings.value.blockMalePerformers) scene.allPerformers.firstOrNull() else null
         val targetPerf = performer ?: fallbackPerf ?: return
 
-        // Resolve SexMex performers via HomeActor StashDB search by clean name
+        // Route SexMex performers directly to SexMexPerformerScreen (SexMex source)
         val isSexMex = targetPerf.id.startsWith("sexmex:", ignoreCase = true) ||
             targetPerf.id.startsWith("http", ignoreCase = true) ||
             scene.studioId.equals("sexmex", ignoreCase = true) ||
             scene.studioName.equals("SexMex", ignoreCase = true)
 
         if (isSexMex) {
-            navigateTo(ScreenState.HomeActor(targetPerf.copy(isJavStash = false)))
+            openSexMexPerformer(targetPerf)
             return
         }
 

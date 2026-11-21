@@ -2502,6 +2502,7 @@ fun CompactCatalogLinkCardSkeleton(
     shimmerBrush: Brush? = null
 ) {
     val palette = LocalVaultPalette.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val effectiveShimmerBrush = shimmerBrush ?: ShimmerBrush(targetValue = 900f)
     val cardAspectRatio = if (isJavStash) {
         StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO
@@ -2510,6 +2511,12 @@ fun CompactCatalogLinkCardSkeleton(
     }
     val cardShape = remember {
         RoundedCornerShape(10.dp)
+    }
+    val titleRowHeightDp = remember(density) {
+        maxOf(19.dp, with(density) { 19.sp.toDp() })
+    }
+    val metaRowHeightDp = remember(density) {
+        maxOf(16.dp, with(density) { 16.sp.toDp() })
     }
 
     Column(
@@ -2527,7 +2534,7 @@ fun CompactCatalogLinkCardSkeleton(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(19.dp),
+                .height(titleRowHeightDp),
             contentAlignment = Alignment.CenterStart
         ) {
             Box(
@@ -2543,7 +2550,7 @@ fun CompactCatalogLinkCardSkeleton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp),
+                .height(metaRowHeightDp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

@@ -1262,31 +1262,10 @@ fun ActorScreen(
         val javApiKey = settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
         val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
         val activeApiKey = if (effectiveIsJavStash) javApiKey else stashApiKey
-        val secondaryApiKey = if (effectiveIsJavStash) stashApiKey else javApiKey
-
-        val extraPerformerPortraits = remember(scenes, cleanDisplayName, resolvedPerformerId, performer.id) {
-            val targetIds = setOfNotNull(
-                resolvedPerformerId.takeIf { it.isNotBlank() },
-                performer.id.takeIf { it.isNotBlank() }
-            )
-            scenes.asSequence()
-                .flatMap { (it.allPerformers + it.femalePerformers).asSequence() }
-                .filter { p ->
-                    (p.id.isNotBlank() && p.id in targetIds) ||
-                        cleanPerformerName(p.name).equals(cleanDisplayName, ignoreCase = true)
-                }
-                .flatMap { p -> (listOfNotNull(p.imageUrl) + p.images).asSequence() }
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.contains("sexmex", ignoreCase = true) }
-                .distinct()
-                .toList()
-        }
 
         ActorDetailsDialog(
             actor = targetEntity,
             stashDbApiKey = activeApiKey,
-            secondaryApiKey = secondaryApiKey,
-            extraCandidateImages = extraPerformerPortraits,
             existingNames = allActors.map { it.name },
             showDeleteOption = true,
             onDismiss = { showEditDialog = false },

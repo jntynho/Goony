@@ -67,15 +67,9 @@ fun ActorDetailsDialog(
     var posY by remember(actor.id) { mutableFloatStateOf(actor.imagePositionY.coerceIn(0f, 100f)) }
     var zoom by remember(actor.id) { mutableFloatStateOf(actor.imageZoom.coerceIn(1.0f, 3.0f)) }
 
-    val initialActorImages: List<String> = remember(actor.id, actor.imageUrl, actor.originalImageUrl, extraCandidateImages) {
-        val list = LinkedHashSet<String>()
-        if (actor.imageUrl.isNotBlank()) list.add(actor.imageUrl.trim())
-        if (!actor.originalImageUrl.isNullOrBlank()) list.add(actor.originalImageUrl!!.trim())
-        extraCandidateImages.forEach { url ->
-            val clean = url.trim()
-            if (clean.isNotEmpty()) list.add(clean)
-        }
-        list.toList()
+    val initialActorImages: List<String> = remember(actor.id, actor.imageUrl) {
+        val activeUrl = actor.imageUrl.trim()
+        if (activeUrl.isNotEmpty()) listOf(activeUrl) else emptyList()
     }
     var editedName by remember(actor.id) { mutableStateOf(actor.name) }
     var editedImageUrl by remember(actor.id) { mutableStateOf(actor.imageUrl) }
@@ -142,29 +136,20 @@ fun ActorDetailsDialog(
     }
 
     LaunchedEffect(actor.id, actor.isJavStash, isAdjustMode) {
-        if (isAdjustMode && !hasFetchedRemoteImages && (stashDbApiKey.isNotBlank() || secondaryApiKey.isNotBlank())) {
+        if (isAdjustMode && !hasFetchedRemoteImages && stashDbApiKey.isNotBlank()) {
             isFetchingImages = true
             try {
-                val imgs = StashDbApiService.fetchPerformerAllImages(
+                val officialImages = StashDbApiService.fetchPerformerAllImages(
                     stashDbId = actor.stashDbId,
                     performerName = actor.name,
                     apiKey = stashDbApiKey,
-                    isJavStash = actor.isJavStash,
-                    secondaryApiKey = secondaryApiKey
+                    isJavStash = actor.isJavStash
                 )
-                val combined = LinkedHashSet<String>()
-                if (selectedImageUrl.isNotBlank()) combined.add(selectedImageUrl.trim())
-                if (actor.imageUrl.isNotBlank()) combined.add(actor.imageUrl.trim())
-                if (!actor.originalImageUrl.isNullOrBlank()) combined.add(actor.originalImageUrl!!.trim())
-                extraCandidateImages.forEach { url ->
-                    val clean = url.trim()
-                    if (clean.isNotEmpty()) combined.add(clean)
-                }
-                imgs.forEach { url ->
-                    val clean = url.trim()
-                    if (clean.isNotEmpty()) combined.add(clean)
-                }
-                fetchedImages = combined.distinctBy { it.substringBefore('#').trim() }
+                val activeUrl = selectedImageUrl.trim().ifBlank { actor.imageUrl.trim() }
+                fetchedImages = StashDbApiService.composeAdjustPhotoGallery(
+                    officialImages = officialImages,
+                    activeSelectedUrl = activeUrl
+                )
                 hasFetchedRemoteImages = true
             } catch (_: Exception) {
                 // Graceful fallback on network or parsing failure
@@ -574,15 +559,19 @@ fun ActorDetailsDialog(
                                     .fillMaxWidth()
                                     .horizontalFadeEdge(20.dp)
                             ) {
+                                val selectedCanonicalKey = StashDbApiService.normalizeGalleryImageUrlKey(selectedImageUrl)
                                 itemsIndexed(fetchedImages, key = { index, imgUrl -> "${imgUrl}_$index" }) { _, imgUrl ->
+                                    val isCurrentPhoto = imgUrl == selectedImageUrl ||
+                                        (selectedCanonicalKey.isNotEmpty() &&
+                                            StashDbApiService.normalizeGalleryImageUrlKey(imgUrl) == selectedCanonicalKey)
                                     SelectPhotoCircleItem(
                                         imgUrl = imgUrl,
-                                        isSelected = imgUrl == selectedImageUrl,
+                                        isSelected = isCurrentPhoto,
                                         skeletonBg = skeletonBg,
                                         skeletonBorder = skeletonBorder,
                                         isBetaTest = isBetaTest,
                                         onSelect = {
-                                            if (imgUrl != selectedImageUrl) {
+                                            if (!isCurrentPhoto) {
                                                 posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
                                                 posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
                                                 zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
@@ -611,8 +600,9 @@ fun ActorDetailsDialog(
                             }
                         }
                     } else if (hasFetchedRemoteImages && fetchedImages.size <= 1) {
+                        val sourceLabel = if (actor.isJavStash) "JAVStash" else "StashDB"
                         Text(
-                            text = "No extra performer photos found on JAVStash or StashDB",
+                            text = "No extra performer photos found on $sourceLabel",
                             fontSize = 11.sp,
                             color = palette.textMuted,
                             textAlign = TextAlign.Center,

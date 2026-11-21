@@ -26,7 +26,6 @@ import com.example.data.TestDefaults
 import com.example.network.SexMexScraper
 import com.example.network.StashDbApiService
 import com.example.network.StashPerformer
-import com.example.network.StashSceneSortMode
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.ActorDetailsDialog
@@ -38,18 +37,13 @@ import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * Actor-parity screen for performers opened from SexMex.
- * Matches [ActorScreen] header, Heart favorite (always saved as a dedicated SexMex catalog),
- * Edit dialog, Sort & Filter sheet, and Search bar, while supporting in-page switching
- * between SexMex (default) and StashDB catalogs.
+ * Actor-parity screen for performers opened from the SexMex catalog.
+ * Always loads scenes exclusively from SexMex, with [ActorScreen] header, Heart favorite
+ * (saved as a dedicated SexMex catalog on Home), Edit dialog, Sort sheet, and inline search.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,10 +79,6 @@ fun SexMexPerformerScreen(
         "sexmex_perf_${performer.id.trim()}_${cleanDisplayName.lowercase()}"
     }
 
-    // Active source: defaults to SexMex, switchable in-page to StashDB
-    var activeSource by rememberSaveable(baseKey) { mutableStateOf(SexMexPerformerSource.SEXMEX) }
-    val isSexMexSource = activeSource == SexMexPerformerSource.SEXMEX
-
     // Saved SexMex actor catalog matching (strictly isolated from StashDB favorites)
     var customEditedActorId by rememberSaveable(baseKey) { mutableStateOf<String?>(null) }
     val matchedSexMexActor by remember(allActors, performer.id, cleanDisplayName, customEditedActorId) {
@@ -101,7 +91,7 @@ fun SexMexPerformerScreen(
                 )
         }
     }
-    // Reuse framing/portrait from any saved StashDB record as visual fallback when SexMex actor isn't saved yet
+    // Reuse framing/portrait from any saved actor record as visual fallback when SexMex actor isn't saved yet
     val fallbackFramingActor by remember(allActors, cleanDisplayName, matchedSexMexActor) {
         derivedStateOf {
             matchedSexMexActor
@@ -122,21 +112,8 @@ fun SexMexPerformerScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    // Search query state (filters SexMex scenes in SexMex mode; studio search in StashDB mode)
-    var searchQuery by rememberSaveable(baseKey, activeSource) { mutableStateOf("") }
-    var debouncedStashStudioQuery by remember(baseKey, activeSource) { mutableStateOf("") }
+    var searchQuery by rememberSaveable(baseKey) { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable(baseKey) { mutableStateOf(false) }
-
-    LaunchedEffect(searchQuery, activeSource) {
-        if (activeSource == SexMexPerformerSource.STASHDB) {
-            if (searchQuery.isBlank()) {
-                debouncedStashStudioQuery = ""
-            } else if (searchQuery.trim() != debouncedStashStudioQuery) {
-                delay(350L)
-                debouncedStashStudioQuery = searchQuery.trim()
-            }
-        }
-    }
 
     // --- SexMex Source State ---
     val sexMexCacheKey = baseKey
@@ -146,7 +123,9 @@ fun SexMexPerformerScreen(
     var sexMexScenes by remember(sexMexCacheKey) { mutableStateOf(initialSexMexCache?.scenes ?: emptyList()) }
     var sexMexNextPageUrl by remember(sexMexCacheKey) { mutableStateOf(initialSexMexCache?.nextPageUrl) }
     var resolvedModelUrl by remember(sexMexCacheKey) { mutableStateOf(initialSexMexCache?.resolvedUrl) }
-    var isSexMexLoading by remember(sexMexCacheKey) { mutableStateOf(initialSexMexCache == null || initialSexMexCache.scenes.isEmpty()) }
+    var isSexMexLoading by remember(sexMexCacheKey) {
+        mutableStateOf(initialSexMexCache == null || initialSexMexCache.scenes.isEmpty())
+    }
     var isSexMexLoadingMore by remember(sexMexCacheKey) { mutableStateOf(false) }
     var sexMexError by remember(sexMexCacheKey) { mutableStateOf<String?>(null) }
     var sexMexSort by rememberSaveable(sexMexCacheKey) { mutableStateOf(SexMexPerformerSortMode.LATEST) }
@@ -157,73 +136,12 @@ fun SexMexPerformerScreen(
         initialFirstVisibleItemScrollOffset = initialSexMexScroll.second
     )
 
-    // --- StashDB Source State ---
-    val stashCacheKey = remember(cleanDisplayName) { "sexmex_stashdb_${cleanDisplayName.lowercase()}" }
-    val stashScrollKey = remember(stashCacheKey) { "sexmex_stashdb_grid_$stashCacheKey" }
-    val initialStashCache = remember(stashCacheKey) { viewModel.getActorScreenCache(stashCacheKey) }
-    val currentStudioFilterSignature = remember(
-        settings.enableStudioFilter,
-        settings.blockedStudioNames,
-        settings.blockedStudioIds
-    ) {
-        viewModel.buildStudioFilterSignature(settings)
-    }
-    val effectiveHideUpcoming = settings.hideUpcomingJavScenes
-
-    var stashSort by rememberSaveable(stashCacheKey) {
-        mutableStateOf(initialStashCache?.sortMode ?: viewModel.getActorPreferredSortMode(stashCacheKey))
-    }
-    var resolvedStashPerformerId by remember(stashCacheKey) {
-        mutableStateOf(initialStashCache?.resolvedPerformerId.orEmpty())
-    }
-    var stashRawScenes by remember(stashCacheKey) {
-        mutableStateOf(initialStashCache?.let { it.rawScenes.ifEmpty { it.scenes } } ?: emptyList())
-    }
-    var stashScenes by remember(stashCacheKey) {
-        mutableStateOf(
-            (initialStashCache?.scenes ?: emptyList()).filterNot { scene ->
-                viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) ||
-                    viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
-            }
-        )
-    }
-    var isStashLoading by remember(stashCacheKey) { mutableStateOf(initialStashCache == null || stashScenes.isEmpty()) }
-    var isStashLoadingMore by remember(stashCacheKey) { mutableStateOf(false) }
-    var isStashFetchingPage by remember(stashCacheKey) { mutableStateOf(false) }
-    var stashLoadJob by remember(stashCacheKey) { mutableStateOf<Job?>(null) }
-    var stashRequestToken by remember(stashCacheKey) { mutableIntStateOf(0) }
-    var stashCurrentPage by remember(stashCacheKey) { mutableIntStateOf(initialStashCache?.currentPage ?: 1) }
-    var stashCanLoadMore by remember(stashCacheKey) { mutableStateOf(initialStashCache?.canLoadMore ?: false) }
-    var stashError by remember(stashCacheKey) { mutableStateOf<String?>(null) }
-    var lastRequestedStashNextPage by remember(
-        stashCacheKey,
-        stashSort,
-        debouncedStashStudioQuery,
-        effectiveHideUpcoming
-    ) {
-        mutableIntStateOf(initialStashCache?.currentPage ?: 1)
-    }
-
-    val initialStashScroll = remember(stashScrollKey) { viewModel.getScrollPosition(stashScrollKey) }
-    val stashGridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialStashScroll.first,
-        initialFirstVisibleItemScrollOffset = initialStashScroll.second
-    )
-
     // --- Avatar Resolution & Framing (Matches Actor.kt) ---
-    val scenePerformerAvatar = remember(stashScenes, cleanDisplayName) {
-        stashScenes.firstNotNullOfOrNull { scene ->
-            (scene.allPerformers + scene.femalePerformers).firstOrNull { p ->
-                cleanPerformerName(p.name).equals(cleanDisplayName, ignoreCase = true)
-            }?.imageUrl?.trim()?.takeIf { it.isNotEmpty() && !it.contains("sexmex", ignoreCase = true) }
-        }
-    }
-    val immediateAvatarUrl = remember(fallbackFramingActor?.imageUrl, performer.imageUrl, scenePerformerAvatar) {
+    val immediateAvatarUrl = remember(fallbackFramingActor?.imageUrl, performer.imageUrl) {
         fallbackFramingActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
             ?: performer.imageUrl?.trim()?.takeIf { it.isNotEmpty() && !it.contains("sexmex", ignoreCase = true) }
-            ?: scenePerformerAvatar
     }
-    var resolvedStashAvatar by remember(baseKey) { mutableStateOf<String?>(null) }
+    var resolvedFallbackAvatar by remember(baseKey) { mutableStateOf<String?>(null) }
     var isResolvingAvatar by remember(baseKey) { mutableStateOf(false) }
 
     LaunchedEffect(baseKey, cleanDisplayName, immediateAvatarUrl) {
@@ -231,7 +149,7 @@ fun SexMexPerformerScreen(
             isResolvingAvatar = true
             try {
                 val apiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
-                resolvedStashAvatar = StashDbApiService.resolvePerformerAvatarFromStashDb(
+                resolvedFallbackAvatar = StashDbApiService.resolvePerformerAvatarFromStashDb(
                     performerName = cleanDisplayName,
                     apiKey = apiKey,
                     isJavStash = false
@@ -246,10 +164,10 @@ fun SexMexPerformerScreen(
         }
     }
 
-    val resolvedFraming = remember(fallbackFramingActor, immediateAvatarUrl, resolvedStashAvatar) {
+    val resolvedFraming = remember(fallbackFramingActor, immediateAvatarUrl, resolvedFallbackAvatar) {
         com.example.data.util.ActorPhotoFraming.resolveFraming(
             savedActor = fallbackFramingActor,
-            fallbackImageUrl = immediateAvatarUrl ?: resolvedStashAvatar
+            fallbackImageUrl = immediateAvatarUrl ?: resolvedFallbackAvatar
         )
     }
 
@@ -313,159 +231,9 @@ fun SexMexPerformerScreen(
         }
     }
 
-    // --- StashDB Loading ---
-    suspend fun loadStashPage(startPage: Int, append: Boolean, token: Int) {
-        val apiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
-        isStashFetchingPage = true
-        if (append) {
-            isStashLoadingMore = true
-        } else {
-            isStashLoading = true
-            stashError = null
-            lastRequestedStashNextPage = 1
-        }
-        try {
-            var targetId = resolvedStashPerformerId
-            if (targetId.isBlank() && cleanDisplayName.isNotBlank()) {
-                val searchRes = StashDbApiService.searchPerformers(
-                    query = cleanDisplayName,
-                    apiKey = apiKey,
-                    blockMalePerformers = false,
-                    isJavStash = false
-                ).getOrNull()
-                currentCoroutineContext().ensureActive()
-                if (token != stashRequestToken) return
-                val matched = searchRes?.firstOrNull {
-                    it.name.equals(cleanDisplayName, ignoreCase = true)
-                } ?: searchRes?.firstOrNull()
-                if (matched != null) {
-                    targetId = matched.id
-                    resolvedStashPerformerId = matched.id
-                    if (!matched.imageUrl.isNullOrBlank() && resolvedStashAvatar.isNullOrBlank()) {
-                        resolvedStashAvatar = matched.imageUrl
-                    }
-                }
-            }
-
-            if (targetId.isNotBlank()) {
-                val res = StashDbApiService.queryPerformerScenesWithStudioFilter(
-                    performerId = targetId,
-                    studioQuery = debouncedStashStudioQuery,
-                    apiKey = apiKey,
-                    page = startPage,
-                    perPage = 24,
-                    blockMalePerformers = settings.blockMalePerformers,
-                    sortMode = stashSort,
-                    isJavStash = false,
-                    hideCompilations = false,
-                    hideVr = false
-                )
-                currentCoroutineContext().ensureActive()
-                if (token != stashRequestToken) return
-
-                val queryResult = res.getOrNull()
-                if (queryResult != null) {
-                    val rawFetched = queryResult.scenes
-                    val filteredFetched = rawFetched.filterNot { scene ->
-                        viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) ||
-                            viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
-                    }
-                    val accumulatedRaw = if (append) (stashRawScenes + rawFetched).distinctBy { it.id } else rawFetched
-                    val accumulated = if (append) (stashScenes + filteredFetched).distinctBy { it.id } else filteredFetched
-                    val rawSize = queryResult.rawFetchedCount
-                    val updatedCanLoadMore = rawSize > 0 && (startPage * 24 < queryResult.count || rawSize >= 24)
-
-                    stashRawScenes = accumulatedRaw
-                    stashScenes = accumulated
-                    stashCurrentPage = startPage
-                    lastRequestedStashNextPage = startPage
-                    stashCanLoadMore = updatedCanLoadMore
-
-                    viewModel.putActorScreenCache(
-                        stashCacheKey,
-                        MainViewModel.ActorScreenCacheEntry(
-                            resolvedPerformerId = targetId,
-                            scenes = accumulated,
-                            rawScenes = accumulatedRaw,
-                            currentPage = startPage,
-                            canLoadMore = updatedCanLoadMore,
-                            sortMode = stashSort,
-                            studioQuery = debouncedStashStudioQuery,
-                            blockMalePerformers = settings.blockMalePerformers,
-                            hideCompilations = false,
-                            hideVr = false,
-                            hideUpcoming = effectiveHideUpcoming,
-                            studioFilterSignature = currentStudioFilterSignature
-                        )
-                    )
-                } else if (!append) {
-                    stashError = res.exceptionOrNull()?.message ?: "Failed to load StashDB scenes"
-                    stashScenes = emptyList()
-                    stashCanLoadMore = false
-                }
-            } else if (!append) {
-                stashScenes = emptyList()
-                stashCanLoadMore = false
-                stashError = "Performer not found on StashDB"
-            }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (!append && token == stashRequestToken) {
-                stashError = e.message ?: "Failed to load StashDB scenes"
-            }
-        } finally {
-            if (token == stashRequestToken) {
-                if (lastRequestedStashNextPage > stashCurrentPage) {
-                    lastRequestedStashNextPage = stashCurrentPage
-                }
-                isStashLoading = false
-                isStashLoadingMore = false
-                isStashFetchingPage = false
-            }
-        }
-    }
-
-    fun triggerStashReload() {
-        stashLoadJob?.cancel()
-        val token = stashRequestToken + 1
-        stashRequestToken = token
-        stashLoadJob = coroutineScope.launch {
-            loadStashPage(startPage = 1, append = false, token = token)
-        }
-    }
-
-    LaunchedEffect(
-        activeSource,
-        stashCacheKey,
-        stashSort,
-        debouncedStashStudioQuery,
-        settings.blockMalePerformers,
-        effectiveHideUpcoming,
-        currentStudioFilterSignature
-    ) {
-        if (activeSource == SexMexPerformerSource.STASHDB) {
-            val latestCache = viewModel.getActorScreenCache(stashCacheKey)
-            val isCacheValid = latestCache != null &&
-                latestCache.scenes.isNotEmpty() &&
-                latestCache.sortMode == stashSort &&
-                latestCache.studioQuery == debouncedStashStudioQuery &&
-                latestCache.blockMalePerformers == settings.blockMalePerformers &&
-                latestCache.hideUpcoming == effectiveHideUpcoming &&
-                latestCache.studioFilterSignature == currentStudioFilterSignature
-            if (!isCacheValid) {
-                activeOverlayCardId = null
-                viewModel.saveScrollPosition(stashScrollKey, 0, 0)
-                if (stashScenes.isNotEmpty()) {
-                    runCatching { stashGridState.scrollToItem(0) }
-                }
-                triggerStashReload()
-            }
-        }
-    }
-
     // --- Filtered & Sorted Displayed Scenes ---
-    val displayedSexMexScenes = remember(sexMexScenes, searchQuery, sexMexSort, isSexMexSource) {
-        val filter = if (isSexMexSource) searchQuery.trim().lowercase() else ""
+    val displayedSexMexScenes = remember(sexMexScenes, searchQuery, sexMexSort) {
+        val filter = searchQuery.trim().lowercase()
         val filtered = if (filter.isEmpty()) {
             sexMexScenes
         } else {
@@ -481,62 +249,25 @@ fun SexMexPerformerScreen(
         }
     }
 
-    val displayedStashScenes = remember(
-        stashScenes,
-        searchQuery,
-        stashSort,
-        isSexMexSource,
-        effectiveHideUpcoming,
-        settings.enableStudioFilter,
-        settings.blockedStudioNames,
-        settings.blockedStudioIds
-    ) {
-        val q = if (!isSexMexSource) searchQuery.trim().lowercase() else ""
-        val filtered = stashScenes.filter { scene ->
-            val allowed = !viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) &&
-                !viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
-            val matchesQuery = q.isEmpty() ||
-                scene.studioName?.lowercase()?.contains(q) == true ||
-                scene.parentStudioName?.lowercase()?.contains(q) == true ||
-                scene.title.lowercase().contains(q)
-            val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
-            allowed && matchesQuery && matchesUpcoming
-        }
-        when (stashSort) {
-            StashSceneSortMode.RELEASE_DATE -> com.example.data.util.SceneReleasePolicy.sortWithReleasedFirst(filtered)
-            StashSceneSortMode.RELEASE_DATE_ASC -> com.example.data.util.SceneReleasePolicy.sortWithOldestFirst(filtered)
-            StashSceneSortMode.TRENDING,
-            StashSceneSortMode.POPULARITY -> com.example.data.util.SceneReleasePolicy.demoteUpcomingAfterReleased(filtered)
-            else -> filtered
-        }
-    }
-
-    val activeDisplayedScenes = if (isSexMexSource) displayedSexMexScenes else displayedStashScenes
-    val activeIsLoading = if (isSexMexSource) isSexMexLoading else isStashLoading
-    val activeIsLoadingMore = if (isSexMexSource) isSexMexLoadingMore else isStashLoadingMore
-    val activeError = if (isSexMexSource) sexMexError else stashError
-    val activeGridState = if (isSexMexSource) sexMexGridState else stashGridState
-
-    // Persist scroll position per active source
-    LaunchedEffect(activeGridState, activeSource, activeDisplayedScenes.isNotEmpty(), activeIsLoading) {
-        if (!activeIsLoading && activeDisplayedScenes.isNotEmpty()) {
-            val key = if (activeSource == SexMexPerformerSource.SEXMEX) sexMexScrollKey else stashScrollKey
+    // Persist scroll position
+    LaunchedEffect(sexMexGridState, displayedSexMexScenes.isNotEmpty(), isSexMexLoading) {
+        if (!isSexMexLoading && displayedSexMexScenes.isNotEmpty()) {
             snapshotFlow {
-                val idx = activeGridState.firstVisibleItemIndex
-                val off = if (activeGridState.isScrollInProgress) {
-                    (activeGridState.firstVisibleItemScrollOffset / 32) * 32
+                val idx = sexMexGridState.firstVisibleItemIndex
+                val off = if (sexMexGridState.isScrollInProgress) {
+                    (sexMexGridState.firstVisibleItemScrollOffset / 32) * 32
                 } else {
-                    activeGridState.firstVisibleItemScrollOffset
+                    sexMexGridState.firstVisibleItemScrollOffset
                 }
                 idx to off
             }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(key, index, offset)
+                viewModel.saveScrollPosition(sexMexScrollKey, index, offset)
             }
         }
     }
 
-    LaunchedEffect(activeGridState.isScrollInProgress) {
-        if (activeGridState.isScrollInProgress) {
+    LaunchedEffect(sexMexGridState.isScrollInProgress) {
+        if (sexMexGridState.isScrollInProgress) {
             focusManager.clearFocus()
         }
     }
@@ -548,11 +279,10 @@ fun SexMexPerformerScreen(
         sexMexNextPageUrl,
         isSexMexLoading,
         isSexMexLoadingMore,
-        searchQuery,
-        isSexMexSource
+        searchQuery
     ) {
         derivedStateOf {
-            if (!isSexMexSource || sexMexNextPageUrl.isNullOrBlank() || isSexMexLoading || isSexMexLoadingMore ||
+            if (sexMexNextPageUrl.isNullOrBlank() || isSexMexLoading || isSexMexLoadingMore ||
                 displayedSexMexScenes.isEmpty() || searchQuery.isNotBlank()
             ) {
                 false
@@ -568,51 +298,6 @@ fun SexMexPerformerScreen(
         }
     }
 
-    // StashDB Infinite Pagination
-    val currentDisplayedStash by rememberUpdatedState(displayedStashScenes)
-    LaunchedEffect(
-        stashGridState,
-        activeSource,
-        stashCacheKey,
-        stashSort,
-        debouncedStashStudioQuery,
-        effectiveHideUpcoming
-    ) {
-        if (activeSource == SexMexPerformerSource.STASHDB) {
-            snapshotFlow {
-                val visibleSceneItems = stashGridState.layoutInfo.visibleItemsInfo.filter { info ->
-                    val k = info.key.toString()
-                    k != "sexmex_profile_header" &&
-                        k != "sexmex_source_switcher" &&
-                        !k.startsWith("sexmex_perf_skel_") &&
-                        !k.startsWith("sexmex_perf_more_skel_") &&
-                        !k.startsWith("sexmex_perf_loading_more_")
-                }
-                val lastVisibleSceneIdx = visibleSceneItems.maxOfOrNull { (it.index - 2).coerceAtLeast(0) } ?: -1
-                val count = currentDisplayedStash.size
-                val nextPage = stashCurrentPage + 1
-                val isNearBottom = !stashGridState.canScrollForward || lastVisibleSceneIdx >= (count - 8).coerceAtLeast(0)
-                val shouldFetch = stashCanLoadMore &&
-                    !isStashLoading &&
-                    !isStashLoadingMore &&
-                    !isStashFetchingPage &&
-                    (count > 0 || stashScenes.isNotEmpty()) &&
-                    isNearBottom &&
-                    lastRequestedStashNextPage < nextPage
-                if (shouldFetch) nextPage else null
-            }.distinctUntilChanged().collect { nextPage ->
-                if (nextPage != null && !isStashFetchingPage && lastRequestedStashNextPage < nextPage && stashLoadJob?.isActive != true) {
-                    lastRequestedStashNextPage = nextPage
-                    val token = stashRequestToken + 1
-                    stashRequestToken = token
-                    stashLoadJob = coroutineScope.launch {
-                        loadStashPage(startPage = nextPage, append = true, token = token)
-                    }
-                }
-            }
-        }
-    }
-
     // Heart always saves/unsaves as a dedicated SexMex catalog on Home
     val onToggleFavoriteSexMex: () -> Unit = {
         viewModel.toggleSaveSexMexActor(
@@ -625,10 +310,7 @@ fun SexMexPerformerScreen(
         )
     }
 
-    val hasSortOrFilterBadge = activeSource != SexMexPerformerSource.SEXMEX ||
-        sexMexSort != SexMexPerformerSortMode.LATEST ||
-        stashSort != StashSceneSortMode.RELEASE_DATE ||
-        effectiveHideUpcoming
+    val hasSortBadge = sexMexSort != SexMexPerformerSortMode.LATEST
 
     BackHandler {
         when {
@@ -666,18 +348,9 @@ fun SexMexPerformerScreen(
                 onSearchQueryChange = { searchQuery = it },
                 isSearchExpanded = isSearchExpanded,
                 onSearchExpandedChange = { isSearchExpanded = it },
-                searchPlaceholder = if (isSexMexSource) {
-                    "Filter SexMex scenes..."
-                } else {
-                    "Search studio in $effectiveDisplayName..."
-                },
+                searchPlaceholder = "Filter SexMex scenes...",
                 searchTestTag = "sexmex_performer_filter_input",
-                onSearchSubmit = {
-                    focusManager.clearFocus()
-                    if (!isSexMexSource) {
-                        debouncedStashStudioQuery = searchQuery.trim()
-                    }
-                },
+                onSearchSubmit = { focusManager.clearFocus() },
                 showBorder = false,
                 actions = {
                     if (isFavorited) {
@@ -700,10 +373,10 @@ fun SexMexPerformerScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort & Filter",
+                                contentDescription = "Sort",
                                 tint = palette.textPrimary
                             )
-                            if (hasSortOrFilterBadge) {
+                            if (hasSortBadge) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -724,7 +397,7 @@ fun SexMexPerformerScreen(
                     ) {
                         Icon(
                             imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = if (isSexMexSource) "Filter Scenes" else "Search Studio",
+                            contentDescription = "Filter Scenes",
                             tint = palette.textPrimary
                         )
                     }
@@ -733,7 +406,7 @@ fun SexMexPerformerScreen(
         }
     ) { paddingValues ->
         when {
-            !activeIsLoading && activeDisplayedScenes.isEmpty() -> {
+            !isSexMexLoading && displayedSexMexScenes.isEmpty() -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -753,17 +426,6 @@ fun SexMexPerformerScreen(
                             .fillMaxWidth()
                             .padding(start = 14.dp, end = 14.dp, top = 8.dp)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SexMexSourceSwitcherBar(
-                        activeSource = activeSource,
-                        onSelectSource = { selected ->
-                            if (activeSource != selected) {
-                                activeOverlayCardId = null
-                                activeSource = selected
-                            }
-                        },
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -777,13 +439,9 @@ fun SexMexPerformerScreen(
                         ) {
                             Text(
                                 text = when {
-                                    searchQuery.isNotBlank() -> if (isSexMexSource) {
-                                        "No SexMex scenes match \"$searchQuery\""
-                                    } else {
-                                        "No scenes found for studio \"$searchQuery\""
-                                    }
-                                    !activeError.isNullOrBlank() -> activeError
-                                    else -> "No ${activeSource.label} scenes found for $effectiveDisplayName"
+                                    searchQuery.isNotBlank() -> "No SexMex scenes match \"$searchQuery\""
+                                    !sexMexError.isNullOrBlank() -> sexMexError!!
+                                    else -> "No SexMex scenes found for $effectiveDisplayName"
                                 },
                                 color = palette.textPrimary,
                                 fontSize = 15.sp,
@@ -796,20 +454,14 @@ fun SexMexPerformerScreen(
                                     modifier = Modifier.testTag("sexmex_performer_clear_filter_button")
                                 ) {
                                     Text(
-                                        text = if (isSexMexSource) "Clear Filter" else "Clear Studio Filter",
+                                        text = "Clear Filter",
                                         color = accent,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             } else {
                                 TextButton(
-                                    onClick = {
-                                        if (isSexMexSource) {
-                                            coroutineScope.launch { loadInitialSexMex() }
-                                        } else {
-                                            triggerStashReload()
-                                        }
-                                    },
+                                    onClick = { coroutineScope.launch { loadInitialSexMex() } },
                                     modifier = Modifier.testTag("sexmex_performer_retry_button")
                                 ) {
                                     Text("Retry", color = accent, fontWeight = FontWeight.Bold)
@@ -821,14 +473,14 @@ fun SexMexPerformerScreen(
             }
 
             else -> {
-                val sharedShimmer = if (activeIsLoading || activeIsLoadingMore) ShimmerBrush(targetValue = 900f) else null
+                val sharedShimmer = if (isSexMexLoading || isSexMexLoadingMore) ShimmerBrush(targetValue = 900f) else null
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(paddingValues)
                 ) {
                     LazyVerticalGrid(
-                        state = activeGridState,
+                        state = sexMexGridState,
                         columns = GridCells.Fixed(2),
                         modifier = Modifier
                             .fillMaxSize()
@@ -855,23 +507,8 @@ fun SexMexPerformerScreen(
                             )
                         }
 
-                        item(
-                            key = "sexmex_source_switcher",
-                            span = { GridItemSpan(maxLineSpan) }
-                        ) {
-                            SexMexSourceSwitcherBar(
-                                activeSource = activeSource,
-                                onSelectSource = { selected ->
-                                    if (activeSource != selected) {
-                                        activeOverlayCardId = null
-                                        activeSource = selected
-                                    }
-                                }
-                            )
-                        }
-
-                        if (activeIsLoading && activeDisplayedScenes.isEmpty()) {
-                            items(8, key = { "sexmex_perf_skel_${activeSource.name}_$it" }) {
+                        if (isSexMexLoading && displayedSexMexScenes.isEmpty()) {
+                            items(8, key = { "sexmex_perf_skel_$it" }) {
                                 CompactCatalogLinkCardSkeleton(
                                     isJavStash = false,
                                     shimmerBrush = sharedShimmer,
@@ -880,10 +517,10 @@ fun SexMexPerformerScreen(
                             }
                         } else {
                             items(
-                                items = activeDisplayedScenes,
-                                key = { "${activeSource.name}_${it.id}" }
+                                items = displayedSexMexScenes,
+                                key = { "sexmex_${it.id}" }
                             ) { scene ->
-                                val cardKey = "sexmex_perf_${activeSource.name}_${scene.id}"
+                                val cardKey = "sexmex_perf_${scene.id}"
                                 val isSaved = remember(savedSceneKeys, scene.id) {
                                     com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
                                 }
@@ -909,12 +546,8 @@ fun SexMexPerformerScreen(
                                     },
                                     onActorClick = { perf ->
                                         activeOverlayCardId = null
-                                        if (perf != null) {
-                                            if (isSexMexSource) {
-                                                viewModel.openSexMexPerformer(perf)
-                                            } else if (!perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
-                                                viewModel.openHomeCatalogActor(scene, perf)
-                                            }
+                                        if (perf != null && !perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
+                                            viewModel.openSexMexPerformer(perf)
                                         }
                                     },
                                     onStudioClick = {
@@ -930,9 +563,9 @@ fun SexMexPerformerScreen(
                                 )
                             }
 
-                            if (activeIsLoadingMore) {
+                            if (isSexMexLoadingMore) {
                                 item(
-                                    key = "sexmex_perf_loading_more_${activeSource.name}",
+                                    key = "sexmex_perf_loading_more",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
                                     PaginationLoadingMoreBanner(
@@ -940,7 +573,7 @@ fun SexMexPerformerScreen(
                                     )
                                 }
 
-                                items(2, key = { "sexmex_perf_more_skel_${activeSource.name}_$it" }) {
+                                items(2, key = { "sexmex_perf_more_skel_$it" }) {
                                     CompactCatalogLinkCardSkeleton(
                                         isJavStash = false,
                                         shimmerBrush = sharedShimmer,
@@ -951,7 +584,7 @@ fun SexMexPerformerScreen(
                         }
                     }
 
-                    if (activeIsLoading && activeDisplayedScenes.isNotEmpty()) {
+                    if (isSexMexLoading && displayedSexMexScenes.isNotEmpty()) {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -968,34 +601,12 @@ fun SexMexPerformerScreen(
 
     if (showSortMenu) {
         SexMexPerformerSortFilterSheet(
-            activeSource = activeSource,
             sexMexSort = sexMexSort,
-            stashSort = stashSort,
-            hideUpcoming = effectiveHideUpcoming,
             onDismiss = { showSortMenu = false },
-            onSelectSource = { selected ->
-                if (activeSource != selected) {
-                    activeOverlayCardId = null
-                    activeSource = selected
-                }
-            },
             onSelectSexMexSort = { sexMexSort = it },
-            onSelectStashSort = { mode ->
-                if (stashSort != mode) {
-                    stashSort = mode
-                    viewModel.setActorSceneSortMode(stashCacheKey, mode)
-                }
-            },
-            onToggleHideUpcoming = { viewModel.setHideUpcomingJavScenes(it) },
             onReset = {
                 activeOverlayCardId = null
-                activeSource = SexMexPerformerSource.SEXMEX
                 sexMexSort = SexMexPerformerSortMode.LATEST
-                if (stashSort != StashSceneSortMode.RELEASE_DATE) {
-                    stashSort = StashSceneSortMode.RELEASE_DATE
-                    viewModel.setActorSceneSortMode(stashCacheKey, StashSceneSortMode.RELEASE_DATE)
-                }
-                viewModel.setHideUpcomingJavScenes(false)
             }
         )
     }
@@ -1003,30 +614,15 @@ fun SexMexPerformerScreen(
     if (showEditDialog && matchedSexMexActor != null) {
         val currentSavedEntity = matchedSexMexActor!!
         val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
-        val javApiKey = settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
 
-        val extraPerformerPortraits = remember(stashScenes, cleanDisplayName) {
-            stashScenes.asSequence()
-                .flatMap { (it.allPerformers + it.femalePerformers).asSequence() }
-                .filter { p -> cleanPerformerName(p.name).equals(cleanDisplayName, ignoreCase = true) }
-                .flatMap { p -> (listOfNotNull(p.imageUrl) + p.images).asSequence() }
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.contains("sexmex", ignoreCase = true) }
-                .distinct()
-                .toList()
-        }
-
-        // Present clean display name in dialog and preserve SexMex catalog identity on save
         val dialogActor = currentSavedEntity.copy(
             name = SexMexScraper.stripSexMexCatalogSuffix(currentSavedEntity.name),
-            stashDbId = resolvedStashPerformerId.ifBlank { null }
+            stashDbId = null
         )
 
         ActorDetailsDialog(
             actor = dialogActor,
             stashDbApiKey = stashApiKey,
-            secondaryApiKey = javApiKey,
-            extraCandidateImages = extraPerformerPortraits,
             existingNames = allActors
                 .filter { it.id != currentSavedEntity.id }
                 .map { SexMexScraper.stripSexMexCatalogSuffix(it.name) },
