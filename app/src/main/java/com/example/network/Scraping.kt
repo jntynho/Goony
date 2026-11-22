@@ -597,7 +597,7 @@ object XhamsterScraper {
         }
     }
 
-    private fun extractWindowInitialsJson(html: String): JSONObject? {
+    internal fun extractWindowInitialsJson(html: String): JSONObject? {
         val marker = "window.initials"
         var searchStart = 0
         while (true) {

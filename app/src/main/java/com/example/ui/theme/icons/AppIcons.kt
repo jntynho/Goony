@@ -127,6 +127,7 @@ enum class AppIconRole {
     COMPRESS,
     OPEN_IN_NEW,
     CHECK_CIRCLE,
+    MULTI_SELECT,
     STORAGE
 }
 
@@ -643,6 +644,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.TickCircle
                 AppIconStyle.BROKEN -> Iconsax.Broken.TickCircle
                 AppIconStyle.SOLID -> Iconsax.Bold.TickCircle
+            }
+            AppIconRole.MULTI_SELECT -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.TaskSquare
+                AppIconStyle.BROKEN -> Iconsax.Broken.TaskSquare
+                AppIconStyle.SOLID -> Iconsax.Bold.TaskSquare
             }
             AppIconRole.STORAGE -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.ExternalDrive

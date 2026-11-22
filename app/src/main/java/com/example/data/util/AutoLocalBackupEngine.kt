@@ -11,6 +11,8 @@ import androidx.work.WorkManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.SettingsEntity
 import com.example.network.CustomPornhubCatalogue
+import com.example.network.CustomXhamsterCatalogue
+import com.example.network.XhamsterCatalogScraper
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenSavedPost
@@ -712,7 +714,8 @@ object AutoLocalBackupEngine {
                 historyScenes = historyScenes,
                 savedOnlyhavenCreators = savedOnlyhavenCreators,
                 savedOnlyhavenPosts = savedOnlyhavenPosts,
-                customPornhubCataloguesCount = uiPrefs.customPornhubCatalogues.size
+                customPornhubCataloguesCount = uiPrefs.customPornhubCatalogues.size,
+                customXhamsterCataloguesCount = uiPrefs.customXhamsterCatalogues.size
             )
             encoded to realCount
         }
@@ -752,6 +755,28 @@ object AutoLocalBackupEngine {
                     )
                 }
             }
+            val xhCatalogues = mutableListOf<CustomXhamsterCatalogue>()
+            prefs.getString("custom_xhamster_catalogues_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val arr = JSONArray(jsonStr)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val modelName = obj.optString("modelName", "").trim()
+                    if (modelName.isBlank()) continue
+                    val profileUrl = obj.optString("profileUrl", "").trim()
+                    val catId = obj.optString("id", "").trim()
+                        .ifBlank { XhamsterCatalogScraper.buildCustomCatalogueId(modelName, profileUrl) }
+                    xhCatalogues.add(
+                        CustomXhamsterCatalogue(
+                            id = catId,
+                            modelName = modelName,
+                            profileUrl = profileUrl,
+                            avatarUrl = obj.optString("avatarUrl", "").trim(),
+                            badgeType = obj.optString("badgeType", "Pornstar").ifBlank { "Pornstar" },
+                            addedAt = obj.optLong("addedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
             VaultUiPreferences(
                 javHideCompilations = prefs.getBoolean("jav_hide_compilations", false),
                 javHideVr = prefs.getBoolean("jav_hide_vr", false),
@@ -763,7 +788,8 @@ object AutoLocalBackupEngine {
                 vaultSortMode = prefs.getString("vault_sort_mode", "CARD_NEWEST") ?: "CARD_NEWEST",
                 bookmarksSortMode = prefs.getString("bookmarks_sort_mode", "CARD_NEWEST") ?: "CARD_NEWEST",
                 savedCreatorsSortOption = prefs.getString("saved_sort_option", "RECENTLY_ADDED") ?: "RECENTLY_ADDED",
-                customPornhubCatalogues = catalogues.distinctBy { it.id.lowercase(Locale.US) }
+                customPornhubCatalogues = catalogues.distinctBy { it.id.lowercase(Locale.US) },
+                customXhamsterCatalogues = xhCatalogues.distinctBy { it.id.lowercase(Locale.US) }
             )
         } catch (_: Exception) {
             VaultUiPreferences()

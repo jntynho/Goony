@@ -76,8 +76,42 @@ data class StashScene(
     val sceneUrls: List<StashSceneLink> = emptyList(),
     val tagNames: List<String> = emptyList(),
     val isJavStash: Boolean = false,
-    val rawTitle: String? = null
+    val rawTitle: String? = null,
+    val fallbackCoverUrl: String? = null
 )
+
+fun isPornhubCatalogScene(scene: StashScene): Boolean {
+    if (scene.id.startsWith("ph_", ignoreCase = true)) return true
+    if (scene.studioId.equals("pornhub", ignoreCase = true)) return true
+    if (scene.studioName.equals("PornHub", ignoreCase = true)) return true
+    if (scene.studioUrl?.contains("pornhub.com", ignoreCase = true) == true) return true
+    return scene.sceneUrls.any {
+        it.type.equals("PornHub", ignoreCase = true) ||
+            it.url.contains("pornhub.com", ignoreCase = true)
+    }
+}
+
+fun isXhamsterCatalogScene(scene: StashScene): Boolean {
+    if (scene.id.startsWith("xh_", ignoreCase = true)) return true
+    if (scene.studioId.equals("xhamster", ignoreCase = true)) return true
+    if (scene.studioName.equals("xHamster", ignoreCase = true)) return true
+    if (scene.studioUrl?.contains("xhamster", ignoreCase = true) == true) return true
+    return scene.sceneUrls.any {
+        it.type.equals("xHamster", ignoreCase = true) ||
+            XhamsterScraper.isXhamsterUrl(it.url)
+    }
+}
+
+fun isPornhubOrXhamsterCatalogScene(scene: StashScene): Boolean {
+    return isPornhubCatalogScene(scene) || isXhamsterCatalogScene(scene)
+}
+
+fun isStashDbOrJavStashAvatarUrl(url: String?): Boolean {
+    val clean = url?.trim().orEmpty()
+    if (clean.isEmpty()) return false
+    return clean.contains("stashdb.org", ignoreCase = true) ||
+        clean.contains("javstash.org", ignoreCase = true)
+}
 
 data class SceneProbeEntry(
     val id: String,

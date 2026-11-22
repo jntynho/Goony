@@ -7,6 +7,7 @@ import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
 import com.example.network.ChaturbateRoomItem
 import com.example.network.CustomPornhubCatalogue
+import com.example.network.CustomXhamsterCatalogue
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenSavedPost
@@ -35,7 +36,8 @@ data class VaultUiPreferences(
     val vaultSortMode: String = "CARD_NEWEST",
     val bookmarksSortMode: String = "CARD_NEWEST",
     val savedCreatorsSortOption: String = "RECENTLY_ADDED",
-    val customPornhubCatalogues: List<CustomPornhubCatalogue> = emptyList()
+    val customPornhubCatalogues: List<CustomPornhubCatalogue> = emptyList(),
+    val customXhamsterCatalogues: List<CustomXhamsterCatalogue> = emptyList()
 )
 
 data class BackupEncodingResult(
@@ -56,6 +58,7 @@ data class BackupEncodingResult(
     val savedOnlyhavenCreatorsCount: Int = 0,
     val savedOnlyhavenPostsCount: Int = 0,
     val customPornhubCataloguesCount: Int = 0,
+    val customXhamsterCataloguesCount: Int = 0,
     val includesSettings: Boolean = false
 ) {
     val totalItemsCount: Int
@@ -68,7 +71,8 @@ data class BackupEncodingResult(
             historyScenesCount +
             savedOnlyhavenCreatorsCount +
             savedOnlyhavenPostsCount +
-            customPornhubCataloguesCount
+            customPornhubCataloguesCount +
+            customXhamsterCataloguesCount
 }
 
 data class DecodedBackupData(
@@ -94,7 +98,8 @@ data class DecodedBackupData(
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
-            (uiPrefs?.customPornhubCatalogues?.size ?: 0)
+            (uiPrefs?.customPornhubCatalogues?.size ?: 0) +
+            (uiPrefs?.customXhamsterCatalogues?.size ?: 0)
 }
 
 /**
@@ -598,6 +603,22 @@ object CloudBackupCodec {
                 }
                 if (phcArr.length() > 0) upfObj.put("phc", phcArr)
             }
+            if (uiPrefs.customXhamsterCatalogues.isNotEmpty()) {
+                val xhcArr = JSONArray()
+                for (cat in uiPrefs.customXhamsterCatalogues) {
+                    val cObj = JSONObject()
+                    cObj.put("id", cat.id)
+                    cObj.put("n", cat.modelName)
+                    compressUrlToken(sanitizeExternalUrl(cat.profileUrl, onStrip), prefixes)?.let { cObj.put("u", it) }
+                    compressUrlToken(sanitizeExternalUrl(cat.avatarUrl, onStrip), prefixes)?.let { cObj.put("a", it) }
+                    if (cat.badgeType.isNotBlank() && cat.badgeType != "Pornstar") {
+                        cObj.put("b", cat.badgeType)
+                    }
+                    if (cat.addedAt > 0L) cObj.put("ts", cat.addedAt)
+                    xhcArr.put(cObj)
+                }
+                if (xhcArr.length() > 0) upfObj.put("xhc", xhcArr)
+            }
             if (upfObj.length() > 0) {
                 compactRoot.put("upf", upfObj)
             }
@@ -665,6 +686,7 @@ object CloudBackupCodec {
             savedOnlyhavenCreatorsCount = savedOnlyhavenCreators.size,
             savedOnlyhavenPostsCount = savedOnlyhavenPosts.size,
             customPornhubCataloguesCount = uiPrefs?.customPornhubCatalogues?.size ?: 0,
+            customXhamsterCataloguesCount = uiPrefs?.customXhamsterCatalogues?.size ?: 0,
             includesSettings = settings != null
         )
     }
@@ -1101,6 +1123,27 @@ object CloudBackupCodec {
                     )
                 }
             }
+            val xhcList = mutableListOf<CustomXhamsterCatalogue>()
+            upfObj.optJSONArray("xhc")?.let { xhcArr ->
+                for (i in 0 until xhcArr.length()) {
+                    val cObj = xhcArr.optJSONObject(i) ?: continue
+                    val modelName = cObj.optString("n", "").trim()
+                    if (modelName.isBlank()) continue
+                    val profileUrl = expandUrlToken(cObj.optString("u", ""), prefixes).orEmpty()
+                    val catId = cObj.optString("id", "").trim()
+                        .ifBlank { com.example.network.XhamsterCatalogScraper.buildCustomCatalogueId(modelName, profileUrl) }
+                    xhcList.add(
+                        CustomXhamsterCatalogue(
+                            id = catId,
+                            modelName = modelName,
+                            profileUrl = profileUrl,
+                            avatarUrl = expandUrlToken(cObj.optString("a", ""), prefixes).orEmpty(),
+                            badgeType = cObj.optString("b", "Pornstar").ifBlank { "Pornstar" },
+                            addedAt = cObj.optLong("ts", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
             VaultUiPreferences(
                 javHideCompilations = upfObj.optBoolean("jhc", defUi.javHideCompilations),
                 javHideVr = upfObj.optBoolean("jhv", defUi.javHideVr),
@@ -1112,7 +1155,8 @@ object CloudBackupCodec {
                 vaultSortMode = upfObj.optString("vsm", defUi.vaultSortMode).ifBlank { defUi.vaultSortMode },
                 bookmarksSortMode = upfObj.optString("bsm", defUi.bookmarksSortMode).ifBlank { defUi.bookmarksSortMode },
                 savedCreatorsSortOption = upfObj.optString("scs", defUi.savedCreatorsSortOption).ifBlank { defUi.savedCreatorsSortOption },
-                customPornhubCatalogues = phcList.distinctBy { it.id.lowercase() }
+                customPornhubCatalogues = phcList.distinctBy { it.id.lowercase() },
+                customXhamsterCatalogues = xhcList.distinctBy { it.id.lowercase() }
             )
         }
 

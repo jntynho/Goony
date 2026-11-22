@@ -115,6 +115,9 @@ fun HomeScreen(
     val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
     val customPornhubCatalogScenes by viewModel.customPornhubCatalogScenes.collectAsStateWithLifecycle()
     val customPornhubCatalogErrors by viewModel.customPornhubCatalogErrors.collectAsStateWithLifecycle()
+    val customXhamsterCatalogues by viewModel.customXhamsterCatalogues.collectAsStateWithLifecycle()
+    val customXhamsterCatalogScenes by viewModel.customXhamsterCatalogScenes.collectAsStateWithLifecycle()
+    val customXhamsterCatalogErrors by viewModel.customXhamsterCatalogErrors.collectAsStateWithLifecycle()
     val loadingCatalogIds by viewModel.loadingCatalogIds.collectAsStateWithLifecycle()
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
@@ -131,6 +134,9 @@ fun HomeScreen(
     val customPornhubById = remember(customPornhubCatalogues) {
         customPornhubCatalogues.associateBy { it.id }
     }
+    val customXhamsterById = remember(customXhamsterCatalogues) {
+        customXhamsterCatalogues.associateBy { it.id }
+    }
     val blueprintById = remember(homeSkeletonBlueprint) {
         homeSkeletonBlueprint.associateBy { it.catalogId }
     }
@@ -144,12 +150,22 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(customXhamsterCatalogues, currentSettings.disabledCatalogIds) {
+        val disabled = currentSettings.disabledCatalogIds.toSet()
+        for (xhCat in customXhamsterCatalogues) {
+            if (!disabled.contains(xhCat.id)) {
+                viewModel.loadScenesForCustomXhamsterCatalogue(xhCat, forceRefresh = false)
+            }
+        }
+    }
+
     val activeCatalogIds = remember(
         currentSettings.catalogOrder,
         currentSettings.disabledCatalogIds,
         allActors,
         allStudios,
         customPornhubCatalogues,
+        customXhamsterCatalogues,
         savedActorCatalogs,
         savedStudioCatalogs,
         loadingCatalogIds,
@@ -170,6 +186,11 @@ fun HomeScreen(
         for (phCat in customPornhubCatalogues) {
             if (!disabledSet.contains(phCat.id)) {
                 baseList.add(phCat.id)
+            }
+        }
+        for (xhCat in customXhamsterCatalogues) {
+            if (!disabledSet.contains(xhCat.id)) {
+                baseList.add(xhCat.id)
             }
         }
         for (actor in allActors) {
@@ -215,6 +236,7 @@ fun HomeScreen(
         actorsByName,
         studiosByName,
         customPornhubById,
+        customXhamsterById,
         savedActorCatalogs,
         savedStudioCatalogs
     ) {
@@ -285,6 +307,15 @@ fun HomeScreen(
                     com.example.ui.util.HomeSkeletonBlueprint.createSlot(
                         catalogId = catalogId,
                         headerText = "${phCat.modelName} • $phSortLabel",
+                        isJavRatio = false
+                    )
+                }
+                catalogId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
+                    val xhCat = customXhamsterById[catalogId] ?: return@mapNotNull null
+                    val xhSortLabel = viewModel.getXhamsterProfileSortMode(xhCat.profileUrl, xhCat.modelName).displayName
+                    com.example.ui.util.HomeSkeletonBlueprint.createSlot(
+                        catalogId = catalogId,
+                        headerText = "${xhCat.modelName} • $xhSortLabel",
                         isJavRatio = false
                     )
                 }
@@ -939,6 +970,68 @@ fun HomeScreen(
                                             onRefresh = { viewModel.loadScenesForCustomPornhubCatalogue(phCat, forceRefresh = true) },
                                             onLoadMore = {},
                                             onHeaderClick = { viewModel.openCustomPornhubCatalogue(phCat) },
+                                            onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
+                                            initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
+                                            onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
+                                        )
+                                    }
+                                }
+                                catalogId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
+                                    val xhCat = customXhamsterById[catalogId]
+                                    if (xhCat != null) {
+                                        val xhScenes = customXhamsterCatalogScenes[xhCat.id].orEmpty()
+                                        val isXhLoading = loadingCatalogIds.contains(xhCat.id)
+                                        val xhError = customXhamsterCatalogErrors[xhCat.id]
+                                        val xhSort = viewModel.getXhamsterProfileSortMode(xhCat.profileUrl, xhCat.modelName)
+                                        val xhQuality = viewModel.getXhamsterProfileQualityFilter(xhCat.profileUrl, xhCat.modelName)
+                                        val xhSubtitle = if (xhQuality == com.example.network.XhamsterQualityFilter.ALL) {
+                                            xhSort.displayName
+                                        } else {
+                                            "${xhSort.displayName} · ${xhQuality.displayName}"
+                                        }
+                                        val sectionTag = "home_custom_xh_${xhCat.id.hashCode()}"
+                                        HomeCatalogCarouselSection(
+                                            title = xhCat.modelName,
+                                            subtitle = xhSubtitle,
+                                            separator = " • ",
+                                            sectionTag = sectionTag,
+                                            isDirectVideoSource = false,
+                                            isJavStash = false,
+                                            rowIndex = rowIndex,
+                                            wavePhase = homeSkeletonWavePhase,
+                                            showStudioBadgeHint = blueprintSlot?.showStudioBadgeHint ?: true,
+                                            showDurationHint = blueprintSlot?.showDurationHint ?: true,
+                                            scenes = xhScenes,
+                                            isLoading = isXhLoading && xhScenes.isEmpty(),
+                                            isLoadingMore = false,
+                                            canLoadMore = false,
+                                            errorMessage = xhError,
+                                            activeOverlayCardId = activeOverlayCardId,
+                                            savedSceneKeys = savedSceneKeys,
+                                            savingSceneIds = savingSceneIds,
+                                            onActivateCard = { activeOverlayCardId = it },
+                                            onDismissActiveCard = {
+                                                if (activeOverlayCardId == it) activeOverlayCardId = null
+                                            },
+                                            onPlayScene = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.playHomeCatalogScene(scene)
+                                            },
+                                            onSaveScene = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.quickSaveHomeCatalogScene(scene)
+                                            },
+                                            onActorClick = { scene, perf ->
+                                                activeOverlayCardId = null
+                                                viewModel.openHomeCatalogActor(scene, perf)
+                                            },
+                                            onStudioClick = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.openHomeCatalogStudio(scene)
+                                            },
+                                            onRefresh = { viewModel.loadScenesForCustomXhamsterCatalogue(xhCat, forceRefresh = true) },
+                                            onLoadMore = {},
+                                            onHeaderClick = { viewModel.openCustomXhamsterCatalogue(xhCat) },
                                             onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
                                             initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
                                             onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
@@ -2086,6 +2179,12 @@ fun CompactCatalogLinkCard(
     onActorClick: (StashPerformer?) -> Unit,
     onStudioClick: () -> Unit,
     onCardClick: (() -> Unit)? = null,
+    onLongPressOverride: (() -> Unit)? = null,
+    isMultiSelectMode: Boolean = false,
+    isSelectedInMultiSelect: Boolean = false,
+    preferCatalogueNativeAvatars: Boolean = false,
+    onPeekCatalogueNativeAvatar: ((StashPerformer) -> String?)? = null,
+    onResolveCatalogueNativeAvatar: (suspend (StashPerformer) -> String?)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2094,7 +2193,16 @@ fun CompactCatalogLinkCard(
     val haptic = LocalHapticFeedback.current
     val isBetaTest = LocalBetaTestPrivacy.current
 
-    val coverUrl = scene.coverUrl?.trim().orEmpty()
+    val primaryCoverUrl = scene.coverUrl?.trim().orEmpty()
+    val fallbackCoverUrl = scene.fallbackCoverUrl?.trim().orEmpty()
+    var useFallbackCover by remember(scene.id, primaryCoverUrl, fallbackCoverUrl) {
+        mutableStateOf(false)
+    }
+    val coverUrl = if (useFallbackCover && fallbackCoverUrl.isNotEmpty()) {
+        fallbackCoverUrl
+    } else {
+        primaryCoverUrl.ifEmpty { fallbackCoverUrl }
+    }
     var isImageLoaded by remember(coverUrl) { mutableStateOf(false) }
     var isImageError by remember(coverUrl) { mutableStateOf(false) }
     var isAnyActionButtonPressed by remember { mutableStateOf(false) }
@@ -2110,13 +2218,38 @@ fun CompactCatalogLinkCard(
     val savedActorIndex = LocalSavedActorIndex.current
     val performers = scene.femalePerformers
     val primaryActor = performers.firstOrNull()
+    val useCatalogueNativeAvatarOnly = remember(preferCatalogueNativeAvatars, scene.id, scene.studioId, scene.studioName, scene.studioUrl) {
+        preferCatalogueNativeAvatars && com.example.network.isPornhubOrXhamsterCatalogScene(scene)
+    }
 
-    var resolvedStashAvatars by remember(scene.id, performers) {
+    var resolvedStashAvatars by remember(scene.id, performers, useCatalogueNativeAvatarOnly) {
         mutableStateOf<Map<String, String>>(emptyMap())
     }
 
-    LaunchedEffect(isActiveCard, performers, savedActorIndex) {
-        if (isActiveCard && performers.isNotEmpty()) {
+    LaunchedEffect(isActiveCard, performers, savedActorIndex, useCatalogueNativeAvatarOnly) {
+        if (performers.isEmpty()) return@LaunchedEffect
+        if (useCatalogueNativeAvatarOnly) {
+            if (isActiveCard && onResolveCatalogueNativeAvatar != null) {
+                val map = mutableMapOf<String, String>()
+                for (perf in performers) {
+                    val peeked = onPeekCatalogueNativeAvatar?.invoke(perf)
+                        ?: perf.imageUrl?.trim()?.takeIf { it.isNotEmpty() && !com.example.network.isStashDbOrJavStashAvatarUrl(it) }
+                    if (!peeked.isNullOrBlank()) {
+                        map[perf.name] = peeked
+                    } else {
+                        val fetched = onResolveCatalogueNativeAvatar.invoke(perf)
+                        if (!fetched.isNullOrBlank()) {
+                            map[perf.name] = fetched
+                        }
+                    }
+                }
+                if (map.isNotEmpty()) {
+                    resolvedStashAvatars = map
+                }
+            }
+            return@LaunchedEffect
+        }
+        if (isActiveCard) {
             val map = mutableMapOf<String, String>()
             for (perf in performers) {
                 val savedEntity = savedActorIndex.find(id = perf.id, name = perf.name)
@@ -2135,27 +2268,42 @@ fun CompactCatalogLinkCard(
         }
     }
 
-    val preparedActors = remember(performers, resolvedStashAvatars, savedActorIndex) {
+    val preparedActors = remember(performers, resolvedStashAvatars, savedActorIndex, useCatalogueNativeAvatarOnly) {
         performers.mapIndexed { idx, perf ->
-            val savedEntity = savedActorIndex.find(id = perf.id, name = perf.name)
-            val rawImg = perf.imageUrl?.trim().orEmpty()
-            val cleanApiImg = if (rawImg.contains("sexmex", ignoreCase = true)) {
-                resolvedStashAvatars[perf.name].orEmpty()
+            if (useCatalogueNativeAvatarOnly) {
+                val nativeUrl = resolvedStashAvatars[perf.name]
+                    ?: onPeekCatalogueNativeAvatar?.invoke(perf)
+                    ?: perf.imageUrl?.trim()?.takeIf { it.isNotEmpty() && !com.example.network.isStashDbOrJavStashAvatarUrl(it) }
+                    ?: ""
+                PreparedCardActor(
+                    realId = "$idx:${perf.id}",
+                    name = perf.name,
+                    img = nativeUrl,
+                    zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM,
+                    biasX = 0f,
+                    biasY = -1f
+                )
             } else {
-                rawImg.ifEmpty { resolvedStashAvatars[perf.name].orEmpty() }
+                val savedEntity = savedActorIndex.find(id = perf.id, name = perf.name)
+                val rawImg = perf.imageUrl?.trim().orEmpty()
+                val cleanApiImg = if (rawImg.contains("sexmex", ignoreCase = true)) {
+                    resolvedStashAvatars[perf.name].orEmpty()
+                } else {
+                    rawImg.ifEmpty { resolvedStashAvatars[perf.name].orEmpty() }
+                }
+                val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
+                    savedActor = savedEntity,
+                    fallbackImageUrl = cleanApiImg
+                )
+                PreparedCardActor(
+                    realId = "$idx:${perf.id}",
+                    name = savedEntity?.name?.takeIf { it.isNotBlank() } ?: perf.name,
+                    img = framing.imageUrl,
+                    zoom = framing.zoom,
+                    biasX = framing.biasX,
+                    biasY = framing.biasY
+                )
             }
-            val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
-                savedActor = savedEntity,
-                fallbackImageUrl = cleanApiImg
-            )
-            PreparedCardActor(
-                realId = "$idx:${perf.id}",
-                name = savedEntity?.name?.takeIf { it.isNotBlank() } ?: perf.name,
-                img = framing.imageUrl,
-                zoom = framing.zoom,
-                biasX = framing.biasX,
-                biasY = framing.biasY
-            )
         }
     }
 
@@ -2278,19 +2426,26 @@ fun CompactCatalogLinkCard(
     ) {
         val isPornhubCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
             scene.studioId.equals("pornhub", ignoreCase = true)
+        val isXhamsterCard = rawStudioName.equals("xHamster", ignoreCase = true) ||
+            scene.studioId.equals("xhamster", ignoreCase = true)
+        val directFallbackLogo = when {
+            isPornhubCard -> com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+            isXhamsterCard -> com.example.network.XhamsterCatalogScraper.XHAMSTER_LOGO_URL
+            else -> null
+        }
         if (isParentCustomized) {
             landscapeLogoState.studioLogosByName[parentKey]
                 ?: StashDbApiService.getCachedStudioLogo(scene.parentStudioName.orEmpty())
                 ?: scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                 ?: landscapeLogoState.studioLogosByName[studioKey]
                 ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
-                ?: if (isPornhubCard) com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL else null
+                ?: directFallbackLogo
         } else {
             scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                 ?: landscapeLogoState.studioLogosByName[studioKey]
                 ?: landscapeLogoState.studioLogosByName[parentKey]
                 ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
-                ?: if (isPornhubCard) com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL else null
+                ?: directFallbackLogo
         }
     }
     var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
@@ -2335,6 +2490,18 @@ fun CompactCatalogLinkCard(
         }
     }
 
+    val effectiveLongClick: (() -> Unit)? = when {
+        isMultiSelectMode -> null
+        onLongPressOverride != null -> {
+            {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongPressOverride()
+            }
+        }
+        canEditStudioLandscapeLogo -> triggerStudioLogoLongPress
+        else -> null
+    }
+
     Column(
         modifier = modifier.testTag("catalog_link_card_${scene.id}")
     ) {
@@ -2345,13 +2512,21 @@ fun CompactCatalogLinkCard(
                 .aspectRatio(cardAspectRatio)
                 .clip(cardShape)
                 .background(palette.cardBg)
-                .cardEdgeEffect(enabled = edgeEffectEnabled, cornerRadiusDp = 10f)
+                .then(
+                    if (isMultiSelectMode && isSelectedInMultiSelect) {
+                        Modifier.border(2.2.dp, accent, cardShape)
+                    } else {
+                        Modifier.cardEdgeEffect(enabled = edgeEffectEnabled, cornerRadiusDp = 10f)
+                    }
+                )
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (isActiveCard) {
+                        if (isMultiSelectMode) {
+                            onCardClick?.invoke()
+                        } else if (isActiveCard) {
                             isActorsMenuMode = false
                             onDismissActive()
                         } else if (onCardClick != null) {
@@ -2361,7 +2536,7 @@ fun CompactCatalogLinkCard(
                             onActivate()
                         }
                     },
-                    onLongClick = if (canEditStudioLandscapeLogo) triggerStudioLogoLongPress else null
+                    onLongClick = effectiveLongClick
                 )
         ) {
                     Box(
@@ -2389,7 +2564,7 @@ fun CompactCatalogLinkCard(
                                 ImageRequest.Builder(context)
                                     .data(coverUrl)
                                     .crossfade(false)
-                                    .size(640, if (scene.isJavStash) 430 else 360)
+                                    .size(960, if (scene.isJavStash) 645 else 540)
                                     .precision(coil.size.Precision.INEXACT)
                                     .allowHardware(true)
                                     .memoryCacheKey(coverUrl)
@@ -2405,8 +2580,17 @@ fun CompactCatalogLinkCard(
                                     isImageError = false
                                 },
                                 onError = {
-                                    isImageLoaded = true
-                                    isImageError = true
+                                    if (!useFallbackCover &&
+                                        fallbackCoverUrl.isNotEmpty() &&
+                                        fallbackCoverUrl != coverUrl
+                                    ) {
+                                        useFallbackCover = true
+                                        isImageLoaded = false
+                                        isImageError = false
+                                    } else {
+                                        isImageLoaded = true
+                                        isImageError = true
+                                    }
                                 },
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -2479,9 +2663,11 @@ fun CompactCatalogLinkCard(
                     // Studio Logo on Landscape Card (when enabled in Catalogues Management)
                     if (landscapeLogoState.enabled && logoConfig.enabled) {
                         LaunchedEffect(rawStudioName, scene.studioId, immediateLogoUrl, isParentCustomized) {
-                            val isPornhubCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
-                                scene.studioId.equals("pornhub", ignoreCase = true)
-                            if (!isPornhubCard && immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
+                            val isDirectPlatformCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+                                scene.studioId.equals("pornhub", ignoreCase = true) ||
+                                rawStudioName.equals("xHamster", ignoreCase = true) ||
+                                scene.studioId.equals("xhamster", ignoreCase = true)
+                            if (!isDirectPlatformCard && immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
                                 val lookupName = if (isParentCustomized && !scene.parentStudioName.isNullOrBlank()) {
                                     scene.parentStudioName
                                 } else {
@@ -2605,6 +2791,42 @@ fun CompactCatalogLinkCard(
                             }
                         }
                     }
+                    if (isMultiSelectMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    if (isSelectedInMultiSelect) accent.copy(alpha = 0.16f)
+                                    else Color.Black.copy(alpha = 0.12f)
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(7.dp)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelectedInMultiSelect) accent else Color.Black.copy(alpha = 0.50f)
+                                )
+                                .border(
+                                    width = if (isSelectedInMultiSelect) 0.dp else 1.5.dp,
+                                    color = if (isSelectedInMultiSelect) Color.Transparent else Color.White.copy(alpha = 0.85f),
+                                    shape = CircleShape
+                                )
+                                .testTag("saved_card_select_badge_${scene.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelectedInMultiSelect) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                    contentDescription = "Selected",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
         }
 
             Spacer(modifier = Modifier.height(7.dp))
@@ -2631,7 +2853,7 @@ fun CompactCatalogLinkCard(
                                 onPlay()
                             }
                         },
-                        onLongClick = if (canEditStudioLandscapeLogo) triggerStudioLogoLongPress else null
+                        onLongClick = effectiveLongClick
                     )
             )
 

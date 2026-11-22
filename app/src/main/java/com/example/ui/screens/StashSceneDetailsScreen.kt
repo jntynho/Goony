@@ -166,17 +166,27 @@ fun StashSceneDetailsScreen(
     ) {
         com.example.network.StudioTrailerExtractor.isPornhubScene(currentScene)
     }
+    val isXhamsterScene = remember(
+        currentScene.id,
+        currentScene.studioId,
+        currentScene.studioName,
+        currentScene.studioUrl,
+        currentScene.sceneUrls
+    ) {
+        com.example.network.isXhamsterCatalogScene(currentScene)
+    }
+    val isCatalogueNativeAvatarScene = isPornhubScene || isXhamsterScene
 
-    // Background photoset extraction running in parallel (JavTrailers/DMM for JAV scenes, ViperGirls for Western scenes; disabled for Pornhub)
-    var photosetResult by remember(scene.id, isPornhubScene) {
+    // Background photoset extraction running in parallel (JavTrailers/DMM for JAV scenes, ViperGirls for Western scenes; disabled for Pornhub/xHamster)
+    var photosetResult by remember(scene.id, isCatalogueNativeAvatarScene) {
         mutableStateOf(
-            if (isPornhubScene) null else com.example.network.Vipercrape.getCachedPhotosetForScene(currentScene)
+            if (isCatalogueNativeAvatarScene) null else com.example.network.Vipercrape.getCachedPhotosetForScene(currentScene)
         )
     }
 
     LaunchedEffect(scene.id) {
         viewModel.markSceneNotificationsAsRead(scene.id)
-        if (isPornhubScene) {
+        if (isCatalogueNativeAvatarScene) {
             photosetResult = null
             return@LaunchedEffect
         }
@@ -724,7 +734,16 @@ fun StashSceneDetailsScreen(
                 )
 
                 if (!isAnyVideoActive) {
-                    val coverUrl = currentScene.coverUrl?.trim().orEmpty()
+                    val primaryHeroUrl = currentScene.coverUrl?.trim().orEmpty()
+                    val fallbackHeroUrl = currentScene.fallbackCoverUrl?.trim().orEmpty()
+                    var useHeroFallback by remember(currentScene.id, primaryHeroUrl, fallbackHeroUrl) {
+                        mutableStateOf(false)
+                    }
+                    val coverUrl = if (useHeroFallback && fallbackHeroUrl.isNotEmpty()) {
+                        fallbackHeroUrl
+                    } else {
+                        primaryHeroUrl.ifEmpty { fallbackHeroUrl }
+                    }
                     if (coverUrl.isNotEmpty()) {
                         val heroCoverRequest = remember(coverUrl, context, currentScene.isJavStash) {
                             ImageRequest.Builder(context)
@@ -741,6 +760,11 @@ fun StashSceneDetailsScreen(
                             model = heroCoverRequest,
                             contentDescription = currentScene.title,
                             contentScale = ContentScale.Crop,
+                            onError = {
+                                if (!useHeroFallback && fallbackHeroUrl.isNotEmpty() && fallbackHeroUrl != coverUrl) {
+                                    useHeroFallback = true
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(0f)
@@ -783,16 +807,19 @@ fun StashSceneDetailsScreen(
                             val immediateLogoUrl = remember(
                                 currentScene.studioLogo,
                                 isPornhubScene,
+                                isXhamsterScene,
                                 landscapeLogoState.studioLogosByName,
                                 studioKey,
                                 parentKey,
                                 rawStudioName,
                                 isParentCustomized
                             ) {
-                                val fallbackPhLogo = if (isPornhubScene || rawStudioName.equals("PornHub", ignoreCase = true)) {
-                                    com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
-                                } else {
-                                    null
+                                val fallbackPlatformLogo = when {
+                                    isPornhubScene || rawStudioName.equals("PornHub", ignoreCase = true) ->
+                                        com.example.network.PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+                                    isXhamsterScene || rawStudioName.equals("xHamster", ignoreCase = true) ->
+                                        com.example.network.XhamsterCatalogScraper.XHAMSTER_LOGO_URL
+                                    else -> null
                                 }
                                 if (isParentCustomized) {
                                     landscapeLogoState.studioLogosByName[parentKey]
@@ -800,21 +827,26 @@ fun StashSceneDetailsScreen(
                                         ?: currentScene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                                         ?: landscapeLogoState.studioLogosByName[studioKey]
                                         ?: com.example.network.StashDbApiService.getCachedStudioLogo(rawStudioName)
-                                        ?: fallbackPhLogo
+                                        ?: fallbackPlatformLogo
                                 } else {
                                     currentScene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
                                         ?: landscapeLogoState.studioLogosByName[studioKey]
                                         ?: landscapeLogoState.studioLogosByName[parentKey]
                                         ?: com.example.network.StashDbApiService.getCachedStudioLogo(rawStudioName)
-                                        ?: fallbackPhLogo
+                                        ?: fallbackPlatformLogo
                                 }
                             }
                             var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
                                 mutableStateOf<String?>(null)
                             }
 
-                            LaunchedEffect(rawStudioName, isPornhubScene, immediateLogoUrl, isParentCustomized) {
-                                if (!isPornhubScene && !rawStudioName.equals("PornHub", ignoreCase = true) && immediateLogoUrl.isNullOrBlank() && rawStudioName.isNotBlank()) {
+                            LaunchedEffect(rawStudioName, isCatalogueNativeAvatarScene, immediateLogoUrl, isParentCustomized) {
+                                if (!isCatalogueNativeAvatarScene &&
+                                    !rawStudioName.equals("PornHub", ignoreCase = true) &&
+                                    !rawStudioName.equals("xHamster", ignoreCase = true) &&
+                                    immediateLogoUrl.isNullOrBlank() &&
+                                    rawStudioName.isNotBlank()
+                                ) {
                                     val lookupName = if (isParentCustomized && !currentScene.parentStudioName.isNullOrBlank()) {
                                         currentScene.parentStudioName!!
                                     } else {
@@ -1497,19 +1529,37 @@ fun StashSceneDetailsScreen(
                             val cleanedName = remember(perf.name) {
                                 cleanPerformerName(perf.name)
                             }
-                            val matchingActor = remember(perf.id, perf.name, cleanedName, allActors) {
-                                com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
-                                    actors = allActors,
-                                    id = perf.id,
-                                    name = cleanedName.ifBlank { perf.name }
-                                )
+                            val matchingActor = remember(perf.id, perf.name, cleanedName, allActors, isCatalogueNativeAvatarScene) {
+                                if (isCatalogueNativeAvatarScene) {
+                                    null
+                                } else {
+                                    com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
+                                        actors = allActors,
+                                        id = perf.id,
+                                        name = cleanedName.ifBlank { perf.name }
+                                    )
+                                }
                             }
                             val savedCustomAvatar = matchingActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
-                            var resolvedStashAvatar by remember(perf.id, perf.name, perf.imageUrl) {
-                                val raw = perf.imageUrl?.trim().orEmpty()
-                                mutableStateOf(if (raw.contains("sexmex", ignoreCase = true)) "" else raw)
+                            var resolvedStashAvatar by remember(perf.id, perf.name, perf.imageUrl, isCatalogueNativeAvatarScene) {
+                                if (isCatalogueNativeAvatarScene) {
+                                    val nativeInitial = viewModel.peekCatalogueNativePerformerAvatar(currentScene, perf).orEmpty()
+                                    mutableStateOf(nativeInitial)
+                                } else {
+                                    val raw = perf.imageUrl?.trim().orEmpty()
+                                    mutableStateOf(if (raw.contains("sexmex", ignoreCase = true)) "" else raw)
+                                }
                             }
-                            LaunchedEffect(perf.name, resolvedStashAvatar, savedCustomAvatar) {
+                            LaunchedEffect(perf.id, perf.name, resolvedStashAvatar, savedCustomAvatar, isCatalogueNativeAvatarScene) {
+                                if (isCatalogueNativeAvatarScene) {
+                                    if (resolvedStashAvatar.isEmpty()) {
+                                        val fetchedNative = viewModel.resolveCatalogueNativePerformerAvatar(currentScene, perf)
+                                        if (!fetchedNative.isNullOrBlank()) {
+                                            resolvedStashAvatar = fetchedNative
+                                        }
+                                    }
+                                    return@LaunchedEffect
+                                }
                                 if (savedCustomAvatar == null && resolvedStashAvatar.isEmpty() && cleanedName.isNotBlank()) {
                                     val isPerfJav = currentScene.isJavStash || perf.isJavStash
                                     val key = if (isPerfJav) {

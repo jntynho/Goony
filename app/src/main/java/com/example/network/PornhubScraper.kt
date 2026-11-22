@@ -1632,25 +1632,30 @@ object PornhubScraper {
         if (cleanTitle.isBlank()) return null
 
         val highResCandidates = listOfNotNull(
-            imgEl?.attr("data-mediumthumb"),
+            imgEl?.attr("data-highresthumb"),
             imgEl?.attr("data-poster"),
             imgEl?.attr("data-image"),
-            imgEl?.attr("data-highresthumb"),
-            imgEl?.attr("data-bkg")
-        ).map { it.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("data:") && !it.contains("blank.gif") }
-
-        val lowResCandidates = listOfNotNull(
             imgEl?.attr("data-thumb_url"),
+            imgEl?.attr("data-bkg"),
             imgEl?.attr("data-src"),
             imgEl?.attr("src")
         ).map { it.trim() }
             .filter { it.isNotBlank() && !it.startsWith("data:") && !it.contains("blank.gif") }
 
-        val primaryCover = (highResCandidates + lowResCandidates).firstOrNull().orEmpty()
-        val backupCover = (lowResCandidates + highResCandidates).firstOrNull { it != primaryCover }
+        val mediumResCandidates = listOfNotNull(
+            imgEl?.attr("data-mediumthumb")
+        ).map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("data:") && !it.contains("blank.gif") }
 
-        if (primaryCover.isBlank()) return null
+        val rawBestCover = (highResCandidates + mediumResCandidates).firstOrNull().orEmpty()
+        if (rawBestCover.isBlank()) return null
+
+        val upgradedCover = upgradeThumbnailToHighRes(rawBestCover)
+        val primaryCover = upgradedCover.ifBlank { rawBestCover }
+        val backupCover = when {
+            rawBestCover != primaryCover -> rawBestCover
+            else -> (mediumResCandidates + highResCandidates).firstOrNull { it != primaryCover }
+        }
 
         val previewVideoUrl = listOfNotNull(
             el.selectFirst("[data-mediabook]")?.attr("data-mediabook"),
@@ -1737,4 +1742,40 @@ object PornhubScraper {
             isMetadataEnriched = false
         )
     }
+
+    private val PH_TRANSFORM_TOKEN_REGEX = Regex("""\((?:m|mh)=[^/)]+\)""", RegexOption.IGNORE_CASE)
+    private val PH_SMALL_DIM_PATH_REGEX = Regex("""/(?:160x120|240x180|320x180|320x240|420x236|460x260|480x270|534x300|640x360|medium|small)/""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Upgrades compressed Pornhub CDN (`phncdn.com`) listing thumbnail URLs (which typically carry
+     * low-res resize directives such as `(m=eaf8Ggaaaa)(mh=...)` or `/240x180/`) to their full-resolution
+     * original poster URLs. Non-phncdn URLs are returned unchanged.
+     */
+    fun upgradeThumbnailToHighRes(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val normalized = when {
+            trimmed.startsWith("//") -> "https:$trimmed"
+            else -> trimmed
+        }
+        if (!normalized.contains("phncdn.com", ignoreCase = true)) {
+            return normalized
+        }
+
+        val queryIdx = normalized.indexOf('?')
+        val pathPart = if (queryIdx >= 0) normalized.substring(0, queryIdx) else normalized
+        val queryPart = if (queryIdx >= 0) normalized.substring(queryIdx) else ""
+
+        var upgradedPath = PH_TRANSFORM_TOKEN_REGEX.replace(pathPart, "")
+        upgradedPath = PH_SMALL_DIM_PATH_REGEX.replace(upgradedPath, "/original/")
+        // Collapse any accidental double slashes after the scheme (`https://`)
+        val schemeIdx = upgradedPath.indexOf("://")
+        if (schemeIdx >= 0) {
+            val scheme = upgradedPath.substring(0, schemeIdx + 3)
+            val rest = upgradedPath.substring(schemeIdx + 3).replace(Regex("""/{2,}"""), "/")
+            upgradedPath = scheme + rest
+        }
+        return upgradedPath + queryPart
+    }
 }
+

@@ -532,6 +532,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     is ScreenState.HomeActor -> "HomeActor_${screen.performer.isJavStash}_${screen.performer.id}_${screen.performer.name}"
                                     is ScreenState.SexMexPerformer -> "SexMexPerformer_${screen.performer.id}_${screen.performer.name}"
                                     is ScreenState.PornhubPerformer -> "PornhubPerformer_${screen.performer.id}_${screen.performer.name}"
+                                    is ScreenState.XhamsterPerformer -> "XhamsterPerformer_${screen.performer.id}_${screen.performer.name}"
                                     is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
                                     is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
                                     else -> screen::class.simpleName ?: "screen"
@@ -599,8 +600,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                                              onBack = { viewModel.navigateBack() }
                                          )
                                          is ScreenState.Photoset -> PhotosetScreen(
+                                             viewModel = viewModel,
                                              title = screen.title,
                                              items = screen.items,
+                                             femalePerformers = screen.femalePerformers,
+                                             isJavStash = screen.isJavStash,
                                              initialPreviewIndex = screen.initialPreviewIndex,
                                              onBack = { viewModel.navigateBack() }
                                          )
@@ -615,6 +619,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                                              onBack = { viewModel.navigateBack() }
                                          )
                                          is ScreenState.PornhubPerformer -> PornhubPerformerScreen(
+                                             viewModel = viewModel,
+                                             performer = screen.performer,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
+                                         is ScreenState.XhamsterPerformer -> XhamsterPerformerScreen(
                                              viewModel = viewModel,
                                              performer = screen.performer,
                                              onBack = { viewModel.navigateBack() }
@@ -658,6 +667,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.HomeActor,
                                 is ScreenState.SexMexPerformer,
                                 is ScreenState.PornhubPerformer,
+                                is ScreenState.XhamsterPerformer,
                                 is ScreenState.HomeStudio,
                                 is ScreenState.HomeSearchScenes,
                                 is ScreenState.Saved,
@@ -693,6 +703,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 currentScreen is ScreenState.HomeActor ||
                                                 currentScreen is ScreenState.SexMexPerformer ||
                                                 currentScreen is ScreenState.PornhubPerformer ||
+                                                currentScreen is ScreenState.XhamsterPerformer ||
                                                 currentScreen is ScreenState.HomeStudio ||
                                                 currentScreen is ScreenState.HomeSearchScenes ||
                                                 currentScreen is ScreenState.Saved ||

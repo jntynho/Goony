@@ -55,27 +55,52 @@ fun ActorDetailsDialog(
     extraCandidateImages: List<String> = emptyList(),
     existingNames: List<String> = emptyList(),
     showDeleteOption: Boolean = true,
+    initialAdjustMode: Boolean = false,
+    initialSelectedImageUrl: String? = null,
+    adjustOnlyMode: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (ActorEntity) -> Unit,
     onDeleteCascade: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var isAdjustMode by remember { mutableStateOf(false) }
+    var isAdjustMode by remember(actor.id, initialAdjustMode, initialSelectedImageUrl) {
+        mutableStateOf(initialAdjustMode || adjustOnlyMode)
+    }
     var confirmDeleteActor by remember { mutableStateOf(false) }
 
-    var posX by remember(actor.id) { mutableFloatStateOf(actor.imagePositionX.coerceIn(0f, 100f)) }
-    var posY by remember(actor.id) { mutableFloatStateOf(actor.imagePositionY.coerceIn(0f, 100f)) }
-    var zoom by remember(actor.id) { mutableFloatStateOf(actor.imageZoom.coerceIn(1.0f, 3.0f)) }
+    val cleanPresetImageUrl = initialSelectedImageUrl?.trim().orEmpty()
+    val hasPresetImage = cleanPresetImageUrl.isNotEmpty()
+    val initialActiveImageUrl = if (hasPresetImage) cleanPresetImageUrl else actor.imageUrl.trim()
 
-    val initialActorImages: List<String> = remember(actor.id, actor.imageUrl) {
-        val activeUrl = actor.imageUrl.trim()
-        if (activeUrl.isNotEmpty()) listOf(activeUrl) else emptyList()
+    var posX by remember(actor.id, cleanPresetImageUrl) {
+        mutableFloatStateOf(
+            if (hasPresetImage) com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
+            else actor.imagePositionX.coerceIn(0f, 100f)
+        )
+    }
+    var posY by remember(actor.id, cleanPresetImageUrl) {
+        mutableFloatStateOf(
+            if (hasPresetImage) com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
+            else actor.imagePositionY.coerceIn(0f, 100f)
+        )
+    }
+    var zoom by remember(actor.id, cleanPresetImageUrl) {
+        mutableFloatStateOf(
+            if (hasPresetImage) com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
+            else actor.imageZoom.coerceIn(1.0f, 3.0f)
+        )
+    }
+
+    val initialActorImages: List<String> = remember(actor.id, actor.imageUrl, cleanPresetImageUrl) {
+        listOf(cleanPresetImageUrl, actor.imageUrl.trim())
+            .filter { it.isNotEmpty() }
+            .distinct()
     }
     var editedName by remember(actor.id) { mutableStateOf(actor.name) }
-    var editedImageUrl by remember(actor.id) { mutableStateOf(actor.imageUrl) }
-    var selectedImageUrl by remember(actor.id) { mutableStateOf(actor.imageUrl) }
+    var editedImageUrl by remember(actor.id, cleanPresetImageUrl) { mutableStateOf(initialActiveImageUrl) }
+    var selectedImageUrl by remember(actor.id, cleanPresetImageUrl) { mutableStateOf(initialActiveImageUrl) }
     var pendingPastedImageUrl by remember(actor.id) { mutableStateOf<String?>(null) }
-    var fetchedImages by remember(actor.id, actor.isJavStash) { mutableStateOf<List<String>>(initialActorImages) }
+    var fetchedImages by remember(actor.id, actor.isJavStash, cleanPresetImageUrl) { mutableStateOf<List<String>>(initialActorImages) }
     var hasFetchedRemoteImages by remember(actor.id, actor.isJavStash) { mutableStateOf(false) }
     var isFetchingImages by remember(actor.id, actor.isJavStash) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
@@ -167,7 +192,7 @@ fun ActorDetailsDialog(
 
     AlertDialog(
         onDismissRequest = {
-            if (isAdjustMode) isAdjustMode = false else onDismiss()
+            if (isAdjustMode && !adjustOnlyMode) isAdjustMode = false else onDismiss()
         },
         modifier = Modifier.vaultTopGlow(),
         containerColor = palette.dialogBg,
@@ -213,7 +238,9 @@ fun ActorDetailsDialog(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                    onClick = { isAdjustMode = false }
+                                    onClick = {
+                                        if (adjustOnlyMode) onDismiss() else isAdjustMode = false
+                                    }
                                 )
                         ) {
                             Icon(
@@ -664,10 +691,13 @@ fun ActorDetailsDialog(
                 }
             } else {
                 TextButton(
-                    onClick = { isAdjustMode = false },
+                    onClick = { if (adjustOnlyMode) onDismiss() else isAdjustMode = false },
                     shape = CircleShape
                 ) {
-                    Text("Back", color = palette.textSecondary)
+                    Text(
+                        text = if (adjustOnlyMode) "Cancel" else "Back",
+                        color = palette.textSecondary
+                    )
                 }
             }
         }

@@ -1,0 +1,1653 @@
+package com.example.network
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.parser.Parser
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class XhamsterProfileSort(
+    val displayName: String,
+    val pathSegment: String
+) {
+    TRENDING("Trending", ""),
+    NEWEST("Newest", "newest"),
+    BEST_VIDEOS("Best Videos", "best"),
+    VIEWS("Views", "most-viewed"),
+    COMMENTS("Comments", "most-commented");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): XhamsterProfileSort {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    (it.pathSegment.isNotEmpty() && it.pathSegment.equals(clean, ignoreCase = true)) ||
+                    it.displayName.equals(clean, ignoreCase = true)
+            } ?: NEWEST
+        }
+    }
+}
+
+enum class XhamsterQualityFilter(
+    val displayName: String,
+    val queryValue: String
+) {
+    ALL("All", ""),
+    Q720P("720p+", "720p"),
+    Q1080P("1080p+", "1080p"),
+    Q2160P("2160p+", "2160p");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): XhamsterQualityFilter {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    (it.queryValue.isNotEmpty() && it.queryValue.equals(clean, ignoreCase = true)) ||
+                    it.displayName.equals(clean, ignoreCase = true)
+            } ?: ALL
+        }
+    }
+}
+
+data class XhamsterPerformerChip(
+    val name: String,
+    val profileUrl: String? = null,
+    val avatarUrl: String? = null
+)
+
+data class XhamsterProfileDetails(
+    val name: String,
+    val badgeType: String = "Pornstar",
+    val profileUrl: String,
+    val avatarUrl: String = "",
+    val coverUrl: String = "",
+    val videosCount: String = "",
+    val subscribers: String = "",
+    val rank: String = ""
+)
+
+data class XhamsterPerformerSearchResult(
+    val name: String,
+    val profileUrl: String,
+    val avatarUrl: String = "",
+    val badgeType: String = "Pornstar",
+    val videosCount: String = "",
+    val subscribers: String = ""
+)
+
+data class XhamsterPerformerSearchOutcome(
+    val results: List<XhamsterPerformerSearchResult>,
+    val errorMessage: String? = null,
+    val isNetworkOrBlockedError: Boolean = false
+)
+
+data class CustomXhamsterCatalogue(
+    val id: String,
+    val modelName: String,
+    val profileUrl: String,
+    val avatarUrl: String = "",
+    val badgeType: String = "Pornstar",
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+data class XhamsterVideoItem(
+    val id: String,
+    val title: String,
+    val videoUrl: String,
+    val coverUrl: String,
+    val fallbackCoverUrl: String? = null,
+    val previewVideoUrl: String? = null,
+    val duration: String = "",
+    val durationSeconds: Int? = null,
+    val views: String = "",
+    val rating: String = "",
+    val uploadDateMillis: Long? = null,
+    val formattedDate: String = "",
+    val qualityLabel: String = "",
+    val studioName: String = "xHamster",
+    val uploaderName: String = "xHamster",
+    val uploaderUrl: String? = null,
+    val performers: List<XhamsterPerformerChip> = emptyList()
+)
+
+data class XhamsterFeedPage(
+    val items: List<XhamsterVideoItem>,
+    val hasNextPage: Boolean,
+    val pageTitle: String? = null,
+    val profileDetails: XhamsterProfileDetails? = null
+)
+
+object XhamsterCatalogScraper {
+    private const val TAG = "XhamsterCatalogScraper"
+    const val BASE_URL = "https://xhamster.com"
+    const val XHAMSTER_LOGO_URL =
+        "https://upload.wikimedia.org/wikipedia/fr/6/6f/XHamster_logo_2016.png?utm_source=fr.wikipedia.org&utm_campaign=index&utm_content=thumbnail_unscaled&_=20180216160047"
+    const val CUSTOM_CATALOGUE_ID_PREFIX = "XHAMSTER_MODEL:"
+    const val ACTOR_PROFILE_ID_PREFIX = "xh_profile:"
+
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+    private const val DEFAULT_COOKIES = "age_verified=1; lang=en; video_quality=all"
+
+    private val ALLOWED_PROFILE_SEGMENTS = setOf("pornstars", "creators", "channels")
+    private val SORT_PATH_SUFFIX_REGEX =
+        Regex("""/(newest|best|most-viewed|most-commented|videos|trending)(/\d+)?$""", RegexOption.IGNORE_CASE)
+    private val TRAILING_PAGE_NUM_REGEX = Regex("""/\d+$""")
+
+    private val dateFormatter = ThreadLocal.withInitial {
+        SimpleDateFormat("MMM dd, yyyy", Locale.US)
+    }
+
+    private data class HttpPageResponse(
+        val body: String,
+        val finalUrl: String,
+        val statusCode: Int
+    )
+
+    fun formatMillisToCardDate(millis: Long?): String {
+        if (millis == null || millis <= 0L) return ""
+        return try {
+            dateFormatter.get()?.format(Date(millis)).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun formatDurationSeconds(seconds: Int?): String {
+        if (seconds == null || seconds <= 0) return ""
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        val s = seconds % 60
+        return if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%d:%02d", m, s)
+        }
+    }
+
+    fun parseDurationToSeconds(duration: String?): Int? {
+        val clean = duration?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        val parts = clean.split(":").mapNotNull { it.trim().toIntOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> null
+        }
+    }
+
+    fun inferBadgeLabel(profileUrl: String): String {
+        val lower = profileUrl.lowercase(Locale.US)
+        return when {
+            lower.contains("/creators/") -> "Creator"
+            lower.contains("/channels/") -> "Channel"
+            lower.contains("/pornstars/") -> "Pornstar"
+            else -> "Pornstar"
+        }
+    }
+
+    fun isAllowedProfileUrl(url: String?): Boolean {
+        val clean = normalizeProfileBaseUrl(url) ?: return false
+        val path = clean.removePrefix(BASE_URL).trimStart('/')
+        val parts = path.split('/').filter { it.isNotBlank() }
+        if (parts.size < 2) return false
+        val section = parts[0].lowercase(Locale.US)
+        val slug = parts[1].lowercase(Locale.US)
+        if (section !in ALLOWED_PROFILE_SEGMENTS) return false
+        if (slug in setOf("search", "popular", "trending", "newest", "best", "all", "female", "male", "top", "index")) {
+            return false
+        }
+        return slug.length >= 2 && !slug.all { it.isDigit() }
+    }
+
+    /**
+     * Normalizes any xHamster Pornstar, Creator, or Channel URL to its canonical base form:
+     * `https://xhamster.com/{pornstars|creators|channels}/{slug}`
+     */
+    fun normalizeProfileBaseUrl(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val absolute = when {
+            trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "$BASE_URL$trimmed"
+            trimmed.contains("xhamster", ignoreCase = true) -> "https://$trimmed"
+            else -> return null
+        }
+        val withoutQuery = absolute.substringBefore('?').substringBefore('#').trimEnd('/')
+        val pathMatch = Regex(
+            """https?://(?:[^/]*xhamster[^/]*)/(pornstars|creators|channels)/([^/?#]+)""",
+            RegexOption.IGNORE_CASE
+        ).find(withoutQuery) ?: return null
+        val section = pathMatch.groupValues[1].lowercase(Locale.US)
+        val slug = pathMatch.groupValues[2].trim().trimEnd('/')
+        if (slug.isEmpty()) return null
+        return "$BASE_URL/$section/$slug"
+    }
+
+    fun buildSlugProfileUrl(name: String, section: String = "pornstars"): String {
+        val normalizedSection = section.trim('/').lowercase(Locale.US).takeIf { it in ALLOWED_PROFILE_SEGMENTS }
+            ?: "pornstars"
+        val slug = name.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("""[^a-z0-9\s-]"""), "")
+            .replace(Regex("""\s+"""), "-")
+            .trim('-')
+        return if (slug.isNotEmpty()) "$BASE_URL/$normalizedSection/$slug" else BASE_URL
+    }
+
+    fun buildActorProfilePerformerId(profileUrl: String): String {
+        val cleanUrl = normalizeProfileBaseUrl(profileUrl)
+            ?: profileUrl.trim().substringBefore('?').substringBefore('#').trimEnd('/')
+        return "$ACTOR_PROFILE_ID_PREFIX$cleanUrl"
+    }
+
+    fun extractActorProfileUrl(performerId: String?): String? {
+        val raw = performerId?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return when {
+            raw.startsWith(ACTOR_PROFILE_ID_PREFIX, ignoreCase = true) -> {
+                raw.substring(ACTOR_PROFILE_ID_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+            }
+            XhamsterScraper.isXhamsterUrl(raw) -> normalizeProfileBaseUrl(raw) ?: raw
+            else -> null
+        }
+    }
+
+    fun buildCustomCatalogueId(modelName: String, profileUrl: String?): String {
+        val canonical = normalizeProfileBaseUrl(profileUrl)
+        if (canonical != null) {
+            val parts = canonical.removePrefix("$BASE_URL/").split('/')
+            if (parts.size >= 2) {
+                val section = parts[0].lowercase(Locale.US).replace(Regex("""[^a-z0-9]"""), "")
+                val slug = parts[1].lowercase(Locale.US).replace(Regex("""[^a-z0-9_-]"""), "")
+                if (section.isNotBlank() && slug.isNotBlank()) {
+                    return "$CUSTOM_CATALOGUE_ID_PREFIX${section}_$slug"
+                }
+            }
+        }
+        val nameSlug = modelName.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("""[^a-z0-9]+"""), "_")
+            .trim('_')
+            .ifBlank { "profile" }
+        return "$CUSTOM_CATALOGUE_ID_PREFIX$nameSlug"
+    }
+
+    fun buildProfilePreferenceKey(profileUrl: String?, profileName: String): String {
+        val extracted = extractActorProfileUrl(profileUrl)
+            ?: profileUrl?.trim()?.takeIf { it.isNotBlank() }
+        val canonical = normalizeProfileBaseUrl(extracted)
+        val normalized = (canonical ?: extracted)
+            ?.substringBefore('?')
+            ?.substringBefore('#')
+            ?.replace(SORT_PATH_SUFFIX_REGEX, "")
+            ?.replace(TRAILING_PAGE_NUM_REGEX, "")
+            ?.trimEnd('/')
+            ?.lowercase(Locale.US)
+            ?.removePrefix("https://")
+            ?.removePrefix("http://")
+            ?.removePrefix("www.")
+            ?.removePrefix("m.")
+            ?.takeIf { it.isNotBlank() }
+        return if (normalized != null) {
+            "xh_pref:$normalized"
+        } else {
+            "xh_pref:name:${profileName.trim().lowercase(Locale.US)}"
+        }
+    }
+
+    /**
+     * Builds the exact official xHamster profile listing URL for any combination of:
+     * - Profile type: Pornstar (`/pornstars/<slug>`), Creator (`/creators/<slug>`), Channel (`/channels/<slug>`)
+     * - Sort: Trending (root), Newest (`/newest`), Best Videos (`/best`), Views (`/most-viewed`), Comments (`/most-commented`)
+     * - Quality: All (no query), 720p+ (`?quality=720p`), 1080p+ (`?quality=1080p`), 2160p+ (`?quality=2160p`)
+     * - Pagination: page 1 (omitted), page >= 2 (`/<page>`)
+     */
+    fun buildProfilePageUrl(
+        profileUrl: String,
+        sort: XhamsterProfileSort = XhamsterProfileSort.NEWEST,
+        quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL,
+        page: Int = 1
+    ): String {
+        val base = normalizeProfileBaseUrl(profileUrl)
+            ?: profileUrl.trim()
+                .substringBefore('?')
+                .substringBefore('#')
+                .replace(SORT_PATH_SUFFIX_REGEX, "")
+                .replace(TRAILING_PAGE_NUM_REGEX, "")
+                .trimEnd('/')
+        val sb = StringBuilder(base)
+        if (sort.pathSegment.isNotBlank()) {
+            sb.append('/').append(sort.pathSegment)
+        }
+        if (page > 1) {
+            sb.append('/').append(page)
+        }
+        if (quality.queryValue.isNotBlank()) {
+            sb.append("?quality=").append(quality.queryValue)
+        }
+        return sb.toString()
+    }
+
+    private fun normalizeLookupKey(name: String, profileUrl: String): String {
+        val canonical = normalizeProfileBaseUrl(profileUrl)
+        if (canonical != null) {
+            return canonical.removePrefix("$BASE_URL/").lowercase(Locale.US)
+        }
+        return name.trim().lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+    }
+
+    private fun decodeMediaUrl(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.startsWith("data:", ignoreCase = true)) return ""
+        val decoded = XhamsterScraper.decodeXhamsterUrl(trimmed) ?: trimmed
+        return when {
+            decoded.startsWith("http://", ignoreCase = true) ||
+                decoded.startsWith("https://", ignoreCase = true) -> decoded
+            decoded.startsWith("//") -> "https:$decoded"
+            else -> ""
+        }
+    }
+
+    private fun buildCookieHeaderForUrl(url: String): String {
+        val jarCookies = NetworkClient.getCookieHeader(url).orEmpty()
+        return when {
+            jarCookies.isBlank() -> DEFAULT_COOKIES
+            jarCookies.contains("age_verified", ignoreCase = true) -> jarCookies
+            else -> "$DEFAULT_COOKIES; $jarCookies"
+        }
+    }
+
+    private fun isBlockedResponse(statusCode: Int, body: String): Boolean {
+        if (statusCode == 403 || statusCode == 429 || statusCode == 503) return true
+        if (body.isBlank()) return statusCode !in 200..299
+        val sample = body.take(4096)
+        return sample.contains("cf-browser-verification", ignoreCase = true) ||
+            sample.contains("Attention Required! | Cloudflare", ignoreCase = true) ||
+            sample.contains("<title>Just a moment", ignoreCase = true)
+    }
+
+    private suspend fun requestPage(
+        url: String,
+        acceptJson: Boolean = false
+    ): HttpPageResponse = withContext(Dispatchers.IO) {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Referer", "$BASE_URL/")
+            .header("Cookie", buildCookieHeaderForUrl(url))
+        if (acceptJson) {
+            reqBuilder
+                .header("Accept", "application/json, text/plain, */*")
+                .header("X-Requested-With", "XMLHttpRequest")
+        } else {
+            reqBuilder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        }
+        val res = NetworkClient.okHttpClient.newCall(reqBuilder.build()).await()
+        val body = res.body?.string().orEmpty()
+        val finalUrl = res.request.url.toString()
+        val code = res.code
+        res.close()
+        HttpPageResponse(body = body, finalUrl = finalUrl, statusCode = code)
+    }
+
+    suspend fun searchPerformers(query: String): List<XhamsterPerformerSearchResult> {
+        return searchPerformersWithStatus(query).results
+    }
+
+    /**
+     * Live search replicating xHamster's search bar strictly scoped to Pornstars, Creators, and Channels.
+     * Combines autocomplete JSON endpoints, xHamster search/directory pages (`window.initials` + DOM),
+     * and exact slug probing so results remain stable and complete.
+     */
+    suspend fun searchPerformersWithStatus(query: String): XhamsterPerformerSearchOutcome = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            return@withContext XhamsterPerformerSearchOutcome(emptyList())
+        }
+
+        // Direct profile URL support (e.g. https://xhamster.com/pornstars/eva-elfie)
+        val directCanonical = normalizeProfileBaseUrl(trimmed)
+        if (directCanonical != null && isAllowedProfileUrl(directCanonical)) {
+            val directOutcome = runCatching {
+                val resp = requestPage(directCanonical)
+                if (isBlockedResponse(resp.statusCode, resp.body)) {
+                    return@runCatching XhamsterPerformerSearchOutcome(
+                        results = emptyList(),
+                        errorMessage = "xHamster blocked or rate-limited this request (HTTP ${resp.statusCode}). Tap Retry shortly.",
+                        isNetworkOrBlockedError = true
+                    )
+                }
+                if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
+                    val details = parseProfileDetailsFromHtml(
+                        html = resp.body,
+                        fallbackName = directCanonical.substringAfterLast('/').replace('-', ' '),
+                        profileUrl = normalizeProfileBaseUrl(resp.finalUrl) ?: directCanonical
+                    )
+                    return@runCatching XhamsterPerformerSearchOutcome(
+                        results = listOf(
+                            XhamsterPerformerSearchResult(
+                                name = details.name,
+                                profileUrl = details.profileUrl,
+                                avatarUrl = details.avatarUrl,
+                                badgeType = details.badgeType,
+                                videosCount = details.videosCount,
+                                subscribers = details.subscribers
+                            )
+                        )
+                    )
+                }
+                XhamsterPerformerSearchOutcome(emptyList())
+            }.getOrElse { err ->
+                XhamsterPerformerSearchOutcome(
+                    results = emptyList(),
+                    errorMessage = "Network error while loading profile: ${err.localizedMessage ?: "Connection failed"}",
+                    isNetworkOrBlockedError = true
+                )
+            }
+            if (directOutcome.results.isNotEmpty() || directOutcome.isNetworkOrBlockedError) {
+                return@withContext directOutcome
+            }
+        }
+
+        val hadNetworkOrBlockError = AtomicBoolean(false)
+        val hadSuccessfulHttpResponse = AtomicBoolean(false)
+
+        coroutineScope {
+            val autocompleteDeferred = async {
+                fetchAutocompleteEntities(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
+            }
+            val searchPageDeferred = async {
+                fetchSearchPageEntities(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
+            }
+            val directoriesDeferred = async {
+                fetchDirectorySearchEntities(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
+            }
+
+            val autoResults = autocompleteDeferred.await()
+            val searchPageResults = searchPageDeferred.await()
+            val directoryResults = directoriesDeferred.await()
+
+            val merged = LinkedHashMap<String, XhamsterPerformerSearchResult>()
+
+            fun mergeCandidate(item: XhamsterPerformerSearchResult) {
+                val canonicalUrl = normalizeProfileBaseUrl(item.profileUrl) ?: return
+                if (!isAllowedProfileUrl(canonicalUrl)) return
+                val cleanName = Parser.unescapeEntities(item.name, false)
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                if (cleanName.isBlank()) return
+                val normalizedItem = item.copy(
+                    name = cleanName,
+                    profileUrl = canonicalUrl,
+                    avatarUrl = decodeMediaUrl(item.avatarUrl),
+                    badgeType = item.badgeType.ifBlank { inferBadgeLabel(canonicalUrl) }
+                )
+                val key = normalizeLookupKey(normalizedItem.name, canonicalUrl)
+                val existing = merged[key]
+                if (existing == null) {
+                    merged[key] = normalizedItem
+                } else {
+                    merged[key] = existing.copy(
+                        name = if (existing.name.contains(" ") || !normalizedItem.name.contains(" ")) existing.name else normalizedItem.name,
+                        avatarUrl = existing.avatarUrl.ifBlank { normalizedItem.avatarUrl },
+                        badgeType = existing.badgeType.ifBlank { normalizedItem.badgeType },
+                        videosCount = existing.videosCount.ifBlank { normalizedItem.videosCount },
+                        subscribers = existing.subscribers.ifBlank { normalizedItem.subscribers }
+                    )
+                }
+            }
+
+            // Priority merge: official autocomplete bar -> dedicated directories -> main search page
+            autoResults.forEach(::mergeCandidate)
+            directoryResults.forEach(::mergeCandidate)
+            searchPageResults.forEach(::mergeCandidate)
+
+            val normQuery = trimmed.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+            val hasExactMatch = merged.values.any { cand ->
+                val normName = cand.name.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+                val normSlug = cand.profileUrl.substringAfterLast('/').lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+                normName == normQuery || normSlug == normQuery
+            }
+
+            // Direct slug probe fallback when exact match isn't already present
+            if (merged.isEmpty() || !hasExactMatch) {
+                val slugHits = probeDirectSlugProfiles(
+                    query = trimmed,
+                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                    onError = { hadNetworkOrBlockError.set(true) }
+                )
+                slugHits.forEach(::mergeCandidate)
+            }
+
+            val ranked = rankSearchResults(merged.values.toList(), trimmed).take(30)
+
+            if (ranked.isEmpty()) {
+                val isBlockedOrNet = hadNetworkOrBlockError.get() && !hadSuccessfulHttpResponse.get()
+                val msg = if (isBlockedOrNet) {
+                    "Could not reach xHamster search right now. Check your connection or paste a profile URL."
+                } else {
+                    "No pornstars, creators, or channels found for \"$trimmed\""
+                }
+                return@coroutineScope XhamsterPerformerSearchOutcome(
+                    results = emptyList(),
+                    errorMessage = msg,
+                    isNetworkOrBlockedError = isBlockedOrNet
+                )
+            }
+
+            // Enrich up to top 4 results missing avatars from their profile page
+            val toEnrichIndices = ranked.indices
+                .filter { ranked[it].avatarUrl.isBlank() }
+                .take(4)
+
+            val finalResults = if (toEnrichIndices.isEmpty()) {
+                ranked
+            } else {
+                val enrichedMap = toEnrichIndices.map { idx ->
+                    async { idx to enrichSinglePerformerResult(ranked[idx]) }
+                }.awaitAll().toMap()
+                ranked.mapIndexed { idx, item -> enrichedMap[idx] ?: item }
+            }
+
+            XhamsterPerformerSearchOutcome(results = finalResults)
+        }
+    }
+
+    private suspend fun fetchAutocompleteEntities(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<XhamsterPerformerSearchResult> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val endpoints = listOf(
+            "$BASE_URL/api/front/search/autocomplete?query=$encoded",
+            "$BASE_URL/search/autocomplete?q=$encoded",
+            "$BASE_URL/api/front/search/suggest?query=$encoded"
+        )
+        for (url in endpoints) {
+            try {
+                val resp = requestPage(url, acceptJson = true)
+                if (isBlockedResponse(resp.statusCode, resp.body)) {
+                    onError()
+                    continue
+                }
+                if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
+                    onSuccess()
+                    val parsed = parseAutocompleteJson(resp.body)
+                    if (parsed.isNotEmpty()) return parsed
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Autocomplete endpoint failed ($url): ${e.message}")
+                onError()
+            }
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchSearchPageEntities(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<XhamsterPerformerSearchResult> {
+        return try {
+            val encodedPath = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+            val url = "$BASE_URL/search/$encodedPath"
+            val resp = requestPage(url, acceptJson = false)
+            if (isBlockedResponse(resp.statusCode, resp.body)) {
+                onError()
+                emptyList()
+            } else if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
+                onSuccess()
+                parseEntitiesFromHtml(resp.body, query)
+            } else {
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Main search page fetch failed: ${e.message}")
+            onError()
+            emptyList()
+        }
+    }
+
+    private suspend fun fetchDirectorySearchEntities(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<XhamsterPerformerSearchResult> = coroutineScope {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encodedPath = encoded.replace("+", "%20")
+        val urls = listOf(
+            "$BASE_URL/pornstars/search/$encodedPath",
+            "$BASE_URL/creators/search/$encodedPath",
+            "$BASE_URL/channels/search/$encodedPath"
+        )
+        urls.map { url ->
+            async {
+                try {
+                    val resp = requestPage(url, acceptJson = false)
+                    if (isBlockedResponse(resp.statusCode, resp.body)) {
+                        onError()
+                        emptyList()
+                    } else if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
+                        onSuccess()
+                        parseEntitiesFromHtml(resp.body, query)
+                    } else {
+                        emptyList()
+                    }
+                } catch (e: Exception) {
+                    Log.d(TAG, "Directory search failed ($url): ${e.message}")
+                    onError()
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
+    private suspend fun probeDirectSlugProfiles(
+        query: String,
+        onSuccess: () -> Unit,
+        onError: () -> Unit
+    ): List<XhamsterPerformerSearchResult> = coroutineScope {
+        val hyphenSlug = query.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("""[^a-z0-9\s-]+"""), "")
+            .replace(Regex("""\s+"""), "-")
+            .trim('-')
+        if (hyphenSlug.length < 2) return@coroutineScope emptyList()
+
+        val candidateUrls = listOf(
+            "$BASE_URL/pornstars/$hyphenSlug",
+            "$BASE_URL/creators/$hyphenSlug",
+            "$BASE_URL/channels/$hyphenSlug"
+        )
+
+        candidateUrls.map { candidateUrl ->
+            async {
+                try {
+                    val resp = requestPage(candidateUrl, acceptJson = false)
+                    if (isBlockedResponse(resp.statusCode, resp.body)) {
+                        onError()
+                        return@async null
+                    }
+                    if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+                        if (resp.statusCode == 404) onSuccess()
+                        return@async null
+                    }
+                    onSuccess()
+                    val canonical = normalizeProfileBaseUrl(resp.finalUrl) ?: candidateUrl
+                    if (!isAllowedProfileUrl(canonical)) return@async null
+                    val doc = Jsoup.parse(resp.body, BASE_URL)
+                    val titleLower = doc.title().lowercase(Locale.US)
+                    if (titleLower.contains("404") || titleLower.contains("not found")) return@async null
+                    val details = parseProfileDetailsFromHtml(
+                        html = resp.body,
+                        fallbackName = query.trim(),
+                        profileUrl = canonical
+                    )
+                    if (details.name.isBlank()) return@async null
+                    XhamsterPerformerSearchResult(
+                        name = details.name,
+                        profileUrl = details.profileUrl,
+                        avatarUrl = details.avatarUrl,
+                        badgeType = details.badgeType,
+                        videosCount = details.videosCount,
+                        subscribers = details.subscribers
+                    )
+                } catch (e: Exception) {
+                    Log.d(TAG, "Direct slug probe failed ($candidateUrl): ${e.message}")
+                    onError()
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun enrichSinglePerformerResult(
+        item: XhamsterPerformerSearchResult
+    ): XhamsterPerformerSearchResult {
+        if (item.profileUrl.isBlank()) return item
+        return runCatching {
+            val resp = requestPage(item.profileUrl, acceptJson = false)
+            if (resp.statusCode !in 200..299 || resp.body.isBlank()) return@runCatching item
+            val details = parseProfileDetailsFromHtml(
+                html = resp.body,
+                fallbackName = item.name,
+                profileUrl = normalizeProfileBaseUrl(resp.finalUrl) ?: item.profileUrl
+            )
+            item.copy(
+                name = details.name.ifBlank { item.name },
+                profileUrl = details.profileUrl.ifBlank { item.profileUrl },
+                avatarUrl = details.avatarUrl.ifBlank { item.avatarUrl },
+                badgeType = details.badgeType.ifBlank { item.badgeType },
+                videosCount = item.videosCount.ifBlank { details.videosCount },
+                subscribers = item.subscribers.ifBlank { details.subscribers }
+            )
+        }.getOrDefault(item)
+    }
+
+    /**
+     * Parses xHamster search-bar autocomplete JSON payloads (supporting multiple known shapes)
+     * strictly filtered to Pornstars, Creators, and Channels.
+     */
+    internal fun parseAutocompleteJson(rawJson: String): List<XhamsterPerformerSearchResult> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank() || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
+            return emptyList()
+        }
+        val collected = mutableListOf<XhamsterPerformerSearchResult>()
+        val seenKeys = HashSet<String>()
+
+        fun addEntity(
+            nameRaw: String,
+            urlRaw: String,
+            typeRaw: String,
+            avatarRaw: String,
+            videosCountRaw: String,
+            subscribersRaw: String
+        ) {
+            val cleanName = Parser.unescapeEntities(nameRaw, false)
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleanName.isBlank()) return
+
+            val typeLower = typeRaw.trim().lowercase(Locale.US)
+            val inferredSection = when {
+                typeLower.contains("pornstar") || typeLower == "model" || typeLower == "models" -> "pornstars"
+                typeLower.contains("creator") -> "creators"
+                typeLower.contains("channel") -> "channels"
+                else -> null
+            }
+
+            val resolvedUrl = normalizeProfileBaseUrl(urlRaw)
+                ?: if (inferredSection != null) {
+                    val slugCandidate = urlRaw.trim().trim('/')
+                        .takeIf { it.isNotBlank() && !it.contains('/') && !it.contains('?') }
+                    if (slugCandidate != null) "$BASE_URL/$inferredSection/$slugCandidate"
+                    else buildSlugProfileUrl(cleanName, inferredSection)
+                } else {
+                    null
+                }
+
+            if (resolvedUrl == null || !isAllowedProfileUrl(resolvedUrl)) return
+            val key = normalizeLookupKey(cleanName, resolvedUrl)
+            if (seenKeys.add(key)) {
+                collected.add(
+                    XhamsterPerformerSearchResult(
+                        name = cleanName,
+                        profileUrl = resolvedUrl,
+                        avatarUrl = decodeMediaUrl(avatarRaw),
+                        badgeType = inferBadgeLabel(resolvedUrl),
+                        videosCount = videosCountRaw.trim(),
+                        subscribers = subscribersRaw.trim()
+                    )
+                )
+            }
+        }
+
+        fun inspectEntityObject(obj: JSONObject, fallbackType: String) {
+            val urlRaw = listOf(
+                obj.optString("pageURL"),
+                obj.optString("url"),
+                obj.optString("link"),
+                obj.optString("href"),
+                obj.optString("slug")
+            ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+            val typeRaw = listOf(
+                obj.optString("type"),
+                obj.optString("entityType"),
+                obj.optString("kind"),
+                obj.optString("category"),
+                fallbackType
+            ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+            val nameRaw = listOf(
+                obj.optString("name"),
+                obj.optString("title"),
+                obj.optString("displayName"),
+                obj.optString("label"),
+                obj.optString("text")
+            ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+            val avatarRaw = extractAvatarFromJsonObject(obj)
+            val videosCountRaw = extractVideosCountString(obj)
+            val subsRaw = extractSubscribersString(obj)
+
+            if (nameRaw.isNotBlank() && (urlRaw.isNotBlank() || typeRaw.isNotBlank())) {
+                addEntity(nameRaw, urlRaw, typeRaw, avatarRaw, videosCountRaw, subsRaw)
+            }
+        }
+
+        fun walkJson(node: Any?, hintKey: String, depth: Int) {
+            if (node == null || depth > 7) return
+            when (node) {
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val el = node.opt(i)
+                        if (el is JSONObject) {
+                            inspectEntityObject(el, hintKey)
+                            walkJson(el, hintKey, depth + 1)
+                        } else if (el is JSONArray) {
+                            walkJson(el, hintKey, depth + 1)
+                        }
+                    }
+                }
+                is JSONObject -> {
+                    val namedBuckets = listOf(
+                        "pornstars" to "pornstar",
+                        "models" to "pornstar",
+                        "creators" to "creator",
+                        "channels" to "channel",
+                        "entities" to "",
+                        "items" to hintKey,
+                        "suggestions" to hintKey,
+                        "results" to hintKey,
+                        "data" to hintKey,
+                        "response" to hintKey,
+                        "matchedEntities" to "",
+                        "relatedEntities" to ""
+                    )
+                    var hitKnownBucket = false
+                    for ((bucketKey, bucketType) in namedBuckets) {
+                        if (node.has(bucketKey)) {
+                            hitKnownBucket = true
+                            walkJson(node.opt(bucketKey), bucketType, depth + 1)
+                        }
+                    }
+                    if (!hitKnownBucket) {
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val child = node.opt(k)
+                            if (child is JSONObject || child is JSONArray) {
+                                val nextHint = when {
+                                    k.contains("pornstar", ignoreCase = true) || k.contains("model", ignoreCase = true) -> "pornstar"
+                                    k.contains("creator", ignoreCase = true) -> "creator"
+                                    k.contains("channel", ignoreCase = true) -> "channel"
+                                    else -> hintKey
+                                }
+                                walkJson(child, nextHint, depth + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            if (trimmed.startsWith("{")) {
+                walkJson(JSONObject(trimmed), "", 0)
+            } else {
+                walkJson(JSONArray(trimmed), "", 0)
+            }
+        }
+
+        return collected
+    }
+
+    /**
+     * Extracts Pornstar, Creator, and Channel profiles from an xHamster search or directory HTML page,
+     * reading both embedded `window.initials` JSON and DOM anchor/card structures.
+     */
+    internal fun parseEntitiesFromHtml(
+        html: String,
+        query: String
+    ): List<XhamsterPerformerSearchResult> {
+        if (html.isBlank()) return emptyList()
+        val collected = LinkedHashMap<String, XhamsterPerformerSearchResult>()
+
+        fun addCandidate(item: XhamsterPerformerSearchResult) {
+            val canonical = normalizeProfileBaseUrl(item.profileUrl) ?: return
+            if (!isAllowedProfileUrl(canonical)) return
+            val key = normalizeLookupKey(item.name, canonical)
+            val existing = collected[key]
+            if (existing == null) {
+                collected[key] = item.copy(
+                    profileUrl = canonical,
+                    avatarUrl = decodeMediaUrl(item.avatarUrl),
+                    badgeType = item.badgeType.ifBlank { inferBadgeLabel(canonical) }
+                )
+            } else {
+                collected[key] = existing.copy(
+                    avatarUrl = existing.avatarUrl.ifBlank { decodeMediaUrl(item.avatarUrl) },
+                    videosCount = existing.videosCount.ifBlank { item.videosCount },
+                    subscribers = existing.subscribers.ifBlank { item.subscribers }
+                )
+            }
+        }
+
+        // 1. Structured window.initials JSON extraction
+        val initials = XhamsterScraper.extractWindowInitialsJson(html)
+        if (initials != null) {
+            val entityBuckets = listOf(
+                initials.optJSONObject("searchResult"),
+                initials.optJSONObject("pornstarsListComponent"),
+                initials.optJSONObject("creatorsListComponent"),
+                initials.optJSONObject("channelsListComponent"),
+                initials.optJSONObject("layoutPage"),
+                initials.optJSONObject("entityListComponent"),
+                initials
+            ).filterNotNull()
+            for (bucket in entityBuckets) {
+                parseAutocompleteJson(bucket.toString()).forEach(::addCandidate)
+            }
+        }
+
+        // 2. HTML DOM card & anchor fallback (excluding header/nav/footer chrome)
+        val doc = Jsoup.parse(html, BASE_URL)
+        doc.select("header, nav, footer, script, style").remove()
+
+        val normQuery = query.trim().lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+        val anchors = doc.select("a[href*='/pornstars/'], a[href*='/creators/'], a[href*='/channels/']")
+        for (anchor in anchors) {
+            val rawHref = anchor.attr("href").trim()
+            val canonical = normalizeProfileBaseUrl(rawHref) ?: continue
+            if (!isAllowedProfileUrl(canonical)) continue
+
+            val container = anchor.closest("div.pornstar-thumb-container, div.channel-thumb-container, div.creator-thumb-container, li, article")
+                ?: anchor.parent()
+                ?: anchor
+
+            val imgEl = anchor.selectFirst("img") ?: container.selectFirst("img")
+            val rawName = listOf(
+                container.selectFirst(".pornstar-thumb-container__info-name, .channel-thumb-container__name, .creator-thumb-container__name, [class*='name'], [class*='title']")?.text(),
+                anchor.attr("title"),
+                imgEl?.attr("alt"),
+                anchor.text()
+            ).mapNotNull { it?.trim() }
+                .firstOrNull { it.isNotBlank() && it.length in 2..80 && !it.all(Char::isDigit) }
+                ?: canonical.substringAfterLast('-').ifBlank { canonical.substringAfterLast('/') }
+                    .replace('-', ' ')
+                    .split(' ')
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.titlecase(Locale.US) } }
+
+            val cleanName = Parser.unescapeEntities(rawName, false)
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleanName.isBlank()) continue
+
+            // Filter loose sidebar links unless they match query or live in a thumb card
+            val isCardContainer = container.className().contains("thumb", ignoreCase = true) ||
+                container.className().contains("card", ignoreCase = true) ||
+                container.className().contains("item", ignoreCase = true)
+            if (!isCardContainer && normQuery.length >= 2) {
+                val nName = cleanName.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+                val nSlug = canonical.substringAfterLast('/').lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+                if (!nName.contains(normQuery) && !nSlug.contains(normQuery)) continue
+            }
+
+            val avatar = listOfNotNull(
+                imgEl?.attr("data-src"),
+                imgEl?.attr("data-original"),
+                imgEl?.attr("src")
+            ).map { decodeMediaUrl(it) }
+                .firstOrNull { it.isNotBlank() && !it.contains("blank.", ignoreCase = true) }
+                .orEmpty()
+
+            val countText = container.selectFirst("[class*='videos'], [class*='count']")
+                ?.text()?.trim()?.takeIf { it.contains(Regex("""\d""")) }.orEmpty()
+
+            addCandidate(
+                XhamsterPerformerSearchResult(
+                    name = cleanName,
+                    profileUrl = canonical,
+                    avatarUrl = avatar,
+                    badgeType = inferBadgeLabel(canonical),
+                    videosCount = countText
+                )
+            )
+        }
+
+        return collected.values.toList()
+    }
+
+    internal fun rankSearchResults(
+        results: List<XhamsterPerformerSearchResult>,
+        query: String
+    ): List<XhamsterPerformerSearchResult> {
+        val normQuery = query.trim().lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+        if (normQuery.isEmpty() || results.size <= 1) return results
+
+        return results.sortedByDescending { item ->
+            val normName = item.name.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+            val normSlug = item.profileUrl.substringAfterLast('/')
+                .lowercase(Locale.US)
+                .replace(Regex("""[^a-z0-9]+"""), "")
+
+            val matchScore = when {
+                normName == normQuery || normSlug == normQuery -> 1000
+                normName.startsWith(normQuery) || normSlug.startsWith(normQuery) -> 520
+                normName.contains(normQuery) || normSlug.contains(normQuery) -> 240
+                else -> 40
+            }
+            val typeBonus = when (item.badgeType.lowercase(Locale.US)) {
+                "pornstar" -> 60
+                "creator" -> 55
+                "channel" -> 45
+                else -> 20
+            }
+            val avatarBonus = if (item.avatarUrl.isNotBlank()) 30 else 0
+            val countBonus = if (item.videosCount.isNotBlank()) 12 else 0
+            matchScore + typeBonus + avatarBonus + countBonus
+        }
+    }
+
+    /**
+     * Fetches videos for a specific xHamster Pornstar, Creator, or Channel preserving the exact
+     * server-side order for the selected official Sort and Quality filter.
+     */
+    suspend fun fetchProfileVideos(
+        profileName: String,
+        profileUrl: String?,
+        sort: XhamsterProfileSort = XhamsterProfileSort.NEWEST,
+        quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL,
+        page: Int = 1
+    ): XhamsterFeedPage = withContext(Dispatchers.IO) {
+        val resolvedBase = normalizeProfileBaseUrl(profileUrl)
+            ?: buildSlugProfileUrl(profileName.ifBlank { "xhamster" }, "pornstars")
+
+        val candidateBases = if (normalizeProfileBaseUrl(profileUrl) != null) {
+            listOf(resolvedBase)
+        } else {
+            listOf(
+                buildSlugProfileUrl(profileName, "pornstars"),
+                buildSlugProfileUrl(profileName, "creators"),
+                buildSlugProfileUrl(profileName, "channels")
+            ).distinct()
+        }
+
+        var lastError: Exception? = null
+        for (base in candidateBases) {
+            val targetUrl = buildProfilePageUrl(base, sort = sort, quality = quality, page = page)
+            try {
+                val resp = requestPage(targetUrl, acceptJson = false)
+                if (resp.statusCode == 404 && candidateBases.size > 1) {
+                    continue
+                }
+                if (isBlockedResponse(resp.statusCode, resp.body)) {
+                    throw Exception("xHamster blocked or rate-limited request (HTTP ${resp.statusCode})")
+                }
+                if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+                    throw Exception("Failed to load xHamster page (HTTP ${resp.statusCode})")
+                }
+                val finalCanonical = normalizeProfileBaseUrl(resp.finalUrl) ?: base
+                val parsed = parseProfileFeedFromHtml(
+                    html = resp.body,
+                    fallbackName = profileName,
+                    canonicalProfileUrl = finalCanonical,
+                    currentPage = page
+                )
+                return@withContext parsed
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "Profile fetch failed for $targetUrl: ${e.message}")
+            }
+        }
+
+        if (lastError != null) throw lastError
+        XhamsterFeedPage(items = emptyList(), hasNextPage = false)
+    }
+
+    internal fun parseProfileFeedFromHtml(
+        html: String,
+        fallbackName: String,
+        canonicalProfileUrl: String,
+        currentPage: Int = 1
+    ): XhamsterFeedPage {
+        val details = parseProfileDetailsFromHtml(html, fallbackName, canonicalProfileUrl)
+        val initials = XhamsterScraper.extractWindowInitialsJson(html)
+        val doc = Jsoup.parse(html, BASE_URL)
+
+        val itemsFromJson = if (initials != null) {
+            extractVideosFromInitialsJson(
+                initials = initials,
+                profileName = details.name,
+                profileUrl = details.profileUrl,
+                profileAvatar = details.avatarUrl
+            )
+        } else {
+            emptyList()
+        }
+
+        val items = if (itemsFromJson.isNotEmpty()) {
+            itemsFromJson
+        } else {
+            extractVideosFromHtmlDom(
+                doc = doc,
+                profileName = details.name,
+                profileUrl = details.profileUrl,
+                profileAvatar = details.avatarUrl
+            )
+        }
+
+        val hasNextPage = detectHasNextPage(initials, doc, currentPage, items.size)
+        return XhamsterFeedPage(
+            items = items,
+            hasNextPage = hasNextPage,
+            pageTitle = details.name.ifBlank { fallbackName },
+            profileDetails = details
+        )
+    }
+
+    internal fun parseProfileDetailsFromHtml(
+        html: String,
+        fallbackName: String,
+        profileUrl: String
+    ): XhamsterProfileDetails {
+        val canonical = normalizeProfileBaseUrl(profileUrl) ?: profileUrl.trim().substringBefore('?')
+        val badgeType = inferBadgeLabel(canonical)
+        val initials = XhamsterScraper.extractWindowInitialsJson(html)
+
+        var name = ""
+        var avatar = ""
+        var cover = ""
+        var videosCount = ""
+        var subscribers = ""
+        var rank = ""
+
+        if (initials != null) {
+            val candidateObjs = listOfNotNull(
+                initials.optJSONObject("entity"),
+                initials.optJSONObject("pornstarEntity"),
+                initials.optJSONObject("creatorEntity"),
+                initials.optJSONObject("channelEntity"),
+                initials.optJSONObject("modelEntity"),
+                initials.optJSONObject("pornstarModel"),
+                initials.optJSONObject("creatorModel"),
+                initials.optJSONObject("channelModel"),
+                initials.optJSONObject("layoutPage")?.optJSONObject("entity"),
+                initials.optJSONObject("layoutPage")?.optJSONObject("pageHeader"),
+                initials.optJSONObject("pageHeader"),
+                initials.optJSONObject("pagesCategoryComponent")?.optJSONObject("entity"),
+                initials.optJSONObject("pagesCategoryComponent")?.optJSONObject("header")
+            )
+            for (obj in candidateObjs) {
+                if (name.isBlank()) {
+                    name = listOf(
+                        obj.optString("name"),
+                        obj.optString("title"),
+                        obj.optString("displayName"),
+                        obj.optString("pageTitle")
+                    ).firstOrNull { it.isNotBlank() }.orEmpty()
+                }
+                if (avatar.isBlank()) {
+                    avatar = decodeMediaUrl(extractAvatarFromJsonObject(obj))
+                }
+                if (cover.isBlank()) {
+                    cover = decodeMediaUrl(
+                        obj.optString("coverURL")
+                            .ifBlank { obj.optString("cover") }
+                            .ifBlank { obj.optString("bannerURL") }
+                    )
+                }
+                if (videosCount.isBlank()) videosCount = extractVideosCountString(obj)
+                if (subscribers.isBlank()) subscribers = extractSubscribersString(obj)
+                if (rank.isBlank()) {
+                    val r = obj.optInt("rank", 0)
+                    if (r > 0) rank = "#$r"
+                }
+            }
+        }
+
+        val doc = Jsoup.parse(html, BASE_URL)
+        if (name.isBlank()) {
+            name = doc.selectFirst("h1")?.text()?.trim().orEmpty()
+                .replace(Regex("""\s*(Porn Videos|Videos|Channel|Pornstar|Creator)\s*$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+        }
+        if (name.isBlank()) {
+            name = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim().orEmpty()
+                .substringBefore(" - ")
+                .substringBefore(" | ")
+                .replace(Regex("""\s*(Porn Videos|Videos)\s*$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+        }
+        if (name.isBlank()) {
+            name = fallbackName.trim().ifBlank {
+                canonical.substringAfterLast('/').replace('-', ' ')
+                    .split(' ')
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.titlecase(Locale.US) } }
+            }
+        }
+        if (avatar.isBlank()) {
+            val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim().orEmpty()
+            val headerImg = doc.selectFirst(
+                "img[class*='avatar'], img[class*='thumb'], .pornstar-page-header img, .channel-header img, .creator-header img"
+            )?.let { el ->
+                el.attr("data-src").ifBlank { el.attr("src") }
+            }.orEmpty()
+            avatar = decodeMediaUrl(headerImg.ifBlank { ogImage })
+        }
+
+        val cleanName = Parser.unescapeEntities(name, false).replace(Regex("""\s+"""), " ").trim()
+        return XhamsterProfileDetails(
+            name = cleanName,
+            badgeType = badgeType,
+            profileUrl = canonical,
+            avatarUrl = avatar,
+            coverUrl = cover,
+            videosCount = videosCount,
+            subscribers = subscribers,
+            rank = rank
+        )
+    }
+
+    private fun extractVideosFromInitialsJson(
+        initials: JSONObject,
+        profileName: String,
+        profileUrl: String,
+        profileAvatar: String
+    ): List<XhamsterVideoItem> {
+        val videoArrays = mutableListOf<JSONArray>()
+
+        // Known primary video list paths on xHamster profile pages (ordered by specificity)
+        val directCandidates = listOfNotNull(
+            initials.optJSONObject("pagesCategoryComponent")
+                ?.optJSONObject("trendingVideoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("pagesCategoryComponent")
+                ?.optJSONObject("videoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("layoutPage")
+                ?.optJSONObject("videoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("layoutPage")
+                ?.optJSONObject("trendingVideoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("videoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("trendingVideoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("searchResult")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONArray("videoThumbProps")
+        )
+        videoArrays.addAll(directCandidates)
+
+        // Recursive fallback to locate any `videoThumbProps` array if xHamster renames wrapper component
+        if (videoArrays.isEmpty()) {
+            fun findVideoThumbArrays(node: Any?, keyName: String, depth: Int) {
+                if (node == null || depth > 6) return
+                when (node) {
+                    is JSONObject -> {
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            if (k.contains("related", ignoreCase = true) ||
+                                k.contains("recommended", ignoreCase = true) ||
+                                k.contains("promo", ignoreCase = true) ||
+                                k.contains("sidebar", ignoreCase = true)
+                            ) {
+                                continue
+                            }
+                            val v = node.opt(k)
+                            if (k == "videoThumbProps" && v is JSONArray && v.length() > 0) {
+                                videoArrays.add(v)
+                            } else if (v is JSONObject || v is JSONArray) {
+                                findVideoThumbArrays(v, k, depth + 1)
+                            }
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            val el = node.opt(i)
+                            if (el is JSONObject) findVideoThumbArrays(el, keyName, depth + 1)
+                        }
+                    }
+                }
+            }
+            findVideoThumbArrays(initials, "", 0)
+        }
+
+        val primaryArray = videoArrays.firstOrNull { it.length() > 0 } ?: return emptyList()
+        val parsed = mutableListOf<XhamsterVideoItem>()
+        val seenIds = HashSet<String>()
+
+        for (i in 0 until primaryArray.length()) {
+            val vObj = primaryArray.optJSONObject(i) ?: continue
+            val item = parseVideoJsonObject(
+                vObj = vObj,
+                fallbackProfileName = profileName,
+                fallbackProfileUrl = profileUrl,
+                fallbackProfileAvatar = profileAvatar
+            ) ?: continue
+            if (seenIds.add(item.id)) {
+                parsed.add(item)
+            }
+        }
+        return parsed
+    }
+
+    private fun parseVideoJsonObject(
+        vObj: JSONObject,
+        fallbackProfileName: String,
+        fallbackProfileUrl: String,
+        fallbackProfileAvatar: String
+    ): XhamsterVideoItem? {
+        val rawUrl = vObj.optString("pageURL")
+            .ifBlank { vObj.optString("url") }
+            .ifBlank { vObj.optString("link") }
+            .trim()
+        val videoUrl = when {
+            rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true) -> rawUrl
+            rawUrl.startsWith("//") -> "https:$rawUrl"
+            rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
+            else -> ""
+        }
+        if (videoUrl.isBlank() || (!videoUrl.contains("/videos/", ignoreCase = true) && !videoUrl.contains("xhamster", ignoreCase = true))) {
+            return null
+        }
+
+        val rawId = vObj.optString("id").trim()
+            .ifBlank { vObj.optLong("id", 0L).takeIf { it > 0L }?.toString().orEmpty() }
+            .ifBlank {
+                Regex("""-([a-zA-Z0-9]+)$""").find(videoUrl.substringBefore('?').trimEnd('/'))?.groupValues?.getOrNull(1).orEmpty()
+            }
+            .ifBlank { videoUrl.hashCode().toUInt().toString(16) }
+
+        val rawTitle = vObj.optString("title").trim()
+            .ifBlank { vObj.optString("name").trim() }
+        if (rawTitle.isBlank()) return null
+        val title = Parser.unescapeEntities(rawTitle, false).replace(Regex("""\s+"""), " ").trim()
+
+        val coverUrl = listOf(
+            vObj.optString("thumbURL"),
+            vObj.optString("imageURL"),
+            vObj.optString("thumb"),
+            vObj.optString("landing")?.takeIf { it.startsWith("http") }
+        ).map { decodeMediaUrl(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
+
+        val fallbackCover = listOf(
+            vObj.optString("fallbackThumbURL"),
+            vObj.optString("spriteURL")
+        ).map { decodeMediaUrl(it) }.firstOrNull { it.isNotBlank() && it != coverUrl }
+
+        val previewUrl = listOf(
+            vObj.optString("trailerURL"),
+            vObj.optString("previewURL"),
+            vObj.optString("mp4Preview")
+        ).map { decodeMediaUrl(it) }.firstOrNull { it.isNotBlank() }
+
+        val durationSec = vObj.optInt("duration", 0).takeIf { it > 0 }
+            ?: parseDurationToSeconds(vObj.optString("durationText"))
+        val durationStr = formatDurationSeconds(durationSec)
+            .ifBlank { vObj.optString("durationText").trim() }
+
+        val createdEpoch = vObj.optLong("created", 0L).takeIf { it > 0L }
+            ?: vObj.optLong("publishedAt", 0L).takeIf { it > 0L }
+        val uploadMillis = createdEpoch?.let { if (it < 10_000_000_000L) it * 1000L else it }
+        val formattedDate = formatMillisToCardDate(uploadMillis)
+
+        val viewsNum = vObj.optLong("views", 0L)
+        val viewsStr = when {
+            viewsNum >= 1_000_000L -> String.format(Locale.US, "%.1fM", viewsNum / 1_000_000.0)
+            viewsNum >= 1_000L -> String.format(Locale.US, "%.1fK", viewsNum / 1_000.0)
+            viewsNum > 0L -> viewsNum.toString()
+            else -> vObj.optString("viewsText").trim()
+        }
+
+        val ratingObj = vObj.optJSONObject("rating")
+        val ratingValue = ratingObj?.optInt("value", -1)?.takeIf { it >= 0 }
+            ?: vObj.optInt("rating", -1).takeIf { it >= 0 }
+        val ratingStr = ratingValue?.let { "$it%" }.orEmpty()
+
+        val isUhd = vObj.optBoolean("isUHD", false) || vObj.optBoolean("is4K", false)
+        val isHd = vObj.optBoolean("isHD", false)
+        val qualityLabel = when {
+            isUhd -> "4K"
+            isHd -> "HD"
+            else -> ""
+        }
+
+        val landingObj = vObj.optJSONObject("landing")
+        val uploaderName = landingObj?.optString("name")?.trim()?.takeIf { it.isNotBlank() }
+            ?: vObj.optString("uploaderName").trim().takeIf { it.isNotBlank() }
+            ?: fallbackProfileName.ifBlank { "xHamster" }
+        val uploaderUrl = normalizeProfileBaseUrl(landingObj?.optString("link"))
+            ?: fallbackProfileUrl.takeIf { it.isNotBlank() }
+
+        val chips = mutableListOf<XhamsterPerformerChip>()
+        if (fallbackProfileName.isNotBlank()) {
+            chips.add(
+                XhamsterPerformerChip(
+                    name = fallbackProfileName,
+                    profileUrl = fallbackProfileUrl.takeIf { it.isNotBlank() },
+                    avatarUrl = fallbackProfileAvatar.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+        if (uploaderName.isNotBlank() &&
+            !uploaderName.equals("xHamster", ignoreCase = true) &&
+            chips.none { it.name.equals(uploaderName, ignoreCase = true) }
+        ) {
+            chips.add(
+                XhamsterPerformerChip(
+                    name = uploaderName,
+                    profileUrl = uploaderUrl,
+                    avatarUrl = decodeMediaUrl(landingObj?.optString("logo")).takeIf { it.isNotBlank() }
+                )
+            )
+        }
+
+        return XhamsterVideoItem(
+            id = rawId,
+            title = title,
+            videoUrl = videoUrl,
+            coverUrl = coverUrl,
+            fallbackCoverUrl = fallbackCover,
+            previewVideoUrl = previewUrl,
+            duration = durationStr,
+            durationSeconds = durationSec,
+            views = viewsStr,
+            rating = ratingStr,
+            uploadDateMillis = uploadMillis,
+            formattedDate = formattedDate,
+            qualityLabel = qualityLabel,
+            studioName = "xHamster",
+            uploaderName = uploaderName,
+            uploaderUrl = uploaderUrl,
+            performers = chips
+        )
+    }
+
+    private fun extractVideosFromHtmlDom(
+        doc: Document,
+        profileName: String,
+        profileUrl: String,
+        profileAvatar: String
+    ): List<XhamsterVideoItem> {
+        val cards = doc.select("div.video-thumb, div[data-video-id], article[data-video-id]")
+        val items = mutableListOf<XhamsterVideoItem>()
+        val seen = HashSet<String>()
+
+        for (card in cards) {
+            val anchor = card.selectFirst("a[href*='/videos/']") ?: continue
+            val rawHref = anchor.attr("href").trim()
+            val videoUrl = when {
+                rawHref.startsWith("http", ignoreCase = true) -> rawHref
+                rawHref.startsWith("/") -> "$BASE_URL$rawHref"
+                else -> "$BASE_URL/$rawHref"
+            }
+            val id = card.attr("data-video-id").trim()
+                .ifBlank {
+                    Regex("""-([a-zA-Z0-9]+)$""").find(videoUrl.substringBefore('?').trimEnd('/'))?.groupValues?.getOrNull(1).orEmpty()
+                }
+                .ifBlank { videoUrl.hashCode().toUInt().toString(16) }
+            if (!seen.add(id)) continue
+
+            val titleEl = card.selectFirst("a.video-thumb-info__name, .video-thumb__title, a[title]")
+            val title = Parser.unescapeEntities(
+                titleEl?.text()?.trim()?.ifBlank { titleEl.attr("title").trim() }
+                    ?: anchor.attr("title").trim()
+                    ?: card.selectFirst("img")?.attr("alt")?.trim().orEmpty(),
+                false
+            ).replace(Regex("""\s+"""), " ").trim()
+            if (title.isBlank()) continue
+
+            val imgEl = card.selectFirst("img")
+            val coverUrl = listOfNotNull(
+                imgEl?.attr("data-src"),
+                imgEl?.attr("data-original"),
+                imgEl?.attr("src")
+            ).map { decodeMediaUrl(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
+
+            val previewUrl = decodeMediaUrl(
+                card.attr("data-previewvideo").ifBlank { anchor.attr("data-previewvideo") }
+            ).takeIf { it.isNotBlank() }
+
+            val durText = card.selectFirst("[data-role=video-duration], .thumb-image-container__duration, .duration")
+                ?.text()?.trim().orEmpty()
+            val durSec = parseDurationToSeconds(durText)
+
+            val chips = if (profileName.isNotBlank()) {
+                listOf(
+                    XhamsterPerformerChip(
+                        name = profileName,
+                        profileUrl = profileUrl.takeIf { it.isNotBlank() },
+                        avatarUrl = profileAvatar.takeIf { it.isNotBlank() }
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+            items.add(
+                XhamsterVideoItem(
+                    id = id,
+                    title = title,
+                    videoUrl = videoUrl,
+                    coverUrl = coverUrl,
+                    previewVideoUrl = previewUrl,
+                    duration = durText,
+                    durationSeconds = durSec,
+                    studioName = "xHamster",
+                    uploaderName = profileName.ifBlank { "xHamster" },
+                    uploaderUrl = profileUrl.takeIf { it.isNotBlank() },
+                    performers = chips
+                )
+            )
+        }
+        return items
+    }
+
+    private fun detectHasNextPage(
+        initials: JSONObject?,
+        doc: Document,
+        currentPage: Int,
+        parsedItemsCount: Int
+    ): Boolean {
+        if (parsedItemsCount == 0) return false
+        if (initials != null) {
+            val pagObj = initials.optJSONObject("pagination")
+                ?: initials.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("pagesCategoryComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("layoutPage")?.optJSONObject("paginationProps")
+            if (pagObj != null) {
+                val maxPages = pagObj.optInt("maxPages", -1).takeIf { it > 0 }
+                    ?: pagObj.optInt("maxPage", -1).takeIf { it > 0 }
+                    ?: pagObj.optInt("lastPage", -1).takeIf { it > 0 }
+                if (maxPages != null) return currentPage < maxPages
+                if (pagObj.has("nextPageLink") && pagObj.optString("nextPageLink").isNotBlank()) return true
+                if (pagObj.has("next") && pagObj.optString("next").isNotBlank()) return true
+            }
+        }
+        if (doc.selectFirst("link[rel=next], a[rel=next], a[data-page=${currentPage + 1}], li.next a") != null) {
+            return true
+        }
+        return parsedItemsCount >= 24
+    }
+
+    private fun extractAvatarFromJsonObject(obj: JSONObject): String {
+        val direct = listOf(
+            obj.optString("avatar"),
+            obj.optString("avatarURL"),
+            obj.optString("avatarUrl"),
+            obj.optString("thumb"),
+            obj.optString("thumbURL"),
+            obj.optString("thumbUrl"),
+            obj.optString("image"),
+            obj.optString("imageURL"),
+            obj.optString("imageUrl"),
+            obj.optString("icon"),
+            obj.optString("logo"),
+            obj.optString("logoURL")
+        ).firstOrNull { it.isNotBlank() && !it.startsWith("{") }
+        if (!direct.isNullOrBlank()) return direct
+
+        val nestedObjs = listOfNotNull(
+            obj.optJSONObject("avatar"),
+            obj.optJSONObject("image"),
+            obj.optJSONObject("thumb"),
+            obj.optJSONObject("icon"),
+            obj.optJSONObject("logo")
+        )
+        for (nested in nestedObjs) {
+            val u = listOf(
+                nested.optString("url"),
+                nested.optString("src"),
+                nested.optString("large"),
+                nested.optString("medium"),
+                nested.optString("small"),
+                nested.optString("x2"),
+                nested.optString("x1")
+            ).firstOrNull { it.isNotBlank() }
+            if (!u.isNullOrBlank()) return u
+        }
+        return ""
+    }
+
+    private fun extractVideosCountString(obj: JSONObject): String {
+        val countInt = listOf(
+            obj.optInt("videosCount", -1),
+            obj.optInt("videoCount", -1),
+            obj.optInt("videos", -1),
+            obj.optJSONObject("counters")?.optInt("videos", -1) ?: -1
+        ).firstOrNull { it > 0 }
+        if (countInt != null) return "$countInt videos"
+        return obj.optString("videosCountText").trim()
+    }
+
+    private fun extractSubscribersString(obj: JSONObject): String {
+        val subsInt = listOf(
+            obj.optInt("subscribers", -1),
+            obj.optInt("subscribersCount", -1),
+            obj.optJSONObject("counters")?.optInt("subscribers", -1) ?: -1
+        ).firstOrNull { it > 0 }
+        if (subsInt != null) {
+            return when {
+                subsInt >= 1_000_000 -> String.format(Locale.US, "%.1fM subs", subsInt / 1_000_000.0)
+                subsInt >= 1_000 -> String.format(Locale.US, "%.1fK subs", subsInt / 1_000.0)
+                else -> "$subsInt subs"
+            }
+        }
+        return ""
+    }
+}

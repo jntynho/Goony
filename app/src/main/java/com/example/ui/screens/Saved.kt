@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -357,6 +359,7 @@ fun SavedScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val focusManager = LocalFocusManager.current
@@ -372,6 +375,41 @@ fun SavedScreen(
     var showSortSheet by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
+    var isSelectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedSceneIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var longPressedScene by remember { mutableStateOf<StashScene?>(null) }
+    var pendingDeleteScenes by remember { mutableStateOf<List<StashScene>>(emptyList()) }
+
+    val activeVisibleScenes = remember(
+        savedCatalogScenes,
+        allLinks,
+        currentSort,
+        searchQuery,
+        settings.blockMalePerformers
+    ) {
+        SavedSceneSortEngine.sortAndFilterSavedScenes(
+            savedScenes = savedCatalogScenes,
+            allLinks = allLinks,
+            sortOption = currentSort,
+            searchQuery = searchQuery,
+            blockMalePerformers = settings.blockMalePerformers
+        )
+    }
+
+    LaunchedEffect(savedCatalogScenes) {
+        if (selectedSceneIds.isNotEmpty()) {
+            val validIds = savedCatalogScenes.mapTo(HashSet()) { it.id }
+            val pruned = selectedSceneIds.filterTo(HashSet()) { it in validIds }
+            if (pruned.size != selectedSceneIds.size) {
+                selectedSceneIds = pruned
+            }
+        }
+        if (savedCatalogScenes.isEmpty() && isSelectionMode) {
+            isSelectionMode = false
+            selectedSceneIds = emptySet()
+        }
+    }
+
     val scrollKey = "saved_scenes_grid"
     val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
     val gridState = rememberLazyGridState(
@@ -381,7 +419,13 @@ fun SavedScreen(
 
     BackHandler {
         when {
+            pendingDeleteScenes.isNotEmpty() -> pendingDeleteScenes = emptyList()
+            longPressedScene != null -> longPressedScene = null
             showSortSheet -> showSortSheet = false
+            isSelectionMode -> {
+                isSelectionMode = false
+                selectedSceneIds = emptySet()
+            }
             activeOverlayCardId != null -> activeOverlayCardId = null
             isSearchExpanded -> {
                 if (searchQuery.isNotEmpty()) {
@@ -434,91 +478,175 @@ fun SavedScreen(
         }
     }
 
+    val allVisibleSelected = remember(activeVisibleScenes, selectedSceneIds) {
+        activeVisibleScenes.isNotEmpty() && activeVisibleScenes.all { it.id in selectedSceneIds }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = palette.bg,
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
-            AppTophead(
-                title = "Saved",
-                subtitle = null,
-                navIconType = NavIconType.BACK,
-                onNavClick = {
-                    if (isSearchExpanded) {
-                        if (searchQuery.isNotEmpty()) {
-                            searchQuery = ""
-                        }
-                        isSearchExpanded = false
-                    } else {
-                        onBack()
-                    }
-                },
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                isSearchExpanded = isSearchExpanded,
-                onSearchExpandedChange = { isSearchExpanded = it },
-                searchPlaceholder = "Search saved scenes, actors, studios...",
-                searchTestTag = "saved_screen_search_input",
-                onSearchSubmit = {
-                    focusManager.clearFocus()
-                },
-                showBorder = false,
-                actions = {
-                    // Add Scene (+) Button - unified visual size (22.dp) with balanced vector
-                    IconButton(
-                        onClick = {
-                            viewModel.navigateTo(ScreenState.AddEditLink(linkId = null))
-                        },
-                        modifier = Modifier.testTag("saved_screen_add_scene_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.ADD),
-                            contentDescription = "Add Scene",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    // Sort Button -> Opens ModalBottomSheet
-                    IconButton(
-                        onClick = { showSortSheet = true },
-                        modifier = Modifier.testTag("saved_screen_sort_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+            if (isSelectionMode) {
+                AppTophead(
+                    title = if (selectedSceneIds.isEmpty()) "Select Scenes" else "${selectedSceneIds.size} Selected",
+                    subtitle = null,
+                    navIconType = NavIconType.CLOSE,
+                    navContentDescription = "Exit Multi-Select",
+                    navTestTag = "saved_multi_select_close_button",
+                    onNavClick = {
+                        isSelectionMode = false
+                        selectedSceneIds = emptySet()
+                    },
+                    showBorder = false,
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                selectedSceneIds = if (allVisibleSelected) {
+                                    emptySet()
+                                } else {
+                                    activeVisibleScenes.mapTo(LinkedHashSet()) { it.id }
+                                }
+                            },
+                            enabled = activeVisibleScenes.isNotEmpty(),
+                            modifier = Modifier.testTag("saved_screen_select_all_button")
+                        ) {
                             Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort Saved Scenes",
+                                imageVector = appIcon(AppIconRole.CHECK_CIRCLE, isActive = allVisibleSelected),
+                                contentDescription = if (allVisibleSelected) "Deselect All" else "Select All",
+                                tint = if (allVisibleSelected) accent else palette.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val targets = savedCatalogScenes.filter { it.id in selectedSceneIds }
+                                if (targets.isNotEmpty()) {
+                                    pendingDeleteScenes = targets
+                                }
+                            },
+                            enabled = selectedSceneIds.isNotEmpty(),
+                            modifier = Modifier.testTag("saved_screen_delete_selected_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.DELETE),
+                                contentDescription = "Delete Selected Scenes",
+                                tint = if (selectedSceneIds.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    palette.textMuted.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                )
+            } else {
+                AppTophead(
+                    title = "Saved",
+                    subtitle = null,
+                    navIconType = NavIconType.BACK,
+                    onNavClick = {
+                        if (isSearchExpanded) {
+                            if (searchQuery.isNotEmpty()) {
+                                searchQuery = ""
+                            }
+                            isSearchExpanded = false
+                        } else {
+                            onBack()
+                        }
+                    },
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    isSearchExpanded = isSearchExpanded,
+                    onSearchExpandedChange = { isSearchExpanded = it },
+                    searchPlaceholder = "Search saved scenes, actors, studios...",
+                    searchTestTag = "saved_screen_search_input",
+                    onSearchSubmit = {
+                        focusManager.clearFocus()
+                    },
+                    showBorder = false,
+                    actions = {
+                        // Multi-Select Button
+                        IconButton(
+                            onClick = {
+                                activeOverlayCardId = null
+                                isSearchExpanded = false
+                                isSelectionMode = true
+                                selectedSceneIds = emptySet()
+                            },
+                            enabled = savedCatalogScenes.isNotEmpty(),
+                            modifier = Modifier.testTag("saved_screen_multi_select_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.MULTI_SELECT),
+                                contentDescription = "Multi-Select Saved Scenes",
+                                tint = if (savedCatalogScenes.isNotEmpty()) {
+                                    palette.textPrimary
+                                } else {
+                                    palette.textMuted.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        // Add Scene (+) Button - unified visual size (22.dp) with balanced vector
+                        IconButton(
+                            onClick = {
+                                viewModel.navigateTo(ScreenState.AddEditLink(linkId = null))
+                            },
+                            modifier = Modifier.testTag("saved_screen_add_scene_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.ADD),
+                                contentDescription = "Add Scene",
                                 tint = palette.textPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
-                            if (currentSort != SavedSceneSortOption.RECENTLY_SAVED) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 2.dp, y = (-2).dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(accent)
-                                        .border(1.dp, palette.surface, CircleShape)
+                        }
+
+                        // Sort Button -> Opens ModalBottomSheet
+                        IconButton(
+                            onClick = { showSortSheet = true },
+                            modifier = Modifier.testTag("saved_screen_sort_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.SORT),
+                                    contentDescription = "Sort Saved Scenes",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(22.dp)
                                 )
+                                if (currentSort != SavedSceneSortOption.RECENTLY_SAVED) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 2.dp, y = (-2).dp)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                            .border(1.dp, palette.surface, CircleShape)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Search Button
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("saved_screen_search_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search Saved Scenes",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        // Search Button
+                        IconButton(
+                            onClick = { isSearchExpanded = true },
+                            modifier = Modifier.testTag("saved_screen_search_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SEARCH),
+                                contentDescription = "Search Saved Scenes",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { paddingValues ->
         AnimatedContent(
@@ -643,13 +771,18 @@ fun SavedScreen(
                                     fadeOutSpec = tween(durationMillis = 150)
                                 )
                         ) {
+                            val isSelected = selectedSceneIds.contains(scene.id)
                             CompactCatalogLinkCard(
                                 scene = scene,
                                 isDirectVideoSource = false,
-                                isActiveCard = activeOverlayCardId == cardKey,
+                                isActiveCard = !isSelectionMode && activeOverlayCardId == cardKey,
                                 isSaved = true,
                                 isSaving = isSaving,
-                                onActivate = { activeOverlayCardId = cardKey },
+                                onActivate = {
+                                    if (!isSelectionMode) {
+                                        activeOverlayCardId = cardKey
+                                    }
+                                },
                                 onDismissActive = {
                                     if (activeOverlayCardId == cardKey) activeOverlayCardId = null
                                 },
@@ -672,7 +805,28 @@ fun SavedScreen(
                                     viewModel.openHomeCatalogStudio(scene)
                                 },
                                 onCardClick = {
-                                    viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                    if (isSelectionMode) {
+                                        selectedSceneIds = if (isSelected) {
+                                            selectedSceneIds - scene.id
+                                        } else {
+                                            selectedSceneIds + scene.id
+                                        }
+                                    } else {
+                                        viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                    }
+                                },
+                                onLongPressOverride = {
+                                    activeOverlayCardId = null
+                                    longPressedScene = scene
+                                },
+                                isMultiSelectMode = isSelectionMode,
+                                isSelectedInMultiSelect = isSelected,
+                                preferCatalogueNativeAvatars = true,
+                                onPeekCatalogueNativeAvatar = { perf ->
+                                    viewModel.peekCatalogueNativePerformerAvatar(scene, perf)
+                                },
+                                onResolveCatalogueNativeAvatar = { perf ->
+                                    viewModel.resolveCatalogueNativePerformerAvatar(scene, perf)
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -800,5 +954,181 @@ fun SavedScreen(
                 }
             }
         }
+    }
+
+    longPressedScene?.let { targetScene ->
+        val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { longPressedScene = null },
+            sheetState = actionSheetState,
+            containerColor = palette.dialogBg,
+            contentColor = palette.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.textSecondary.copy(alpha = 0.35f))
+                )
+            },
+            modifier = Modifier.testTag("saved_scene_actions_bottom_sheet")
+        ) {
+            val sceneDisplayTitle = remember(targetScene) {
+                SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { "Saved Scene" }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 2.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = sceneDisplayTitle,
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            val chosen = targetScene
+                            longPressedScene = null
+                            pendingDeleteScenes = listOf(chosen)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("saved_sheet_delete_scene_option"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.DELETE),
+                        contentDescription = "Delete Scene",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Delete Scene",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            val chosenId = targetScene.id
+                            longPressedScene = null
+                            isSearchExpanded = false
+                            isSelectionMode = true
+                            selectedSceneIds = setOf(chosenId)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("saved_sheet_multi_select_option"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.MULTI_SELECT),
+                        contentDescription = "Select Multiple",
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Select Multiple",
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+
+    if (pendingDeleteScenes.isNotEmpty()) {
+        val deleteTargets = pendingDeleteScenes
+        val isBatch = deleteTargets.size > 1
+        val singleTitle = remember(deleteTargets) {
+            deleteTargets.firstOrNull()?.let { SavedSceneSortEngine.resolveDisplayedCardTitle(it) }.orEmpty()
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteScenes = emptyList() },
+            containerColor = palette.dialogBg,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = if (isBatch) "Delete ${deleteTargets.size} Scenes?" else "Delete Scene?",
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isBatch) {
+                        "Remove ${deleteTargets.size} selected scenes from Saved?"
+                    } else {
+                        "Remove \"$singleTitle\" from Saved?"
+                    },
+                    color = palette.textSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteScenes = emptyList()
+                        viewModel.deleteSavedScenes(deleteTargets) { removedCount ->
+                            if (isSelectionMode) {
+                                isSelectionMode = false
+                                selectedSceneIds = emptySet()
+                            }
+                            val msg = if (removedCount == 1) {
+                                "Scene removed from Saved"
+                            } else {
+                                "Removed $removedCount scenes from Saved"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("saved_confirm_delete_button")
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteScenes = emptyList() },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("saved_cancel_delete_button")
+                ) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            },
+            modifier = Modifier.testTag("saved_delete_confirm_dialog")
+        )
     }
 }

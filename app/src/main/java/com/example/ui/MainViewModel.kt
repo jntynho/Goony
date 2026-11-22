@@ -86,11 +86,14 @@ sealed class ScreenState {
         val sceneId: String,
         val title: String,
         val items: List<com.example.network.ViperPhotosetItem>,
-        val initialPreviewIndex: Int? = null
+        val initialPreviewIndex: Int? = null,
+        val femalePerformers: List<StashPerformer> = emptyList(),
+        val isJavStash: Boolean = false
     ) : ScreenState()
     data class HomeActor(val performer: StashPerformer) : ScreenState()
     data class SexMexPerformer(val performer: StashPerformer) : ScreenState()
     data class PornhubPerformer(val performer: StashPerformer) : ScreenState()
+    data class XhamsterPerformer(val performer: StashPerformer) : ScreenState()
     data class HomeStudio(val studioId: String?, val studioName: String, val isJavStash: Boolean = false) : ScreenState()
     data class HomeSearchScenes(val query: String, val isJavStash: Boolean) : ScreenState()
     object Saved : ScreenState()
@@ -614,10 +617,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sort: PornhubProfileSort = PornhubProfileSort.MOST_RECENT
     )
 
+    data class XhamsterPerformerCacheEntry(
+        val resolvedProfileUrl: String = "",
+        val profileDetails: XhamsterProfileDetails? = null,
+        val scenes: List<StashScene> = emptyList(),
+        val currentPage: Int = 1,
+        val canLoadMore: Boolean = false,
+        val sort: XhamsterProfileSort = XhamsterProfileSort.NEWEST,
+        val quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL
+    )
+
     private val actorScreenCache = ConcurrentHashMap<String, ActorScreenCacheEntry>()
     private val studioScreenCache = ConcurrentHashMap<String, StudioScreenCacheEntry>()
     private val sexMexPerformerCache = ConcurrentHashMap<String, SexMexPerformerCacheEntry>()
     private val pornhubPerformerCache = ConcurrentHashMap<String, PornhubPerformerCacheEntry>()
+    private val xhamsterPerformerCache = ConcurrentHashMap<String, XhamsterPerformerCacheEntry>()
     private val resolvedSceneMetadataMap = ConcurrentHashMap<String, StashScene>()
 
     fun updateResolvedSceneMetadata(scene: StashScene) {
@@ -665,6 +679,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pornhubPerformerCache[key] = entry
     }
 
+    fun getXhamsterPerformerCache(key: String): XhamsterPerformerCacheEntry? = xhamsterPerformerCache[key]
+
+    fun putXhamsterPerformerCache(key: String, entry: XhamsterPerformerCacheEntry) {
+        if (xhamsterPerformerCache.size >= 36 && !xhamsterPerformerCache.containsKey(key)) {
+            xhamsterPerformerCache.keys.firstOrNull()?.let { xhamsterPerformerCache.remove(it) }
+        }
+        xhamsterPerformerCache[key] = entry
+    }
+
     private val _actorSceneSortMode = MutableStateFlow(StashSceneSortMode.RELEASE_DATE)
     val actorSceneSortMode: StateFlow<StashSceneSortMode> = _actorSceneSortMode.asStateFlow()
 
@@ -673,6 +696,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val perEntitySceneSortModes = ConcurrentHashMap<String, StashSceneSortMode>()
     private val perPornhubProfileSortModes = ConcurrentHashMap<String, PornhubProfileSort>()
+    private val perXhamsterProfileSortModes = ConcurrentHashMap<String, XhamsterProfileSort>()
+    private val perXhamsterProfileQualityFilters = ConcurrentHashMap<String, XhamsterQualityFilter>()
 
     fun getPornhubProfileSortMode(profileUrl: String?, profileName: String): PornhubProfileSort {
         val key = PornhubScraper.buildProfileSortPreferenceKey(profileUrl, profileName)
@@ -693,6 +718,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             persistUiPreferencesToDisk()
             findMatchingCustomPornhubCatalogue(profileUrl, profileName)?.let { matchedCat ->
                 loadScenesForCustomPornhubCatalogue(matchedCat, forceRefresh = true)
+            }
+        }
+    }
+
+    fun getXhamsterProfileSortMode(profileUrl: String?, profileName: String): XhamsterProfileSort {
+        val key = XhamsterCatalogScraper.buildProfilePreferenceKey(profileUrl, profileName)
+        return perXhamsterProfileSortModes[key] ?: XhamsterProfileSort.NEWEST
+    }
+
+    fun setXhamsterProfileSortMode(
+        profileUrl: String?,
+        profileName: String,
+        sort: XhamsterProfileSort
+    ) {
+        val key = XhamsterCatalogScraper.buildProfilePreferenceKey(profileUrl, profileName)
+        if (perXhamsterProfileSortModes.size >= MAX_PER_ENTITY_SORT_MODES && !perXhamsterProfileSortModes.containsKey(key)) {
+            perXhamsterProfileSortModes.keys.firstOrNull()?.let { perXhamsterProfileSortModes.remove(it) }
+        }
+        val prev = perXhamsterProfileSortModes.put(key, sort)
+        if (prev != sort) {
+            persistUiPreferencesToDisk()
+            findMatchingCustomXhamsterCatalogue(profileUrl, profileName)?.let { matchedCat ->
+                loadScenesForCustomXhamsterCatalogue(matchedCat, forceRefresh = true)
+            }
+        }
+    }
+
+    fun getXhamsterProfileQualityFilter(profileUrl: String?, profileName: String): XhamsterQualityFilter {
+        val key = XhamsterCatalogScraper.buildProfilePreferenceKey(profileUrl, profileName)
+        return perXhamsterProfileQualityFilters[key] ?: XhamsterQualityFilter.ALL
+    }
+
+    fun setXhamsterProfileQualityFilter(
+        profileUrl: String?,
+        profileName: String,
+        quality: XhamsterQualityFilter
+    ) {
+        val key = XhamsterCatalogScraper.buildProfilePreferenceKey(profileUrl, profileName)
+        if (perXhamsterProfileQualityFilters.size >= MAX_PER_ENTITY_SORT_MODES && !perXhamsterProfileQualityFilters.containsKey(key)) {
+            perXhamsterProfileQualityFilters.keys.firstOrNull()?.let { perXhamsterProfileQualityFilters.remove(it) }
+        }
+        val prev = perXhamsterProfileQualityFilters.put(key, quality)
+        if (prev != quality) {
+            persistUiPreferencesToDisk()
+            findMatchingCustomXhamsterCatalogue(profileUrl, profileName)?.let { matchedCat ->
+                loadScenesForCustomXhamsterCatalogue(matchedCat, forceRefresh = true)
+            }
+        }
+    }
+
+    fun resetXhamsterProfileFilters(profileUrl: String?, profileName: String) {
+        val key = XhamsterCatalogScraper.buildProfilePreferenceKey(profileUrl, profileName)
+        val prevSort = perXhamsterProfileSortModes.put(key, XhamsterProfileSort.NEWEST)
+        val prevQuality = perXhamsterProfileQualityFilters.put(key, XhamsterQualityFilter.ALL)
+        if (prevSort != XhamsterProfileSort.NEWEST || prevQuality != XhamsterQualityFilter.ALL) {
+            persistUiPreferencesToDisk()
+            findMatchingCustomXhamsterCatalogue(profileUrl, profileName)?.let { matchedCat ->
+                loadScenesForCustomXhamsterCatalogue(matchedCat, forceRefresh = true)
             }
         }
     }
@@ -796,6 +879,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 next is ScreenState.SexMexPerformer ||
                 previous is ScreenState.PornhubPerformer ||
                 next is ScreenState.PornhubPerformer ||
+                previous is ScreenState.XhamsterPerformer ||
+                next is ScreenState.XhamsterPerformer ||
                 previous is ScreenState.HomeStudio ||
                 next is ScreenState.HomeStudio ||
                 previous is ScreenState.HomeSearchScenes ||
@@ -825,14 +910,272 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 StashDbApiService.extractStrictJavCode(scene) ?: "Photoset"
             }
         }
+        val femalePerfs = scene.femalePerformers.ifEmpty {
+            scene.allPerformers.filter {
+                !it.gender.equals("MALE", ignoreCase = true) &&
+                    !it.gender.equals("TRANSGENDER_MALE", ignoreCase = true)
+            }
+        }.distinctBy { it.name.trim().lowercase() }
         navigateTo(
             ScreenState.Photoset(
                 sceneId = scene.id,
                 title = displayTitle,
                 items = items,
-                initialPreviewIndex = initialPreviewIndex
+                initialPreviewIndex = initialPreviewIndex,
+                femalePerformers = femalePerfs,
+                isJavStash = scene.isJavStash
             )
         )
+    }
+
+    /**
+     * Saves or updates an actress's profile photo & framing selected from the Photoset viewer.
+     * If the actress is not yet in the user's Actors list, she is automatically created and saved.
+     */
+    fun saveActorProfilePhotoFromPhotoset(
+        performer: StashPerformer,
+        isJavStash: Boolean,
+        updatedActor: ActorEntity,
+        onResult: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanName = updatedActor.name.trim().ifBlank { performer.name.trim() }
+            if (cleanName.isBlank()) return@launch
+            val existingActors = repository.allActors.first()
+            val matchedExisting = com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
+                actors = existingActors,
+                id = performer.id,
+                name = cleanName
+            )
+            val chosenImageUrl = updatedActor.imageUrl.trim()
+            val validStashId = performer.id.trim().takeIf { id ->
+                id.isNotBlank() &&
+                    !id.startsWith("http", ignoreCase = true) &&
+                    !id.startsWith("sexmex:", ignoreCase = true) &&
+                    !id.startsWith("ph_", ignoreCase = true) &&
+                    !id.startsWith("xh_", ignoreCase = true)
+            }
+            val entityToSave = if (matchedExisting != null) {
+                matchedExisting.copy(
+                    imageUrl = chosenImageUrl.ifBlank { matchedExisting.imageUrl },
+                    originalImageUrl = chosenImageUrl.takeIf { it.isNotBlank() } ?: matchedExisting.originalImageUrl,
+                    imagePositionX = updatedActor.imagePositionX,
+                    imagePositionY = updatedActor.imagePositionY,
+                    imageZoom = updatedActor.imageZoom,
+                    stashDbId = matchedExisting.stashDbId ?: validStashId
+                )
+            } else {
+                ActorEntity(
+                    id = UUID.randomUUID().toString(),
+                    stashDbId = validStashId,
+                    name = cleanName,
+                    imageUrl = chosenImageUrl,
+                    originalImageUrl = chosenImageUrl.takeIf { it.isNotBlank() },
+                    imagePositionX = updatedActor.imagePositionX,
+                    imagePositionY = updatedActor.imagePositionY,
+                    imageZoom = updatedActor.imageZoom,
+                    isJavStash = isJavStash || performer.isJavStash,
+                    createdAt = System.currentTimeMillis()
+                )
+            }
+            repository.insertActor(entityToSave)
+            scheduleAutoCloudSync()
+            val feedback = if (matchedExisting != null) {
+                "Updated profile photo for $cleanName"
+            } else {
+                "Saved $cleanName with new profile photo"
+            }
+            withContext(Dispatchers.Main) {
+                onResult(feedback)
+            }
+        }
+    }
+
+    /**
+     * Deletes one or multiple saved scenes from Saved & linked Vault entries atomically.
+     */
+    fun deleteSavedScenes(
+        scenes: List<StashScene>,
+        onComplete: (Int) -> Unit = {}
+    ) {
+        if (scenes.isEmpty()) return
+        val targets = scenes.distinctBy { it.id.trim().lowercase() }
+        targets.forEach { target ->
+            savingHomeSceneJobs.remove(target.id.trim().lowercase())?.cancel()
+        }
+        val currentSaved = _savedCatalogScenes.value
+        val updatedSaved = currentSaved.filterNot { existing ->
+            targets.any { target ->
+                com.example.data.util.SceneSavePolicy.doesCatalogSceneMatchTarget(existing, target)
+            }
+        }
+        _savedCatalogScenes.value = updatedSaved
+        viewModelScope.launch(Dispatchers.IO) {
+            persistSavedCatalogScenes(updatedSaved)
+            val allExistingLinks = repository.allLinks.first()
+            val toDeleteIds = HashSet<String>()
+            for (link in allExistingLinks) {
+                if (targets.any { target ->
+                        com.example.data.util.SceneSavePolicy.doesLinkMatchCatalogScene(link, target)
+                    }
+                ) {
+                    toDeleteIds.add(link.id)
+                }
+            }
+            for (linkId in toDeleteIds) {
+                repository.deleteLinkById(linkId)
+            }
+            scheduleAutoCloudSync()
+            withContext(Dispatchers.Main) {
+                onComplete(targets.size)
+            }
+        }
+    }
+
+    private val catalogueNativeAvatarCache = ConcurrentHashMap<String, String>()
+
+    fun peekCatalogueNativePerformerAvatar(
+        scene: StashScene,
+        performer: StashPerformer
+    ): String? {
+        val raw = performer.imageUrl?.trim().orEmpty()
+        if (raw.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(raw)) {
+            return raw
+        }
+        val isPh = isPornhubCatalogScene(scene)
+        val isXh = isXhamsterCatalogScene(scene)
+        if (!isPh && !isXh) return null
+
+        val perfName = performer.name.trim()
+        val cacheKey = "${if (isPh) "ph" else "xh"}:${performer.id.trim().lowercase()}:${perfName.lowercase()}"
+        catalogueNativeAvatarCache[cacheKey]?.takeIf { it.isNotBlank() }?.let { return it }
+
+        if (isPh) {
+            val phProfileUrl = PornhubScraper.extractActorProfileUrl(performer.id)
+                ?: scene.studioUrl?.takeIf { it.contains("pornhub.com", ignoreCase = true) }
+            val matchedCat = _customPornhubCatalogues.value.firstOrNull { cat ->
+                (phProfileUrl != null && cat.profileUrl.equals(phProfileUrl, ignoreCase = true)) ||
+                    cat.modelName.equals(perfName, ignoreCase = true)
+            }
+            matchedCat?.avatarUrl?.trim()?.takeIf { it.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(it) }?.let {
+                catalogueNativeAvatarCache[cacheKey] = it
+                return it
+            }
+        } else if (isXh) {
+            val xhProfileUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer.id)
+                ?: scene.studioUrl?.takeIf { XhamsterScraper.isXhamsterUrl(it) }
+            val matchedCat = _customXhamsterCatalogues.value.firstOrNull { cat ->
+                (xhProfileUrl != null && cat.profileUrl.equals(xhProfileUrl, ignoreCase = true)) ||
+                    cat.modelName.equals(perfName, ignoreCase = true)
+            }
+            matchedCat?.avatarUrl?.trim()?.takeIf { it.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(it) }?.let {
+                catalogueNativeAvatarCache[cacheKey] = it
+                return it
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolves the default performer avatar directly from Pornhub or xHamster (never StashDB)
+     * for Saved Pornhub/xHamster scenes, and caches/backfills it for instant future loads.
+     */
+    suspend fun resolveCatalogueNativePerformerAvatar(
+        scene: StashScene,
+        performer: StashPerformer
+    ): String? {
+        peekCatalogueNativePerformerAvatar(scene, performer)?.let { return it }
+
+        val isPh = isPornhubCatalogScene(scene)
+        val isXh = isXhamsterCatalogScene(scene)
+        if (!isPh && !isXh) return null
+
+        val perfName = performer.name.trim()
+        if (perfName.isBlank()) return null
+
+        val cacheKey = "${if (isPh) "ph" else "xh"}:${performer.id.trim().lowercase()}:${perfName.lowercase()}"
+        val cached = catalogueNativeAvatarCache[cacheKey]
+        if (cached != null) return cached.takeIf { it.isNotBlank() }
+
+        val fetchedUrl: String? = withContext(Dispatchers.IO) {
+            runCatching {
+                if (isPh) {
+                    val profileUrl = PornhubScraper.extractActorProfileUrl(performer.id)
+                        ?: scene.studioUrl?.takeIf {
+                            it.contains("pornhub.com/", ignoreCase = true) && !it.contains("view_video.php", ignoreCase = true)
+                        }
+                    val feedAvatar = if (!profileUrl.isNullOrBlank()) {
+                        PornhubScraper.fetchProfileVideos(
+                            profileName = perfName,
+                            profileUrl = profileUrl,
+                            page = 1
+                        ).profileDetails?.avatarUrl?.trim()?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    feedAvatar ?: PornhubScraper.searchPerformers(perfName)
+                        .firstOrNull { it.avatarUrl.isNotBlank() }
+                        ?.avatarUrl
+                } else {
+                    val profileUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer.id)
+                        ?: scene.studioUrl?.takeIf { XhamsterCatalogScraper.isAllowedProfileUrl(it) }
+                    val feedAvatar = if (!profileUrl.isNullOrBlank()) {
+                        XhamsterCatalogScraper.fetchProfileVideos(
+                            profileName = perfName,
+                            profileUrl = profileUrl,
+                            page = 1
+                        ).profileDetails?.avatarUrl?.trim()?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    feedAvatar ?: XhamsterCatalogScraper.searchPerformers(perfName)
+                        .firstOrNull { it.avatarUrl.isNotBlank() }
+                        ?.avatarUrl
+                }
+            }.getOrNull()?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+        }
+
+        catalogueNativeAvatarCache[cacheKey] = fetchedUrl.orEmpty()
+
+        // Opportunistically backfill stored Saved scene so subsequent renders have zero network wait
+        if (!fetchedUrl.isNullOrBlank()) {
+            val currentSaved = _savedCatalogScenes.value
+            var mutated = false
+            val updatedSaved = currentSaved.map { saved ->
+                if (!saved.id.equals(scene.id, ignoreCase = true)) {
+                    saved
+                } else {
+                    val newFemale = saved.femalePerformers.map { p ->
+                        if (p.name.equals(perfName, ignoreCase = true) &&
+                            (p.imageUrl.isNullOrBlank() || isStashDbOrJavStashAvatarUrl(p.imageUrl))
+                        ) {
+                            mutated = true
+                            p.copy(imageUrl = fetchedUrl)
+                        } else {
+                            p
+                        }
+                    }
+                    val newAll = saved.allPerformers.map { p ->
+                        if (p.name.equals(perfName, ignoreCase = true) &&
+                            (p.imageUrl.isNullOrBlank() || isStashDbOrJavStashAvatarUrl(p.imageUrl))
+                        ) {
+                            mutated = true
+                            p.copy(imageUrl = fetchedUrl)
+                        } else {
+                            p
+                        }
+                    }
+                    saved.copy(femalePerformers = newFemale, allPerformers = newAll)
+                }
+            }
+            if (mutated) {
+                _savedCatalogScenes.value = updatedSaved
+                viewModelScope.launch(Dispatchers.IO) {
+                    persistSavedCatalogScenes(updatedSaved)
+                }
+            }
+        }
+        return fetchedUrl
     }
 
     fun navigateTo(screen: ScreenState) {
@@ -1804,6 +2147,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _customPornhubCatalogues.value = loadedList.distinctBy { it.id.lowercase() }
             }
+            prefs.getString("per_xhamster_profile_sorts_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val obj = JSONObject(jsonStr)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        perXhamsterProfileSortModes[k] = XhamsterProfileSort.fromNameOrDefault(v)
+                    }
+                }
+            }
+            prefs.getString("per_xhamster_profile_qualities_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val obj = JSONObject(jsonStr)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        perXhamsterProfileQualityFilters[k] = XhamsterQualityFilter.fromNameOrDefault(v)
+                    }
+                }
+            }
+            prefs.getString("custom_xhamster_catalogues_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val arr = JSONArray(jsonStr)
+                val loadedList = mutableListOf<CustomXhamsterCatalogue>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val modelName = obj.optString("modelName", "").trim()
+                    if (modelName.isBlank()) continue
+                    val profileUrl = obj.optString("profileUrl", "").trim()
+                    val catId = obj.optString("id", "").trim()
+                        .ifBlank { XhamsterCatalogScraper.buildCustomCatalogueId(modelName, profileUrl) }
+                    loadedList.add(
+                        CustomXhamsterCatalogue(
+                            id = catId,
+                            modelName = modelName,
+                            profileUrl = profileUrl,
+                            avatarUrl = obj.optString("avatarUrl", "").trim(),
+                            badgeType = obj.optString("badgeType", "Pornstar").ifBlank { "Pornstar" },
+                            addedAt = obj.optLong("addedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+                _customXhamsterCatalogues.value = loadedList.distinctBy { it.id.lowercase() }
+            }
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error loading UI preferences", e)
         } finally {
@@ -1827,7 +2215,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             vaultSortMode = sortMode.value.name,
             bookmarksSortMode = bookmarksSortMode.value.name,
             savedCreatorsSortOption = savedSortOption.value.name,
-            customPornhubCatalogues = _customPornhubCatalogues.value
+            customPornhubCatalogues = _customPornhubCatalogues.value,
+            customXhamsterCatalogues = _customXhamsterCatalogues.value
         )
     }
 
@@ -1860,6 +2249,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     phProfileSortsJson.put(k, v.name)
                 }
             }
+            val xhCataloguesArr = JSONArray()
+            snap.customXhamsterCatalogues.forEach { cat ->
+                xhCataloguesArr.put(
+                    JSONObject().apply {
+                        put("id", cat.id)
+                        put("modelName", cat.modelName)
+                        put("profileUrl", cat.profileUrl)
+                        put("avatarUrl", cat.avatarUrl)
+                        put("badgeType", cat.badgeType)
+                        put("addedAt", cat.addedAt)
+                    }
+                )
+            }
+            val xhProfileSortsJson = JSONObject()
+            perXhamsterProfileSortModes.entries.take(200).forEach { (k, v) ->
+                if (k.isNotBlank()) {
+                    xhProfileSortsJson.put(k, v.name)
+                }
+            }
+            val xhProfileQualitiesJson = JSONObject()
+            perXhamsterProfileQualityFilters.entries.take(200).forEach { (k, v) ->
+                if (k.isNotBlank()) {
+                    xhProfileQualitiesJson.put(k, v.name)
+                }
+            }
             prefs.edit()
                 .putBoolean("jav_hide_compilations", snap.javHideCompilations)
                 .putBoolean("jav_hide_vr", snap.javHideVr)
@@ -1873,6 +2287,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putString("per_entity_scene_sorts_json", perEntityJson.toString())
                 .putString("per_pornhub_profile_sorts_json", phProfileSortsJson.toString())
                 .putString("custom_pornhub_catalogues_json", phCataloguesArr.toString())
+                .putString("per_xhamster_profile_sorts_json", xhProfileSortsJson.toString())
+                .putString("per_xhamster_profile_qualities_json", xhProfileQualitiesJson.toString())
+                .putString("custom_xhamster_catalogues_json", xhCataloguesArr.toString())
                 .commit()
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error persisting UI preferences", e)
@@ -1936,6 +2353,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             map.values.toList()
         }.distinctBy { it.id.lowercase() }
         _customPornhubCatalogues.value = combinedCatalogues
+
+        val combinedXhCatalogues = if (replaceAll) {
+            uiPrefs.customXhamsterCatalogues
+        } else {
+            val map = LinkedHashMap<String, CustomXhamsterCatalogue>()
+            (_customXhamsterCatalogues.value + uiPrefs.customXhamsterCatalogues).forEach { cat ->
+                val key = cat.id.trim().lowercase()
+                if (key.isNotEmpty() && !map.containsKey(key)) {
+                    map[key] = cat
+                }
+            }
+            map.values.toList()
+        }.distinctBy { it.id.lowercase() }
+        _customXhamsterCatalogues.value = combinedXhCatalogues
+
         if (commitSynchronously) {
             persistUiPreferencesToDiskSync()
         } else {
@@ -1944,6 +2376,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combinedCatalogues.forEach { cat ->
             if (!_customPornhubCatalogScenes.value.containsKey(cat.id)) {
                 loadScenesForCustomPornhubCatalogue(cat, forceRefresh = false)
+            }
+        }
+        combinedXhCatalogues.forEach { cat ->
+            if (!_customXhamsterCatalogScenes.value.containsKey(cat.id)) {
+                loadScenesForCustomXhamsterCatalogue(cat, forceRefresh = false)
             }
         }
     }
@@ -2783,7 +3220,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyScenes = _historyScenes.value,
             savedOnlyhavenCreators = _savedOnlyhavenCreators.value,
             savedOnlyhavenPosts = _savedOnlyhavenPosts.value,
-            customPornhubCataloguesCount = _customPornhubCatalogues.value.size
+            customPornhubCataloguesCount = _customPornhubCatalogues.value.size,
+            customXhamsterCataloguesCount = _customXhamsterCatalogues.value.size
         )
     }
 
@@ -6928,13 +7366,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 repository.insertLink(linkToSave)
 
+                val customPhCatalogues = _customPornhubCatalogues.value
+                fun resolvePhCatalogueAvatar(name: String, explicitAvatar: String?, profileUrl: String?): String? {
+                    val direct = explicitAvatar?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+                    if (direct != null) return direct
+                    val fromChips = item.performers.firstOrNull {
+                        it.name.equals(name, ignoreCase = true) && !it.avatarUrl.isNullOrBlank()
+                    }?.avatarUrl?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+                    if (fromChips != null) return fromChips
+                    return customPhCatalogues.firstOrNull { cat ->
+                        (!profileUrl.isNullOrBlank() && cat.profileUrl.equals(profileUrl, ignoreCase = true)) ||
+                            cat.modelName.equals(name, ignoreCase = true)
+                    }?.avatarUrl?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+                }
+
                 val savedPerformers = extractedPerformers.mapNotNull { (perfNameRaw, perfAvatar) ->
                     val perfName = perfNameRaw.trim()
                     if (perfName.isBlank()) return@mapNotNull null
+                    val matchedChip = item.performers.firstOrNull { it.name.equals(perfName, ignoreCase = true) }
+                    val profileUrl = matchedChip?.profileUrl?.takeIf { it.isNotBlank() }
+                        ?: item.uploaderUrl?.takeIf {
+                            it.isNotBlank() && perfName.equals(item.uploaderName.trim(), ignoreCase = true)
+                        }
+                    val resolvedAvatar = resolvePhCatalogueAvatar(perfName, perfAvatar, profileUrl)
                     StashPerformer(
-                        id = "ph_perf_${perfName.lowercase().replace(NON_ALNUM_REGEX, "_")}",
+                        id = profileUrl?.let { PornhubScraper.buildActorProfilePerformerId(it) }
+                            ?: "ph_perf_${perfName.lowercase().replace(NON_ALNUM_REGEX, "_")}",
                         name = perfName,
-                        imageUrl = perfAvatar?.takeIf { it.isNotBlank() }
+                        imageUrl = resolvedAvatar
                     )
                 }
                 val dateIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
@@ -6946,6 +7405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     studioId = "pornhub",
                     studioName = "PornHub",
                     coverUrl = finalCover.ifBlank { null },
+                    fallbackCoverUrl = item.fallbackCoverUrl?.takeIf { it.isNotBlank() && it != finalCover },
                     femalePerformers = savedPerformers,
                     allPerformers = savedPerformers,
                     durationSeconds = StashDbApiService.parseDurationToSeconds(item.duration),
@@ -7353,18 +7813,475 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         navigateTo(ScreenState.PornhubPerformer(normalizedPerformer))
     }
 
+    // --- Custom xHamster Catalogues & Live Performer/Creator/Channel Search ---
+    private val _homeXhamsterItemsMap = ConcurrentHashMap<String, XhamsterVideoItem>()
+
+    private val _customXhamsterCatalogues = MutableStateFlow<List<CustomXhamsterCatalogue>>(emptyList())
+    val customXhamsterCatalogues: StateFlow<List<CustomXhamsterCatalogue>> = _customXhamsterCatalogues.asStateFlow()
+
+    private val _customXhamsterCatalogScenes = MutableStateFlow<Map<String, List<StashScene>>>(emptyMap())
+    val customXhamsterCatalogScenes: StateFlow<Map<String, List<StashScene>>> = _customXhamsterCatalogScenes.asStateFlow()
+
+    private val _customXhamsterCatalogErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val customXhamsterCatalogErrors: StateFlow<Map<String, String>> = _customXhamsterCatalogErrors.asStateFlow()
+
+    private val _xhPerformerSearchQuery = MutableStateFlow("")
+    val xhPerformerSearchQuery: StateFlow<String> = _xhPerformerSearchQuery.asStateFlow()
+
+    private val _xhPerformerSearchResults = MutableStateFlow<List<XhamsterPerformerSearchResult>>(emptyList())
+    val xhPerformerSearchResults: StateFlow<List<XhamsterPerformerSearchResult>> = _xhPerformerSearchResults.asStateFlow()
+
+    private val _isXhPerformerSearching = MutableStateFlow(false)
+    val isXhPerformerSearching: StateFlow<Boolean> = _isXhPerformerSearching.asStateFlow()
+
+    private val _xhPerformerSearchError = MutableStateFlow<String?>(null)
+    val xhPerformerSearchError: StateFlow<String?> = _xhPerformerSearchError.asStateFlow()
+
+    private val _xhPerformerSearchIsNetworkError = MutableStateFlow(false)
+    val xhPerformerSearchIsNetworkError: StateFlow<Boolean> = _xhPerformerSearchIsNetworkError.asStateFlow()
+
+    private var xhPerformerSearchJob: Job? = null
+    private val customXhamsterJobs = ConcurrentHashMap<String, Job>()
+
+    fun updateXhamsterPerformerSearchQuery(query: String, immediate: Boolean = false) {
+        _xhPerformerSearchQuery.value = query
+        xhPerformerSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _xhPerformerSearchResults.value = emptyList()
+            _isXhPerformerSearching.value = false
+            _xhPerformerSearchError.value = null
+            _xhPerformerSearchIsNetworkError.value = false
+            return
+        }
+        _isXhPerformerSearching.value = true
+        _xhPerformerSearchError.value = null
+        _xhPerformerSearchIsNetworkError.value = false
+        xhPerformerSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!immediate) delay(340L)
+                val outcome = XhamsterCatalogScraper.searchPerformersWithStatus(trimmed)
+                _xhPerformerSearchResults.value = outcome.results
+                _xhPerformerSearchError.value = outcome.errorMessage
+                _xhPerformerSearchIsNetworkError.value = outcome.isNetworkOrBlockedError
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _xhPerformerSearchError.value = e.message ?: "Failed to search xHamster profiles"
+                _xhPerformerSearchIsNetworkError.value = true
+            } finally {
+                _isXhPerformerSearching.value = false
+            }
+        }
+    }
+
+    fun retryXhamsterPerformerSearch() {
+        val current = _xhPerformerSearchQuery.value.trim()
+        if (current.length >= 2) {
+            updateXhamsterPerformerSearchQuery(current, immediate = true)
+        }
+    }
+
+    fun resetXhamsterPerformerSearch() {
+        xhPerformerSearchJob?.cancel()
+        _xhPerformerSearchQuery.value = ""
+        _xhPerformerSearchResults.value = emptyList()
+        _isXhPerformerSearching.value = false
+        _xhPerformerSearchError.value = null
+        _xhPerformerSearchIsNetworkError.value = false
+    }
+
+    fun addCustomXhamsterCatalogue(performer: XhamsterPerformerSearchResult): CustomXhamsterCatalogue {
+        val canonicalUrl = XhamsterCatalogScraper.normalizeProfileBaseUrl(performer.profileUrl)
+            ?: performer.profileUrl.trim()
+        val catId = XhamsterCatalogScraper.buildCustomCatalogueId(performer.name, canonicalUrl)
+        val newEntry = CustomXhamsterCatalogue(
+            id = catId,
+            modelName = performer.name.trim(),
+            profileUrl = canonicalUrl,
+            avatarUrl = performer.avatarUrl.trim(),
+            badgeType = performer.badgeType.ifBlank { XhamsterCatalogScraper.inferBadgeLabel(canonicalUrl) },
+            addedAt = System.currentTimeMillis()
+        )
+        val existingList = _customXhamsterCatalogues.value
+        val existingIdx = existingList.indexOfFirst { it.id.equals(catId, ignoreCase = true) }
+        val updatedList = if (existingIdx >= 0) {
+            existingList.toMutableList().apply {
+                val cur = this[existingIdx]
+                this[existingIdx] = cur.copy(
+                    profileUrl = newEntry.profileUrl.ifBlank { cur.profileUrl },
+                    avatarUrl = newEntry.avatarUrl.ifBlank { cur.avatarUrl },
+                    badgeType = newEntry.badgeType.ifBlank { cur.badgeType }
+                )
+            }
+        } else {
+            existingList + newEntry
+        }
+        _customXhamsterCatalogues.value = updatedList
+        persistUiPreferencesToDisk()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentSett = repository.settings.first() ?: settings.value
+            val updatedOrder = if (currentSett.catalogOrder.contains(catId)) {
+                currentSett.catalogOrder
+            } else {
+                currentSett.catalogOrder + catId
+            }
+            val updatedDisabled = currentSett.disabledCatalogIds.filterNot { it == catId }
+            val nextSettings = currentSett.copy(
+                catalogOrder = updatedOrder,
+                disabledCatalogIds = updatedDisabled
+            )
+            repository.updateSettings(nextSettings)
+            scheduleAutoCloudSync()
+        }
+        loadScenesForCustomXhamsterCatalogue(newEntry, forceRefresh = true)
+        return newEntry
+    }
+
+    fun deleteCustomXhamsterCatalogue(catalogueId: String) {
+        customXhamsterJobs.remove(catalogueId)?.cancel()
+        _customXhamsterCatalogues.value = _customXhamsterCatalogues.value.filterNot {
+            it.id.equals(catalogueId, ignoreCase = true)
+        }
+        _customXhamsterCatalogScenes.value = _customXhamsterCatalogScenes.value - catalogueId
+        _customXhamsterCatalogErrors.value = _customXhamsterCatalogErrors.value - catalogueId
+        _loadingCatalogIds.update { it - catalogueId }
+        persistUiPreferencesToDisk()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentSett = repository.settings.first() ?: settings.value
+            val nextSettings = currentSett.copy(
+                catalogOrder = currentSett.catalogOrder.filterNot { it.equals(catalogueId, ignoreCase = true) },
+                disabledCatalogIds = currentSett.disabledCatalogIds.filterNot { it.equals(catalogueId, ignoreCase = true) }
+            )
+            repository.updateSettings(nextSettings)
+            scheduleAutoCloudSync()
+        }
+    }
+
+    fun findMatchingCustomXhamsterCatalogue(
+        profileUrl: String?,
+        profileName: String
+    ): CustomXhamsterCatalogue? {
+        val targetKey = XhamsterCatalogScraper.buildProfilePreferenceKey(profileUrl, profileName)
+        val cleanName = profileName.trim()
+        return _customXhamsterCatalogues.value.firstOrNull { cat ->
+            XhamsterCatalogScraper.buildProfilePreferenceKey(cat.profileUrl, cat.modelName) == targetKey ||
+                (cleanName.isNotBlank() && cat.modelName.equals(cleanName, ignoreCase = true))
+        }
+    }
+
+    fun toggleCustomXhamsterCatalogueForPerformer(
+        name: String,
+        profileUrl: String,
+        avatarUrl: String = "",
+        badgeType: String = "Pornstar"
+    ): Boolean {
+        val existing = findMatchingCustomXhamsterCatalogue(profileUrl, name)
+        return if (existing != null) {
+            deleteCustomXhamsterCatalogue(existing.id)
+            false
+        } else {
+            val resolvedUrl = XhamsterCatalogScraper.normalizeProfileBaseUrl(profileUrl)
+                ?: XhamsterCatalogScraper.buildSlugProfileUrl(name, "pornstars")
+            addCustomXhamsterCatalogue(
+                XhamsterPerformerSearchResult(
+                    name = name.trim().ifBlank { "Profile" },
+                    profileUrl = resolvedUrl,
+                    avatarUrl = avatarUrl.trim(),
+                    badgeType = badgeType.ifBlank { XhamsterCatalogScraper.inferBadgeLabel(resolvedUrl) }
+                )
+            )
+            true
+        }
+    }
+
+    fun loadScenesForCustomXhamsterCatalogue(
+        catalogue: CustomXhamsterCatalogue,
+        forceRefresh: Boolean = false
+    ) {
+        if (!forceRefresh && _customXhamsterCatalogScenes.value[catalogue.id].orEmpty().isNotEmpty()) {
+            return
+        }
+        customXhamsterJobs[catalogue.id]?.cancel()
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            _loadingCatalogIds.update { it + catalogue.id }
+            _customXhamsterCatalogErrors.update { it - catalogue.id }
+            try {
+                val preferredSort = getXhamsterProfileSortMode(catalogue.profileUrl, catalogue.modelName)
+                val preferredQuality = getXhamsterProfileQualityFilter(catalogue.profileUrl, catalogue.modelName)
+                val pageData = XhamsterCatalogScraper.fetchProfileVideos(
+                    profileName = catalogue.modelName,
+                    profileUrl = catalogue.profileUrl,
+                    sort = preferredSort,
+                    quality = preferredQuality,
+                    page = 1
+                )
+                val mapped = pageData.items
+                    .map { mapXhamsterItemToStashScene(it) }
+                    .distinctBy { it.id }
+                _customXhamsterCatalogScenes.update { it + (catalogue.id to mapped) }
+                if (mapped.isEmpty()) {
+                    _customXhamsterCatalogErrors.update {
+                        it + (catalogue.id to "No videos found for ${catalogue.modelName}")
+                    }
+                }
+                val fetchedAvatar = pageData.profileDetails?.avatarUrl?.trim().orEmpty()
+                if (catalogue.avatarUrl.isBlank() && fetchedAvatar.isNotBlank()) {
+                    _customXhamsterCatalogues.update { list ->
+                        list.map {
+                            if (it.id == catalogue.id && it.avatarUrl.isBlank()) {
+                                it.copy(avatarUrl = fetchedAvatar)
+                            } else it
+                        }
+                    }
+                    persistUiPreferencesToDisk()
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _customXhamsterCatalogErrors.update {
+                    it + (catalogue.id to (e.message ?: "Failed to load ${catalogue.modelName}"))
+                }
+            } finally {
+                _loadingCatalogIds.update { it - catalogue.id }
+            }
+        }
+        customXhamsterJobs[catalogue.id] = job
+    }
+
+    fun openCustomXhamsterCatalogue(catalogue: CustomXhamsterCatalogue) {
+        val cleanName = catalogue.modelName.trim().ifBlank { "Profile" }
+        val performerId = XhamsterCatalogScraper.buildActorProfilePerformerId(catalogue.profileUrl)
+        val performer = StashPerformer(
+            id = performerId,
+            name = cleanName,
+            gender = "FEMALE",
+            imageUrl = catalogue.avatarUrl.trim().takeIf { it.isNotEmpty() },
+            isJavStash = false
+        )
+        val preferredSort = getXhamsterProfileSortMode(catalogue.profileUrl, cleanName)
+        val preferredQuality = getXhamsterProfileQualityFilter(catalogue.profileUrl, cleanName)
+        val existingScenes = _customXhamsterCatalogScenes.value[catalogue.id].orEmpty()
+        if (existingScenes.isNotEmpty()) {
+            val profileKey = XhamsterCatalogScraper.buildProfilePreferenceKey(catalogue.profileUrl, cleanName)
+            val cacheKey = "${profileKey}_${preferredSort.name}_${preferredQuality.name}"
+            if (getXhamsterPerformerCache(cacheKey)?.scenes.isNullOrEmpty()) {
+                putXhamsterPerformerCache(
+                    cacheKey,
+                    XhamsterPerformerCacheEntry(
+                        resolvedProfileUrl = catalogue.profileUrl.trim(),
+                        scenes = existingScenes,
+                        currentPage = 1,
+                        canLoadMore = existingScenes.size >= 12,
+                        sort = preferredSort,
+                        quality = preferredQuality
+                    )
+                )
+            }
+        }
+        openXhamsterPerformer(performer)
+    }
+
+    fun openXhamsterPerformer(performer: StashPerformer) {
+        val cleanName = performer.name.trim().ifBlank { "Profile" }
+        val extractedUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer.id)
+            ?: XhamsterCatalogScraper.buildSlugProfileUrl(cleanName, "pornstars")
+        val normalizedPerformer = performer.copy(
+            id = XhamsterCatalogScraper.buildActorProfilePerformerId(extractedUrl),
+            name = cleanName,
+            gender = performer.gender ?: "FEMALE",
+            isJavStash = false
+        )
+        navigateTo(ScreenState.XhamsterPerformer(normalizedPerformer))
+    }
+
+    internal fun mapXhamsterItemToStashScene(item: XhamsterVideoItem): StashScene {
+        val customXhCats = _customXhamsterCatalogues.value
+        fun resolveXhAvatar(name: String, rawAvatar: String?, profileUrl: String?): String? {
+            val direct = rawAvatar?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+            if (direct != null) return direct
+            return customXhCats.firstOrNull { cat ->
+                (!profileUrl.isNullOrBlank() && cat.profileUrl.equals(profileUrl, ignoreCase = true)) ||
+                    cat.modelName.equals(name, ignoreCase = true)
+            }?.avatarUrl?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+        }
+        val chipPerformers = item.performers
+            .filter { it.name.isNotBlank() && !it.name.equals("xHamster", ignoreCase = true) }
+            .map { chip ->
+                StashPerformer(
+                    id = chip.profileUrl?.takeIf { it.isNotBlank() }?.let {
+                        XhamsterCatalogScraper.buildActorProfilePerformerId(it)
+                    } ?: "xh_performer_${chip.name.lowercase()}",
+                    name = chip.name,
+                    gender = "FEMALE",
+                    imageUrl = resolveXhAvatar(chip.name, chip.avatarUrl, chip.profileUrl)
+                )
+            }
+        val performers = if (chipPerformers.isNotEmpty()) {
+            chipPerformers
+        } else if (item.uploaderName.isNotBlank() && !item.uploaderName.equals("xHamster", ignoreCase = true)) {
+            listOf(
+                StashPerformer(
+                    id = item.uploaderUrl?.takeIf { it.isNotBlank() }?.let {
+                        XhamsterCatalogScraper.buildActorProfilePerformerId(it)
+                    } ?: "xh_performer_${item.uploaderName.lowercase()}",
+                    name = item.uploaderName,
+                    gender = "FEMALE",
+                    imageUrl = resolveXhAvatar(item.uploaderName, null, item.uploaderUrl)
+                )
+            )
+        } else {
+            emptyList()
+        }
+        val dateLabel = when {
+            item.formattedDate.isNotBlank() -> item.formattedDate
+            item.duration.isNotBlank() -> item.duration
+            else -> null
+        }
+        val sceneId = if (item.id.startsWith("xh_", ignoreCase = true)) item.id else "xh_${item.id}"
+        if (_homeXhamsterItemsMap.size >= MAX_HOME_PORNHUB_ITEMS && !_homeXhamsterItemsMap.containsKey(sceneId)) {
+            _homeXhamsterItemsMap.keys.firstOrNull()?.let { _homeXhamsterItemsMap.remove(it) }
+        }
+        _homeXhamsterItemsMap[sceneId] = item
+        StudioTrailerExtractor.seedTrailerCacheIfPresent(
+            sceneId = sceneId,
+            previewUrl = item.previewVideoUrl,
+            pageUrl = item.videoUrl
+        )
+        return StashScene(
+            id = sceneId,
+            title = item.title,
+            date = dateLabel,
+            coverUrl = item.coverUrl,
+            fallbackCoverUrl = item.fallbackCoverUrl?.takeIf { it.isNotBlank() && it != item.coverUrl },
+            studioId = "xhamster",
+            studioName = "xHamster",
+            studioLogo = XhamsterCatalogScraper.XHAMSTER_LOGO_URL,
+            femalePerformers = performers,
+            allPerformers = performers,
+            durationSeconds = item.durationSeconds ?: XhamsterCatalogScraper.parseDurationToSeconds(item.duration),
+            studioUrl = item.uploaderUrl?.takeIf { it.isNotBlank() } ?: item.videoUrl,
+            sceneUrls = listOf(com.example.network.StashSceneLink(url = item.videoUrl, type = "xHamster"))
+        )
+    }
+
+    private fun saveXhamsterItemToVault(
+        item: XhamsterVideoItem,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val finalTitle = item.title.ifBlank { "xHamster Video" }
+                val finalCover = item.coverUrl
+                val finalDateMillis = item.uploadDateMillis ?: System.currentTimeMillis()
+
+                val currentStudios = repository.allStudios.first()
+                val existingStudio = currentStudios.firstOrNull {
+                    it.name.trim().equals("xHamster", ignoreCase = true)
+                }
+                val studioIds = if (existingStudio != null) listOf(existingStudio.id) else emptyList()
+
+                val actorIds = mutableListOf<String>()
+                if (item.performers.isNotEmpty()) {
+                    val currentActors = repository.allActors.first()
+                    for (chip in item.performers) {
+                        val perfName = chip.name.trim()
+                        if (perfName.isBlank()) continue
+                        val existingActor = currentActors.firstOrNull {
+                            it.name.trim().equals(perfName, ignoreCase = true)
+                        }
+                        if (existingActor != null && existingActor.id !in actorIds) {
+                            actorIds.add(existingActor.id)
+                        }
+                    }
+                }
+
+                val stashTag = if (item.id.startsWith("xh_", ignoreCase = true)) item.id else "xh_${item.id}"
+                val existingLinks = repository.allLinks.first()
+                val existingLink = existingLinks.firstOrNull {
+                    it.stashDbId.equals(stashTag, ignoreCase = true) ||
+                        it.urlHD.equals(item.videoUrl, ignoreCase = true)
+                }
+
+                val backupCovers = listOfNotNull(
+                    item.fallbackCoverUrl,
+                    item.coverUrl.takeIf { it != finalCover }
+                ).filter { it.isNotBlank() }.distinct()
+
+                val linkToSave = if (existingLink != null) {
+                    existingLink.copy(
+                        title = finalTitle,
+                        coverImage = finalCover.ifBlank { existingLink.coverImage },
+                        galleryUrls = (backupCovers + existingLink.galleryUrls).distinct(),
+                        urlHD = item.videoUrl,
+                        actorIds = (actorIds + existingLink.actorIds).distinct(),
+                        studioIds = (studioIds + existingLink.studioIds).distinct(),
+                        assignedDate = existingLink.assignedDate ?: finalDateMillis
+                    )
+                } else {
+                    LinkEntity(
+                        id = UUID.randomUUID().toString(),
+                        stashDbId = stashTag,
+                        title = finalTitle,
+                        coverImage = finalCover,
+                        galleryUrls = backupCovers,
+                        aspectRatio = "16:9",
+                        urlHD = item.videoUrl,
+                        actorIds = actorIds.distinct(),
+                        studioIds = studioIds.distinct(),
+                        assignedDate = finalDateMillis
+                    )
+                }
+
+                repository.insertLink(linkToSave)
+                val savedXhScene = mapXhamsterItemToStashScene(item).copy(
+                    id = stashTag,
+                    title = finalTitle,
+                    coverUrl = finalCover.ifBlank { null }
+                )
+                val currentSaved = _savedCatalogScenes.value
+                val updatedSaved = (
+                    listOf(savedXhScene) +
+                        currentSaved.filterNot { it.id.equals(stashTag, ignoreCase = true) }
+                    ).distinctBy { it.id }
+                _savedCatalogScenes.value = updatedSaved
+                persistSavedCatalogScenes(updatedSaved)
+                scheduleAutoCloudSync()
+                withContext(Dispatchers.Main) {
+                    onResult(true, "Saved: $finalTitle")
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                withContext(Dispatchers.Main) {
+                    onResult(false, e.localizedMessage ?: "Failed to save xHamster video")
+                }
+            }
+        }
+    }
+
     private var hasInitializedHomeCatalog = false
 
     internal fun mapPornhubItemToStashScene(item: PornhubVideoItem): StashScene {
         val enriched = applyCachedPornhubEnrichment(item)
+        val customPhCats = _customPornhubCatalogues.value
+        fun resolvePhAvatar(name: String, rawAvatar: String?, profileUrl: String?): String? {
+            val direct = rawAvatar?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+            if (direct != null) return direct
+            return customPhCats.firstOrNull { cat ->
+                (!profileUrl.isNullOrBlank() && cat.profileUrl.equals(profileUrl, ignoreCase = true)) ||
+                    cat.modelName.equals(name, ignoreCase = true)
+            }?.avatarUrl?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+        }
         val chipPerformers = enriched.performers
             .filter { it.name.isNotBlank() && !it.name.equals("PornHub", ignoreCase = true) }
             .map { chip ->
                 StashPerformer(
-                    id = chip.profileUrl?.takeIf { it.isNotBlank() } ?: "ph_performer_${chip.name.lowercase()}",
+                    id = chip.profileUrl?.takeIf { it.isNotBlank() }?.let {
+                        PornhubScraper.buildActorProfilePerformerId(it)
+                    } ?: "ph_performer_${chip.name.lowercase()}",
                     name = chip.name,
                     gender = "FEMALE",
-                    imageUrl = chip.avatarUrl
+                    imageUrl = resolvePhAvatar(chip.name, chip.avatarUrl, chip.profileUrl)
                 )
             }
         val performers = if (chipPerformers.isNotEmpty()) {
@@ -7372,10 +8289,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else if (enriched.uploaderName.isNotBlank() && !enriched.uploaderName.equals("PornHub", ignoreCase = true)) {
             listOf(
                 StashPerformer(
-                    id = enriched.uploaderUrl?.takeIf { it.isNotBlank() } ?: "ph_performer_${enriched.uploaderName.lowercase()}",
+                    id = enriched.uploaderUrl?.takeIf { it.isNotBlank() }?.let {
+                        PornhubScraper.buildActorProfilePerformerId(it)
+                    } ?: "ph_performer_${enriched.uploaderName.lowercase()}",
                     name = enriched.uploaderName,
                     gender = "FEMALE",
-                    imageUrl = null
+                    imageUrl = resolvePhAvatar(enriched.uploaderName, null, enriched.uploaderUrl)
                 )
             )
         } else {
@@ -7406,11 +8325,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> null
             }
         }
+        val upgradedCover = PornhubScraper.upgradeThumbnailToHighRes(enriched.coverUrl).ifBlank { enriched.coverUrl }
+        val fallbackCover = enriched.fallbackCoverUrl?.takeIf { it.isNotBlank() && it != upgradedCover }
+            ?: enriched.coverUrl.takeIf { it.isNotBlank() && it != upgradedCover }
         return StashScene(
             id = sceneId,
             title = enriched.title,
             date = dateLabel,
-            coverUrl = enriched.coverUrl,
+            coverUrl = upgradedCover,
+            fallbackCoverUrl = fallbackCover,
             studioId = "pornhub",
             studioName = "PornHub",
             studioLogo = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
@@ -8699,6 +9622,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     loadScenesForCustomPornhubCatalogue(phCat, forceRefresh = forceCheckAll)
                 }
             }
+            _customXhamsterCatalogues.value.forEach { xhCat ->
+                if (forceCheckAll || !_customXhamsterCatalogScenes.value.containsKey(xhCat.id)) {
+                    loadScenesForCustomXhamsterCatalogue(xhCat, forceRefresh = forceCheckAll)
+                }
+            }
             _hasStartedInitialSavedCatalogsSync.value = true
             if (_savedChaturbateModels.value.isNotEmpty()) {
                 checkSavedLiveModelsForNotifications()
@@ -9629,6 +10557,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
         }
+        val xhItem = _homeXhamsterItemsMap[scene.id]
+        if (xhItem != null) {
+            playVideo(
+                rawUrl = xhItem.videoUrl,
+                title = xhItem.title,
+                cardId = cardId,
+                startInLandscape = cardId == null
+            )
+            return
+        }
+        if (scene.id.startsWith("xh_", ignoreCase = true) ||
+            scene.studioId.equals("xhamster", ignoreCase = true) ||
+            scene.studioName.equals("xHamster", ignoreCase = true)
+        ) {
+            val xhDirectUrl = scene.sceneUrls.firstOrNull {
+                XhamsterScraper.isXhamsterUrl(it.url) && it.url.contains("/videos/", ignoreCase = true)
+            }?.url
+                ?: scene.sceneUrls.firstOrNull { XhamsterScraper.isXhamsterUrl(it.url) }?.url
+                ?: scene.studioUrl?.takeIf {
+                    XhamsterScraper.isXhamsterUrl(it) && it.contains("/videos/", ignoreCase = true)
+                }
+            if (!xhDirectUrl.isNullOrBlank()) {
+                playVideo(
+                    rawUrl = xhDirectUrl,
+                    title = scene.title,
+                    cardId = cardId,
+                    startInLandscape = cardId == null
+                )
+                return
+            }
+        }
 
         // 1. First check if the scene has embedded or saved stream links (from Scene Details + Bottom Sheet or Add Scene)
         val embeddedStreams = getEmbeddedStreamsForScene(scene)
@@ -10172,6 +11131,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val xhItem = _homeXhamsterItemsMap[scene.id]
+        if (xhItem != null) {
+            saveXhamsterItemToVault(xhItem) { ok, msg ->
+                onResult(ok, msg)
+            }
+            return
+        }
+
         savingHomeSceneJobs.remove(sIdKey)?.cancel()
         val saveJob = viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -10345,6 +11312,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        val xhItem = _homeXhamsterItemsMap[scene.id]
+        val isXhamsterScene = xhItem != null ||
+            scene.studioId.equals("xhamster", ignoreCase = true) ||
+            scene.studioName.equals("xHamster", ignoreCase = true) ||
+            XhamsterCatalogScraper.extractActorProfileUrl(performer?.id) != null
+        if (isXhamsterScene) {
+            val targetName = performer?.name?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals("xHamster", ignoreCase = true) }
+                ?: xhItem?.performers?.firstOrNull { !it.name.equals("xHamster", ignoreCase = true) }?.name
+                ?: xhItem?.uploaderName?.takeIf { it.isNotBlank() && !it.equals("xHamster", ignoreCase = true) }
+                ?: scene.femalePerformers.firstOrNull()?.name?.trim()?.takeIf { it.isNotBlank() }
+                ?: "Profile"
+            val targetUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer?.id)
+                ?: xhItem?.performers?.firstOrNull { it.name.equals(targetName, ignoreCase = true) }?.profileUrl
+                ?: xhItem?.uploaderUrl?.takeIf { XhamsterCatalogScraper.isAllowedProfileUrl(it) }
+                ?: XhamsterCatalogScraper.buildSlugProfileUrl(targetName, "pornstars")
+            val targetAvatar = performer?.imageUrl?.takeIf { it.isNotBlank() }
+                ?: xhItem?.performers?.firstOrNull { it.name.equals(targetName, ignoreCase = true) }?.avatarUrl
+            openXhamsterPerformer(
+                StashPerformer(
+                    id = XhamsterCatalogScraper.buildActorProfilePerformerId(targetUrl),
+                    name = targetName,
+                    gender = "FEMALE",
+                    imageUrl = targetAvatar,
+                    isJavStash = false
+                )
+            )
+            return
+        }
         val fallbackPerf = scene.femalePerformers.firstOrNull()
             ?: if (!settings.value.blockMalePerformers) scene.allPerformers.firstOrNull() else null
         val targetPerf = performer ?: fallbackPerf ?: return
@@ -10380,6 +11376,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openHomeCatalogStudio(scene: StashScene) {
         if (_homePornhubItemsMap.containsKey(scene.id) || scene.studioId.equals("pornhub", ignoreCase = true)) {
+            openHomeCatalogActor(scene)
+            return
+        }
+        if (_homeXhamsterItemsMap.containsKey(scene.id) || scene.studioId.equals("xhamster", ignoreCase = true)) {
             openHomeCatalogActor(scene)
             return
         }

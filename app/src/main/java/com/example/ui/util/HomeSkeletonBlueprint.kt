@@ -2,6 +2,7 @@ package com.example.ui.util
 
 import com.example.network.PornhubScraper
 import com.example.network.SexMexScraper
+import com.example.network.XhamsterCatalogScraper
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,6 +70,7 @@ object HomeSkeletonBlueprint {
             cleanId == "STASHDB_TRENDING" -> false
             cleanId == "SEXMEX_LATEST" -> false
             cleanId.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) -> false
+            cleanId.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) -> false
             cleanId.startsWith("ACTOR:", ignoreCase = true) && SexMexScraper.isSexMexActorId(actorStashDbId) -> false
             loadedFirstSceneIsJav != null -> loadedFirstSceneIsJav
             entityIsJavStash != null -> entityIsJavStash
@@ -94,6 +96,7 @@ object HomeSkeletonBlueprint {
         val cleanId = catalogId.trim()
         val showStudioHint = when {
             cleanId.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) -> true
+            cleanId.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) -> true
             else -> true
         }
         val showDurationHint = !isJavRatio || cleanId == "JAVSTASH_TRENDING" || cleanId.startsWith("ACTOR:") || cleanId.startsWith("STUDIO:")
