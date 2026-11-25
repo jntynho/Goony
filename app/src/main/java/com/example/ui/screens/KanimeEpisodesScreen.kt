@@ -116,7 +116,12 @@ fun KanimeEpisodesScreen(
     // Limit concurrent episode detail scrapes to keep network and UI completely smooth
     val fetchSemaphore = remember(item.id) { Semaphore(permits = 2) }
 
-    val listState = rememberLazyListState()
+    val listState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = "kanime_episodes_${item.id}",
+        viewModel = viewModel,
+        itemCount = (animeDetails?.episodes?.size ?: 0) + 1,
+        isLoading = isAnimeLoading
+    )
 
     // Initial Load: Fetch overall anime details and initial episode atomically before clearing loading flag
     LaunchedEffect(item.id) {
@@ -322,6 +327,7 @@ fun KanimeEpisodesScreen(
                     resolvingStatus = resolvingStatus,
                     isResolvingThisCard = resolvingCardId == cardId && (resolvingStatus != null || videoResolutionError != null),
                     resolutionError = if (resolvingCardId == cardId) videoResolutionError else null,
+                    onCancelResolution = { viewModel.cancelVideoResolution() },
                     onDismissResolutionError = { viewModel.dismissVideoError() },
                     inlinePlayback = if (activeInlineVideo?.cardId == cardId) activeInlineVideo else null,
                     onCloseInlineVideo = { viewModel.closeInlineVideo(cardId) },
@@ -370,6 +376,7 @@ private fun KanimeEpisodeSection(
     resolvingStatus: String?,
     isResolvingThisCard: Boolean,
     resolutionError: String?,
+    onCancelResolution: () -> Unit = {},
     onDismissResolutionError: () -> Unit,
     inlinePlayback: ActiveInlineVideoPlayback?,
     onCloseInlineVideo: () -> Unit,
@@ -1201,36 +1208,10 @@ private fun KanimeEpisodeSection(
 
                 // Inline Resolution & Progress Overlay inside the Gallery Card
                 if (isResolvingThisCard && resolvingStatus != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(palette.surface)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {}
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AppLottieLoadingAnimation(
-                            modifier = Modifier
-                                .size(70.dp)
-                                .align(Alignment.Center)
-                        )
-                        if (resolvingStatus.isNotBlank()) {
-                            Text(
-                                text = resolvingStatus,
-                                color = palette.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 16.sp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
-                            )
-                        }
-                    }
+                    com.example.ui.components.InlineResolutionOverlay(
+                        statusText = resolvingStatus,
+                        onStopClick = onCancelResolution
+                    )
                 } else if (isResolvingThisCard && resolutionError != null) {
                     Box(
                         modifier = Modifier

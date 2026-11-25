@@ -27,6 +27,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import com.example.ui.theme.LocalBetaTestPrivacy
+import com.example.ui.theme.privacyImageBlur
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /**
@@ -95,7 +99,8 @@ fun ZoomableImage(
         }
     }
 
-    val isZoomed = scaleAnim.value > 1.05f
+    val isBetaTest = LocalBetaTestPrivacy.current
+    val isZoomed by remember { derivedStateOf { scaleAnim.value > 1.05f } }
     LaunchedEffect(isZoomed) {
         onZoomChanged?.invoke(isZoomed)
     }
@@ -112,16 +117,34 @@ fun ZoomableImage(
     var isImageLoaded by remember(actualModel) { mutableStateOf(false) }
     var isImageError by remember(actualModel) { mutableStateOf(false) }
 
-    val imageRequest = remember(actualModel) {
+    val imageRequest = remember(actualModel, context) {
         if (actualModel is ImageRequest) {
             actualModel
         } else {
             ImageRequest.Builder(context)
                 .data(actualModel)
-                .crossfade(true)
-                .crossfade(260)
+                .size(2048, 2048)
+                .precision(Precision.INEXACT)
+                .crossfade(220)
                 .allowHardware(true)
                 .build()
+        }
+    }
+
+    val thumbRequest = remember(thumbnailModel, context) {
+        when (thumbnailModel) {
+            null -> null
+            is ImageRequest -> thumbnailModel
+            is String -> ImageRequest.Builder(context)
+                .data(thumbnailModel)
+                .size(360, 480)
+                .precision(Precision.INEXACT)
+                .memoryCacheKey("photoset_thumb_$thumbnailModel")
+                .diskCacheKey(thumbnailModel)
+                .allowHardware(true)
+                .crossfade(false)
+                .build()
+            else -> thumbnailModel
         }
     }
 
@@ -130,7 +153,7 @@ fun ZoomableImage(
             .fillMaxSize()
             .clipToBounds()
             .onSizeChanged { containerSize = it }
-            .pointerInput(resetKey) {
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onTap?.invoke() },
                     onDoubleTap = { tapOffset ->
@@ -210,7 +233,7 @@ fun ZoomableImage(
                     }
                 )
             }
-            .pointerInput(resetKey) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     coroutineScope.launch {
@@ -336,17 +359,21 @@ fun ZoomableImage(
                         if (overscrollX > overscrollThreshold) {
                             // Swiped right past leftmost boundary -> navigate to previous photo
                             coroutineScope.launch {
-                                scaleAnim.animateTo(1f)
-                                offsetXAnim.animateTo(0f)
-                                offsetYAnim.animateTo(0f)
+                                listOf(
+                                    launch { scaleAnim.animateTo(1f) },
+                                    launch { offsetXAnim.animateTo(0f) },
+                                    launch { offsetYAnim.animateTo(0f) }
+                                ).joinAll()
                                 onNavigatePrevious?.invoke()
                             }
                         } else if (overscrollX < -overscrollThreshold) {
                             // Swiped left past rightmost boundary -> navigate to next photo
                             coroutineScope.launch {
-                                scaleAnim.animateTo(1f)
-                                offsetXAnim.animateTo(0f)
-                                offsetYAnim.animateTo(0f)
+                                listOf(
+                                    launch { scaleAnim.animateTo(1f) },
+                                    launch { offsetXAnim.animateTo(0f) },
+                                    launch { offsetYAnim.animateTo(0f) }
+                                ).joinAll()
                                 onNavigateNext?.invoke()
                             }
                         } else {
@@ -388,17 +415,10 @@ fun ZoomableImage(
             },
         contentAlignment = Alignment.Center
     ) {
-        if (!isImageLoaded && !isImageError) {
-            AppLottieLoadingAnimation(
-                modifier = Modifier
-                    .size(64.dp)
-                    .align(Alignment.Center)
-            )
-        }
-
-        if (isImageError && thumbnailModel != null) {
+        // Instant progressive thumbnail underlay (reuses Coil memory cache, zero extra decode cost)
+        if (thumbRequest != null && (!isImageLoaded || isImageError)) {
             AsyncImage(
-                model = thumbnailModel,
+                model = thumbRequest,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -409,8 +429,11 @@ fun ZoomableImage(
                         translationX = offsetXAnim.value
                         translationY = offsetYAnim.value
                     }
+                    .privacyImageBlur(isBetaTest)
             )
-        } else {
+        }
+
+        if (!isImageError) {
             AsyncImage(
                 model = imageRequest,
                 contentDescription = contentDescription,
@@ -431,6 +454,15 @@ fun ZoomableImage(
                         translationX = offsetXAnim.value
                         translationY = offsetYAnim.value
                     }
+                    .privacyImageBlur(isBetaTest)
+            )
+        }
+
+        if (!isImageLoaded && !isImageError) {
+            AppLottieLoadingAnimation(
+                modifier = Modifier
+                    .size(56.dp)
+                    .align(Alignment.Center)
             )
         }
     }

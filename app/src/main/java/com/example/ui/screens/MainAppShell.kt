@@ -447,6 +447,47 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                         val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
+                        fun resolveSaveableStateKey(screen: ScreenState): String = when (screen) {
+                            is ScreenState.Actors, is ScreenState.ActorScenes -> "ActorsManagement"
+                            is ScreenState.Studios, is ScreenState.StudioScenes -> "StudiosManagement"
+                            is ScreenState.AddEditLink -> "AddEditLink_${screen.linkId ?: "new"}"
+                            is ScreenState.OnlyhavenCreatorDetails -> "OnlyhavenCreator_${screen.creator.service}_${screen.creator.id}"
+                            is ScreenState.KanimeCatalog -> "KanimeCatalog_${screen.order.name}"
+                            is ScreenState.KanimeEpisodes -> "KanimeEpisodes_${screen.item.id}"
+                            is ScreenState.CatalogFeed -> "CatalogFeed_${screen.type.name}"
+                            is ScreenState.StashSceneDetails -> "StashSceneDetails_${screen.scene.isJavStash}_${screen.scene.id}"
+                            is ScreenState.Photoset -> "Photoset_${screen.sceneId}_${screen.items.size}"
+                            is ScreenState.HomeActor -> "HomeActor_${screen.performer.isJavStash}_${screen.performer.id}_${screen.performer.name}"
+                            is ScreenState.SexMexPerformer -> "SexMexPerformer_${screen.performer.id}_${screen.performer.name}"
+                            is ScreenState.PornhubPerformer -> "PornhubPerformer_${screen.performer.id}_${screen.performer.name}"
+                            is ScreenState.XhamsterPerformer -> "XhamsterPerformer_${screen.performer.id}_${screen.performer.name}"
+                            is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
+                            is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
+                            else -> screen::class.simpleName ?: "screen"
+                        }
+
+                        // Automatically evict popped transient detail screens from SaveableStateHolder to prevent memory/Bundle leaks
+                        LaunchedEffect(saveableStateHolder) {
+                            viewModel.evictedBackstackScreens.collect { poppedScreen ->
+                                val isTransient = poppedScreen is ScreenState.StashSceneDetails ||
+                                    poppedScreen is ScreenState.Photoset ||
+                                    poppedScreen is ScreenState.HomeActor ||
+                                    poppedScreen is ScreenState.SexMexPerformer ||
+                                    poppedScreen is ScreenState.PornhubPerformer ||
+                                    poppedScreen is ScreenState.XhamsterPerformer ||
+                                    poppedScreen is ScreenState.HomeStudio ||
+                                    poppedScreen is ScreenState.HomeSearchScenes ||
+                                    poppedScreen is ScreenState.OnlyhavenCreatorDetails ||
+                                    poppedScreen is ScreenState.KanimeEpisodes ||
+                                    poppedScreen is ScreenState.AddEditLink
+                                if (isTransient) {
+                                    // Delay slightly past the 300ms exit transition before removing saved state
+                                    kotlinx.coroutines.delay(350L)
+                                    saveableStateHolder.removeState(resolveSaveableStateKey(poppedScreen))
+                                }
+                            }
+                        }
+
                         val isChaturbateSubScreen = currentScreen is ScreenState.Chaturbate &&
                             (activeChaturbateLiveRoom != null || isChaturbateShowingSavedOnly)
 
@@ -518,26 +559,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                             },
                             label = "screen_motion_transition"
                         ) { screen ->
-                            val stateKey = remember(screen) {
-                                when (screen) {
-                                    is ScreenState.ActorScenes -> "ActorScenes_${screen.actorId}"
-                                    is ScreenState.StudioScenes -> "StudioScenes_${screen.studioId}"
-                                    is ScreenState.AddEditLink -> "AddEditLink_${screen.linkId ?: "new"}"
-                                    is ScreenState.OnlyhavenCreatorDetails -> "OnlyhavenCreator_${screen.creator.service}_${screen.creator.id}"
-                                    is ScreenState.KanimeCatalog -> "KanimeCatalog_${screen.order.name}"
-                                    is ScreenState.KanimeEpisodes -> "KanimeEpisodes_${screen.item.id}"
-                                    is ScreenState.CatalogFeed -> "CatalogFeed_${screen.type.name}"
-                                    is ScreenState.StashSceneDetails -> "StashSceneDetails_${screen.scene.isJavStash}_${screen.scene.id}"
-                                    is ScreenState.Photoset -> "Photoset_${screen.sceneId}_${screen.items.size}"
-                                    is ScreenState.HomeActor -> "HomeActor_${screen.performer.isJavStash}_${screen.performer.id}_${screen.performer.name}"
-                                    is ScreenState.SexMexPerformer -> "SexMexPerformer_${screen.performer.id}_${screen.performer.name}"
-                                    is ScreenState.PornhubPerformer -> "PornhubPerformer_${screen.performer.id}_${screen.performer.name}"
-                                    is ScreenState.XhamsterPerformer -> "XhamsterPerformer_${screen.performer.id}_${screen.performer.name}"
-                                    is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
-                                    is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
-                                    else -> screen::class.simpleName ?: "screen"
-                                }
-                            }
+                            val stateKey = remember(screen) { resolveSaveableStateKey(screen) }
                             saveableStateHolder.SaveableStateProvider(key = stateKey) {
                                 Box(
                                     modifier = Modifier
@@ -653,6 +675,10 @@ fun MainAppShell(viewModel: MainViewModel) {
                                              viewModel = viewModel,
                                              onBack = { viewModel.navigateBack() }
                                          )
+                                         is ScreenState.Downloads -> DownloadsScreen(
+                                             viewModel = viewModel,
+                                             onBack = { viewModel.navigateBack() }
+                                         )
                                     }
                                 }
                             }
@@ -708,14 +734,15 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 currentScreen is ScreenState.HomeSearchScenes ||
                                                 currentScreen is ScreenState.Saved ||
                                                 currentScreen is ScreenState.History ||
-                                                currentScreen is ScreenState.Notifications
+                                                currentScreen is ScreenState.Notifications ||
+                                                currentScreen is ScreenState.Downloads
                                             ) {
                                                 viewModel.navigateBack()
                                             } else {
                                                 if (viewModel.searchQuery.value.isNotEmpty()) {
                                                     viewModel.searchQuery.value = ""
                                                 }
-                                                viewModel.triggerScrollToTop()
+                                                viewModel.triggerScrollToTop("home")
                                             }
                                         }
                                         "actor" -> {
@@ -732,7 +759,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                             if (viewModel.chaturbateSearchQuery.value.isNotEmpty()) {
                                                 viewModel.setChaturbateSearchQuery("")
                                             }
-                                            viewModel.triggerScrollToTop()
+                                            viewModel.triggerScrollToTop("live")
                                         }
                                     }
                                 },

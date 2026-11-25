@@ -235,24 +235,16 @@ fun ChaturbateLiveRoomView(
 
                         // Resolving / Loading State
                         if (isCardResolving && resolvingStatus != null) {
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AppLottieLoadingAnimation(
-                                    modifier = Modifier.size(70.dp)
-                                )
-                                Text(
-                                    text = resolvingStatus ?: "Connecting to live stream...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
+                            com.example.ui.components.InlineResolutionOverlay(
+                                statusText = resolvingStatus ?: "Connecting to live stream...",
+                                onStopClick = { viewModel.cancelVideoResolution() },
+                                backgroundColor = Color.Black.copy(alpha = 0.62f),
+                                statusTextColor = Color.White,
+                                stopButtonContainerColor = Color.Black.copy(alpha = 0.7f),
+                                stopButtonContentColor = Color.White,
+                                stopButtonBorderColor = Color.White.copy(alpha = 0.28f),
+                                stopButtonTestTag = "chaturbate_stop_resolution_button"
+                            )
                         }
 
                         // Error State

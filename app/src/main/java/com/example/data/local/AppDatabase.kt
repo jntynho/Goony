@@ -17,9 +17,10 @@ import com.example.data.local.entity.*
         SettingsEntity::class,
         NotificationEntity::class,
         SavedCatalogBaselineEntity::class,
-        PendingUpcomingReleaseEntity::class
+        PendingUpcomingReleaseEntity::class,
+        DownloadEntity::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -31,6 +32,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun notificationDao(): NotificationDao
     abstract fun savedCatalogBaselineDao(): SavedCatalogBaselineDao
     abstract fun pendingUpcomingReleaseDao(): PendingUpcomingReleaseDao
+    abstract fun downloadDao(): DownloadDao
 
     companion object {
         @Volatile
@@ -313,6 +315,50 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_34_35 = object : androidx.room.migration.Migration(34, 35) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scene_downloads` (
+                        `id` TEXT NOT NULL,
+                        `sceneId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `javCode` TEXT,
+                        `studioName` TEXT,
+                        `performersSummary` TEXT NOT NULL DEFAULT '',
+                        `coverUrl` TEXT NOT NULL DEFAULT '',
+                        `fallbackCoverUrl` TEXT NOT NULL DEFAULT '',
+                        `isJavStash` INTEGER NOT NULL DEFAULT 0,
+                        `durationSeconds` INTEGER,
+                        `releaseDate` TEXT,
+                        `sceneJson` TEXT NOT NULL DEFAULT '',
+                        `sourceType` TEXT NOT NULL DEFAULT 'STASH_AUTO_TORRENT',
+                        `durableSourceUri` TEXT NOT NULL DEFAULT '',
+                        `backupSourceUri` TEXT NOT NULL DEFAULT '',
+                        `preferredQuality` TEXT NOT NULL DEFAULT 'AUTO',
+                        `resolvedQualityLabel` TEXT NOT NULL DEFAULT '',
+                        `status` TEXT NOT NULL DEFAULT 'QUEUED',
+                        `statusDetail` TEXT NOT NULL DEFAULT '',
+                        `queueOrder` INTEGER NOT NULL DEFAULT 0,
+                        `downloadedBytes` INTEGER NOT NULL DEFAULT 0,
+                        `totalBytes` INTEGER NOT NULL DEFAULT 0,
+                        `progressPercent` INTEGER NOT NULL DEFAULT 0,
+                        `speedBytesPerSec` INTEGER NOT NULL DEFAULT 0,
+                        `localFilePath` TEXT NOT NULL DEFAULT '',
+                        `tempFilePath` TEXT NOT NULL DEFAULT '',
+                        `mimeType` TEXT NOT NULL DEFAULT 'video/mp4',
+                        `errorMessage` TEXT,
+                        `retryCount` INTEGER NOT NULL DEFAULT 0,
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        `completedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val INTEGRITY_PREFS_NAME = "db_integrity_prefs"
         private const val KEY_DB_EPOCH_ID = "db_epoch_id"
         private const val KEY_DB_DESTRUCTIVE_MIGRATION_COUNT = "db_destructive_migration_count"
@@ -368,7 +414,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_30_31,
                         MIGRATION_31_32,
                         MIGRATION_32_33,
-                        MIGRATION_33_34
+                        MIGRATION_33_34,
+                        MIGRATION_34_35
                     )
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {

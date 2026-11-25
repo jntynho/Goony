@@ -99,6 +99,7 @@ fun ActorDetailsDialog(
     var editedName by remember(actor.id) { mutableStateOf(actor.name) }
     var editedImageUrl by remember(actor.id, cleanPresetImageUrl) { mutableStateOf(initialActiveImageUrl) }
     var selectedImageUrl by remember(actor.id, cleanPresetImageUrl) { mutableStateOf(initialActiveImageUrl) }
+    var isJavActor by remember(actor.id, actor.isJavStash) { mutableStateOf(actor.isJavStash) }
     var pendingPastedImageUrl by remember(actor.id) { mutableStateOf<String?>(null) }
     var fetchedImages by remember(actor.id, actor.isJavStash, cleanPresetImageUrl) { mutableStateOf<List<String>>(initialActorImages) }
     var hasFetchedRemoteImages by remember(actor.id, actor.isJavStash) { mutableStateOf(false) }
@@ -337,6 +338,45 @@ fun ActorDetailsDialog(
                             .fillMaxWidth()
                             .testTag("actor_image_static_input")
                     )
+
+                    // Jav Actor toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.cardBg)
+                            .clickable { isJavActor = !isJavActor }
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("actor_details_jav_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Jav Actor",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "Include in Jav Actor filter",
+                                fontSize = 11.5.sp,
+                                color = palette.textMuted
+                            )
+                        }
+                        Switch(
+                            checked = isJavActor,
+                            onCheckedChange = { isJavActor = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = accent,
+                                uncheckedThumbColor = palette.textMuted,
+                                uncheckedTrackColor = palette.surface,
+                                uncheckedBorderColor = palette.border
+                            )
+                        )
+                    }
 
                     // Delete Actor and Linked Scenes Section
                     if (showDeleteOption) {
@@ -648,7 +688,8 @@ fun ActorDetailsDialog(
                             imageUrl = selectedImageUrl.ifBlank { actor.imageUrl },
                             imagePositionX = posX,
                             imagePositionY = posY,
-                            imageZoom = zoom
+                            imageZoom = zoom,
+                            isJavStash = isJavActor
                         )
                         onSave(updatedActor)
                         onDismiss()
@@ -667,7 +708,8 @@ fun ActorDetailsDialog(
                             imageUrl = editedImageUrl.trim().ifBlank { actor.imageUrl },
                             imagePositionX = posX,
                             imagePositionY = posY,
-                            imageZoom = zoom
+                            imageZoom = zoom,
+                            isJavStash = isJavActor
                         )
                         onSave(updatedActor)
                         onDismiss()

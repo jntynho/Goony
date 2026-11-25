@@ -80,20 +80,26 @@ fun BookmarksScreen(
         activeOverlayCardId = null
     }
 
-    val scrollKey = "feed_bookmarks"
-    val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
-
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                viewModel.saveScrollPosition(scrollKey, index, offset)
-            }
+    val bookmarkedLinks = remember(allLinks, bookmarkedIds, searchQuery, currentSort, actors, studios) {
+        val bookmarked = allLinks.filter { bookmarkedIds.contains(it.id) }
+        viewModel.filterAndSortScenes(
+            links = bookmarked,
+            query = searchQuery,
+            actors = actors,
+            studios = studios,
+            sort = currentSort
+        )
     }
+
+    val scrollKey = "bookmarks_feed"
+    val listState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = bookmarkedLinks.size,
+        isLoading = !isInitialDataLoaded,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = currentSort
+    )
 
     // Automatically stop inline video when its card scrolls off-screen or another card overlay opens
     LaunchedEffect(listState.firstVisibleItemIndex, listState.layoutInfo.visibleItemsInfo.size, activeOverlayCardId) {
@@ -110,29 +116,7 @@ fun BookmarksScreen(
         }
     }
 
-    var previousSort by rememberSaveable { mutableStateOf(currentSort.name) }
-    var previousQuery by rememberSaveable { mutableStateOf(searchQuery) }
-
-    val bookmarkedLinks = remember(allLinks, bookmarkedIds, searchQuery, currentSort, actors, studios) {
-        val bookmarked = allLinks.filter { bookmarkedIds.contains(it.id) }
-        viewModel.filterAndSortScenes(
-            links = bookmarked,
-            query = searchQuery,
-            actors = actors,
-            studios = studios,
-            sort = currentSort
-        )
-    }
-
     LaunchedEffect(currentSort, searchQuery) {
-        if (previousSort != currentSort.name || previousQuery != searchQuery) {
-            previousSort = currentSort.name
-            previousQuery = searchQuery
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            if (bookmarkedLinks.isNotEmpty()) {
-                listState.scrollToItem(0)
-            }
-        }
         activeOverlayCardId = null
     }
 
@@ -273,6 +257,7 @@ fun BookmarksScreen(
                         resolvingStatus = resolvingStatus,
                         isResolvingThisCard = resolvingCardId == link.id,
                         resolutionError = if (resolvingCardId == link.id) videoResolutionError else null,
+                        onCancelResolution = { viewModel.cancelVideoResolution() },
                         onDismissResolutionError = { viewModel.dismissVideoError() },
                         inlinePlayback = if (activeInlineVideo?.cardId == link.id) activeInlineVideo else null,
                         onCloseInlineVideo = { viewModel.closeInlineVideo(link.id) },

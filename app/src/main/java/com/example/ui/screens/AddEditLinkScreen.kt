@@ -807,36 +807,47 @@ fun AddEditLinkScreen(
                 ) {
                     var isPreviewError by remember(coverImage) { mutableStateOf(false) }
 
-                    if (coverImage.isNotBlank() && !isPreviewError) {
-                        AsyncImage(
-                            model = coverImage,
-                            contentDescription = "Cover Preview",
-                            contentScale = ContentScale.Crop,
-                            onSuccess = { isPreviewError = false },
-                            onError = { isPreviewError = true },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (coverImage.isNotBlank() && !isPreviewError) {
+                            AsyncImage(
+                                model = coverImage,
+                                contentDescription = "Cover Preview",
+                                contentScale = ContentScale.Crop,
+                                onSuccess = { isPreviewError = false },
+                                onError = { isPreviewError = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.IMAGE),
-                                    contentDescription = null,
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                                Text(
-                                    text = if (isPreviewError) "Failed to load cover" else "No cover image",
-                                    color = palette.textMuted,
-                                    fontSize = 12.sp
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.IMAGE),
+                                        contentDescription = null,
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Text(
+                                        text = if (isPreviewError) "Failed to load cover" else "No cover image",
+                                        color = palette.textMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
+                        }
+
+                        if (isFetchingMagnet) {
+                            com.example.ui.components.InlineResolutionOverlay(
+                                statusText = "Extracting torrent magnet...",
+                                onStopClick = { viewModel.cancelMagnetFetch() },
+                                backgroundColor = palette.surface.copy(alpha = 0.9f),
+                                stopButtonTestTag = "add_edit_stop_magnet_button"
+                            )
                         }
                     }
                 }

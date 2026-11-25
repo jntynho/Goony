@@ -63,6 +63,7 @@ enum class AppIconRole {
     HEART,
     PLAY,
     PAUSE,
+    STOP,
     REWIND_10,
     FORWARD_10,
     FULLSCREEN,
@@ -84,6 +85,7 @@ enum class AppIconRole {
     VIDEO_LIBRARY,
     VIDEOCAM,
     IMAGE,
+    GALLERY,
     CAROUSEL,
     USER_GROUP,
     VERIFIED,
@@ -325,6 +327,11 @@ object AppIcons {
                 AppIconStyle.BROKEN -> Iconsax.Broken.Pause
                 AppIconStyle.SOLID -> Iconsax.Outline.Pause
             }
+            AppIconRole.STOP -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.Stop
+                AppIconStyle.BROKEN -> Iconsax.Broken.Stop
+                AppIconStyle.SOLID -> Iconsax.Bold.Stop
+            }
             AppIconRole.REWIND_10 -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.BackwardTenSeconds
                 AppIconStyle.BROKEN -> Iconsax.Broken.BackwardTenSeconds
@@ -429,6 +436,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.Image
                 AppIconStyle.BROKEN -> Iconsax.Broken.Image
                 AppIconStyle.SOLID -> Iconsax.Bold.Image
+            }
+            AppIconRole.GALLERY -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.Gallery
+                AppIconStyle.BROKEN -> Iconsax.Broken.Gallery
+                AppIconStyle.SOLID -> Iconsax.Bold.Gallery
             }
             AppIconRole.CAROUSEL -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> InstagramLayersOutlineIcon
@@ -561,9 +573,9 @@ object AppIcons {
                 AppIconStyle.SOLID -> Iconsax.Bold.Global
             }
             AppIconRole.TRANSLATE -> when (effectiveStyle) {
-                AppIconStyle.OUTLINE -> Iconsax.Outline.Translate
-                AppIconStyle.BROKEN -> Iconsax.Broken.Translate
-                AppIconStyle.SOLID -> Iconsax.Bold.Translate
+                AppIconStyle.OUTLINE -> Iconsax.Outline.LanguageSquare
+                AppIconStyle.BROKEN -> Iconsax.Broken.LanguageSquare
+                AppIconStyle.SOLID -> Iconsax.Bold.LanguageSquare
             }
             AppIconRole.SETTINGS_INTEGRATIONS -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.CpuSetting

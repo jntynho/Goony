@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -15,10 +18,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -38,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -122,10 +129,7 @@ fun ActorScreen(
     val pornhubProfileUrl = remember(performer.id) {
         PornhubScraper.extractActorProfileUrl(performer.id)
     }
-    var isJavActorMode by rememberSaveable(performer.id, performer.name, performer.isJavStash) {
-        mutableStateOf(performer.isJavStash)
-    }
-    val isJavStash = isJavActorMode
+    val isJavStash = performer.isJavStash
     val isPornhubMode = pornhubProfileUrl != null && !isJavStash
     val hideJavCompilations by viewModel.hideJavCompilations.collectAsStateWithLifecycle()
     val hideJavVr by viewModel.hideJavVr.collectAsStateWithLifecycle()
@@ -174,9 +178,6 @@ fun ActorScreen(
             mutableStateOf(cachedId)
         } else if (isPornhubMode) {
             mutableStateOf(pornhubProfileUrl.orEmpty())
-        } else if (isJavStash != performer.isJavStash) {
-            // Source switched between StashDB and JAVStash: resolve the ID against the active source
-            mutableStateOf("")
         } else {
             val rawId = performer.id.trim()
             val isStashUuid = rawId.isNotEmpty() &&
@@ -220,11 +221,6 @@ fun ActorScreen(
     var isResolvingAvatar by remember(actorCacheKey) { mutableStateOf(false) }
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
 
     BackHandler {
         when {
@@ -246,12 +242,6 @@ fun ActorScreen(
         } else if (studioSearchQuery.trim() != debouncedStudioQuery) {
             delay(350L)
             debouncedStudioQuery = studioSearchQuery.trim()
-        }
-    }
-
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress) {
-            focusManager.clearFocus()
         }
     }
 
@@ -580,10 +570,6 @@ fun ActorScreen(
             latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
             activeOverlayCardId = null
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            if (scenes.isNotEmpty()) {
-                gridState.scrollToItem(0)
-            }
             triggerReload()
         }
     }
@@ -641,20 +627,25 @@ fun ActorScreen(
 
     val currentDisplayedScenes by rememberUpdatedState(displayedScenes)
 
-    // Persist scroll position when browsing
-    LaunchedEffect(gridState, isLoading, displayedScenes.isNotEmpty()) {
-        if (!isLoading && displayedScenes.isNotEmpty()) {
-            snapshotFlow {
-                val idx = gridState.firstVisibleItemIndex
-                val off = if (gridState.isScrollInProgress) {
-                    (gridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    gridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(scrollKey, index, offset)
-            }
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = displayedScenes.size,
+        isLoading = isLoading,
+        isSearchActive = studioSearchQuery.isNotBlank(),
+        resetKey = listOf(
+            currentSort,
+            settings.blockMalePerformers,
+            effectiveHideCompilations,
+            effectiveHideVr,
+            effectiveHideUpcoming,
+            currentStudioFilterSignature
+        )
+    )
+
+    LaunchedEffect(gridState.isScrollInProgress) {
+        if (gridState.isScrollInProgress) {
+            focusManager.clearFocus()
         }
     }
 
@@ -820,7 +811,6 @@ fun ActorScreen(
                                 tint = palette.textPrimary
                             )
                             if (currentSort != StashSceneSortMode.RELEASE_DATE ||
-                                isJavActorMode != performer.isJavStash ||
                                 effectiveHideCompilations ||
                                 effectiveHideVr ||
                                 effectiveHideUpcoming
@@ -1081,7 +1071,6 @@ fun ActorScreen(
                     )
                     AnimatedVisibility(
                         visible = currentSort != StashSceneSortMode.RELEASE_DATE ||
-                            isJavActorMode != performer.isJavStash ||
                             (isJavStash && (effectiveHideCompilations || effectiveHideVr)) ||
                             effectiveHideUpcoming,
                         enter = fadeIn(tween(150)),
@@ -1096,10 +1085,6 @@ fun ActorScreen(
                                     if (currentSort != StashSceneSortMode.RELEASE_DATE) {
                                         currentSort = StashSceneSortMode.RELEASE_DATE
                                         viewModel.setActorSceneSortMode(actorCacheKey, StashSceneSortMode.RELEASE_DATE)
-                                    }
-                                    if (isJavActorMode != performer.isJavStash) {
-                                        activeLoadJob?.cancel()
-                                        isJavActorMode = performer.isJavStash
                                     }
                                     viewModel.setJavHideCompilations(false)
                                     viewModel.setJavHideVr(false)
@@ -1164,78 +1149,63 @@ fun ActorScreen(
                     }
                 }
 
-                HorizontalDivider(
-                    color = palette.border.copy(alpha = 0.4f),
-                    modifier = Modifier.padding(vertical = 14.dp)
-                )
-
-                Text(
-                    text = if (isJavStash) "JAVStash Filters" else "Source & Filters",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textMuted,
-                    letterSpacing = 0.4.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ActorSheetToggleRow(
-                        label = "Jav Actor",
-                        checked = isJavActorMode,
-                        onCheckedChange = { enabled ->
-                            if (isJavActorMode != enabled) {
-                                activeLoadJob?.cancel()
-                                activeOverlayCardId = null
-                                isJavActorMode = enabled
-                            }
-                        },
-                        accent = accent,
-                        textColor = palette.textPrimary,
-                        trackOffColor = palette.surface,
-                        borderOffColor = palette.border,
-                        testTag = "actor_toggle_jav_actor"
+                if (isJavStash || !isPornhubMode) {
+                    HorizontalDivider(
+                        color = palette.border.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(vertical = 14.dp)
                     )
 
-                    if (isJavStash) {
-                        ActorSheetToggleRow(
-                            label = "Hide Compilations",
-                            checked = hideJavCompilations,
-                            onCheckedChange = { viewModel.setJavHideCompilations(it) },
-                            accent = accent,
-                            textColor = palette.textPrimary,
-                            trackOffColor = palette.surface,
-                            borderOffColor = palette.border,
-                            testTag = "javstash_toggle_hide_compilations"
-                        )
+                    Text(
+                        text = if (isJavStash) "JAVStash Filters" else "Filters",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textMuted,
+                        letterSpacing = 0.4.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
 
-                        ActorSheetToggleRow(
-                            label = "Hide VR",
-                            checked = hideJavVr,
-                            onCheckedChange = { viewModel.setJavHideVr(it) },
-                            accent = accent,
-                            textColor = palette.textPrimary,
-                            trackOffColor = palette.surface,
-                            borderOffColor = palette.border,
-                            testTag = "javstash_toggle_hide_vr"
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                    if (!isPornhubMode) {
-                        ActorSheetToggleRow(
-                            label = "Hide Upcoming",
-                            checked = effectiveHideUpcoming,
-                            onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
-                            accent = accent,
-                            textColor = palette.textPrimary,
-                            trackOffColor = palette.surface,
-                            borderOffColor = palette.border,
-                            testTag = "javstash_toggle_hide_upcoming"
-                        )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isJavStash) {
+                            ActorSheetToggleRow(
+                                label = "Hide Compilations",
+                                checked = hideJavCompilations,
+                                onCheckedChange = { viewModel.setJavHideCompilations(it) },
+                                accent = accent,
+                                textColor = palette.textPrimary,
+                                trackOffColor = palette.surface,
+                                borderOffColor = palette.border,
+                                testTag = "javstash_toggle_hide_compilations"
+                            )
+
+                            ActorSheetToggleRow(
+                                label = "Hide VR",
+                                checked = hideJavVr,
+                                onCheckedChange = { viewModel.setJavHideVr(it) },
+                                accent = accent,
+                                textColor = palette.textPrimary,
+                                trackOffColor = palette.surface,
+                                borderOffColor = palette.border,
+                                testTag = "javstash_toggle_hide_vr"
+                            )
+                        }
+
+                        if (!isPornhubMode) {
+                            ActorSheetToggleRow(
+                                label = "Hide Upcoming",
+                                checked = effectiveHideUpcoming,
+                                onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                                accent = accent,
+                                textColor = palette.textPrimary,
+                                trackOffColor = palette.surface,
+                                borderOffColor = palette.border,
+                                testTag = "javstash_toggle_hide_upcoming"
+                            )
+                        }
                     }
                 }
             }
@@ -1244,7 +1214,6 @@ fun ActorScreen(
 
     if (showEditDialog && matchedActorEntity != null) {
         val currentSavedEntity = matchedActorEntity!!
-        val effectiveIsJavStash = isJavStash || currentSavedEntity.isJavStash
         val cleanFallbackStashDbId = resolvedPerformerId.ifBlank {
             performer.id.takeIf {
                 it.isNotBlank() &&
@@ -1255,9 +1224,9 @@ fun ActorScreen(
         }.ifBlank { null }
 
         val targetEntity = currentSavedEntity.copy(
-            stashDbId = currentSavedEntity.stashDbId?.takeIf { it.isNotBlank() } ?: cleanFallbackStashDbId,
-            isJavStash = effectiveIsJavStash
+            stashDbId = currentSavedEntity.stashDbId?.takeIf { it.isNotBlank() } ?: cleanFallbackStashDbId
         )
+        val effectiveIsJavStash = targetEntity.isJavStash || isJavStash
 
         val javApiKey = settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
         val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
@@ -1281,6 +1250,7 @@ fun ActorScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ActorProfileHeader(
     displayName: String,
@@ -1295,6 +1265,7 @@ internal fun ActorProfileHeader(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val palette = LocalVaultPalette.current
     val isBetaTest = LocalBetaTestPrivacy.current
     val isLight = isAppLightTheme()
@@ -1406,17 +1377,37 @@ internal fun ActorProfileHeader(
                 )
             }
 
-            Text(
-                text = displayName,
-                color = palette.textPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("actor_profile_name")
-            )
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClickLabel = "Copy actor name",
+                        onLongClick = {
+                            val nameToCopy = displayName.trim()
+                            if (nameToCopy.isNotEmpty()) {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("Actor Name", nameToCopy))
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                Toast.makeText(context, "Copied \"$nameToCopy\"", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("actor_profile_name"),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = displayName,
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             IconButton(
                 onClick = onHeartClick,

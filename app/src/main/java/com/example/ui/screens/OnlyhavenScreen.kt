@@ -121,8 +121,18 @@ fun OnlyhavenScreen(
     val circleBorderColor = if (isLight) Color.Black else Color.White
     val pullToRefreshState = rememberPullToRefreshState()
 
-    val creatorsRowState = rememberLazyListState()
-    val popularRowState = rememberLazyListState()
+    val creatorsRowState = com.example.ui.components.rememberRestorableCarouselState(
+        scrollKey = "onlyhaven_home_creators_row",
+        viewModel = viewModel,
+        itemCount = creators.size,
+        isLoading = isCreatorsLoading
+    )
+    val popularRowState = com.example.ui.components.rememberRestorableCarouselState(
+        scrollKey = "onlyhaven_home_popular_row",
+        viewModel = viewModel,
+        itemCount = popularPosts.size,
+        isLoading = isPopularLoading
+    )
 
     // Horizontal pagination inside Creators carousel
     val shouldLoadMoreCreators by remember(creatorsRowState, creators.size, creatorsCanLoadMore, isCreatorsLoading, isCreatorsLoadingMore) {

@@ -122,11 +122,34 @@ fun PhotosetCardSkeletonLayer(
 }
 
 /**
+ * Bounded thread-safe LRU cache of decoded photoset thumbnail aspect ratios.
+ * Ensures recycled Masonry cards initialize immediately at their exact aspect ratio
+ * without layout jumps, shimmer flashes, or cascading staggered-grid column shifts.
+ */
+object PhotosetAspectRatioCache {
+    private const val MAX_ENTRIES = 600
+    private val cache = object : LinkedHashMap<String, Float>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Float>?): Boolean {
+            return size > MAX_ENTRIES
+        }
+    }
+
+    fun get(url: String): Float? = synchronized(cache) { cache[url] }
+
+    fun put(url: String, ratio: Float) {
+        if (!ratio.isFinite() || ratio <= 0f) return
+        synchronized(cache) {
+            cache[url] = ratio
+        }
+    }
+}
+
+/**
  * Borderless Gallery Card shared by PhotosetScreen Masonry Grid and
  * StashSceneDetailsScreen Photoset Preview Strip.
  * - Clean borderless rounded surface
  * - Visible diagonal sweeping skeleton shimmer until the thumbnail finishes loading
- * - Smooth fade/scale reveal
+ * - Smooth fade/scale reveal (skipped cleanly when already memory-cached)
  */
 @Composable
 fun PhotosetEditorialCard(
@@ -140,19 +163,20 @@ fun PhotosetEditorialCard(
     isLoaded: Boolean,
     onImageSuccess: (AsyncImagePainter.State.Success) -> Unit,
     onImageError: () -> Unit,
-    shimmerBrush: Brush = rememberPhotosetShimmerBrush()
+    shimmerBrush: Brush = rememberPhotosetShimmerBrush(),
+    instantReveal: Boolean = false
 ) {
     val context = LocalContext.current
     val palette = LocalVaultPalette.current
 
     val imageAlpha by animateFloatAsState(
         targetValue = if (isLoaded) 1f else 0f,
-        animationSpec = tween(durationMillis = 340, easing = PhotosetCardEaseOut),
+        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 280, easing = PhotosetCardEaseOut),
         label = "photoset_editorial_alpha"
     )
     val imageScale by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 1.03f,
-        animationSpec = tween(durationMillis = 360, easing = PhotosetCardEaseOut),
+        targetValue = if (isLoaded) 1f else 1.025f,
+        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 300, easing = PhotosetCardEaseOut),
         label = "photoset_editorial_scale"
     )
 
@@ -162,7 +186,7 @@ fun PhotosetEditorialCard(
             .size(360, 480)
             .precision(coil.size.Precision.INEXACT)
             .allowHardware(true)
-            .memoryCacheKey(imageUrl)
+            .memoryCacheKey("photoset_thumb_$imageUrl")
             .diskCacheKey(imageUrl)
             .crossfade(false)
             .build()
@@ -191,13 +215,15 @@ fun PhotosetEditorialCard(
         )
 
         // Sweeping Skeleton Loading Layer on top until image decode finishes
-        AnimatedVisibility(
-            visible = !isLoaded,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(260, easing = PhotosetCardEaseOut)),
-            modifier = Modifier.matchParentSize()
-        ) {
-            PhotosetCardSkeletonLayer(shimmerBrush = shimmerBrush)
+        if (!instantReveal || !isLoaded) {
+            AnimatedVisibility(
+                visible = !isLoaded,
+                enter = fadeIn(tween(100)),
+                exit = fadeOut(tween(220, easing = PhotosetCardEaseOut)),
+                modifier = Modifier.matchParentSize()
+            ) {
+                PhotosetCardSkeletonLayer(shimmerBrush = shimmerBrush)
+            }
         }
     }
 }

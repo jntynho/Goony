@@ -139,12 +139,20 @@ object XhamsterCatalogScraper {
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-    private const val DEFAULT_COOKIES = "age_verified=1; lang=en; video_quality=all"
+    private const val DEFAULT_CSRF_TOKEN = "1"
+    private const val DEFAULT_COOKIES = "age_verified=1; lang=en; video_quality=all; x_csrf_token=$DEFAULT_CSRF_TOKEN"
+
+    @Volatile
+    private var activeBaseUrl: String = BASE_URL
 
     private val ALLOWED_PROFILE_SEGMENTS = setOf("pornstars", "creators", "channels")
     private val SORT_PATH_SUFFIX_REGEX =
-        Regex("""/(newest|best|most-viewed|most-commented|videos|trending)(/\d+)?$""", RegexOption.IGNORE_CASE)
+        Regex(
+            """(/(?:hd|4k)(?:/(?:newest|best|most-viewed|most-commented|videos|trending))?|/(?:newest|best|most-viewed|most-commented|videos|trending))(/\d+)?$""",
+            RegexOption.IGNORE_CASE
+        )
     private val TRAILING_PAGE_NUM_REGEX = Regex("""/\d+$""")
+    private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
 
     private val dateFormatter = ThreadLocal.withInitial {
         SimpleDateFormat("MMM dd, yyyy", Locale.US)
@@ -313,8 +321,8 @@ object XhamsterCatalogScraper {
     /**
      * Builds the exact official xHamster profile listing URL for any combination of:
      * - Profile type: Pornstar (`/pornstars/<slug>`), Creator (`/creators/<slug>`), Channel (`/channels/<slug>`)
+     * - Quality: All (no prefix), 720p+ (`/hd`), 1080p+ (`/hd` + `?quality=1080p`), 2160p+ (`/4k`)
      * - Sort: Trending (root), Newest (`/newest`), Best Videos (`/best`), Views (`/most-viewed`), Comments (`/most-commented`)
-     * - Quality: All (no query), 720p+ (`?quality=720p`), 1080p+ (`?quality=1080p`), 2160p+ (`?quality=2160p`)
      * - Pagination: page 1 (omitted), page >= 2 (`/<page>`)
      */
     fun buildProfilePageUrl(
@@ -331,14 +339,19 @@ object XhamsterCatalogScraper {
                 .replace(TRAILING_PAGE_NUM_REGEX, "")
                 .trimEnd('/')
         val sb = StringBuilder(base)
+        when (quality) {
+            XhamsterQualityFilter.ALL -> Unit
+            XhamsterQualityFilter.Q720P, XhamsterQualityFilter.Q1080P -> sb.append("/hd")
+            XhamsterQualityFilter.Q2160P -> sb.append("/4k")
+        }
         if (sort.pathSegment.isNotBlank()) {
             sb.append('/').append(sort.pathSegment)
         }
         if (page > 1) {
             sb.append('/').append(page)
         }
-        if (quality.queryValue.isNotBlank()) {
-            sb.append("?quality=").append(quality.queryValue)
+        if (quality == XhamsterQualityFilter.Q1080P) {
+            sb.append("?quality=1080p")
         }
         return sb.toString()
     }
@@ -363,13 +376,43 @@ object XhamsterCatalogScraper {
         }
     }
 
-    private fun buildCookieHeaderForUrl(url: String): String {
-        val jarCookies = NetworkClient.getCookieHeader(url).orEmpty()
-        return when {
-            jarCookies.isBlank() -> DEFAULT_COOKIES
-            jarCookies.contains("age_verified", ignoreCase = true) -> jarCookies
-            else -> "$DEFAULT_COOKIES; $jarCookies"
+    private fun extractOrigin(url: String): String {
+        val match = Regex("""^(https?://[^/?#]+)""", RegexOption.IGNORE_CASE).find(url.trim())
+        return match?.groupValues?.getOrNull(1)?.trimEnd('/') ?: BASE_URL
+    }
+
+    private fun extractCsrfTokenFromCookieHeader(cookieHeader: String): String {
+        val match = Regex("""(?:^|;\s*)x_csrf_token=([^;\s]+)""", RegexOption.IGNORE_CASE).find(cookieHeader)
+        return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CSRF_TOKEN
+    }
+
+    private fun extractHost(url: String): String {
+        val match = Regex("""^https?://([^/?#:]+)""", RegexOption.IGNORE_CASE).find(url.trim())
+        return match?.groupValues?.getOrNull(1)?.lowercase(Locale.US) ?: "xhamster.com"
+    }
+
+    /**
+     * OkHttp's BridgeInterceptor overwrites manual `Cookie` headers whenever the CookieJar
+     * contains any cookie for the host (such as `stick_uid` saved after the first response).
+     * Seeding required cookies directly into NetworkClient's CookieJar ensures `x_csrf_token`,
+     * `age_verified`, `lang`, and `video_quality` are preserved on every request.
+     */
+    private fun ensureCookiesSeededForUrl(url: String): String {
+        val host = extractHost(url)
+        val existing = NetworkClient.getCookieHeader(url).orEmpty()
+        if (!existing.contains("age_verified=", ignoreCase = true)) {
+            NetworkClient.seedCookie(url, "age_verified", "1", host)
         }
+        if (!existing.contains("lang=", ignoreCase = true)) {
+            NetworkClient.seedCookie(url, "lang", "en", host)
+        }
+        if (!existing.contains("video_quality=", ignoreCase = true)) {
+            NetworkClient.seedCookie(url, "video_quality", "all", host)
+        }
+        if (!existing.contains("x_csrf_token=", ignoreCase = true)) {
+            NetworkClient.seedCookie(url, "x_csrf_token", DEFAULT_CSRF_TOKEN, host)
+        }
+        return NetworkClient.getCookieHeader(url).orEmpty().ifBlank { DEFAULT_COOKIES }
     }
 
     private fun isBlockedResponse(statusCode: Int, body: String): Boolean {
@@ -385,16 +428,27 @@ object XhamsterCatalogScraper {
         url: String,
         acceptJson: Boolean = false
     ): HttpPageResponse = withContext(Dispatchers.IO) {
+        val effectiveUrl = if (activeBaseUrl != BASE_URL && url.startsWith(BASE_URL, ignoreCase = true)) {
+            activeBaseUrl + url.substring(BASE_URL.length)
+        } else {
+            url
+        }
+        val origin = extractOrigin(effectiveUrl)
+        val cookieHeader = ensureCookiesSeededForUrl(effectiveUrl)
+        val csrfToken = extractCsrfTokenFromCookieHeader(cookieHeader)
+
         val reqBuilder = Request.Builder()
-            .url(url)
+            .url(effectiveUrl)
             .header("User-Agent", USER_AGENT)
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Referer", "$BASE_URL/")
-            .header("Cookie", buildCookieHeaderForUrl(url))
+            .header("Referer", "$origin/")
+            .header("Cookie", cookieHeader)
         if (acceptJson) {
             reqBuilder
                 .header("Accept", "application/json, text/plain, */*")
+                .header("Origin", origin)
                 .header("X-Requested-With", "XMLHttpRequest")
+                .header("x-csrf-token", csrfToken)
         } else {
             reqBuilder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         }
@@ -403,6 +457,13 @@ object XhamsterCatalogScraper {
         val finalUrl = res.request.url.toString()
         val code = res.code
         res.close()
+
+        // Track regional xHamster mirror redirects (e.g. xhamster42.desi / ar.xhamster.com)
+        val finalOrigin = extractOrigin(finalUrl)
+        if (code in 200..299 && finalOrigin.contains("xhamster", ignoreCase = true)) {
+            activeBaseUrl = finalOrigin
+        }
+
         HttpPageResponse(body = body, finalUrl = finalUrl, statusCode = code)
     }
 
@@ -469,31 +530,13 @@ object XhamsterCatalogScraper {
         val hadSuccessfulHttpResponse = AtomicBoolean(false)
 
         coroutineScope {
-            val autocompleteDeferred = async {
-                fetchAutocompleteEntities(
-                    query = trimmed,
-                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
-                    onError = { hadNetworkOrBlockError.set(true) }
-                )
-            }
-            val searchPageDeferred = async {
-                fetchSearchPageEntities(
-                    query = trimmed,
-                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
-                    onError = { hadNetworkOrBlockError.set(true) }
-                )
-            }
-            val directoriesDeferred = async {
-                fetchDirectorySearchEntities(
-                    query = trimmed,
-                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
-                    onError = { hadNetworkOrBlockError.set(true) }
-                )
-            }
-
-            val autoResults = autocompleteDeferred.await()
-            val searchPageResults = searchPageDeferred.await()
-            val directoryResults = directoriesDeferred.await()
+            // 1. Primary: Official xHamster main search-bar suggest API
+            //    Returns Pornstars, Creators, and Channels in exact website search-bar order with avatars & counts.
+            val autoResults = fetchAutocompleteEntities(
+                query = trimmed,
+                onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                onError = { hadNetworkOrBlockError.set(true) }
+            )
 
             val merged = LinkedHashMap<String, XhamsterPerformerSearchResult>()
 
@@ -501,6 +544,7 @@ object XhamsterCatalogScraper {
                 val canonicalUrl = normalizeProfileBaseUrl(item.profileUrl) ?: return
                 if (!isAllowedProfileUrl(canonicalUrl)) return
                 val cleanName = Parser.unescapeEntities(item.name, false)
+                    .replace(HTML_TAG_REGEX, "")
                     .replace(Regex("""\s+"""), " ")
                     .trim()
                 if (cleanName.isBlank()) return
@@ -525,31 +569,35 @@ object XhamsterCatalogScraper {
                 }
             }
 
-            // Priority merge: official autocomplete bar -> dedicated directories -> main search page
+            // When official search-bar suggest returns profiles, preserve its exact website order
+            // without polluting it with unrelated /search/ sidebar links.
             autoResults.forEach(::mergeCandidate)
-            directoryResults.forEach(::mergeCandidate)
-            searchPageResults.forEach(::mergeCandidate)
 
-            val normQuery = trimmed.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
-            val hasExactMatch = merged.values.any { cand ->
-                val normName = cand.name.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
-                val normSlug = cand.profileUrl.substringAfterLast('/').lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
-                normName == normQuery || normSlug == normQuery
+            val orderedResults: List<XhamsterPerformerSearchResult> = if (merged.isNotEmpty()) {
+                merged.values.toList().take(30)
+            } else {
+                // 2. Fallback only when official suggest returned no matching profiles:
+                //    query /search/<query> structured suggestions and exact slug probes in parallel.
+                val searchPageDeferred = async {
+                    fetchSearchPageEntities(
+                        query = trimmed,
+                        onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                        onError = { hadNetworkOrBlockError.set(true) }
+                    )
+                }
+                val slugDeferred = async {
+                    probeDirectSlugProfiles(
+                        query = trimmed,
+                        onSuccess = { hadSuccessfulHttpResponse.set(true) },
+                        onError = { hadNetworkOrBlockError.set(true) }
+                    )
+                }
+                slugDeferred.await().forEach(::mergeCandidate)
+                searchPageDeferred.await().forEach(::mergeCandidate)
+                rankSearchResults(merged.values.toList(), trimmed).take(30)
             }
 
-            // Direct slug probe fallback when exact match isn't already present
-            if (merged.isEmpty() || !hasExactMatch) {
-                val slugHits = probeDirectSlugProfiles(
-                    query = trimmed,
-                    onSuccess = { hadSuccessfulHttpResponse.set(true) },
-                    onError = { hadNetworkOrBlockError.set(true) }
-                )
-                slugHits.forEach(::mergeCandidate)
-            }
-
-            val ranked = rankSearchResults(merged.values.toList(), trimmed).take(30)
-
-            if (ranked.isEmpty()) {
+            if (orderedResults.isEmpty()) {
                 val isBlockedOrNet = hadNetworkOrBlockError.get() && !hadSuccessfulHttpResponse.get()
                 val msg = if (isBlockedOrNet) {
                     "Could not reach xHamster search right now. Check your connection or paste a profile URL."
@@ -564,17 +612,17 @@ object XhamsterCatalogScraper {
             }
 
             // Enrich up to top 4 results missing avatars from their profile page
-            val toEnrichIndices = ranked.indices
-                .filter { ranked[it].avatarUrl.isBlank() }
+            val toEnrichIndices = orderedResults.indices
+                .filter { orderedResults[it].avatarUrl.isBlank() }
                 .take(4)
 
             val finalResults = if (toEnrichIndices.isEmpty()) {
-                ranked
+                orderedResults
             } else {
                 val enrichedMap = toEnrichIndices.map { idx ->
-                    async { idx to enrichSinglePerformerResult(ranked[idx]) }
+                    async { idx to enrichSinglePerformerResult(orderedResults[idx]) }
                 }.awaitAll().toMap()
-                ranked.mapIndexed { idx, item -> enrichedMap[idx] ?: item }
+                orderedResults.mapIndexed { idx, item -> enrichedMap[idx] ?: item }
             }
 
             XhamsterPerformerSearchOutcome(results = finalResults)
@@ -587,27 +635,33 @@ object XhamsterCatalogScraper {
         onError: () -> Unit
     ): List<XhamsterPerformerSearchResult> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val endpoints = listOf(
-            "$BASE_URL/api/front/search/autocomplete?query=$encoded",
-            "$BASE_URL/search/autocomplete?q=$encoded",
-            "$BASE_URL/api/front/search/suggest?query=$encoded"
-        )
-        for (url in endpoints) {
-            try {
-                val resp = requestPage(url, acceptJson = true)
-                if (isBlockedResponse(resp.statusCode, resp.body)) {
-                    onError()
-                    continue
-                }
-                if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
-                    onSuccess()
-                    val parsed = parseAutocompleteJson(resp.body)
-                    if (parsed.isNotEmpty()) return parsed
-                }
-            } catch (e: Exception) {
-                Log.d(TAG, "Autocomplete endpoint failed ($url): ${e.message}")
-                onError()
+        val suggestPath = "/api/front/search/suggest?searchValue=$encoded&searchScope=video&orientation=straight"
+
+        suspend fun attemptSuggest(): HttpPageResponse {
+            return requestPage("$activeBaseUrl$suggestPath", acceptJson = true)
+        }
+
+        try {
+            var resp = attemptSuggest()
+
+            // If session cookies or regional mirror redirect are required (e.g., 403/401), warm up homepage once & retry
+            if (resp.statusCode == 403 || resp.statusCode == 401 || resp.body.trimStart().startsWith("<")) {
+                runCatching { requestPage("$activeBaseUrl/", acceptJson = false) }
+                resp = attemptSuggest()
             }
+
+            if (isBlockedResponse(resp.statusCode, resp.body)) {
+                onError()
+                return emptyList()
+            }
+            if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
+                onSuccess()
+                val parsed = parseAutocompleteJson(resp.body)
+                if (parsed.isNotEmpty()) return parsed
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Official xHamster suggest API failed: ${e.message}")
+            onError()
         }
         return emptyList()
     }
@@ -619,7 +673,7 @@ object XhamsterCatalogScraper {
     ): List<XhamsterPerformerSearchResult> {
         return try {
             val encodedPath = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-            val url = "$BASE_URL/search/$encodedPath"
+            val url = "$activeBaseUrl/search/$encodedPath"
             val resp = requestPage(url, acceptJson = false)
             if (isBlockedResponse(resp.statusCode, resp.body)) {
                 onError()
@@ -635,40 +689,6 @@ object XhamsterCatalogScraper {
             onError()
             emptyList()
         }
-    }
-
-    private suspend fun fetchDirectorySearchEntities(
-        query: String,
-        onSuccess: () -> Unit,
-        onError: () -> Unit
-    ): List<XhamsterPerformerSearchResult> = coroutineScope {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val encodedPath = encoded.replace("+", "%20")
-        val urls = listOf(
-            "$BASE_URL/pornstars/search/$encodedPath",
-            "$BASE_URL/creators/search/$encodedPath",
-            "$BASE_URL/channels/search/$encodedPath"
-        )
-        urls.map { url ->
-            async {
-                try {
-                    val resp = requestPage(url, acceptJson = false)
-                    if (isBlockedResponse(resp.statusCode, resp.body)) {
-                        onError()
-                        emptyList()
-                    } else if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
-                        onSuccess()
-                        parseEntitiesFromHtml(resp.body, query)
-                    } else {
-                        emptyList()
-                    }
-                } catch (e: Exception) {
-                    Log.d(TAG, "Directory search failed ($url): ${e.message}")
-                    onError()
-                    emptyList()
-                }
-            }
-        }.awaitAll().flatten()
     }
 
     private suspend fun probeDirectSlugProfiles(
@@ -774,11 +794,17 @@ object XhamsterCatalogScraper {
             subscribersRaw: String
         ) {
             val cleanName = Parser.unescapeEntities(nameRaw, false)
+                .replace(HTML_TAG_REGEX, "")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
             if (cleanName.isBlank()) return
 
             val typeLower = typeRaw.trim().lowercase(Locale.US)
+            // Skip tag-filtered sub-suggestions (e.g. "Angela White Lesbian" -> ?tag=lesbian, type2="exactPornstar")
+            if (typeLower.startsWith("exact") || urlRaw.contains("?tag=", ignoreCase = true) || urlRaw.contains("&tag=", ignoreCase = true)) {
+                return
+            }
+
             val inferredSection = when {
                 typeLower.contains("pornstar") || typeLower == "model" || typeLower == "models" -> "pornstars"
                 typeLower.contains("creator") -> "creators"
@@ -815,21 +841,32 @@ object XhamsterCatalogScraper {
         fun inspectEntityObject(obj: JSONObject, fallbackType: String) {
             val urlRaw = listOf(
                 obj.optString("pageURL"),
-                obj.optString("url"),
                 obj.optString("link"),
+                obj.optString("url"),
                 obj.optString("href"),
                 obj.optString("slug")
             ).firstOrNull { it.isNotBlank() }.orEmpty()
 
+            val type2Raw = obj.optString("type2").trim()
             val typeRaw = listOf(
-                obj.optString("type"),
+                type2Raw,
                 obj.optString("entityType"),
+                obj.optString("type").takeIf { !it.all(Char::isDigit) }.orEmpty(),
                 obj.optString("kind"),
                 obj.optString("category"),
                 fallbackType
             ).firstOrNull { it.isNotBlank() }.orEmpty()
 
+            // Skip non-profile suggest items (search tags, categories, exact-tag filters)
+            if (type2Raw.equals("search", ignoreCase = true) ||
+                type2Raw.equals("category", ignoreCase = true) ||
+                type2Raw.startsWith("exact", ignoreCase = true)
+            ) {
+                return
+            }
+
             val nameRaw = listOf(
+                obj.optString("plainText"),
                 obj.optString("name"),
                 obj.optString("title"),
                 obj.optString("displayName"),
@@ -944,28 +981,27 @@ object XhamsterCatalogScraper {
             }
         }
 
-        // 1. Structured window.initials JSON extraction
+        // 1. Structured window.initials JSON extraction (strictly scoped to search/entity lists, never generic navigation)
         val initials = XhamsterScraper.extractWindowInitialsJson(html)
         if (initials != null) {
             val entityBuckets = listOf(
-                initials.optJSONObject("searchResult"),
+                initials.optJSONObject("searchVideoSuggestions"),
                 initials.optJSONObject("pornstarsListComponent"),
                 initials.optJSONObject("creatorsListComponent"),
                 initials.optJSONObject("channelsListComponent"),
-                initials.optJSONObject("layoutPage"),
-                initials.optJSONObject("entityListComponent"),
-                initials
+                initials.optJSONObject("entityListComponent")
             ).filterNotNull()
             for (bucket in entityBuckets) {
                 parseAutocompleteJson(bucket.toString()).forEach(::addCandidate)
             }
         }
 
-        // 2. HTML DOM card & anchor fallback (excluding header/nav/footer chrome)
+        // 2. HTML DOM card & anchor fallback (excluding header/nav/footer/sidebar chrome, strictly matching query)
         val doc = Jsoup.parse(html, BASE_URL)
-        doc.select("header, nav, footer, script, style").remove()
+        doc.select("header, nav, footer, aside, script, style").remove()
 
         val normQuery = query.trim().lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
+        val queryTokens = query.trim().lowercase(Locale.US).split(Regex("""\s+""")).filter { it.length >= 2 }
         val anchors = doc.select("a[href*='/pornstars/'], a[href*='/creators/'], a[href*='/channels/']")
         for (anchor in anchors) {
             val rawHref = anchor.attr("href").trim()
@@ -978,13 +1014,19 @@ object XhamsterCatalogScraper {
 
             val imgEl = anchor.selectFirst("img") ?: container.selectFirst("img")
             val rawName = listOf(
-                container.selectFirst(".pornstar-thumb-container__info-name, .channel-thumb-container__name, .creator-thumb-container__name, [class*='name'], [class*='title']")?.text(),
+                container.selectFirst(".pornstar-thumb-container__info-name, .channel-thumb-container__name, .creator-thumb-container__name")?.text(),
                 anchor.attr("title"),
                 imgEl?.attr("alt"),
                 anchor.text()
             ).mapNotNull { it?.trim() }
-                .firstOrNull { it.isNotBlank() && it.length in 2..80 && !it.all(Char::isDigit) }
-                ?: canonical.substringAfterLast('-').ifBlank { canonical.substringAfterLast('/') }
+                .firstOrNull {
+                    it.isNotBlank() &&
+                        it.length in 2..80 &&
+                        !it.all(Char::isDigit) &&
+                        !it.contains("Porn Videos", ignoreCase = true) &&
+                        !it.contains("Results", ignoreCase = true)
+                }
+                ?: canonical.substringAfterLast('/')
                     .replace('-', ' ')
                     .split(' ')
                     .joinToString(" ") { w -> w.replaceFirstChar { it.titlecase(Locale.US) } }
@@ -994,14 +1036,13 @@ object XhamsterCatalogScraper {
                 .trim()
             if (cleanName.isBlank()) continue
 
-            // Filter loose sidebar links unless they match query or live in a thumb card
-            val isCardContainer = container.className().contains("thumb", ignoreCase = true) ||
-                container.className().contains("card", ignoreCase = true) ||
-                container.className().contains("item", ignoreCase = true)
-            if (!isCardContainer && normQuery.length >= 2) {
+            if (normQuery.length >= 2) {
                 val nName = cleanName.lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
                 val nSlug = canonical.substringAfterLast('/').lowercase(Locale.US).replace(Regex("""[^a-z0-9]+"""), "")
-                if (!nName.contains(normQuery) && !nSlug.contains(normQuery)) continue
+                val matchesQuery = nName.contains(normQuery) ||
+                    nSlug.contains(normQuery) ||
+                    (queryTokens.size >= 2 && queryTokens.all { t -> nName.contains(t) || nSlug.contains(t) })
+                if (!matchesQuery) continue
             }
 
             val avatar = listOfNotNull(
@@ -1012,8 +1053,8 @@ object XhamsterCatalogScraper {
                 .firstOrNull { it.isNotBlank() && !it.contains("blank.", ignoreCase = true) }
                 .orEmpty()
 
-            val countText = container.selectFirst("[class*='videos'], [class*='count']")
-                ?.text()?.trim()?.takeIf { it.contains(Regex("""\d""")) }.orEmpty()
+            val countText = container.selectFirst(".pornstar-thumb-container__info-videos, .channel-thumb-container__videos, .creator-thumb-container__videos")
+                ?.text()?.trim()?.takeIf { it.contains(Regex("""\d""")) && !it.contains("Results", ignoreCase = true) }.orEmpty()
 
             addCandidate(
                 XhamsterPerformerSearchResult(
@@ -1266,21 +1307,60 @@ object XhamsterCatalogScraper {
         profileUrl: String,
         profileAvatar: String
     ): List<XhamsterVideoItem> {
-        val videoArrays = mutableListOf<JSONArray>()
+        fun parseVideoArray(arr: JSONArray): List<XhamsterVideoItem> {
+            val result = mutableListOf<XhamsterVideoItem>()
+            val seenIds = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val vObj = arr.optJSONObject(i) ?: continue
+                val item = parseVideoJsonObject(
+                    vObj = vObj,
+                    fallbackProfileName = profileName,
+                    fallbackProfileUrl = profileUrl,
+                    fallbackProfileAvatar = profileAvatar
+                ) ?: continue
+                if (seenIds.add(item.id)) {
+                    result.add(item)
+                }
+            }
+            return result
+        }
 
-        // Known primary video list paths on xHamster profile pages (ordered by specificity)
+        // 1. Live Creator & Pornstar profile pages expose full videos inside
+        //    `newestVideoSectionComponent` (top strip on root Trending) and
+        //    `trendingVideoSectionComponent` (main grid across all tabs & pages).
+        //    Merge both when present while ignoring `momentsListComponent` (vertical Shorts).
+        val sectionArrays = listOfNotNull(
+            initials.optJSONObject("newestVideoSectionComponent")
+                ?.let { it.optJSONObject("videoListProps")?.optJSONArray("videoThumbProps") ?: it.optJSONArray("videoThumbProps") },
+            initials.optJSONObject("trendingVideoSectionComponent")
+                ?.let { it.optJSONObject("videoListProps")?.optJSONArray("videoThumbProps") ?: it.optJSONArray("videoThumbProps") }
+        )
+        if (sectionArrays.isNotEmpty()) {
+            val merged = mutableListOf<XhamsterVideoItem>()
+            val seenIds = HashSet<String>()
+            for (arr in sectionArrays) {
+                for (item in parseVideoArray(arr)) {
+                    if (seenIds.add(item.id)) {
+                        merged.add(item)
+                    }
+                }
+            }
+            if (merged.isNotEmpty()) return merged
+        }
+
+        // 2. Known primary video list paths on Channel, Category, and legacy profile pages
         val directCandidates = listOfNotNull(
-            initials.optJSONObject("pagesCategoryComponent")
-                ?.optJSONObject("trendingVideoListProps")
-                ?.optJSONArray("videoThumbProps"),
-            initials.optJSONObject("pagesCategoryComponent")
-                ?.optJSONObject("videoListProps")
-                ?.optJSONArray("videoThumbProps"),
             initials.optJSONObject("layoutPage")
                 ?.optJSONObject("videoListProps")
                 ?.optJSONArray("videoThumbProps"),
             initials.optJSONObject("layoutPage")
                 ?.optJSONObject("trendingVideoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("pagesCategoryComponent")
+                ?.optJSONObject("trendingVideoListProps")
+                ?.optJSONArray("videoThumbProps"),
+            initials.optJSONObject("pagesCategoryComponent")
+                ?.optJSONObject("videoListProps")
                 ?.optJSONArray("videoThumbProps"),
             initials.optJSONObject("videoListProps")
                 ?.optJSONArray("videoThumbProps"),
@@ -1290,60 +1370,57 @@ object XhamsterCatalogScraper {
                 ?.optJSONArray("videoThumbProps"),
             initials.optJSONArray("videoThumbProps")
         )
-        videoArrays.addAll(directCandidates)
+        for (candidate in directCandidates) {
+            val parsed = parseVideoArray(candidate)
+            if (parsed.isNotEmpty()) return parsed
+        }
 
-        // Recursive fallback to locate any `videoThumbProps` array if xHamster renames wrapper component
-        if (videoArrays.isEmpty()) {
-            fun findVideoThumbArrays(node: Any?, keyName: String, depth: Int) {
-                if (node == null || depth > 6) return
-                when (node) {
-                    is JSONObject -> {
-                        val keys = node.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            if (k.contains("related", ignoreCase = true) ||
-                                k.contains("recommended", ignoreCase = true) ||
-                                k.contains("promo", ignoreCase = true) ||
-                                k.contains("sidebar", ignoreCase = true)
-                            ) {
-                                continue
-                            }
-                            val v = node.opt(k)
-                            if (k == "videoThumbProps" && v is JSONArray && v.length() > 0) {
-                                videoArrays.add(v)
-                            } else if (v is JSONObject || v is JSONArray) {
-                                findVideoThumbArrays(v, k, depth + 1)
-                            }
+        // 3. Recursive fallback to locate any `videoThumbProps` array if xHamster renames wrapper component.
+        //    Explicitly skips Shorts/Moments, galleries, live cams, related, and promo sections, and picks
+        //    the candidate yielding the largest number of valid `/videos/` items.
+        val fallbackArrays = mutableListOf<JSONArray>()
+        fun findVideoThumbArrays(node: Any?, keyName: String, depth: Int) {
+            if (node == null || depth > 6) return
+            when (node) {
+                is JSONObject -> {
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k.contains("related", ignoreCase = true) ||
+                            k.contains("recommended", ignoreCase = true) ||
+                            k.contains("promo", ignoreCase = true) ||
+                            k.contains("sidebar", ignoreCase = true) ||
+                            k.contains("moments", ignoreCase = true) ||
+                            k.contains("shorts", ignoreCase = true) ||
+                            k.contains("galler", ignoreCase = true) ||
+                            k.contains("photo", ignoreCase = true) ||
+                            k.contains("live", ignoreCase = true) ||
+                            k.contains("cams", ignoreCase = true)
+                        ) {
+                            continue
                         }
-                    }
-                    is JSONArray -> {
-                        for (i in 0 until node.length()) {
-                            val el = node.opt(i)
-                            if (el is JSONObject) findVideoThumbArrays(el, keyName, depth + 1)
+                        val v = node.opt(k)
+                        if (k == "videoThumbProps" && v is JSONArray && v.length() > 0) {
+                            fallbackArrays.add(v)
+                        } else if (v is JSONObject || v is JSONArray) {
+                            findVideoThumbArrays(v, k, depth + 1)
                         }
                     }
                 }
-            }
-            findVideoThumbArrays(initials, "", 0)
-        }
-
-        val primaryArray = videoArrays.firstOrNull { it.length() > 0 } ?: return emptyList()
-        val parsed = mutableListOf<XhamsterVideoItem>()
-        val seenIds = HashSet<String>()
-
-        for (i in 0 until primaryArray.length()) {
-            val vObj = primaryArray.optJSONObject(i) ?: continue
-            val item = parseVideoJsonObject(
-                vObj = vObj,
-                fallbackProfileName = profileName,
-                fallbackProfileUrl = profileUrl,
-                fallbackProfileAvatar = profileAvatar
-            ) ?: continue
-            if (seenIds.add(item.id)) {
-                parsed.add(item)
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val el = node.opt(i)
+                        if (el is JSONObject) findVideoThumbArrays(el, keyName, depth + 1)
+                    }
+                }
             }
         }
-        return parsed
+        findVideoThumbArrays(initials, "", 0)
+
+        return fallbackArrays
+            .map { parseVideoArray(it) }
+            .maxByOrNull { it.size }
+            .orEmpty()
     }
 
     private fun parseVideoJsonObject(
@@ -1362,7 +1439,11 @@ object XhamsterCatalogScraper {
             rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
             else -> ""
         }
-        if (videoUrl.isBlank() || (!videoUrl.contains("/videos/", ignoreCase = true) && !videoUrl.contains("xhamster", ignoreCase = true))) {
+        if (videoUrl.isBlank() ||
+            videoUrl.contains("/shorts/", ignoreCase = true) ||
+            videoUrl.contains("/moments/", ignoreCase = true) ||
+            !videoUrl.contains("/videos/", ignoreCase = true)
+        ) {
             return null
         }
 
@@ -1566,12 +1647,15 @@ object XhamsterCatalogScraper {
     ): Boolean {
         if (parsedItemsCount == 0) return false
         if (initials != null) {
-            val pagObj = initials.optJSONObject("pagination")
-                ?: initials.optJSONObject("paginationProps")
-                ?: initials.optJSONObject("pagesCategoryComponent")?.optJSONObject("paginationProps")
+            val pagObj = initials.optJSONObject("paginationComponent")
                 ?: initials.optJSONObject("layoutPage")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("pagesCategoryComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("trendingVideoSectionComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("pagination")
+                ?: initials.optJSONObject("paginationProps")
             if (pagObj != null) {
-                val maxPages = pagObj.optInt("maxPages", -1).takeIf { it > 0 }
+                val maxPages = pagObj.optInt("lastPageNumber", -1).takeIf { it > 0 }
+                    ?: pagObj.optInt("maxPages", -1).takeIf { it > 0 }
                     ?: pagObj.optInt("maxPage", -1).takeIf { it > 0 }
                     ?: pagObj.optInt("lastPage", -1).takeIf { it > 0 }
                 if (maxPages != null) return currentPage < maxPages
@@ -1629,6 +1713,7 @@ object XhamsterCatalogScraper {
             obj.optInt("videosCount", -1),
             obj.optInt("videoCount", -1),
             obj.optInt("videos", -1),
+            obj.optInt("count", -1),
             obj.optJSONObject("counters")?.optInt("videos", -1) ?: -1
         ).firstOrNull { it > 0 }
         if (countInt != null) return "$countInt videos"

@@ -137,84 +137,40 @@ fun CatalogFeedScreen(
 
     // Scroll position persistence for browse grid (keyed per catalog type)
     val browseScrollKey = remember(catalogType) { "catalog_feed_${catalogType.name}" }
-    val initialBrowseScroll = remember(browseScrollKey) { viewModel.getScrollPosition(browseScrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialBrowseScroll.first,
-        initialFirstVisibleItemScrollOffset = initialBrowseScroll.second
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = browseScrollKey,
+        viewModel = viewModel,
+        itemCount = scenes.size,
+        isLoading = isLoading || isSexMexSearchActive
     )
-
-    LaunchedEffect(gridState, browseScrollKey, scenes.isNotEmpty(), isLoading, isSexMexSearchActive) {
-        if (scenes.isNotEmpty() && !isLoading && !isSexMexSearchActive) {
-            snapshotFlow {
-                val idx = gridState.firstVisibleItemIndex
-                val off = if (gridState.isScrollInProgress) {
-                    (gridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    gridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(browseScrollKey, index, offset)
-            }
-        }
-    }
 
     // Scroll position persistence for SexMex search results & actors strip
     val searchGridScrollKey = "sexmex_search_grid"
     val searchActorsScrollKey = "sexmex_search_actors_row"
-    val initialSearchGridScroll = remember { viewModel.getScrollPosition(searchGridScrollKey) }
-    val initialSearchActorsScroll = remember { viewModel.getScrollPosition(searchActorsScrollKey) }
-    val searchGridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialSearchGridScroll.first,
-        initialFirstVisibleItemScrollOffset = initialSearchGridScroll.second
-    )
-    val searchActorRowState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialSearchActorsScroll.first,
-        initialFirstVisibleItemScrollOffset = initialSearchActorsScroll.second
-    )
-
-    var lastObservedSearchQuery by rememberSaveable { mutableStateOf(sexMexSearchExecutedQuery) }
-    LaunchedEffect(sexMexSearchExecutedQuery) {
-        if (sexMexSearchExecutedQuery.isNotBlank() &&
-            !sexMexSearchExecutedQuery.equals(lastObservedSearchQuery, ignoreCase = true)
-        ) {
-            lastObservedSearchQuery = sexMexSearchExecutedQuery
-            activeOverlayCardId = null
-            runCatching { searchGridState.scrollToItem(0, 0) }
-            runCatching { searchActorRowState.scrollToItem(0, 0) }
-        }
+    val normalizedExecutedQuery = remember(sexMexSearchExecutedQuery) {
+        sexMexSearchExecutedQuery.trim().lowercase()
     }
-
     val hasAnySearchResults = sexMexSearchActors.isNotEmpty() || sexMexSearchScenes.isNotEmpty()
-    LaunchedEffect(searchGridState, isSexMexSearchActive, hasAnySearchResults, isSexMexSearching) {
-        if (isSexMexSearchActive && hasAnySearchResults && !isSexMexSearching) {
-            snapshotFlow {
-                val idx = searchGridState.firstVisibleItemIndex
-                val off = if (searchGridState.isScrollInProgress) {
-                    (searchGridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    searchGridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(searchGridScrollKey, index, offset)
-            }
-        }
-    }
+    val searchGridItemCount = sexMexSearchScenes.size + if (sexMexSearchActors.isNotEmpty()) 1 else 0
 
-    LaunchedEffect(searchActorRowState, isSexMexSearchActive, sexMexSearchActors.isNotEmpty(), isSexMexSearching) {
-        if (isSexMexSearchActive && sexMexSearchActors.isNotEmpty() && !isSexMexSearching) {
-            snapshotFlow {
-                val idx = searchActorRowState.firstVisibleItemIndex
-                val off = if (searchActorRowState.isScrollInProgress) {
-                    (searchActorRowState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    searchActorRowState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(searchActorsScrollKey, index, offset)
-            }
+    val searchGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = searchGridScrollKey,
+        viewModel = viewModel,
+        itemCount = if (hasAnySearchResults) searchGridItemCount.coerceAtLeast(1) else 0,
+        isLoading = isSexMexSearching || !isSexMexSearchActive,
+        resetKey = normalizedExecutedQuery
+    )
+    val searchActorRowState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = searchActorsScrollKey,
+        viewModel = viewModel,
+        itemCount = sexMexSearchActors.size,
+        isLoading = isSexMexSearching || !isSexMexSearchActive,
+        resetKey = normalizedExecutedQuery
+    )
+
+    LaunchedEffect(normalizedExecutedQuery) {
+        if (normalizedExecutedQuery.isNotBlank()) {
+            activeOverlayCardId = null
         }
     }
 

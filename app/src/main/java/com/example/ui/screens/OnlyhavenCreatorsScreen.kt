@@ -26,6 +26,7 @@ import com.example.ui.components.AppLottieLoadingAnimation
 import com.example.ui.components.OnlyhavenModelCard
 import com.example.ui.components.OnlyhavenSortBottomSheet
 import com.example.ui.components.ScrollToTopButton
+import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.SearchableTophead
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -59,51 +60,15 @@ fun OnlyhavenCreatorsScreen(
     var isManualRefreshing by remember { mutableStateOf(false) }
 
     val scrollKey = "onlyhaven_creators_full"
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = creators.size,
+        isLoading = isLoading,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = currentSort
     )
     val pullToRefreshState = rememberPullToRefreshState()
-
-    LaunchedEffect(gridState, scrollKey) {
-        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (creators.isNotEmpty()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-            }
-    }
-
-    var previousQuery by rememberSaveable { mutableStateOf(searchQuery) }
-    var previousSort by rememberSaveable { mutableStateOf(currentSort.name) }
-    var needsScrollToTop by remember { mutableStateOf(false) }
-
-    LaunchedEffect(searchQuery) {
-        if (previousQuery != searchQuery) {
-            previousQuery = searchQuery
-            needsScrollToTop = true
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            gridState.scrollToItem(0, 0)
-        }
-    }
-
-    LaunchedEffect(currentSort) {
-        if (previousSort != currentSort.name) {
-            previousSort = currentSort.name
-            needsScrollToTop = true
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            gridState.scrollToItem(0, 0)
-        }
-    }
-
-    LaunchedEffect(creators) {
-        if (needsScrollToTop && creators.isNotEmpty()) {
-            gridState.scrollToItem(0, 0)
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            needsScrollToTop = false
-        }
-    }
 
     LaunchedEffect(Unit) {
         if (creators.isEmpty() && !isLoading) {
@@ -299,7 +264,7 @@ fun OnlyhavenCreatorsScreen(
             ScrollToTopButton(
                 visible = showScrollToTop,
                 onClick = {
-                    coroutineScope.launch { gridState.animateScrollToItem(0) }
+                    coroutineScope.launch { gridState.scrollToTopAndReset(scrollKey, viewModel) }
                 },
                 modifier = Modifier.align(Alignment.BottomEnd),
                 size = 42.dp,

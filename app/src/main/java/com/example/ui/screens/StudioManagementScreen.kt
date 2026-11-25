@@ -87,61 +87,28 @@ fun StudioManagementScreen(
         }
     }
 
-    val scrollKey = "management_studios"
-    val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus()
-        }
-    }
-
-    // Only record global scroll position when user is actively browsing (not during temporary search filtering)
-    LaunchedEffect(listState, searchQuery) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (searchQuery.isBlank()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-            }
-    }
-
-    // Reset scroll smoothly when sorting changes
-    var previousSort by rememberSaveable { mutableStateOf(sortOption.name) }
-    LaunchedEffect(sortOption) {
-        if (previousSort != sortOption.name) {
-            previousSort = sortOption.name
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            listState.scrollToItem(0)
-        }
-    }
-
-    // Reset scroll to top during search, restore original saved position when search is cleared
-    var previousSearchQuery by rememberSaveable { mutableStateOf(searchQuery) }
-    LaunchedEffect(searchQuery) {
-        if (previousSearchQuery != searchQuery) {
-            val wasSearching = previousSearchQuery.isNotBlank()
-            previousSearchQuery = searchQuery
-            if (searchQuery.isNotEmpty()) {
-                listState.scrollToItem(0)
-            } else if (wasSearching) {
-                val saved = viewModel.getScrollPosition(scrollKey)
-                listState.scrollToItem(saved.first, saved.second)
-            }
-        }
-    }
-
     val sortedStudios = remember(studios, sortOption) {
         when (sortOption) {
             ManagementSortOption.NAME_AZ -> studios.sortedBy { it.name.lowercase() }
             ManagementSortOption.NAME_ZA -> studios.sortedByDescending { it.name.lowercase() }
             ManagementSortOption.NEWEST -> studios.sortedByDescending { it.createdAt }
             ManagementSortOption.OLDEST -> studios.sortedBy { it.createdAt }
+        }
+    }
+
+    val scrollKey = "studio_management_list"
+    val listState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = sortedStudios.size,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = sortOption
+    )
+
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus()
         }
     }
 

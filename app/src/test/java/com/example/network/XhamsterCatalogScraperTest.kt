@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class XhamsterCatalogScraperTest {
 
     @Test
@@ -45,23 +45,23 @@ class XhamsterCatalogScraperTest {
 
         // All 4 qualities + pagination >= 2 across Creators and Channels
         assertEquals(
-            "https://xhamster.com/creators/sweetie-fox/2?quality=720p",
+            "https://xhamster.com/creators/sweetie-fox/hd/2",
             XhamsterCatalogScraper.buildProfilePageUrl(creatorBase, XhamsterProfileSort.TRENDING, XhamsterQualityFilter.Q720P, 2)
         )
         assertEquals(
-            "https://xhamster.com/creators/sweetie-fox/newest/3?quality=1080p",
+            "https://xhamster.com/creators/sweetie-fox/hd/newest/3?quality=1080p",
             XhamsterCatalogScraper.buildProfilePageUrl(creatorBase, XhamsterProfileSort.NEWEST, XhamsterQualityFilter.Q1080P, 3)
         )
         assertEquals(
-            "https://xhamster.com/channels/brazzers/best/4?quality=2160p",
+            "https://xhamster.com/channels/brazzers/4k/best/4",
             XhamsterCatalogScraper.buildProfilePageUrl(channelBase, XhamsterProfileSort.BEST_VIDEOS, XhamsterQualityFilter.Q2160P, 4)
         )
 
-        // Normalizes dirty input URLs containing previous sort/query/page segments
+        // Normalizes dirty input URLs containing previous quality/sort/query/page segments
         assertEquals(
-            "https://xhamster.com/pornstars/eva-elfie/most-viewed/2?quality=1080p",
+            "https://xhamster.com/pornstars/eva-elfie/hd/most-viewed/2?quality=1080p",
             XhamsterCatalogScraper.buildProfilePageUrl(
-                "https://www.xhamster.com/pornstars/eva-elfie/newest/5?quality=720p#top",
+                "https://www.xhamster.com/pornstars/eva-elfie/hd/newest/5?quality=720p#top",
                 XhamsterProfileSort.VIEWS,
                 XhamsterQualityFilter.Q1080P,
                 2
@@ -279,5 +279,275 @@ class XhamsterCatalogScraperTest {
         assertEquals("XHAMSTER_MODEL:channels_brazzers", restored[1].id)
         assertEquals("Channel", restored[1].badgeType)
         assertEquals(2, decoded.totalItemCount)
+    }
+
+    @Test
+    fun `parseAutocompleteJson handles live xHamster suggestModel payload and skips tag subqueries`() {
+        val liveSuggestPayload = """
+            [
+              {
+                "modelName": "suggestModel",
+                "text": "<b>Eva</b> Elfie",
+                "orientation": "straight",
+                "type": 3,
+                "type2": "pornstar",
+                "plainText": "Eva Elfie",
+                "link": "https://xhamster.com/pornstars/eva-elfie",
+                "count": 194,
+                "avatar": "https://ic-tt-nss.xhcdn.com/a/eva.png"
+              },
+              {
+                "modelName": "suggestModel",
+                "text": "<b>Eva</b> Keks",
+                "orientation": "straight",
+                "type": 3,
+                "type2": "creator",
+                "plainText": "Eva Keks",
+                "link": "https://xhamster.com/creators/eva-keks",
+                "count": 278,
+                "avatar": "https://ic-tt-nss.xhcdn.com/a/keks.jpg"
+              },
+              {
+                "modelName": "suggestModel",
+                "text": "<b>Brazzers</b>",
+                "orientation": "straight",
+                "type": 2,
+                "type2": "channel",
+                "plainText": "Brazzers",
+                "link": "https://xhamster.com/channels/brazzers",
+                "count": 7152,
+                "avatar": "https://thumb-v-nss.xhcdn.com/site/brazzers.jpg"
+              },
+              {
+                "modelName": "suggestModel",
+                "text": "<b>Eva</b> Elfie Anal",
+                "orientation": null,
+                "type": 7,
+                "type2": "exactPornstar",
+                "plainText": "Eva Elfie Anal",
+                "link": "https://xhamster.com/pornstars/eva-elfie?tag=anal",
+                "count": 0
+              },
+              {
+                "modelName": "suggestModel",
+                "text": "<b>Brazzers</b> MILF",
+                "orientation": null,
+                "type": 6,
+                "type2": "exactChannel",
+                "plainText": "Brazzers MILF",
+                "link": "https://xhamster.com/channels/brazzers?tag=milf",
+                "count": 0
+              },
+              {
+                "modelName": "suggestModel",
+                "text": "Eva XXX",
+                "type": 9,
+                "type2": "search",
+                "plainText": "Eva XXX",
+                "link": "https://xhamster.com/search/eva+xxx"
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = XhamsterCatalogScraper.parseAutocompleteJson(liveSuggestPayload)
+        assertEquals(3, parsed.size)
+
+        val eva = parsed.first { it.profileUrl == "https://xhamster.com/pornstars/eva-elfie" }
+        assertEquals("Eva Elfie", eva.name)
+        assertEquals("Pornstar", eva.badgeType)
+        assertEquals("194 videos", eva.videosCount)
+        assertEquals("https://ic-tt-nss.xhcdn.com/a/eva.png", eva.avatarUrl)
+
+        val keks = parsed.first { it.profileUrl == "https://xhamster.com/creators/eva-keks" }
+        assertEquals("Eva Keks", keks.name)
+        assertEquals("Creator", keks.badgeType)
+        assertEquals("278 videos", keks.videosCount)
+
+        val brazzers = parsed.first { it.profileUrl == "https://xhamster.com/channels/brazzers" }
+        assertEquals("Brazzers", brazzers.name)
+        assertEquals("Channel", brazzers.badgeType)
+        assertEquals("7152 videos", brazzers.videosCount)
+    }
+
+    @Test
+    fun `parseEntitiesFromHtml extracts window initials searchVideoSuggestions creators`() {
+        val html = """
+            <!doctype html>
+            <html><body><script>
+            window.initials = {
+              "searchVideoSuggestions": {
+                "creators": [
+                  {
+                    "type": "pornstar",
+                    "name": "Iva Zan (Eva)",
+                    "logo": "https://ic-tt-nss.xhcdn.com/a/iva.jpg",
+                    "link": "https://xhamster.com/pornstars/iva-zan",
+                    "subscribersCount": 4163
+                  }
+                ]
+              }
+            };
+            </script></body></html>
+        """.trimIndent()
+
+        val parsed = XhamsterCatalogScraper.parseEntitiesFromHtml(html, "eva")
+        assertEquals(1, parsed.size)
+        assertEquals("Iva Zan (Eva)", parsed[0].name)
+        assertEquals("https://xhamster.com/pornstars/iva-zan", parsed[0].profileUrl)
+        assertEquals("https://ic-tt-nss.xhcdn.com/a/iva.jpg", parsed[0].avatarUrl)
+        assertEquals("4.2K subs", parsed[0].subscribers)
+    }
+
+    @Test
+    fun `parseProfileFeedFromHtml skips creator shorts merges newest and trending videos and reads paginationComponent lastPageNumber`() {
+        val creatorHtml = """
+            <!doctype html>
+            <html>
+            <body>
+            <script>
+            window.initials = {
+              "momentsListComponent": {
+                "videoThumbProps": [
+                  {
+                    "id": "short1",
+                    "title": "Vertical Short Clip",
+                    "pageURL": "https://xhamster.com/shorts/vertical-short-clip-short1",
+                    "thumbURL": "https://thumb-p1.xhcdn.com/short1.jpg"
+                  }
+                ]
+              },
+              "newestVideoSectionComponent": {
+                "videoListProps": {
+                  "videoThumbProps": [
+                    {
+                      "id": "vid1",
+                      "title": "Newest Creator Full Video",
+                      "pageURL": "https://xhamster.com/videos/newest-creator-full-video-vid1",
+                      "thumbURL": "https://thumb-p1.xhcdn.com/vid1.jpg",
+                      "duration": 640,
+                      "isHD": true
+                    }
+                  ]
+                }
+              },
+              "trendingVideoSectionComponent": {
+                "videoListProps": {
+                  "videoThumbProps": [
+                    {
+                      "id": "vid1",
+                      "title": "Newest Creator Full Video",
+                      "pageURL": "https://xhamster.com/videos/newest-creator-full-video-vid1",
+                      "thumbURL": "https://thumb-p1.xhcdn.com/vid1.jpg",
+                      "duration": 640,
+                      "isHD": true
+                    },
+                    {
+                      "id": "vid2",
+                      "title": "Trending Creator Full Video",
+                      "pageURL": "https://xhamster.com/videos/trending-creator-full-video-vid2",
+                      "thumbURL": "https://thumb-p1.xhcdn.com/vid2.jpg",
+                      "duration": 1220,
+                      "isUHD": true
+                    }
+                  ]
+                }
+              },
+              "paginationComponent": {
+                "currentPageNumber": 1,
+                "lastPageNumber": 7
+              }
+            };
+            </script>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val page1 = XhamsterCatalogScraper.parseProfileFeedFromHtml(
+            html = creatorHtml,
+            fallbackName = "Sweetie Fox",
+            canonicalProfileUrl = "https://xhamster.com/creators/sweetie-fox",
+            currentPage = 1
+        )
+        assertEquals(2, page1.items.size)
+        assertEquals("vid1", page1.items[0].id)
+        assertEquals("vid2", page1.items[1].id)
+        assertFalse(page1.items.any { it.videoUrl.contains("/shorts/") })
+        assertTrue(page1.hasNextPage)
+
+        val page7 = XhamsterCatalogScraper.parseProfileFeedFromHtml(
+            html = creatorHtml,
+            fallbackName = "Sweetie Fox",
+            canonicalProfileUrl = "https://xhamster.com/creators/sweetie-fox",
+            currentPage = 7
+        )
+        assertFalse(page7.hasNextPage)
+    }
+
+    @Test
+    fun `pornhub v1 search autocomplete parses ranks and orders main search bar matches cleanly`() {
+        val miaJson = """
+            {
+              "queries": ["Mia Khalifa", "Mia Malkova"],
+              "models": [
+                {"slug": "miulio", "name": "miulio", "rank": 0, "id": 1},
+                {"slug": "mia-maripolla", "name": "Mia Maripolla", "rank": 2, "id": 2}
+              ],
+              "pornstars": [
+                {"slug": "mia-malkova", "name": "Mia Malkova", "rank": 15, "id": 3},
+                {"slug": "mia-khalifa", "name": "Mia Khalifa", "rank": 8, "id": 4}
+              ],
+              "channels": [
+                {"slug": "mia-isabella", "name": "Mia Isabella", "rank": 1517, "id": 5},
+                {"slug": "HeyMilf", "name": "Hey Milf", "rank": 86, "id": 6}
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = PornhubScraper.parseSearchSuggestionsJson(miaJson)
+        val ordered = PornhubScraper.orderAutocompletePerformers(parsed.performerItems, "mia")
+        assertTrue(ordered.isNotEmpty())
+        assertEquals("Mia Khalifa", ordered[0].name)
+        assertEquals("#8", ordered[0].rank)
+        assertEquals("Mia Malkova", ordered[1].name)
+        assertFalse(ordered.any { it.name == "Hey Milf" })
+
+        val brazzersJson = """
+            {
+              "models": [
+                {"slug": "juan-brazzers", "name": "Juan Brazzers", "rank": 0}
+              ],
+              "channels": [
+                {"slug": "Brazzers", "name": "Brazzers", "rank": 1},
+                {"slug": "the-abella-show", "name": "The Abella Show", "rank": 904}
+              ]
+            }
+        """.trimIndent()
+        val orderedBrazzers = PornhubScraper.orderAutocompletePerformers(
+            PornhubScraper.parseSearchSuggestionsJson(brazzersJson).performerItems,
+            "brazzers"
+        )
+        assertEquals("Brazzers", orderedBrazzers.first().name)
+        assertEquals("Channel", orderedBrazzers.first().badgeType)
+        assertFalse(orderedBrazzers.any { it.name == "The Abella Show" })
+    }
+
+    @Test
+    fun `xhamster html fallback excludes unrelated sidebar channels and result-count titles`() {
+        val html = """
+            <!doctype html>
+            <html><body>
+            <aside><a href="/channels/mature">Mature</a><a href="/channels/milf">MILF</a></aside>
+            <main>
+              <a href="/channels/search-celebrity-hd">Lana Porn Videos 3213 Results</a>
+              <a href="/pornstars/lana-rhoades" title="Lana Rhoades">Lana Rhoades</a>
+              <a href="/channels/hentai">Hentai</a>
+            </main>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = XhamsterCatalogScraper.parseEntitiesFromHtml(html, "lana")
+        assertEquals(1, parsed.size)
+        assertEquals("Lana Rhoades", parsed[0].name)
+        assertEquals("https://xhamster.com/pornstars/lana-rhoades", parsed[0].profileUrl)
     }
 }

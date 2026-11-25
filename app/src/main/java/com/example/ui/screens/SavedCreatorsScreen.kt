@@ -45,6 +45,7 @@ import com.example.ui.components.OnlyhavenMediaGridItem
 import com.example.ui.components.OnlyhavenModelCard
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
+import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -81,16 +82,7 @@ fun SavedCreatorsScreen(
     val savedKeys by viewModel.savedCreatorKeys.collectAsStateWithLifecycle()
     val savedPosts by viewModel.savedOnlyhavenPosts.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
-    val modelsGridState = rememberLazyGridState()
-    val imagesGridState = rememberLazyGridState()
-    val videosGridState = rememberLazyGridState()
-
     var selectedTab by remember { mutableStateOf(SavedTab.MODELS) }
-    val currentGridState = when (selectedTab) {
-        SavedTab.MODELS -> modelsGridState
-        SavedTab.IMAGES -> imagesGridState
-        SavedTab.VIDEOS -> videosGridState
-    }
     val sortOption by viewModel.savedSortOption.collectAsStateWithLifecycle()
     var showSortMenu by remember { mutableStateOf(false) }
 
@@ -114,6 +106,35 @@ fun SavedCreatorsScreen(
         savedPosts.filter { post ->
             post.mediaItem.kind == "video" || post.mediaItem.postAttachments.any { it.kind == "video" }
         }
+    }
+
+    val modelsGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = "onlyhaven_saved_models_grid",
+        viewModel = viewModel,
+        itemCount = savedCreators.size,
+        resetKey = sortOption
+    )
+    val imagesGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = "onlyhaven_saved_images_grid",
+        viewModel = viewModel,
+        itemCount = savedImages.size,
+        resetKey = sortOption
+    )
+    val videosGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = "onlyhaven_saved_videos_grid",
+        viewModel = viewModel,
+        itemCount = savedVideos.size,
+        resetKey = sortOption
+    )
+    val currentGridState = when (selectedTab) {
+        SavedTab.MODELS -> modelsGridState
+        SavedTab.IMAGES -> imagesGridState
+        SavedTab.VIDEOS -> videosGridState
+    }
+    val currentScrollKey = when (selectedTab) {
+        SavedTab.MODELS -> "onlyhaven_saved_models_grid"
+        SavedTab.IMAGES -> "onlyhaven_saved_images_grid"
+        SavedTab.VIDEOS -> "onlyhaven_saved_videos_grid"
     }
 
     // Sort Models
@@ -396,7 +417,7 @@ fun SavedCreatorsScreen(
                 visible = showScrollToTop,
                 onClick = {
                     coroutineScope.launch {
-                        currentGridState.animateScrollToItem(0)
+                        currentGridState.scrollToTopAndReset(currentScrollKey, viewModel)
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomEnd),

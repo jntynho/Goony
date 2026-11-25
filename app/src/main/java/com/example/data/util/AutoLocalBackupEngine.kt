@@ -781,6 +781,7 @@ object AutoLocalBackupEngine {
                 javHideCompilations = prefs.getBoolean("jav_hide_compilations", false),
                 javHideVr = prefs.getBoolean("jav_hide_vr", false),
                 actorManagementSort = prefs.getString("actor_mgmt_sort", "NAME_AZ") ?: "NAME_AZ",
+                actorManagementJavOnly = prefs.getBoolean("actor_mgmt_jav_only", false),
                 studioManagementSort = prefs.getString("studio_mgmt_sort", "NAME_AZ") ?: "NAME_AZ",
                 actorSceneSortMode = prefs.getString("actor_scene_sort", "RELEASE_DATE") ?: "RELEASE_DATE",
                 studioSceneSortMode = prefs.getString("studio_scene_sort", "RELEASE_DATE") ?: "RELEASE_DATE",

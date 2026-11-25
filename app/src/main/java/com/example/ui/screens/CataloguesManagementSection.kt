@@ -265,7 +265,11 @@ fun CataloguesManagementSection(
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = "settings_catalogues_list",
+        viewModel = viewModel,
+        itemCount = catalogList.size
+    )
     val currentSettingsUpdated by rememberUpdatedState(currentSettings)
     val disabledSet = remember(currentSettings.disabledCatalogIds) {
         currentSettings.disabledCatalogIds.toSet()
@@ -426,7 +430,11 @@ fun CataloguesManagementSection(
 
     var selectedStudioForLogoDialog by remember { mutableStateOf<CustomizableCatalogStudio?>(null) }
     val landscapeSectionBringIntoView = remember { BringIntoViewRequester() }
-    val studioLogoListState = rememberLazyListState()
+    val studioLogoListState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = "settings_studio_logos_list",
+        viewModel = viewModel,
+        itemCount = customizableStudios.size
+    )
     val studioBatchSize = 6
     var loadedStudioCount by remember {
         mutableIntStateOf(minOf(studioBatchSize, customizableStudios.size.coerceAtLeast(studioBatchSize)))
@@ -594,10 +602,15 @@ fun CataloguesManagementSection(
         // Allow the reorderable catalogues card height to extend slightly past the middle of the screen (~62% max)
         val maxCardHeight = maxHeight * 0.62f
 
+        val pageScrollState = com.example.ui.components.rememberRestorableScrollState(
+            scrollKey = "settings_catalogues_page_scroll",
+            viewModel = viewModel
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState(), enabled = draggedItemKey == null)
+                .verticalScroll(pageScrollState, enabled = draggedItemKey == null)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {

@@ -88,6 +88,7 @@ import com.example.ui.components.ScrollToTopButton
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.SkeletonCard
 import com.example.ui.components.cardEdgeEffect
+import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.staggeredActionEntrance
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
@@ -155,20 +156,14 @@ fun ChaturbateScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     val scrollKey = remember(currentGender) { "chaturbate_feed_${currentGender.name}" }
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = rooms.size,
+        isLoading = isLoading,
+        isSearchActive = currentSearchQuery.isNotBlank(),
+        resetKey = currentSortMode
     )
-
-    LaunchedEffect(gridState, scrollKey) {
-        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (rooms.isNotEmpty()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-            }
-    }
 
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
@@ -191,14 +186,11 @@ fun ChaturbateScreen(
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     var activeBioModalRoom by remember { mutableStateOf<ChaturbateRoomItem?>(null) }
     val activeLiveRoom by viewModel.activeChaturbateLiveRoom.collectAsStateWithLifecycle()
-    val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
-    var lastHandledScrollTrigger by remember { mutableIntStateOf(scrollToTopTrigger) }
 
-    LaunchedEffect(scrollToTopTrigger) {
-        if (scrollToTopTrigger != lastHandledScrollTrigger) {
-            lastHandledScrollTrigger = scrollToTopTrigger
-            if (rooms.isNotEmpty()) {
-                gridState.animateScrollToItem(0)
+    LaunchedEffect(Unit) {
+        viewModel.scrollToTopEvents.collect { targetTab ->
+            if (targetTab == "live" && rooms.isNotEmpty()) {
+                gridState.scrollToTopAndReset(scrollKey, viewModel)
             }
         }
     }
@@ -214,18 +206,8 @@ fun ChaturbateScreen(
         viewModel.loadChaturbateRooms()
     }
 
-    var lastGender by remember { mutableStateOf(currentGender) }
-    var lastQuery by remember { mutableStateOf(currentSearchQuery) }
-    var lastSort by remember { mutableStateOf(currentSortMode) }
     LaunchedEffect(currentGender, currentSearchQuery, currentSortMode) {
-        if (lastGender != currentGender || lastQuery != currentSearchQuery || lastSort != currentSortMode) {
-            lastGender = currentGender
-            lastQuery = currentSearchQuery
-            lastSort = currentSortMode
-            activeOverlayCardId = null
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            gridState.scrollToItem(0, 0)
-        }
+        activeOverlayCardId = null
     }
 
     // Stop inline video when scrolled off-screen or when another card overlay opens
@@ -382,6 +364,7 @@ fun ChaturbateScreen(
 
             ChaturbateSubViewKey.SAVED_MODELS -> {
                 ChaturbateSavedModelsView(
+                    viewModel = viewModel,
                     savedModels = savedModels,
                     savedUsernames = savedUsernames,
                     isCheckingSavedStatus = isCheckingSavedStatus,
@@ -680,6 +663,7 @@ fun ChaturbateScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChaturbateSavedModelsView(
+    viewModel: MainViewModel,
     savedModels: List<ChaturbateRoomItem>,
     savedUsernames: Set<String>,
     isCheckingSavedStatus: Boolean,
@@ -698,15 +682,7 @@ private fun ChaturbateSavedModelsView(
         onAutoRefreshIfStale()
     }
 
-    val allGridState = rememberLazyGridState()
-    val liveGridState = rememberLazyGridState()
-
     var selectedTab by remember { mutableStateOf(ChaturbateSavedTab.ALL_MODELS) }
-    val currentGridState = when (selectedTab) {
-        ChaturbateSavedTab.ALL_MODELS -> allGridState
-        ChaturbateSavedTab.LIVE_MODELS -> liveGridState
-    }
-
     var sortOption by remember { mutableStateOf(ChaturbateSavedSortOption.LIVE_FIRST) }
     var showSortMenu by remember { mutableStateOf(false) }
 
@@ -730,6 +706,24 @@ private fun ChaturbateSavedModelsView(
 
     val liveModels = remember(sortedModels) {
         sortedModels.filter { it.isOnline }
+    }
+
+    val allGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = "chaturbate_saved_all_grid",
+        viewModel = viewModel,
+        itemCount = sortedModels.size,
+        resetKey = sortOption
+    )
+    val liveGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = "chaturbate_saved_live_grid",
+        viewModel = viewModel,
+        itemCount = liveModels.size,
+        resetKey = sortOption
+    )
+
+    val currentGridState = when (selectedTab) {
+        ChaturbateSavedTab.ALL_MODELS -> allGridState
+        ChaturbateSavedTab.LIVE_MODELS -> liveGridState
     }
 
     val isLight = palette.name.equals("light", ignoreCase = true)
@@ -988,11 +982,16 @@ private fun ChaturbateSavedModelsView(
                 }
             }
 
+            val currentScrollKey = when (selectedTab) {
+                ChaturbateSavedTab.ALL_MODELS -> "chaturbate_saved_all_grid"
+                ChaturbateSavedTab.LIVE_MODELS -> "chaturbate_saved_live_grid"
+            }
+
             ScrollToTopButton(
                 visible = showScrollToTop,
                 onClick = {
                     coroutineScope.launch {
-                        currentGridState.animateScrollToItem(0)
+                        currentGridState.scrollToTopAndReset(currentScrollKey, viewModel)
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomEnd),

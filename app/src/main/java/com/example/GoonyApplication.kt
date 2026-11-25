@@ -22,6 +22,8 @@ class GoonyApplication : Application(), ImageLoaderFactory {
             runCatching {
                 SceneNotificationHelper.ensureChannelCreated(this)
                 NotificationSyncScheduler.ensurePeriodicSyncScheduled(this)
+                com.example.downloads.DownloadNotificationHelper.ensureChannelCreated(this)
+                com.example.downloads.DownloadQueueController.recoverInterruptedDownloadsOnLaunch(this)
             }
         }.start()
     }

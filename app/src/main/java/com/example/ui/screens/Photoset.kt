@@ -5,7 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -33,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -90,8 +94,14 @@ fun PhotosetScreen(
     val palette = LocalVaultPalette.current
     val isBetaTest = LocalBetaTestPrivacy.current
 
-    var activePreviewIndex by rememberSaveable { mutableStateOf(initialPreviewIndex) }
-    val staggeredGridState = rememberLazyStaggeredGridState()
+    val firstThumbKey = items.firstOrNull()?.thumbnailUrl.orEmpty()
+    var activePreviewIndex by rememberSaveable(title, firstThumbKey) { mutableStateOf(initialPreviewIndex) }
+    val staggeredGridState = com.example.ui.components.rememberRestorableLazyStaggeredGridState(
+        scrollKey = "photoset_grid_${title.hashCode()}_${firstThumbKey.hashCode()}",
+        viewModel = viewModel,
+        itemCount = items.size
+    )
+    val sharedShimmerBrush = com.example.ui.components.rememberPhotosetShimmerBrush()
 
     BackHandler {
         if (activePreviewIndex != null) {
@@ -184,7 +194,7 @@ fun PhotosetScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = appIcon(AppIconRole.CAROUSEL),
+                                    imageVector = appIcon(AppIconRole.GALLERY),
                                     contentDescription = "Total Photos",
                                     tint = palette.textPrimary,
                                     modifier = Modifier.size(14.dp)
@@ -239,6 +249,7 @@ fun PhotosetScreen(
                             item = item,
                             index = index,
                             isBetaTest = isBetaTest,
+                            shimmerBrush = sharedShimmerBrush,
                             onClick = {
                                 activePreviewIndex = index
                             }
@@ -251,21 +262,23 @@ fun PhotosetScreen(
         // Full-Screen HD Preview Overlay
         AnimatedVisibility(
             visible = activePreviewIndex != null && items.isNotEmpty(),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(50f)
         ) {
             val startIdx = (activePreviewIndex ?: 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
-            PhotosetPreviewOverlay(
-                viewModel = viewModel,
-                items = items,
-                femalePerformers = femalePerformers,
-                isJavStash = isJavStash,
-                initialIndex = startIdx,
-                onClose = { activePreviewIndex = null }
-            )
+            key(startIdx) {
+                PhotosetPreviewOverlay(
+                    viewModel = viewModel,
+                    items = items,
+                    femalePerformers = femalePerformers,
+                    isJavStash = isJavStash,
+                    initialIndex = startIdx,
+                    onClose = { activePreviewIndex = null }
+                )
+            }
         }
     }
 }
@@ -275,6 +288,7 @@ private fun PhotosetMasonryCard(
     item: ViperPhotosetItem,
     index: Int,
     isBetaTest: Boolean,
+    shimmerBrush: Brush,
     onClick: () -> Unit
 ) {
     val thumbUrl = remember(item.thumbnailUrl) {
@@ -289,8 +303,28 @@ private fun PhotosetMasonryCard(
         }
     }
 
+    val cachedRatio = remember(thumbUrl) {
+        com.example.ui.components.PhotosetAspectRatioCache.get(thumbUrl)
+    }
     var isLoaded by remember(thumbUrl) { mutableStateOf(false) }
-    var aspectRatio by remember(thumbUrl) { mutableStateOf<Float?>(null) }
+    var wasInstantMemoryHit by remember(thumbUrl) { mutableStateOf(cachedRatio != null) }
+    var resolvedRatio by remember(thumbUrl) { mutableStateOf(cachedRatio) }
+    var animateRatioChange by remember(thumbUrl) { mutableStateOf(false) }
+
+    val targetRatio = resolvedRatio ?: placeholderRatio
+    val smoothAspectRatio by animateFloatAsState(
+        targetValue = targetRatio,
+        animationSpec = if (animateRatioChange) {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 240f,
+                visibilityThreshold = 0.002f
+            )
+        } else {
+            snap()
+        },
+        label = "photoset_adaptive_ratio_$index"
+    )
 
     com.example.ui.components.PhotosetEditorialCard(
         imageUrl = thumbUrl,
@@ -298,12 +332,22 @@ private fun PhotosetMasonryCard(
         contentDescription = "Photo ${index + 1}",
         isBetaTest = isBetaTest,
         isLoaded = isLoaded,
+        instantReveal = wasInstantMemoryHit,
+        shimmerBrush = shimmerBrush,
         onImageSuccess = { state ->
+            if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                wasInstantMemoryHit = true
+            }
             val drawable = state.result.drawable
             val w = drawable.intrinsicWidth
             val h = drawable.intrinsicHeight
             if (w > 0 && h > 0) {
-                aspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.2f)
+                val decodedRatio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.2f)
+                com.example.ui.components.PhotosetAspectRatioCache.put(thumbUrl, decodedRatio)
+                val previousRatio = resolvedRatio ?: placeholderRatio
+                val significantDelta = kotlin.math.abs(decodedRatio - previousRatio) > 0.03f
+                animateRatioChange = cachedRatio == null && !wasInstantMemoryHit && significantDelta
+                resolvedRatio = decodedRatio
             }
             isLoaded = true
         },
@@ -314,20 +358,14 @@ private fun PhotosetMasonryCard(
         imageModifier = Modifier.fillMaxSize(),
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(
-                animationSpec = tween(
-                    durationMillis = 360,
-                    easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-                )
-            )
-            .aspectRatio(aspectRatio ?: placeholderRatio)
+            .aspectRatio(smoothAspectRatio)
             .testTag("photoset_grid_item_$index")
     )
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun PhotosetPreviewOverlay(
+internal fun PhotosetPreviewOverlay(
     viewModel: MainViewModel,
     items: List<ViperPhotosetItem>,
     femalePerformers: List<StashPerformer>,

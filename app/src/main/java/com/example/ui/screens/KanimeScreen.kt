@@ -57,13 +57,16 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -237,18 +240,11 @@ fun KanimeScreen(
                 ) + fadeOut(tween(180))
             ) {
                 val verticalScrollKey = "kanime_catalogs_vertical"
-                val initialVertical = remember { viewModel.getScrollPosition(verticalScrollKey) }
-                val verticalListState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialVertical.first,
-                    initialFirstVisibleItemScrollOffset = initialVertical.second
+                val verticalListState = com.example.ui.components.rememberRestorableLazyListState(
+                    scrollKey = verticalScrollKey,
+                    viewModel = viewModel,
+                    itemCount = KanimeSortOrder.entries.size
                 )
-
-                LaunchedEffect(verticalListState) {
-                    snapshotFlow { verticalListState.firstVisibleItemIndex to verticalListState.firstVisibleItemScrollOffset }
-                        .collect { (index, offset) ->
-                            viewModel.saveScrollPosition(verticalScrollKey, index, offset)
-                        }
-                }
 
                 val pullRefreshState = rememberPullToRefreshState()
                 PullToRefreshBox(
@@ -320,25 +316,14 @@ fun KanimeScreen(
                     shrinkTowards = Alignment.Top
                 ) + fadeOut(tween(180))
             ) {
-                val searchScrollKey = remember(currentSearchQuery) {
-                    "kanime_search_grid_${currentSearchQuery.trim().lowercase()}"
-                }
-                val initialSearchScroll = remember(searchScrollKey) {
-                    viewModel.getScrollPosition(searchScrollKey)
-                }
-                val searchGridState = rememberLazyGridState(
-                    initialFirstVisibleItemIndex = initialSearchScroll.first,
-                    initialFirstVisibleItemScrollOffset = initialSearchScroll.second
+                val searchScrollKey = "kanime_search_grid"
+                val searchGridState = com.example.ui.components.rememberRestorableLazyGridState(
+                    scrollKey = searchScrollKey,
+                    viewModel = viewModel,
+                    itemCount = searchFeed.size,
+                    isLoading = isSearchLoading,
+                    resetKey = currentSearchQuery.trim().lowercase()
                 )
-
-                LaunchedEffect(searchGridState, searchScrollKey, isSearchLoading, searchFeed.isNotEmpty()) {
-                    if (!isSearchLoading && searchFeed.isNotEmpty()) {
-                        snapshotFlow { searchGridState.firstVisibleItemIndex to searchGridState.firstVisibleItemScrollOffset }
-                            .collect { (index, offset) ->
-                                viewModel.saveScrollPosition(searchScrollKey, index, offset)
-                            }
-                    }
-                }
 
                 val shouldLoadMoreSearch by remember(
                     searchGridState,
@@ -502,13 +487,47 @@ private fun KanimeCatalogCarouselSection(
         initialFirstVisibleItemIndex = initialScroll.first,
         initialFirstVisibleItemScrollOffset = initialScroll.second
     )
+    val latestOnSaveScroll by rememberUpdatedState(onSaveScroll)
+    val latestItemsSize by rememberUpdatedState(state.items.size)
+    val latestIsLoading by rememberUpdatedState(state.isLoading)
+    var restoredOrder by remember { mutableStateOf<KanimeSortOrder?>(null) }
 
-    LaunchedEffect(rowState, state.isLoading, state.items.isNotEmpty()) {
-        if (!state.isLoading && state.items.isNotEmpty()) {
-            snapshotFlow { rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset }
-                .collect { (index, offset) ->
-                    onSaveScroll(index, offset)
+    LaunchedEffect(order, state.items.isNotEmpty(), state.isLoading) {
+        if (restoredOrder != order && !state.isLoading && state.items.isNotEmpty()) {
+            val clampedIdx = initialScroll.first.coerceIn(0, state.items.lastIndex)
+            val clampedOff = if (clampedIdx == initialScroll.first) initialScroll.second.coerceAtLeast(0) else 0
+            if (rowState.firstVisibleItemIndex != clampedIdx ||
+                rowState.firstVisibleItemScrollOffset != clampedOff
+            ) {
+                runCatching { rowState.scrollToItem(clampedIdx, clampedOff) }
+            }
+            restoredOrder = order
+        }
+    }
+
+    LaunchedEffect(rowState, order, restoredOrder == order, state.isLoading, state.items.isNotEmpty()) {
+        if (restoredOrder == order && !state.isLoading && state.items.isNotEmpty()) {
+            snapshotFlow {
+                val idx = rowState.firstVisibleItemIndex
+                val off = if (rowState.isScrollInProgress) {
+                    (rowState.firstVisibleItemScrollOffset / 32) * 32
+                } else {
+                    rowState.firstVisibleItemScrollOffset
                 }
+                idx to off
+            }.distinctUntilChanged().collect { (index, offset) ->
+                if (!latestIsLoading && latestItemsSize > 0) {
+                    latestOnSaveScroll(index, offset)
+                }
+            }
+        }
+    }
+
+    DisposableEffect(order) {
+        onDispose {
+            if (restoredOrder == order && !latestIsLoading && latestItemsSize > 0) {
+                latestOnSaveScroll(rowState.firstVisibleItemIndex, rowState.firstVisibleItemScrollOffset)
+            }
         }
     }
 

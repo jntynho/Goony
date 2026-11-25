@@ -908,6 +908,7 @@ object CloudSyncSafetyEngine {
             javHideCompilations = if (primary.javHideCompilations != def.javHideCompilations) primary.javHideCompilations else secondary.javHideCompilations,
             javHideVr = if (primary.javHideVr != def.javHideVr) primary.javHideVr else secondary.javHideVr,
             actorManagementSort = pickStr(primary.actorManagementSort, secondary.actorManagementSort, def.actorManagementSort),
+            actorManagementJavOnly = if (primary.actorManagementJavOnly != def.actorManagementJavOnly) primary.actorManagementJavOnly else secondary.actorManagementJavOnly,
             studioManagementSort = pickStr(primary.studioManagementSort, secondary.studioManagementSort, def.studioManagementSort),
             actorSceneSortMode = pickStr(primary.actorSceneSortMode, secondary.actorSceneSortMode, def.actorSceneSortMode),
             studioSceneSortMode = pickStr(primary.studioSceneSortMode, secondary.studioSceneSortMode, def.studioSceneSortMode),

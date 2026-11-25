@@ -57,6 +57,7 @@ import com.example.ui.components.NavIconType
 import com.example.ui.components.OnlyhavenMediaGridItem
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
+import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -102,37 +103,83 @@ fun CreatorDetailsScreen(
     var selectedPreviewItem by remember { mutableStateOf<OnlyhavenMediaItem?>(null) }
     var initialPreviewIndex by remember { mutableIntStateOf(0) }
 
-    val scrollKey = remember(creator.id, creator.service, sortMode) {
-        "onlyhaven_creator_${creator.service}_${creator.id}_${sortMode.apiValue}"
-    }
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
-    LaunchedEffect(gridState, scrollKey) {
-        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (mediaItems.isNotEmpty()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
+    // Compute grid cells based on activeTab AND displayMode (Collages vs Separate)
+    val displayedCells = remember(mediaItems, activeTab, displayMode) {
+        buildList {
+            for (post in mediaItems) {
+                val attachments = post.postAttachments.ifEmpty { listOf(post) }
+                if (displayMode == OnlyhavenDisplayMode.COLLAGES) {
+                    when (activeTab) {
+                        CreatorMediaTab.ALL -> {
+                            add(
+                                CreatorGridCell(
+                                    parentPost = post,
+                                    targetAttachment = attachments.first(),
+                                    attachmentIndex = 0,
+                                    showMultiBadge = post.isMultiMedia
+                                )
+                            )
+                        }
+                        CreatorMediaTab.IMAGES -> {
+                            val idx = attachments.indexOfFirst { it.kind == "image" || it.kind == "gif" }
+                            if (idx >= 0) {
+                                add(
+                                    CreatorGridCell(
+                                        parentPost = post,
+                                        targetAttachment = attachments[idx],
+                                        attachmentIndex = idx,
+                                        showMultiBadge = post.isMultiMedia
+                                    )
+                                )
+                            }
+                        }
+                        CreatorMediaTab.VIDEOS -> {
+                            val idx = attachments.indexOfFirst { it.kind == "video" }
+                            if (idx >= 0) {
+                                add(
+                                    CreatorGridCell(
+                                        parentPost = post,
+                                        targetAttachment = attachments[idx],
+                                        attachmentIndex = idx,
+                                        showMultiBadge = post.isMultiMedia
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // SEPARATE mode: flatten each attachment matching activeTab as an independent grid cell
+                    attachments.forEachIndexed { idx, att ->
+                        val matchesTab = when (activeTab) {
+                            CreatorMediaTab.ALL -> true
+                            CreatorMediaTab.IMAGES -> att.kind == "image" || att.kind == "gif"
+                            CreatorMediaTab.VIDEOS -> att.kind == "video"
+                        }
+                        if (matchesTab) {
+                            add(
+                                CreatorGridCell(
+                                    parentPost = post,
+                                    targetAttachment = att,
+                                    attachmentIndex = idx,
+                                    showMultiBadge = false
+                                )
+                            )
+                        }
+                    }
                 }
             }
-    }
-
-    var hasRestoredInitialScroll by rememberSaveable(creatorCacheKey) { mutableStateOf(false) }
-    LaunchedEffect(mediaItems.isNotEmpty(), creatorCacheKey) {
-        if (mediaItems.isNotEmpty() && !hasRestoredInitialScroll) {
-            val (savedIndex, savedOffset) = viewModel.getScrollPosition(scrollKey)
-            if (savedIndex > 0 || savedOffset > 0) {
-                if (savedIndex < mediaItems.size) {
-                    gridState.scrollToItem(savedIndex, savedOffset)
-                }
-            }
-            hasRestoredInitialScroll = true
         }
     }
+
+    val scrollKey = remember(creator.id, creator.service, sortMode, activeTab, displayMode) {
+        "onlyhaven_creator_${creator.service}_${creator.id}_${sortMode.apiValue}_${activeTab.name}_${displayMode.name}"
+    }
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = displayedCells.size,
+        isLoading = isLoading
+    )
 
     var isModelHeaderVisible by remember { mutableStateOf(true) }
 
@@ -162,26 +209,8 @@ fun CreatorDetailsScreen(
         }
     }
 
-    var previousTab by rememberSaveable(creatorBaseKey) { mutableStateOf(activeTab.name) }
-    LaunchedEffect(activeTab) {
-        if (previousTab != activeTab.name) {
-            previousTab = activeTab.name
-            isModelHeaderVisible = true
-            if (mediaItems.isNotEmpty()) {
-                gridState.scrollToItem(0)
-            }
-        }
-    }
-
-    var previousDisplayMode by rememberSaveable(creatorBaseKey) { mutableStateOf(displayMode.name) }
-    LaunchedEffect(displayMode) {
-        if (previousDisplayMode != displayMode.name) {
-            previousDisplayMode = displayMode.name
-            isModelHeaderVisible = true
-            if (mediaItems.isNotEmpty()) {
-                gridState.scrollToItem(0)
-            }
-        }
+    LaunchedEffect(activeTab, displayMode, sortMode) {
+        isModelHeaderVisible = true
     }
 
     fun loadMedia(page: Int, append: Boolean = false, targetSort: OnlyhavenCreatorPostSortMode = sortMode) {
@@ -260,73 +289,7 @@ fun CreatorDetailsScreen(
         }
     }
 
-    // Compute grid cells based on activeTab AND displayMode (Collages vs Separate)
-    val displayedCells = remember(mediaItems, activeTab, displayMode) {
-        buildList {
-            for (post in mediaItems) {
-                val attachments = post.postAttachments.ifEmpty { listOf(post) }
-                if (displayMode == OnlyhavenDisplayMode.COLLAGES) {
-                    when (activeTab) {
-                        CreatorMediaTab.ALL -> {
-                            add(
-                                CreatorGridCell(
-                                    parentPost = post,
-                                    targetAttachment = attachments.first(),
-                                    attachmentIndex = 0,
-                                    showMultiBadge = post.isMultiMedia
-                                )
-                            )
-                        }
-                        CreatorMediaTab.IMAGES -> {
-                            val idx = attachments.indexOfFirst { it.kind == "image" || it.kind == "gif" }
-                            if (idx >= 0) {
-                                add(
-                                    CreatorGridCell(
-                                        parentPost = post,
-                                        targetAttachment = attachments[idx],
-                                        attachmentIndex = idx,
-                                        showMultiBadge = post.isMultiMedia
-                                    )
-                                )
-                            }
-                        }
-                        CreatorMediaTab.VIDEOS -> {
-                            val idx = attachments.indexOfFirst { it.kind == "video" }
-                            if (idx >= 0) {
-                                add(
-                                    CreatorGridCell(
-                                        parentPost = post,
-                                        targetAttachment = attachments[idx],
-                                        attachmentIndex = idx,
-                                        showMultiBadge = post.isMultiMedia
-                                    )
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    // SEPARATE mode: flatten each attachment matching activeTab as an independent grid cell
-                    attachments.forEachIndexed { idx, att ->
-                        val matchesTab = when (activeTab) {
-                            CreatorMediaTab.ALL -> true
-                            CreatorMediaTab.IMAGES -> att.kind == "image" || att.kind == "gif"
-                            CreatorMediaTab.VIDEOS -> att.kind == "video"
-                        }
-                        if (matchesTab) {
-                            add(
-                                CreatorGridCell(
-                                    parentPost = post,
-                                    targetAttachment = att,
-                                    attachmentIndex = idx,
-                                    showMultiBadge = false
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+
 
     BackHandler {
         if (selectedPreviewItem != null) {
@@ -732,7 +695,7 @@ fun CreatorDetailsScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isModelHeaderVisible = true
-                                gridState.animateScrollToItem(0)
+                                gridState.scrollToTopAndReset(scrollKey, viewModel)
                             }
                         },
                         modifier = Modifier.align(Alignment.BottomEnd),

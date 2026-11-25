@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -236,680 +237,769 @@ fun SettingsScreen(
         if (currentIconStyle == AppIconStyle.SOLID) AppIconStyle.OUTLINE else currentIconStyle
     }
 
+    val surfaces = rememberDshSurfaceTokens()
+    var activeScrollOffsetPx by remember { mutableFloatStateOf(0f) }
+    val hasLargeHeader = currentSection != SettingsSection.CATALOGUES_MANAGEMENT
+    val barTitleAlpha = remember(activeScrollOffsetPx, hasLargeHeader) {
+        if (!hasLargeHeader) 1f else ((activeScrollOffsetPx - 44f) / 36f).coerceIn(0f, 1f)
+    }
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarTotalHeight = statusBarTopPadding + DshSettingsTokens.TopBarHeight
+
+    LaunchedEffect(currentSection) {
+        activeScrollOffsetPx = 0f
+    }
+
     CompositionLocalProvider(LocalAppIconStyle provides settingsSafeIconStyle) {
-    Scaffold(
-        modifier = modifier,
-        containerColor = palette.bg,
-        contentWindowInsets = WindowInsets.statusBars,
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
+        SettingsBackdrop(
+            modifier = modifier.fillMaxSize(),
+            surfaces = surfaces
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AnimatedContent(
+                    targetState = currentSection,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
+                    transitionSpec = settingsTransitionSpec(),
+                    label = "settings_navigation"
+                ) { section ->
+                    val scrollState = com.example.ui.components.rememberRestorableScrollState(
+                        scrollKey = "settings_scroll_${section.name}",
+                        viewModel = viewModel
+                    )
+                    LaunchedEffect(scrollState.value, section) {
+                        if (section == currentSection && section != SettingsSection.CATALOGUES_MANAGEMENT) {
+                            activeScrollOffsetPx = scrollState.value.toFloat()
+                        }
+                    }
+
+                    when (section) {
+                        SettingsSection.MAIN_MENU -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsMainMenu(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    currentSettings = currentSettings,
+                                    supabaseSyncState = supabaseSyncState,
+                                    onNavigateTo = { navigateToSection(it) }
+                                )
+                            }
+                        }
+                        SettingsSection.CATALOGUES_MANAGEMENT -> {
+                            CataloguesManagementSection(
+                                viewModel = viewModel,
+                                currentSettings = currentSettings,
+                                showAddCatalogueSheet = showAddCatalogueSheet,
+                                onDismissAddCatalogueSheet = { showAddCatalogueSheet = false },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = topBarTotalHeight)
+                            )
+                        }
+                        SettingsSection.DISPLAY -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsDisplaySection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    themeName = themeName,
+                                    onThemeChange = {
+                                        themeName = it
+                                        viewModel.updateSettings(currentSettings.copy(currentTheme = it))
+                                    },
+                                    accentHex = accentHex,
+                                    onAccentChange = {
+                                        accentHex = it
+                                        viewModel.updateSettings(currentSettings.copy(accentColorHex = it))
+                                    },
+                                    showManagementCards = currentSettings.showManagementCards,
+                                    onShowManagementCardsChange = {
+                                        viewModel.updateSettings(currentSettings.copy(showManagementCards = it))
+                                    },
+                                    adaptiveCoverAspectRatio = currentSettings.adaptiveCoverAspectRatio,
+                                    onAdaptiveCoverAspectRatioChange = {
+                                        viewModel.updateSettings(currentSettings.copy(adaptiveCoverAspectRatio = it))
+                                    },
+                                    enableVideoPlayerGestures = currentSettings.enableVideoPlayerGestures,
+                                    onEnableVideoPlayerGesturesChange = {
+                                        viewModel.updateSettings(currentSettings.copy(enableVideoPlayerGestures = it))
+                                    },
+                                    lockInlinePlayerPortrait = currentSettings.lockInlinePlayerPortrait,
+                                    onLockInlinePlayerPortraitChange = {
+                                        viewModel.updateSettings(currentSettings.copy(lockInlinePlayerPortrait = it))
+                                    },
+                                    navBarTransparency = currentSettings.navBarTransparency,
+                                    onNavBarTransparencyChange = {
+                                        viewModel.updateSettings(currentSettings.copy(navBarTransparency = it))
+                                    },
+                                    navBarBlurDp = currentSettings.navBarBlurDp,
+                                    onNavBarBlurDpChange = {
+                                        viewModel.updateSettings(currentSettings.copy(navBarBlurDp = it))
+                                    },
+                                    navBarActiveTabBlurDp = currentSettings.navBarActiveTabBlurDp,
+                                    onNavBarActiveTabBlurDpChange = {
+                                        viewModel.updateSettings(currentSettings.copy(navBarActiveTabBlurDp = it))
+                                    },
+                                    navBarActiveTabIntensity = currentSettings.navBarActiveTabIntensity,
+                                    onNavBarActiveTabIntensityChange = {
+                                        viewModel.updateSettings(currentSettings.copy(navBarActiveTabIntensity = it))
+                                    },
+                                    edgeEffectEnabled = currentSettings.edgeEffectEnabled,
+                                    onEdgeEffectEnabledChange = {
+                                        viewModel.updateSettings(currentSettings.copy(edgeEffectEnabled = it))
+                                    },
+                                    iconStyle = currentSettings.iconStyle,
+                                    onIconStyleChange = {
+                                        viewModel.updateSettings(currentSettings.copy(iconStyle = it))
+                                    }
+                                )
+                            }
+                        }
+                        SettingsSection.CAPTIONS -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsCaptionsSection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    enableSubtitleCat = currentSettings.enableSubtitleCat,
+                                    onEnableSubtitleCatChange = {
+                                        viewModel.updateSettings(currentSettings.copy(enableSubtitleCat = it))
+                                    },
+                                    preferredCaptionLang = currentSettings.preferredCaptionLang,
+                                    onPreferredCaptionLangChange = {
+                                        viewModel.updateSettings(currentSettings.copy(preferredCaptionLang = it))
+                                    },
+                                    translateDescriptions = currentSettings.translateDescriptions,
+                                    onTranslateDescriptionsChange = {
+                                        viewModel.updateSettings(currentSettings.copy(translateDescriptions = it))
+                                    },
+                                    descriptionTargetLang = currentSettings.descriptionTargetLang,
+                                    onDescriptionTargetLangChange = {
+                                        viewModel.updateSettings(currentSettings.copy(descriptionTargetLang = it))
+                                    }
+                                )
+                            }
+                        }
+                        SettingsSection.PRIVACY -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsPrivacySection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    betaTestPrivacy = currentSettings.betaTestPrivacy,
+                                    onBetaTestPrivacyChange = {
+                                        viewModel.updateSettings(currentSettings.copy(betaTestPrivacy = it))
+                                    },
+                                    isPasscodeEnabled = currentSettings.isPasscodeEnabled,
+                                    passcodeHash = currentSettings.passcodeHash,
+                                    onEnablePasscode = { pin -> viewModel.enablePasscode(pin) },
+                                    onDisablePasscode = { viewModel.disablePasscode() },
+                                    onChangePasscode = { pin -> viewModel.changePasscode(pin) }
+                                )
+                            }
+                        }
+                        SettingsSection.NOTIFICATIONS -> {
+                            LaunchedEffect(Unit) {
+                                com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
+                                com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
+                                hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                                isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsNotificationsSection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    hasPermission = hasNotificationPermission,
+                                    isSendingTest = isSendingTestNotification,
+                                    testStatusMessage = testNotificationStatus,
+                                    monitoredActorsCount = allActors.size,
+                                    monitoredStudiosCount = allStudios.size,
+                                    monitoredLiveModelsCount = savedChaturbateModels.size,
+                                    unreadCount = unreadNotificationsCount,
+                                    isBackgroundSyncScheduled = isPeriodicBackgroundSyncScheduled,
+                                    isCheckingBackground = isCheckingNotifications,
+                                    lastSyncAtMs = backgroundSyncState.lastSyncAtMs,
+                                    lastSyncSource = backgroundSyncState.lastSyncSource,
+                                    lastPauseReason = backgroundSyncState.lastPauseReason,
+                                    smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
+                                    isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
+                                    onRequestPermission = {
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                            !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
+                                        ) {
+                                            com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
+                                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
+                                        }
+                                    },
+                                    onOpenSystemSettings = {
+                                        com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
+                                    },
+                                    onRunBackgroundCheckNow = {
+                                        com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
+                                        viewModel.checkNewScenesForNotifications { newFound ->
+                                            testNotificationStatus = if (newFound > 0) {
+                                                "Sync complete: found $newFound new alert${if (newFound == 1) "" else "s"}."
+                                            } else {
+                                                "Sync complete: everything is up to date."
+                                            }
+                                        }
+                                    },
+                                    onSmartPowerGuardChange = { enabled ->
+                                        viewModel.setSmartPowerGuardEnabled(enabled)
+                                    },
+                                    onOpenBatteryOptimizationSettings = {
+                                        viewModel.openBatteryOptimizationSettings()
+                                    },
+                                    onSendTestNotification = {
+                                        hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                                        if (!hasNotificationPermission &&
+                                            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                            !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
+                                        ) {
+                                            pendingTestNotificationAfterGrant = true
+                                            com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
+                                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            viewModel.sendRandomTestNotification { entity ->
+                                                testNotificationStatus = when {
+                                                    entity == null -> "Could not fetch a random scene for test notification."
+                                                    !hasNotificationPermission -> "Saved to in-app history only (phone notifications disabled): \"${entity.sceneTitle}\""
+                                                    else -> "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onOpenNotificationsScreen = {
+                                        viewModel.navigateTo(ScreenState.Notifications)
+                                    }
+                                )
+                            }
+                        }
+                        SettingsSection.INTEGRATIONS -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    verticalArrangement = Arrangement.spacedBy(DshSettingsTokens.GroupSpacing)
+                                ) {
+                                    IntegrationsDropdownDebridSection(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        realDebridKey = rdKey,
+                                        onRealDebridKeyChange = {
+                                            rdKey = it
+                                            viewModel.updateSettings(currentSettings.copy(realDebridApiKey = it.trim(), torboxApiKey = torboxKey.trim()))
+                                        },
+                                        torboxKey = torboxKey,
+                                        onTorboxKeyChange = {
+                                            torboxKey = it
+                                            viewModel.updateSettings(currentSettings.copy(torboxApiKey = it.trim(), realDebridApiKey = rdKey.trim()))
+                                        },
+                                        debridOrder = currentSettings.debridOrder,
+                                        onDebridOrderChange = {
+                                            viewModel.updateSettings(currentSettings.copy(debridOrder = it))
+                                        }
+                                    )
+
+                                    Column {
+                                        SettingsSectionHeader(text = "Metadata")
+                                        GroupedCard {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 14.dp, horizontal = 16.dp)
+                                            ) {
+                                                Text(
+                                                    text = "StashDB API Key",
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    color = palette.textPrimary
+                                                )
+
+                                                Spacer(modifier = Modifier.height(10.dp))
+
+                                                OutlinedTextField(
+                                                    value = stashDbKey,
+                                                    onValueChange = {
+                                                        stashDbKey = it
+                                                        viewModel.updateSettings(currentSettings.copy(stashDbApiKey = it.trim()))
+                                                    },
+                                                    placeholder = {
+                                                        Text(
+                                                            "Paste StashDB API token here...",
+                                                            fontSize = 14.sp,
+                                                            color = surfaces.textTertiary
+                                                        )
+                                                    },
+                                                    textStyle = LocalTextStyle.current.copy(
+                                                        fontSize = 14.sp,
+                                                        lineHeight = 20.sp,
+                                                        color = palette.textPrimary
+                                                    ),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedContainerColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
+                                                        unfocusedContainerColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
+                                                        focusedBorderColor = accent,
+                                                        unfocusedBorderColor = surfaces.card.hairline,
+                                                        focusedTextColor = palette.textPrimary,
+                                                        unfocusedTextColor = palette.textPrimary,
+                                                        cursorColor = accent
+                                                    ),
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = appIcon(AppIconRole.KEY),
+                                                            contentDescription = null,
+                                                            tint = accent,
+                                                            modifier = Modifier
+                                                                .padding(start = 12.dp)
+                                                                .size(20.dp)
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        IconButton(
+                                                            onClick = { showStashDbKey = !showStashDbKey },
+                                                            modifier = Modifier.padding(end = 4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = appIcon(if (showStashDbKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
+                                                                contentDescription = if (showStashDbKey) "Hide API Key" else "Show API Key",
+                                                                tint = palette.textSecondary
+                                                            )
+                                                        }
+                                                    },
+                                                    visualTransformation = if (showStashDbKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                                    singleLine = true,
+                                                    maxLines = 1,
+                                                    shape = RoundedCornerShape(DshSettingsTokens.RadiusMd),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(56.dp)
+                                                        .testTag("stashdb_api_key_input")
+                                                )
+
+                                                Text(
+                                                    text = "Get API key from stashdb.org profile",
+                                                    fontSize = 12.sp,
+                                                    color = surfaces.textTertiary,
+                                                    modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+                                                )
+                                            }
+
+                                            SettingsDivider(showHairline = true)
+
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 14.dp, horizontal = 16.dp)
+                                            ) {
+                                                Text(
+                                                    text = "JAVStash.org API Key",
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    color = palette.textPrimary
+                                                )
+
+                                                Spacer(modifier = Modifier.height(10.dp))
+
+                                                OutlinedTextField(
+                                                    value = javstashKey,
+                                                    onValueChange = {
+                                                        javstashKey = it
+                                                        viewModel.updateSettings(currentSettings.copy(javstashApiKey = it.trim()))
+                                                    },
+                                                    placeholder = {
+                                                        Text(
+                                                            "Paste JAVStash.org API token here...",
+                                                            fontSize = 14.sp,
+                                                            color = surfaces.textTertiary
+                                                        )
+                                                    },
+                                                    textStyle = LocalTextStyle.current.copy(
+                                                        fontSize = 14.sp,
+                                                        lineHeight = 20.sp,
+                                                        color = palette.textPrimary
+                                                    ),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedContainerColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
+                                                        unfocusedContainerColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
+                                                        focusedBorderColor = accent,
+                                                        unfocusedBorderColor = surfaces.card.hairline,
+                                                        focusedTextColor = palette.textPrimary,
+                                                        unfocusedTextColor = palette.textPrimary,
+                                                        cursorColor = accent
+                                                    ),
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = appIcon(AppIconRole.KEY),
+                                                            contentDescription = null,
+                                                            tint = accent,
+                                                            modifier = Modifier
+                                                                .padding(start = 12.dp)
+                                                                .size(20.dp)
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        IconButton(
+                                                            onClick = { showJavstashKey = !showJavstashKey },
+                                                            modifier = Modifier.padding(end = 4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = appIcon(if (showJavstashKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
+                                                                contentDescription = if (showJavstashKey) "Hide API Key" else "Show API Key",
+                                                                tint = palette.textSecondary
+                                                            )
+                                                        }
+                                                    },
+                                                    visualTransformation = if (showJavstashKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                                    singleLine = true,
+                                                    maxLines = 1,
+                                                    shape = RoundedCornerShape(DshSettingsTokens.RadiusMd),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(56.dp)
+                                                        .testTag("javstash_api_key_input")
+                                                )
+
+                                                Text(
+                                                    text = "Get API key from javstash.org profile",
+                                                    fontSize = 12.sp,
+                                                    color = surfaces.textTertiary,
+                                                    modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Column {
+                                        SettingsSectionHeader(text = "AI Subtitle Translation")
+                                        GroupedCard {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 14.dp, horizontal = 16.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Gemini API Key",
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    color = palette.textPrimary
+                                                )
+
+                                                Spacer(modifier = Modifier.height(10.dp))
+
+                                                OutlinedTextField(
+                                                    value = geminiKey,
+                                                    onValueChange = {
+                                                        geminiKey = it
+                                                        viewModel.updateSettings(currentSettings.copy(geminiApiKey = it.trim()))
+                                                    },
+                                                    placeholder = {
+                                                        Text(
+                                                            "Paste Gemini API key here...",
+                                                            fontSize = 14.sp,
+                                                            color = surfaces.textTertiary
+                                                        )
+                                                    },
+                                                    textStyle = LocalTextStyle.current.copy(
+                                                        fontSize = 14.sp,
+                                                        lineHeight = 20.sp,
+                                                        color = palette.textPrimary
+                                                    ),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedContainerColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
+                                                        unfocusedContainerColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
+                                                        focusedBorderColor = accent,
+                                                        unfocusedBorderColor = surfaces.card.hairline,
+                                                        focusedTextColor = palette.textPrimary,
+                                                        unfocusedTextColor = palette.textPrimary,
+                                                        cursorColor = accent
+                                                    ),
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = appIcon(AppIconRole.KEY),
+                                                            contentDescription = null,
+                                                            tint = accent,
+                                                            modifier = Modifier
+                                                                .padding(start = 12.dp)
+                                                                .size(20.dp)
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        IconButton(
+                                                            onClick = { showGeminiKey = !showGeminiKey },
+                                                            modifier = Modifier.padding(end = 4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = appIcon(if (showGeminiKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
+                                                                contentDescription = if (showGeminiKey) "Hide API Key" else "Show API Key",
+                                                                tint = palette.textSecondary
+                                                            )
+                                                        }
+                                                    },
+                                                    visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                                    singleLine = true,
+                                                    maxLines = 1,
+                                                    shape = RoundedCornerShape(DshSettingsTokens.RadiusMd),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(56.dp)
+                                                        .testTag("gemini_api_key_input")
+                                                )
+
+                                                Text(
+                                                    text = "Used to translate Kanime English subtitles into Arabic (Google AI Studio)",
+                                                    fontSize = 12.sp,
+                                                    color = surfaces.textTertiary,
+                                                    modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        SettingsSection.FILTER -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsFilterSection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    enableStudioFilter = currentSettings.enableStudioFilter,
+                                    onEnableStudioFilterChange = {
+                                        viewModel.updateSettings(currentSettings.copy(enableStudioFilter = it))
+                                    },
+                                    blockMalePerformers = currentSettings.blockMalePerformers,
+                                    onBlockMalePerformersChange = {
+                                        viewModel.updateSettings(currentSettings.copy(blockMalePerformers = it))
+                                    },
+                                    blockedStudioNames = currentSettings.blockedStudioNames,
+                                    onBlockStudio = { name -> viewModel.blockStudio(null, name) },
+                                    onUnblockStudio = { name -> viewModel.unblockStudio(name) },
+                                    onClearAll = { viewModel.clearAllBlockedStudios() }
+                                )
+                            }
+                        }
+                        SettingsSection.PROFILE -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                DataBackupSection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    onExportJson = { viewModel.exportDataJson() },
+                                    onImportJson = { jsonStr -> viewModel.importJsonData(jsonStr) },
+                                    supabaseSyncState = supabaseSyncState,
+                                    onSupabaseSignIn = { identifier, pwd -> viewModel.supabaseSignIn(identifier, pwd) },
+                                    onSupabaseSignUp = { username, email, pwd -> viewModel.supabaseSignUp(username, email, pwd) },
+                                    onSupabaseVerifyOtp = { email, otp -> viewModel.supabaseVerifyEmailOtp(email, otp) },
+                                    onSupabaseResendConfirmation = { email -> viewModel.supabaseResendConfirmation(email) },
+                                    onSupabaseDismissConfirmation = { viewModel.supabaseDismissConfirmationBanner() },
+                                    onClearSupabaseStatus = { viewModel.clearSupabaseStatus() },
+                                    onSupabaseSignOut = { viewModel.supabaseSignOut() },
+                                    onUpdateSupabaseAvatarProfile = { url, x, y, z -> viewModel.updateSupabaseAvatarProfile(url, x, y, z) },
+                                    onVerifySupabasePassword = { pwd -> viewModel.verifySupabaseAccountPassword(pwd) },
+                                    onDeleteAllSupabaseCloudData = { verifiedPwd -> viewModel.deleteAllSupabaseCloudData(verifiedPwd) },
+                                    onDeleteSupabaseAccount = { verifiedPwd -> viewModel.deleteSupabaseAccount(verifiedPwd) },
+                                    onSupabaseSyncNow = { viewModel.requestManualSupabaseUpload() },
+                                    onSupabaseRestoreNow = { viewModel.restoreFromSupabaseNow() },
+                                    onToggleSupabaseAutoSync = { enabled -> viewModel.setSupabaseAutoSync(enabled) },
+                                    onRefreshBackupEstimate = { viewModel.refreshBackupSizeEstimate() },
+                                    onRetryCloudVerification = { viewModel.retryCloudVerificationAndSync() },
+                                    onResolveConflictSmartMerge = { viewModel.resolveSupabaseConflictSmartMerge() },
+                                    onResolveConflictRestore = { viewModel.resolveSupabaseConflictRestore() },
+                                    onResolveConflictOverwrite = { viewModel.resolveSupabaseConflictOverwrite() },
+                                    onDismissConflictPrompt = { viewModel.dismissSupabaseConflictPrompt() },
+                                    onCreateManualSnapshot = { viewModel.createManualSnapshotNow() },
+                                    onRestoreSnapshot = { snapshotId, smartMerge -> viewModel.restoreSnapshotById(snapshotId, smartMerge) },
+                                    onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) },
+                                    autoLocalBackupState = autoLocalBackupState,
+                                    onSelectAutoBackupFolder = { treeUri -> viewModel.onAutoLocalBackupFolderSelected(treeUri) },
+                                    onToggleAutoLocalBackup = { enabled -> viewModel.setAutoLocalBackupEnabled(enabled) },
+                                    onRunAutoLocalBackupNow = { viewModel.runAutoLocalBackupNow(force = true, silent = false) },
+                                    onQuickRestoreLocalBackup = { viewModel.quickRestoreLatestLocalBackup() },
+                                    onRefreshAutoLocalBackupState = { viewModel.refreshAutoLocalBackupState() }
+                                )
+                            }
+                        }
+                        SettingsSection.SAMPLE_DATA -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = topBarTotalHeight, bottom = 116.dp)
+                            ) {
+                                SettingsLargePageHeader(
+                                    title = section.title(),
+                                    scrollOffsetPx = scrollState.value.toFloat()
+                                )
+                                SettingsSampleDataSection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSettingsTokens.PageGutter),
+                                    sampleDataStatus = sampleDataStatus,
+                                    accentColor = accent,
+                                    onLoadSample = {
+                                        viewModel.importSampleDataset { count ->
+                                            sampleDataStatus = "Loaded $count sample scenes successfully!"
+                                        }
+                                    },
+                                    onClearSample = {
+                                        viewModel.clearSampleDataset { count ->
+                                            sampleDataStatus = "Cleared $count sample scenes!"
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Exact dsh-Go floating transparent TopBar with BackdropVeil & 44dp chrome glass buttons
+                SettingsBackdropVeil(
+                    scrollOffsetPx = if (hasLargeHeader) activeScrollOffsetPx else 60f,
+                    height = topBarTotalHeight + 18.dp,
+                    surfaces = surfaces,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTopPadding)
+                        .height(DshSettingsTokens.TopBarHeight)
+                        .padding(horizontal = 10.dp)
+                ) {
+                    SettingsGlassIconButton(
+                        icon = appIcon(AppIconRole.BACK),
+                        contentDescription = "Back",
+                        onClick = { handleBack() },
+                        surfaces = surfaces,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .testTag("back_button")
+                    )
+
                     AnimatedContent(
                         targetState = currentSection,
                         transitionSpec = {
                             fadeIn(animationSpec = tween(180, easing = LinearOutSlowInEasing)) togetherWith
-                                    fadeOut(animationSpec = tween(140, easing = FastOutLinearInEasing))
+                                fadeOut(animationSpec = tween(140, easing = FastOutLinearInEasing))
                         },
-                        label = "settings_topbar_title"
+                        label = "settings_topbar_title",
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 60.dp)
                     ) { sec ->
                         Text(
-                            sec.title(),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp
+                            text = sec.title(),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 17.sp,
+                                lineHeight = 22.sp
                             ),
-                            color = palette.textPrimary
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = barTitleAlpha
+                                translationY = (1f - barTitleAlpha) * 12f
+                            }
                         )
                     }
-                },
-                navigationIcon = {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .padding(start = 12.dp)
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (isLight) palette.cardBg else Color(0xFF3B3C3E))
-                            .testTag("back_button")
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { handleBack() }
-                            )
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.BACK),
-                            contentDescription = "Back",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                },
-                actions = {
+
                     if (currentSection == SettingsSection.CATALOGUES_MANAGEMENT) {
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        SettingsGlassIconButton(
+                            icon = appIcon(AppIconRole.ADD),
+                            contentDescription = "Add Catalogue",
+                            onClick = { showAddCatalogueSheet = true },
+                            surfaces = surfaces,
                             modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(if (isLight) palette.cardBg else Color(0xFF3B3C3E))
+                                .align(Alignment.CenterEnd)
                                 .testTag("catalogues_management_add_button")
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { showAddCatalogueSheet = true }
-                                )
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.ADD),
-                                contentDescription = "Add Catalogue",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = palette.surface
-                )
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            AnimatedContent(
-                targetState = currentSection,
-                modifier = Modifier.clipToBounds(),
-                transitionSpec = settingsTransitionSpec(),
-                label = "settings_navigation"
-            ) { section ->
-                when (section) {
-                    SettingsSection.MAIN_MENU -> {
-                        SettingsMainMenu(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(bottom = 116.dp),
-                            currentSettings = currentSettings,
-                            supabaseSyncState = supabaseSyncState,
-                            onNavigateTo = { navigateToSection(it) }
-                        )
-                    }
-                    SettingsSection.CATALOGUES_MANAGEMENT -> {
-                        CataloguesManagementSection(
-                            viewModel = viewModel,
-                            currentSettings = currentSettings,
-                            showAddCatalogueSheet = showAddCatalogueSheet,
-                            onDismissAddCatalogueSheet = { showAddCatalogueSheet = false },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                        )
-                    }
-                    SettingsSection.DISPLAY -> {
-                        SettingsDisplaySection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            themeName = themeName,
-                            onThemeChange = {
-                                themeName = it
-                                viewModel.updateSettings(currentSettings.copy(currentTheme = it))
-                            },
-                            accentHex = accentHex,
-                            onAccentChange = {
-                                accentHex = it
-                                viewModel.updateSettings(currentSettings.copy(accentColorHex = it))
-                            },
-                            showManagementCards = currentSettings.showManagementCards,
-                            onShowManagementCardsChange = {
-                                viewModel.updateSettings(currentSettings.copy(showManagementCards = it))
-                            },
-                            adaptiveCoverAspectRatio = currentSettings.adaptiveCoverAspectRatio,
-                            onAdaptiveCoverAspectRatioChange = {
-                                viewModel.updateSettings(currentSettings.copy(adaptiveCoverAspectRatio = it))
-                            },
-                            enableVideoPlayerGestures = currentSettings.enableVideoPlayerGestures,
-                            onEnableVideoPlayerGesturesChange = {
-                                viewModel.updateSettings(currentSettings.copy(enableVideoPlayerGestures = it))
-                            },
-                            lockInlinePlayerPortrait = currentSettings.lockInlinePlayerPortrait,
-                            onLockInlinePlayerPortraitChange = {
-                                viewModel.updateSettings(currentSettings.copy(lockInlinePlayerPortrait = it))
-                            },
-                            navBarTransparency = currentSettings.navBarTransparency,
-                            onNavBarTransparencyChange = {
-                                viewModel.updateSettings(currentSettings.copy(navBarTransparency = it))
-                            },
-                            navBarBlurDp = currentSettings.navBarBlurDp,
-                            onNavBarBlurDpChange = {
-                                viewModel.updateSettings(currentSettings.copy(navBarBlurDp = it))
-                            },
-                            navBarActiveTabBlurDp = currentSettings.navBarActiveTabBlurDp,
-                            onNavBarActiveTabBlurDpChange = {
-                                viewModel.updateSettings(currentSettings.copy(navBarActiveTabBlurDp = it))
-                            },
-                            navBarActiveTabIntensity = currentSettings.navBarActiveTabIntensity,
-                            onNavBarActiveTabIntensityChange = {
-                                viewModel.updateSettings(currentSettings.copy(navBarActiveTabIntensity = it))
-                            },
-                            edgeEffectEnabled = currentSettings.edgeEffectEnabled,
-                            onEdgeEffectEnabledChange = {
-                                viewModel.updateSettings(currentSettings.copy(edgeEffectEnabled = it))
-                            },
-                            iconStyle = currentSettings.iconStyle,
-                            onIconStyleChange = {
-                                viewModel.updateSettings(currentSettings.copy(iconStyle = it))
-                            }
-                        )
-                    }
-                    SettingsSection.CAPTIONS -> {
-                        SettingsCaptionsSection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            enableSubtitleCat = currentSettings.enableSubtitleCat,
-                            onEnableSubtitleCatChange = {
-                                viewModel.updateSettings(currentSettings.copy(enableSubtitleCat = it))
-                            },
-                            preferredCaptionLang = currentSettings.preferredCaptionLang,
-                            onPreferredCaptionLangChange = {
-                                viewModel.updateSettings(currentSettings.copy(preferredCaptionLang = it))
-                            },
-                            translateDescriptions = currentSettings.translateDescriptions,
-                            onTranslateDescriptionsChange = {
-                                viewModel.updateSettings(currentSettings.copy(translateDescriptions = it))
-                            },
-                            descriptionTargetLang = currentSettings.descriptionTargetLang,
-                            onDescriptionTargetLangChange = {
-                                viewModel.updateSettings(currentSettings.copy(descriptionTargetLang = it))
-                            }
-                        )
-                    }
-                    SettingsSection.PRIVACY -> {
-                        SettingsPrivacySection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            betaTestPrivacy = currentSettings.betaTestPrivacy,
-                            onBetaTestPrivacyChange = {
-                                viewModel.updateSettings(currentSettings.copy(betaTestPrivacy = it))
-                            },
-                            isPasscodeEnabled = currentSettings.isPasscodeEnabled,
-                            passcodeHash = currentSettings.passcodeHash,
-                            onEnablePasscode = { pin -> viewModel.enablePasscode(pin) },
-                            onDisablePasscode = { viewModel.disablePasscode() },
-                            onChangePasscode = { pin -> viewModel.changePasscode(pin) }
-                        )
-                    }
-                    SettingsSection.NOTIFICATIONS -> {
-                        LaunchedEffect(Unit) {
-                            com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
-                            com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
-                            hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-                            isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
-                        }
-                        SettingsNotificationsSection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            hasPermission = hasNotificationPermission,
-                            isSendingTest = isSendingTestNotification,
-                            testStatusMessage = testNotificationStatus,
-                            monitoredActorsCount = allActors.size,
-                            monitoredStudiosCount = allStudios.size,
-                            monitoredLiveModelsCount = savedChaturbateModels.size,
-                            unreadCount = unreadNotificationsCount,
-                            isBackgroundSyncScheduled = isPeriodicBackgroundSyncScheduled,
-                            isCheckingBackground = isCheckingNotifications,
-                            lastSyncAtMs = backgroundSyncState.lastSyncAtMs,
-                            lastSyncSource = backgroundSyncState.lastSyncSource,
-                            lastPauseReason = backgroundSyncState.lastPauseReason,
-                            smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
-                            isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
-                            onRequestPermission = {
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                                    !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
-                                ) {
-                                    com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
-                                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
-                                }
-                            },
-                            onOpenSystemSettings = {
-                                com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
-                            },
-                            onRunBackgroundCheckNow = {
-                                com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
-                                viewModel.checkNewScenesForNotifications { newFound ->
-                                    testNotificationStatus = if (newFound > 0) {
-                                        "Sync complete: found $newFound new alert${if (newFound == 1) "" else "s"}."
-                                    } else {
-                                        "Sync complete: everything is up to date."
-                                    }
-                                }
-                            },
-                            onSmartPowerGuardChange = { enabled ->
-                                viewModel.setSmartPowerGuardEnabled(enabled)
-                            },
-                            onOpenBatteryOptimizationSettings = {
-                                viewModel.openBatteryOptimizationSettings()
-                            },
-                            onSendTestNotification = {
-                                hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-                                if (!hasNotificationPermission &&
-                                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                                    !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
-                                ) {
-                                    pendingTestNotificationAfterGrant = true
-                                    com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
-                                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    viewModel.sendRandomTestNotification { entity ->
-                                        testNotificationStatus = when {
-                                            entity == null -> "Could not fetch a random scene for test notification."
-                                            !hasNotificationPermission -> "Saved to in-app history only (phone notifications disabled): \"${entity.sceneTitle}\""
-                                            else -> "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
-                                        }
-                                    }
-                                }
-                            },
-                            onOpenNotificationsScreen = {
-                                viewModel.navigateTo(ScreenState.Notifications)
-                            }
-                        )
-                    }
-                    SettingsSection.INTEGRATIONS -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp)
-                        ) {
-                            IntegrationsDropdownDebridSection(
-                                modifier = Modifier.fillMaxWidth(),
-                                realDebridKey = rdKey,
-                                onRealDebridKeyChange = {
-                                    rdKey = it
-                                    viewModel.updateSettings(currentSettings.copy(realDebridApiKey = it.trim(), torboxApiKey = torboxKey.trim()))
-                                },
-                                torboxKey = torboxKey,
-                                onTorboxKeyChange = {
-                                    torboxKey = it
-                                    viewModel.updateSettings(currentSettings.copy(torboxApiKey = it.trim(), realDebridApiKey = rdKey.trim()))
-                                },
-                                debridOrder = currentSettings.debridOrder,
-                                onDebridOrderChange = {
-                                    viewModel.updateSettings(currentSettings.copy(debridOrder = it))
-                                }
-                            )
-
-                            SettingsSectionHeader(text = "Metadata")
-                            GroupedCard {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 14.dp, horizontal = 20.dp)
-                                ) {
-                                    Text(
-                                        text = "StashDB API Key",
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = palette.textPrimary
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    OutlinedTextField(
-                                        value = stashDbKey,
-                                        onValueChange = {
-                                            stashDbKey = it
-                                            viewModel.updateSettings(currentSettings.copy(stashDbApiKey = it.trim()))
-                                        },
-                                        placeholder = {
-                                            Text(
-                                                "Paste StashDB API token here...",
-                                                fontSize = 14.sp,
-                                                color = palette.textSecondary
-                                            )
-                                        },
-                                        textStyle = LocalTextStyle.current.copy(
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp,
-                                            color = palette.textPrimary
-                                        ),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                                            unfocusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                                            focusedBorderColor = accent,
-                                            unfocusedBorderColor = palette.border,
-                                            focusedTextColor = palette.textPrimary,
-                                            unfocusedTextColor = palette.textPrimary,
-                                            cursorColor = accent
-                                        ),
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.KEY),
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier
-                                                    .padding(start = 12.dp)
-                                                    .size(22.dp)
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { showStashDbKey = !showStashDbKey },
-                                                modifier = Modifier.padding(end = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = appIcon(if (showStashDbKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
-                                                    contentDescription = if (showStashDbKey) "Hide API Key" else "Show API Key",
-                                                    tint = palette.textSecondary
-                                                )
-                                            }
-                                        },
-                                        visualTransformation = if (showStashDbKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        maxLines = 1,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(56.dp)
-                                            .testTag("stashdb_api_key_input")
-                                    )
-
-                                    Text(
-                                        text = "Get API key from stashdb.org profile",
-                                        fontSize = 12.sp,
-                                        color = palette.textSecondary,
-                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                                    )
-                                }
-
-                                SettingsDivider()
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 14.dp, horizontal = 20.dp)
-                                ) {
-                                    Text(
-                                        text = "JAVStash.org API Key",
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = palette.textPrimary
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    OutlinedTextField(
-                                        value = javstashKey,
-                                        onValueChange = {
-                                            javstashKey = it
-                                            viewModel.updateSettings(currentSettings.copy(javstashApiKey = it.trim()))
-                                        },
-                                        placeholder = {
-                                            Text(
-                                                "Paste JAVStash.org API token here...",
-                                                fontSize = 14.sp,
-                                                color = palette.textSecondary
-                                            )
-                                        },
-                                        textStyle = LocalTextStyle.current.copy(
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp,
-                                            color = palette.textPrimary
-                                        ),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                                            unfocusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                                            focusedBorderColor = accent,
-                                            unfocusedBorderColor = palette.border,
-                                            focusedTextColor = palette.textPrimary,
-                                            unfocusedTextColor = palette.textPrimary,
-                                            cursorColor = accent
-                                        ),
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.KEY),
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier
-                                                    .padding(start = 12.dp)
-                                                    .size(22.dp)
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { showJavstashKey = !showJavstashKey },
-                                                modifier = Modifier.padding(end = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = appIcon(if (showJavstashKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
-                                                    contentDescription = if (showJavstashKey) "Hide API Key" else "Show API Key",
-                                                    tint = palette.textSecondary
-                                                )
-                                            }
-                                        },
-                                        visualTransformation = if (showJavstashKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        maxLines = 1,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(56.dp)
-                                            .testTag("javstash_api_key_input")
-                                    )
-
-                                    Text(
-                                        text = "Get API key from javstash.org profile",
-                                        fontSize = 12.sp,
-                                        color = palette.textSecondary,
-                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                                    )
-                                }
-                            }
-
-                            SettingsSectionHeader(text = "AI Subtitle Translation")
-                            GroupedCard {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 14.dp, horizontal = 20.dp)
-                                ) {
-                                    Text(
-                                        text = "Gemini API Key",
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = palette.textPrimary
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    OutlinedTextField(
-                                        value = geminiKey,
-                                        onValueChange = {
-                                            geminiKey = it
-                                            viewModel.updateSettings(currentSettings.copy(geminiApiKey = it.trim()))
-                                        },
-                                        placeholder = {
-                                            Text(
-                                                "Paste Gemini API key here...",
-                                                fontSize = 14.sp,
-                                                color = palette.textSecondary
-                                            )
-                                        },
-                                        textStyle = LocalTextStyle.current.copy(
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp,
-                                            color = palette.textPrimary
-                                        ),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                                            unfocusedContainerColor = if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                                            focusedBorderColor = accent,
-                                            unfocusedBorderColor = palette.border,
-                                            focusedTextColor = palette.textPrimary,
-                                            unfocusedTextColor = palette.textPrimary,
-                                            cursorColor = accent
-                                        ),
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.KEY),
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier
-                                                    .padding(start = 12.dp)
-                                                    .size(22.dp)
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { showGeminiKey = !showGeminiKey },
-                                                modifier = Modifier.padding(end = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = appIcon(if (showGeminiKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
-                                                    contentDescription = if (showGeminiKey) "Hide API Key" else "Show API Key",
-                                                    tint = palette.textSecondary
-                                                )
-                                            }
-                                        },
-                                        visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        maxLines = 1,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(56.dp)
-                                            .testTag("gemini_api_key_input")
-                                    )
-
-                                    Text(
-                                        text = "Used to translate Kanime English subtitles into Arabic (Google AI Studio)",
-                                        fontSize = 12.sp,
-                                        color = palette.textSecondary,
-                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    SettingsSection.FILTER -> {
-                        SettingsFilterSection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            enableStudioFilter = currentSettings.enableStudioFilter,
-                            onEnableStudioFilterChange = {
-                                viewModel.updateSettings(currentSettings.copy(enableStudioFilter = it))
-                            },
-                            blockMalePerformers = currentSettings.blockMalePerformers,
-                            onBlockMalePerformersChange = {
-                                viewModel.updateSettings(currentSettings.copy(blockMalePerformers = it))
-                            },
-                            blockedStudioNames = currentSettings.blockedStudioNames,
-                            onBlockStudio = { name -> viewModel.blockStudio(null, name) },
-                            onUnblockStudio = { name -> viewModel.unblockStudio(name) },
-                            onClearAll = { viewModel.clearAllBlockedStudios() }
-                        )
-                    }
-                    SettingsSection.PROFILE -> {
-                        DataBackupSection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            onExportJson = { viewModel.exportDataJson() },
-                            onImportJson = { jsonStr -> viewModel.importJsonData(jsonStr) },
-                            supabaseSyncState = supabaseSyncState,
-                            onSupabaseSignIn = { identifier, pwd -> viewModel.supabaseSignIn(identifier, pwd) },
-                            onSupabaseSignUp = { username, email, pwd -> viewModel.supabaseSignUp(username, email, pwd) },
-                            onSupabaseVerifyOtp = { email, otp -> viewModel.supabaseVerifyEmailOtp(email, otp) },
-                            onSupabaseResendConfirmation = { email -> viewModel.supabaseResendConfirmation(email) },
-                            onSupabaseDismissConfirmation = { viewModel.supabaseDismissConfirmationBanner() },
-                            onClearSupabaseStatus = { viewModel.clearSupabaseStatus() },
-                            onSupabaseSignOut = { viewModel.supabaseSignOut() },
-                            onUpdateSupabaseAvatarProfile = { url, x, y, z -> viewModel.updateSupabaseAvatarProfile(url, x, y, z) },
-                            onVerifySupabasePassword = { pwd -> viewModel.verifySupabaseAccountPassword(pwd) },
-                            onDeleteAllSupabaseCloudData = { verifiedPwd -> viewModel.deleteAllSupabaseCloudData(verifiedPwd) },
-                            onDeleteSupabaseAccount = { verifiedPwd -> viewModel.deleteSupabaseAccount(verifiedPwd) },
-                            onSupabaseSyncNow = { viewModel.requestManualSupabaseUpload() },
-                            onSupabaseRestoreNow = { viewModel.restoreFromSupabaseNow() },
-                            onToggleSupabaseAutoSync = { enabled -> viewModel.setSupabaseAutoSync(enabled) },
-                            onRefreshBackupEstimate = { viewModel.refreshBackupSizeEstimate() },
-                            onRetryCloudVerification = { viewModel.retryCloudVerificationAndSync() },
-                            onResolveConflictSmartMerge = { viewModel.resolveSupabaseConflictSmartMerge() },
-                            onResolveConflictRestore = { viewModel.resolveSupabaseConflictRestore() },
-                            onResolveConflictOverwrite = { viewModel.resolveSupabaseConflictOverwrite() },
-                            onDismissConflictPrompt = { viewModel.dismissSupabaseConflictPrompt() },
-                            onCreateManualSnapshot = { viewModel.createManualSnapshotNow() },
-                            onRestoreSnapshot = { snapshotId, smartMerge -> viewModel.restoreSnapshotById(snapshotId, smartMerge) },
-                            onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) },
-                            autoLocalBackupState = autoLocalBackupState,
-                            onSelectAutoBackupFolder = { treeUri -> viewModel.onAutoLocalBackupFolderSelected(treeUri) },
-                            onToggleAutoLocalBackup = { enabled -> viewModel.setAutoLocalBackupEnabled(enabled) },
-                            onRunAutoLocalBackupNow = { viewModel.runAutoLocalBackupNow(force = true, silent = false) },
-                            onQuickRestoreLocalBackup = { viewModel.quickRestoreLatestLocalBackup() },
-                            onRefreshAutoLocalBackupState = { viewModel.refreshAutoLocalBackupState() }
-                        )
-                    }
-                    SettingsSection.SAMPLE_DATA -> {
-                        SettingsSampleDataSection(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = padding.calculateTopPadding())
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 116.dp),
-                            sampleDataStatus = sampleDataStatus,
-                            accentColor = accent,
-                            onLoadSample = {
-                                viewModel.importSampleDataset { count ->
-                                    sampleDataStatus = "Loaded $count sample scenes successfully!"
-                                }
-                            },
-                            onClearSample = {
-                                viewModel.clearSampleDataset { count ->
-                                    sampleDataStatus = "Cleared $count sample scenes!"
-                                }
-                            }
                         )
                     }
                 }
             }
         }
-    }
     }
 }

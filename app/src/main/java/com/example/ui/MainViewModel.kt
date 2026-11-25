@@ -99,6 +99,7 @@ sealed class ScreenState {
     object Saved : ScreenState()
     object History : ScreenState()
     object Notifications : ScreenState()
+    object Downloads : ScreenState()
 }
 
 enum class CatalogFeedType(val title: String, val isDirectVideo: Boolean) {
@@ -130,10 +131,17 @@ data class EmbeddedSceneStreams(
     val magnetHD: String = "",
     val magnet4K: String = "",
     val urlHD: String = "",
-    val url4K: String = ""
+    val url4K: String = "",
+    val magnetVR: String = "",
+    val urlVR: String = ""
 ) {
     val hasAnyStream: Boolean
-        get() = magnetHD.isNotBlank() || magnet4K.isNotBlank() || urlHD.isNotBlank() || url4K.isNotBlank()
+        get() = magnetHD.isNotBlank() ||
+            magnet4K.isNotBlank() ||
+            urlHD.isNotBlank() ||
+            url4K.isNotBlank() ||
+            magnetVR.isNotBlank() ||
+            urlVR.isNotBlank()
 }
 
 data class SupabaseSyncUiState(
@@ -173,7 +181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private const val MAX_SCREEN_STACK_SIZE = 40
         private const val MAX_WATCH_HISTORY_SCENES = 500
-        private const val MAX_SCROLL_REGISTRY_SIZE = 80
+        private const val MAX_SCROLL_REGISTRY_SIZE = 300
         private const val MAX_PER_ENTITY_SORT_MODES = 100
         private const val MAX_SEXMEX_REFRESH_TIMESTAMPS = 150
         private const val MAX_ONLYHAVEN_CREATOR_CACHE = 20
@@ -510,12 +518,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val screenStack = Collections.synchronizedList(mutableListOf<ScreenState>(ScreenState.Home))
 
-    // Feed / Home Screen Scroll to Top Trigger (e.g., when active Home tab is reselected)
-    private val _scrollToTopTrigger = MutableStateFlow(0)
-    val scrollToTopTrigger: StateFlow<Int> = _scrollToTopTrigger.asStateFlow()
+    // Single-shot targeted Scroll-to-Top Events (no replay -> never wipes scroll on screen remount!)
+    private val _scrollToTopEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val scrollToTopEvents: SharedFlow<String> = _scrollToTopEvents.asSharedFlow()
 
-    fun triggerScrollToTop() {
-        _scrollToTopTrigger.value++
+    private val _evictedBackstackScreens = MutableSharedFlow<ScreenState>(extraBufferCapacity = 16)
+    val evictedBackstackScreens: SharedFlow<ScreenState> = _evictedBackstackScreens.asSharedFlow()
+
+    fun triggerScrollToTop(targetTab: String = "home") {
+        _scrollToTopEvents.tryEmit(targetTab)
     }
 
     // App Lock State (PIN Security)
@@ -557,19 +568,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings(settings.value.copy(isPasscodeEnabled = true, passcodeHash = hash))
     }
 
-    // Multi-Key Scroll Position Memory Registry
-    private val scrollPositionRegistry = ConcurrentHashMap<String, Pair<Int, Int>>()
+    // Multi-Key LRU Scroll Position Memory Store (pinned core keys + reset version tracking)
+    private val scrollPositionRegistry = com.example.ui.components.ScrollPositionStore(
+        maxCapacity = MAX_SCROLL_REGISTRY_SIZE
+    )
 
     fun saveScrollPosition(key: String, index: Int, offset: Int) {
-        val current = scrollPositionRegistry[key]
-        if (current != null && current.first == index && current.second == offset) return
-        if (scrollPositionRegistry.size >= MAX_SCROLL_REGISTRY_SIZE && !scrollPositionRegistry.containsKey(key)) {
-            scrollPositionRegistry.keys.firstOrNull()?.let { scrollPositionRegistry.remove(it) }
-        }
-        scrollPositionRegistry[key] = Pair(index, offset)
+        scrollPositionRegistry.save(key, index, offset)
     }
 
-    fun getScrollPosition(key: String): Pair<Int, Int> = scrollPositionRegistry[key] ?: Pair(0, 0)
+    fun getScrollPosition(key: String): Pair<Int, Int> = scrollPositionRegistry.get(key)
+
+    fun resetScrollPosition(key: String) {
+        scrollPositionRegistry.reset(key)
+    }
+
+    fun resetScrollPositionsByPrefix(prefix: String) {
+        scrollPositionRegistry.resetByPrefix(prefix)
+    }
+
+    fun getScrollResetVersion(key: String): Int = scrollPositionRegistry.getResetVersion(key)
+
+    val scrollResetEvents: SharedFlow<String> = scrollPositionRegistry.resetEvents
 
     data class ActorScreenCacheEntry(
         val resolvedPerformerId: String = "",
@@ -1191,7 +1211,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             screenStack.add(screen)
             // Keep back-stack bounded while always preserving Home at index 0
             while (screenStack.size > MAX_SCREEN_STACK_SIZE) {
-                screenStack.removeAt(1)
+                val pruned = screenStack.removeAt(1)
+                _evictedBackstackScreens.tryEmit(pruned)
             }
         }
         _screenState.value = screen
@@ -1202,10 +1223,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val target: ScreenState? = synchronized(screenStack) {
             if (screenStack.size > 1) {
                 _navDirection.value = NavigationDirection.BACK
-                screenStack.removeAt(screenStack.size - 1)
+                val popped = screenStack.removeAt(screenStack.size - 1)
+                _evictedBackstackScreens.tryEmit(popped)
                 screenStack.last()
             } else if (previous != ScreenState.Home) {
                 _navDirection.value = NavigationDirection.BACK
+                screenStack.forEach { if (it != ScreenState.Home) _evictedBackstackScreens.tryEmit(it) }
                 screenStack.clear()
                 screenStack.add(ScreenState.Home)
                 ScreenState.Home
@@ -1512,8 +1535,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _videoResolutionError.value = e.message ?: "Failed to resolve media stream"
             } finally {
-                _resolvingVideoStatus.value = null
-                _resolvingCardId.value = null
+                if (resolveVideoJob == coroutineContext[Job]) {
+                    _resolvingVideoStatus.value = null
+                    _resolvingCardId.value = null
+                }
             }
         }
     }
@@ -2024,6 +2049,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allStudios = repository.allStudios.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val allNotifications = repository.allNotifications.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val unreadNotificationsCount = repository.unreadNotificationsCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val allDownloads: StateFlow<List<com.example.data.local.entity.DownloadEntity>> =
+        repository.allDownloads.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val activeDownloadsCount: StateFlow<Int> =
+        repository.activeDownloadsCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val downloadsBySceneId: StateFlow<Map<String, com.example.data.local.entity.DownloadEntity>> =
+        allDownloads
+            .map { list -> list.associateBy { it.sceneId } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val isInitialDataLoaded: StateFlow<Boolean> = repository.allLinks
         .map { true }
@@ -2060,11 +2093,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Management Sort States (persisted across navigation & synced with cloud backup)
     val actorManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
+    val actorManagementJavOnly = MutableStateFlow(false)
     val studioManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
 
     fun setActorManagementSort(option: com.example.ui.screens.ManagementSortOption) {
         if (actorManagementSort.value == option) return
         actorManagementSort.value = option
+    }
+
+    fun setActorManagementJavOnly(enabled: Boolean) {
+        if (actorManagementJavOnly.value == enabled) return
+        actorManagementJavOnly.value = enabled
     }
 
     fun setStudioManagementSort(option: com.example.ui.screens.ManagementSortOption) {
@@ -2082,6 +2121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { com.example.ui.screens.ManagementSortOption.valueOf(raw) }
                     .getOrNull()?.let { actorManagementSort.value = it }
             }
+            actorManagementJavOnly.value = prefs.getBoolean("actor_mgmt_jav_only", false)
             prefs.getString("studio_mgmt_sort", null)?.let { raw ->
                 runCatching { com.example.ui.screens.ManagementSortOption.valueOf(raw) }
                     .getOrNull()?.let { studioManagementSort.value = it }
@@ -2208,6 +2248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             javHideCompilations = _hideJavCompilations.value,
             javHideVr = _hideJavVr.value,
             actorManagementSort = actorManagementSort.value.name,
+            actorManagementJavOnly = actorManagementJavOnly.value,
             studioManagementSort = studioManagementSort.value.name,
             actorSceneSortMode = _actorSceneSortMode.value.name,
             studioSceneSortMode = _studioSceneSortMode.value.name,
@@ -2278,6 +2319,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putBoolean("jav_hide_compilations", snap.javHideCompilations)
                 .putBoolean("jav_hide_vr", snap.javHideVr)
                 .putString("actor_mgmt_sort", snap.actorManagementSort)
+                .putBoolean("actor_mgmt_jav_only", snap.actorManagementJavOnly)
                 .putString("studio_mgmt_sort", snap.studioManagementSort)
                 .putString("actor_scene_sort", snap.actorSceneSortMode)
                 .putString("studio_scene_sort", snap.studioSceneSortMode)
@@ -2311,6 +2353,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _hideJavVr.value = uiPrefs.javHideVr
         runCatching { com.example.ui.screens.ManagementSortOption.valueOf(uiPrefs.actorManagementSort) }
             .getOrNull()?.let { actorManagementSort.value = it }
+        actorManagementJavOnly.value = uiPrefs.actorManagementJavOnly
         runCatching { com.example.ui.screens.ManagementSortOption.valueOf(uiPrefs.studioManagementSort) }
             .getOrNull()?.let { studioManagementSort.value = it }
         _actorSceneSortMode.value = StashSceneSortMode.fromNameOrDefault(uiPrefs.actorSceneSortMode)
@@ -2610,7 +2653,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             magnetHD = sessionEntry?.magnetHD?.takeIf { it.isNotBlank() } ?: dbLink?.magnet.orEmpty(),
             magnet4K = sessionEntry?.magnet4K?.takeIf { it.isNotBlank() } ?: dbLink?.magnet4K.orEmpty(),
             urlHD = sessionEntry?.urlHD?.takeIf { it.isNotBlank() } ?: dbLink?.urlHD.orEmpty(),
-            url4K = sessionEntry?.url4K?.takeIf { it.isNotBlank() } ?: dbLink?.url4K.orEmpty()
+            url4K = sessionEntry?.url4K?.takeIf { it.isNotBlank() } ?: dbLink?.url4K.orEmpty(),
+            magnetVR = sessionEntry?.magnetVR?.takeIf { it.isNotBlank() } ?: dbLink?.magnetVR.orEmpty(),
+            urlVR = sessionEntry?.urlVR?.takeIf { it.isNotBlank() } ?: dbLink?.urlVR.orEmpty()
         )
     }
 
@@ -2622,7 +2667,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             magnetHD = streams.magnetHD.trim(),
             magnet4K = streams.magnet4K.trim(),
             urlHD = streams.urlHD.trim(),
-            url4K = streams.url4K.trim()
+            url4K = streams.url4K.trim(),
+            magnetVR = streams.magnetVR.trim(),
+            urlVR = streams.urlVR.trim()
         )
         val sceneKey = scene.id.trim().lowercase()
         _sessionSceneStreams.value = _sessionSceneStreams.value.toMutableMap().apply {
@@ -2641,7 +2688,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         magnet = cleaned.magnetHD.ifEmpty { null },
                         magnet4K = cleaned.magnet4K.ifEmpty { null },
                         urlHD = cleaned.urlHD.ifEmpty { null },
-                        url4K = cleaned.url4K.ifEmpty { null }
+                        url4K = cleaned.url4K.ifEmpty { null },
+                        magnetVR = cleaned.magnetVR.ifEmpty { null },
+                        urlVR = cleaned.urlVR.ifEmpty { null }
                     )
                 )
                 scheduleAutoCloudSync()
@@ -2657,7 +2706,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             magnetHD = streams.magnetHD.trim(),
             magnet4K = streams.magnet4K.trim(),
             urlHD = streams.urlHD.trim(),
-            url4K = streams.url4K.trim()
+            url4K = streams.url4K.trim(),
+            magnetVR = streams.magnetVR.trim(),
+            urlVR = streams.urlVR.trim()
         )
         val sceneKey = scene.id.trim().lowercase()
         _sessionSceneStreams.value = _sessionSceneStreams.value.toMutableMap().apply {
@@ -2725,7 +2776,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     magnet = cleaned.magnetHD.ifEmpty { existingLink.magnet },
                     magnet4K = cleaned.magnet4K.ifEmpty { existingLink.magnet4K },
                     urlHD = cleaned.urlHD.ifEmpty { existingLink.urlHD },
-                    url4K = cleaned.url4K.ifEmpty { existingLink.url4K }
+                    url4K = cleaned.url4K.ifEmpty { existingLink.url4K },
+                    magnetVR = cleaned.magnetVR.ifEmpty { existingLink.magnetVR },
+                    urlVR = cleaned.urlVR.ifEmpty { existingLink.urlVR }
                 )
             } else {
                 LinkEntity(
@@ -2738,6 +2791,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     magnet4K = cleaned.magnet4K.ifEmpty { null },
                     urlHD = cleaned.urlHD.ifEmpty { null },
                     url4K = cleaned.url4K.ifEmpty { null },
+                    magnetVR = cleaned.magnetVR.ifEmpty { null },
+                    urlVR = cleaned.urlVR.ifEmpty { null },
                     actorIds = actorIds.distinct(),
                     studioIds = studioIds.distinct(),
                     assignedDate = assignedDate
@@ -6661,6 +6716,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         chaturbateStreamJob = null
         _resolvingCardId.value = null
         _resolvingVideoStatus.value = null
+        _videoResolutionError.value = null
     }
 
     fun playKanimeEpisode(episode: com.example.network.KanimeEpisodeItem, cardId: String? = null) {
@@ -7581,17 +7637,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _phPerformerSearchIsNetworkError.value = false
         phPerformerSearchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (!immediate) delay(340L)
+                if (!immediate) delay(220L)
                 val outcome = PornhubScraper.searchPerformersWithStatus(trimmed)
-                _phPerformerSearchResults.value = outcome.results
-                _phPerformerSearchError.value = outcome.errorMessage
-                _phPerformerSearchIsNetworkError.value = outcome.isNetworkOrBlockedError
+                if (phPerformerSearchJob == coroutineContext[Job]) {
+                    _phPerformerSearchResults.value = outcome.results
+                    _phPerformerSearchError.value = outcome.errorMessage
+                    _phPerformerSearchIsNetworkError.value = outcome.isNetworkOrBlockedError
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _phPerformerSearchError.value = e.message ?: "Failed to search Pornhub performers"
-                _phPerformerSearchIsNetworkError.value = true
+                if (phPerformerSearchJob == coroutineContext[Job]) {
+                    _phPerformerSearchError.value = e.message ?: "Failed to search Pornhub performers"
+                    _phPerformerSearchIsNetworkError.value = true
+                }
             } finally {
-                _isPhPerformerSearching.value = false
+                if (phPerformerSearchJob == coroutineContext[Job]) {
+                    _isPhPerformerSearching.value = false
+                }
             }
         }
     }
@@ -7859,17 +7921,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _xhPerformerSearchIsNetworkError.value = false
         xhPerformerSearchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (!immediate) delay(340L)
+                if (!immediate) delay(220L)
                 val outcome = XhamsterCatalogScraper.searchPerformersWithStatus(trimmed)
-                _xhPerformerSearchResults.value = outcome.results
-                _xhPerformerSearchError.value = outcome.errorMessage
-                _xhPerformerSearchIsNetworkError.value = outcome.isNetworkOrBlockedError
+                if (xhPerformerSearchJob == coroutineContext[Job]) {
+                    _xhPerformerSearchResults.value = outcome.results
+                    _xhPerformerSearchError.value = outcome.errorMessage
+                    _xhPerformerSearchIsNetworkError.value = outcome.isNetworkOrBlockedError
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _xhPerformerSearchError.value = e.message ?: "Failed to search xHamster profiles"
-                _xhPerformerSearchIsNetworkError.value = true
+                if (xhPerformerSearchJob == coroutineContext[Job]) {
+                    _xhPerformerSearchError.value = e.message ?: "Failed to search xHamster profiles"
+                    _xhPerformerSearchIsNetworkError.value = true
+                }
             } finally {
-                _isXhPerformerSearching.value = false
+                if (xhPerformerSearchJob == coroutineContext[Job]) {
+                    _isXhPerformerSearching.value = false
+                }
             }
         }
     }
@@ -8738,13 +8806,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     homeSearchJavScenePage = 1
                     _homeSearchScenesCanLoadMore.value = false
                     _homeSearchJavScenesCanLoadMore.value = false
-                    saveScrollPosition("home_search_vertical", 0, 0)
-                    saveScrollPosition("home_search_row_actor", 0, 0)
-                    saveScrollPosition("home_search_row_jav_actor", 0, 0)
-                    saveScrollPosition("home_search_row_studio", 0, 0)
-                    saveScrollPosition("home_search_row_jav_studio", 0, 0)
-                    saveScrollPosition("home_search_row_scene", 0, 0)
-                    saveScrollPosition("home_search_row_jav_scene", 0, 0)
+                    resetScrollPosition("home_search_vertical")
+                    resetScrollPosition("home_search_row_actor")
+                    resetScrollPosition("home_search_row_jav_actor")
+                    resetScrollPosition("home_search_row_studio")
+                    resetScrollPosition("home_search_row_jav_studio")
+                    resetScrollPosition("home_search_row_scene")
+                    resetScrollPosition("home_search_row_jav_scene")
                 } else {
                     if (!isStashEnabled) {
                         _rawHomeSearchActors.value = emptyList()
@@ -10358,8 +10426,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _sexMexSearchExecutedQuery.value = trimmed
         sexMexSearchNextPageUrl = null
 
-        saveScrollPosition("sexmex_search_grid", 0, 0)
-        saveScrollPosition("sexmex_search_actors_row", 0, 0)
+        resetScrollPosition("sexmex_search_grid")
+        resetScrollPosition("sexmex_search_actors_row")
 
         sexMexSearchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -10513,8 +10581,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _sexMexSearchCanLoadMore.value = false
         _sexMexSearchError.value = null
         sexMexSearchNextPageUrl = null
-        saveScrollPosition("sexmex_search_grid", 0, 0)
-        saveScrollPosition("sexmex_search_actors_row", 0, 0)
+        resetScrollPosition("sexmex_search_grid")
+        resetScrollPosition("sexmex_search_actors_row")
     }
 
     val savingHomeSceneIds: StateFlow<Set<String>> = MutableStateFlow<Set<String>>(emptySet()).asStateFlow()
@@ -10598,7 +10666,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val fourKEmbeddedTarget = embeddedStreams.url4K.takeIf { it.isNotBlank() }
             ?: embeddedStreams.magnet4K.takeIf { it.isNotBlank() }
             ?: existingLink?.torrentUrl4K?.takeIf { it.isNotBlank() }
-        val vrEmbeddedTarget = existingLink?.urlVR?.takeIf { it.isNotBlank() }
+        val vrEmbeddedTarget = embeddedStreams.urlVR.takeIf { it.isNotBlank() }
+            ?: embeddedStreams.magnetVR.takeIf { it.isNotBlank() }
+            ?: existingLink?.urlVR?.takeIf { it.isNotBlank() }
             ?: existingLink?.magnetVR?.takeIf { it.isNotBlank() }
             ?: existingLink?.torrentUrlVR?.takeIf { it.isNotBlank() }
         val directOrEmbeddedTarget = hdEmbeddedTarget ?: fourKEmbeddedTarget ?: vrEmbeddedTarget
@@ -10616,8 +10686,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )).copy(
                 urlHD = embeddedStreams.urlHD.ifBlank { existingLink?.urlHD },
                 url4K = embeddedStreams.url4K.ifBlank { existingLink?.url4K },
+                urlVR = embeddedStreams.urlVR.ifBlank { existingLink?.urlVR },
                 magnet = embeddedStreams.magnetHD.ifBlank { existingLink?.magnet },
-                magnet4K = embeddedStreams.magnet4K.ifBlank { existingLink?.magnet4K }
+                magnet4K = embeddedStreams.magnet4K.ifBlank { existingLink?.magnet4K },
+                magnetVR = embeddedStreams.magnetVR.ifBlank { existingLink?.magnetVR }
             )
             playVideo(
                 rawUrl = directOrEmbeddedTarget,
@@ -11418,13 +11490,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startPeriodicNotificationMonitor()
         viewModelScope.launch {
             combine(
-                actorManagementSort,
-                studioManagementSort,
-                sortMode,
-                bookmarksSortMode,
-                savedSortOption
-            ) { aSort, sSort, vSort, bSort, scSort ->
-                "$aSort|$sSort|$vSort|$bSort|$scSort"
+                combine(
+                    actorManagementSort,
+                    studioManagementSort,
+                    sortMode,
+                    bookmarksSortMode,
+                    savedSortOption
+                ) { aSort, sSort, vSort, bSort, scSort ->
+                    "$aSort|$sSort|$vSort|$bSort|$scSort"
+                },
+                actorManagementJavOnly
+            ) { base, aJavOnly ->
+                "$base|$aJavOnly"
             }.drop(1).distinctUntilChanged().collect {
                 if (!isApplyingRemoteRestore) {
                     persistUiPreferencesToDisk()
@@ -11458,5 +11535,384 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    // ==================== Sequential Scene Downloads Manager ====================
+
+    enum class EnqueueDownloadOutcome {
+        QUEUED,
+        ALREADY_IN_QUEUE,
+        ALREADY_COMPLETED,
+        REQUEUED
+    }
+
+    /**
+     * Enqueues a scene for strictly sequential background download.
+     * IMPORTANT: Never extracts temporary Debrid links here — only durable source references
+     * (magnet, direct page/file URL, or StashDB/JAVStash scene metadata) are stored in Room.
+     * Debrid unrestriction happens Just-In-Time in SequentialDownloadWorker right when this
+     * scene reaches the head of the queue.
+     */
+    fun enqueueSceneDownload(
+        scene: StashScene,
+        preferredQuality: String = "AUTO",
+        explicitSourceUri: String? = null,
+        onResult: ((EnqueueDownloadOutcome) -> Unit)? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getDownloadBySceneId(scene.id)
+            if (existing != null) {
+                when {
+                    existing.status == com.example.data.local.entity.DownloadStatus.COMPLETED &&
+                        existing.localFilePath.isNotBlank() &&
+                        java.io.File(existing.localFilePath).exists() -> {
+                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_COMPLETED) }
+                        return@launch
+                    }
+
+                    com.example.data.local.entity.DownloadStatus.isPendingOrActive(existing.status) -> {
+                        com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_IN_QUEUE) }
+                        return@launch
+                    }
+
+                    else -> {
+                        // Requeue paused, failed, or missing-file download
+                        val nextOrder = (repository.getMaxDownloadQueueOrder() ?: System.currentTimeMillis()) + 1L
+                        repository.requeueDownload(existing.id, nextOrder)
+                        com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.REQUEUED) }
+                        return@launch
+                    }
+                }
+            }
+
+            // Collect durable source identifiers ONLY (no Debrid network call!)
+            val (sourceType, primaryUri, backupUri, resolvedQuality) = resolveDurableDownloadSource(
+                scene = scene,
+                preferredQuality = preferredQuality,
+                explicitSourceUri = explicitSourceUri
+            )
+
+            val isJav = scene.isJavStash || StashDbApiService.isJavScene(scene)
+            val javCode = scene.code?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (isJav) StashDbApiService.extractStrictJavCode(scene)
+                    ?: StashDbApiService.extractJavCode(scene.code, scene.title) else null
+
+            val performersSummary = (scene.femalePerformers.ifEmpty { scene.allPerformers })
+                .map { it.name.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+
+            val now = System.currentTimeMillis()
+            val nextOrder = (repository.getMaxDownloadQueueOrder() ?: (now - 1L)) + 1L
+
+            val entity = com.example.data.local.entity.DownloadEntity(
+                sceneId = scene.id,
+                title = scene.title.ifBlank { javCode ?: "Untitled Scene" },
+                javCode = javCode,
+                studioName = scene.studioName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: scene.parentStudioName?.trim()?.takeIf { it.isNotEmpty() },
+                performersSummary = performersSummary,
+                coverUrl = scene.coverUrl.orEmpty(),
+                fallbackCoverUrl = scene.fallbackCoverUrl.orEmpty(),
+                isJavStash = scene.isJavStash,
+                durationSeconds = scene.durationSeconds,
+                releaseDate = scene.date,
+                sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene),
+                sourceType = sourceType,
+                durableSourceUri = primaryUri,
+                backupSourceUri = backupUri,
+                preferredQuality = preferredQuality,
+                resolvedQualityLabel = resolvedQuality,
+                status = com.example.data.local.entity.DownloadStatus.QUEUED,
+                statusDetail = "Waiting in queue...",
+                queueOrder = nextOrder,
+                createdAt = now,
+                updatedAt = now
+            )
+
+            repository.upsertDownload(entity)
+            com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+            withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.QUEUED) }
+        }
+    }
+
+    private data class DurableSourceDescriptor(
+        val sourceType: String,
+        val primaryUri: String,
+        val backupUri: String,
+        val qualityLabel: String
+    )
+
+    private fun resolveDurableDownloadSource(
+        scene: StashScene,
+        preferredQuality: String,
+        explicitSourceUri: String?
+    ): DurableSourceDescriptor {
+        val explicit = explicitSourceUri?.trim().orEmpty()
+        if (explicit.isNotEmpty()) {
+            val isMagnet = com.example.network.torrent.MagnetParser.parseHash(explicit) != null
+            return DurableSourceDescriptor(
+                sourceType = if (isMagnet) com.example.data.local.entity.DownloadSourceType.DEBRID_MAGNET
+                else com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
+                primaryUri = explicit,
+                backupUri = "",
+                qualityLabel = if (preferredQuality.equals("AUTO", ignoreCase = true)) "" else preferredQuality
+            )
+        }
+
+        // 1. PornHub catalog scene -> durable watch page URL (fresh CDN stream extracted at download time)
+        val phItem = _homePornhubItemsMap[scene.id]
+        if (phItem != null && phItem.videoUrl.isNotBlank()) {
+            return DurableSourceDescriptor(
+                sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
+                primaryUri = phItem.videoUrl.trim(),
+                backupUri = "",
+                qualityLabel = "HD"
+            )
+        }
+        if (scene.id.startsWith("ph_", ignoreCase = true) ||
+            scene.studioId.equals("pornhub", ignoreCase = true) ||
+            scene.studioName.equals("PornHub", ignoreCase = true)
+        ) {
+            val phDirectUrl = scene.sceneUrls.firstOrNull {
+                it.url.contains("pornhub.com/view_video", ignoreCase = true) ||
+                    it.url.contains("pornhub.com/embed", ignoreCase = true)
+            }?.url
+                ?: scene.studioUrl?.takeIf {
+                    it.contains("pornhub.com/view_video", ignoreCase = true) ||
+                        it.contains("pornhub.com/embed", ignoreCase = true)
+                }
+                ?: com.example.data.util.SceneSavePolicy.extractPornhubViewKey(scene.id)?.let {
+                    "https://www.pornhub.com/view_video.php?viewkey=$it"
+                }
+                ?: scene.sceneUrls.firstOrNull { it.url.contains("pornhub.com", ignoreCase = true) }?.url
+            if (!phDirectUrl.isNullOrBlank()) {
+                return DurableSourceDescriptor(
+                    sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
+                    primaryUri = phDirectUrl.trim(),
+                    backupUri = "",
+                    qualityLabel = "HD"
+                )
+            }
+        }
+
+        // 2. xHamster catalog scene -> durable watch page URL
+        val xhItem = _homeXhamsterItemsMap[scene.id]
+        if (xhItem != null && xhItem.videoUrl.isNotBlank()) {
+            return DurableSourceDescriptor(
+                sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
+                primaryUri = xhItem.videoUrl.trim(),
+                backupUri = "",
+                qualityLabel = "HD"
+            )
+        }
+        if (scene.id.startsWith("xh_", ignoreCase = true) ||
+            scene.studioId.equals("xhamster", ignoreCase = true) ||
+            scene.studioName.equals("xHamster", ignoreCase = true)
+        ) {
+            val xhDirectUrl = scene.sceneUrls.firstOrNull {
+                XhamsterScraper.isXhamsterUrl(it.url) && it.url.contains("/videos/", ignoreCase = true)
+            }?.url
+                ?: scene.sceneUrls.firstOrNull { XhamsterScraper.isXhamsterUrl(it.url) }?.url
+                ?: scene.studioUrl?.takeIf {
+                    XhamsterScraper.isXhamsterUrl(it) && it.contains("/videos/", ignoreCase = true)
+                }
+            if (!xhDirectUrl.isNullOrBlank()) {
+                return DurableSourceDescriptor(
+                    sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
+                    primaryUri = xhDirectUrl.trim(),
+                    backupUri = "",
+                    qualityLabel = "HD"
+                )
+            }
+        }
+
+        // 3. Embedded or saved streams (HD / 4K magnets or direct URLs)
+        val embeddedStreams = getEmbeddedStreamsForScene(scene)
+        val existingLink = findSavedLinkForScene(scene)
+        val hdTarget = embeddedStreams.urlHD.takeIf { it.isNotBlank() }
+            ?: embeddedStreams.magnetHD.takeIf { it.isNotBlank() }
+            ?: existingLink?.urlHD?.takeIf { it.isNotBlank() }
+            ?: existingLink?.magnet?.takeIf { it.isNotBlank() }
+            ?: existingLink?.torrentUrlHD?.takeIf { it.isNotBlank() }
+        val fourKTarget = embeddedStreams.url4K.takeIf { it.isNotBlank() }
+            ?: embeddedStreams.magnet4K.takeIf { it.isNotBlank() }
+            ?: existingLink?.url4K?.takeIf { it.isNotBlank() }
+            ?: existingLink?.magnet4K?.takeIf { it.isNotBlank() }
+            ?: existingLink?.torrentUrl4K?.takeIf { it.isNotBlank() }
+        val vrTarget = embeddedStreams.urlVR.takeIf { it.isNotBlank() }
+            ?: embeddedStreams.magnetVR.takeIf { it.isNotBlank() }
+            ?: existingLink?.urlVR?.takeIf { it.isNotBlank() }
+            ?: existingLink?.magnetVR?.takeIf { it.isNotBlank() }
+            ?: existingLink?.torrentUrlVR?.takeIf { it.isNotBlank() }
+
+        val (primary, backup, qualityLabel) = if (preferredQuality.equals("4K", ignoreCase = true)) {
+            Triple(
+                fourKTarget ?: hdTarget ?: vrTarget.orEmpty(),
+                (hdTarget ?: vrTarget).takeIf { it != (fourKTarget ?: hdTarget ?: vrTarget) }.orEmpty(),
+                when {
+                    !fourKTarget.isNullOrBlank() -> "4K"
+                    !hdTarget.isNullOrBlank() -> "1080p"
+                    !vrTarget.isNullOrBlank() -> "VR"
+                    else -> "1080p"
+                }
+            )
+        } else {
+            Triple(
+                hdTarget ?: fourKTarget ?: vrTarget.orEmpty(),
+                (fourKTarget ?: vrTarget).takeIf { it != (hdTarget ?: fourKTarget ?: vrTarget) }.orEmpty(),
+                when {
+                    !hdTarget.isNullOrBlank() -> "1080p"
+                    !fourKTarget.isNullOrBlank() -> "4K"
+                    !vrTarget.isNullOrBlank() -> "VR"
+                    else -> "1080p"
+                }
+            )
+        }
+
+        if (primary.isNotBlank()) {
+            val isMagnet = com.example.network.torrent.MagnetParser.parseHash(primary) != null
+            return DurableSourceDescriptor(
+                sourceType = if (isMagnet) com.example.data.local.entity.DownloadSourceType.DEBRID_MAGNET
+                else com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
+                primaryUri = primary.trim(),
+                backupUri = backup.trim(),
+                qualityLabel = qualityLabel
+            )
+        }
+
+        // 4. StashDB / JAVStash / SexMex catalog scene -> defer torrent search + Debrid extraction until turn arrives!
+        return DurableSourceDescriptor(
+            sourceType = com.example.data.local.entity.DownloadSourceType.STASH_AUTO_TORRENT,
+            primaryUri = "",
+            backupUri = "",
+            qualityLabel = if (preferredQuality.equals("4K", ignoreCase = true)) "4K" else ""
+        )
+    }
+
+    fun pauseDownload(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateDownloadStatus(
+                id = downloadId,
+                status = com.example.data.local.entity.DownloadStatus.PAUSED,
+                statusDetail = "Paused"
+            )
+        }
+    }
+
+    fun resumeDownload(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val minOrder = repository.getMinQueuedDownloadOrder()
+            val targetOrder = if (minOrder != null) minOrder - 1L else System.currentTimeMillis()
+            repository.requeueDownload(downloadId, targetOrder)
+            com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+        }
+    }
+
+    fun retryDownload(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getDownloadById(downloadId) ?: return@launch
+            if (existing.durableSourceUri.isNotBlank()) {
+                com.example.network.debrid.DebridManager.invalidateCache(existing.durableSourceUri)
+            }
+            val nextOrder = (repository.getMaxDownloadQueueOrder() ?: System.currentTimeMillis()) + 1L
+            repository.requeueDownload(downloadId, nextOrder)
+            com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+        }
+    }
+
+    fun moveDownloadToTop(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val minOrder = repository.getMinQueuedDownloadOrder() ?: System.currentTimeMillis()
+            repository.requeueDownload(downloadId, minOrder - 1L)
+            com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+        }
+    }
+
+    fun pauseAllDownloads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.pauseAllActiveDownloads()
+        }
+    }
+
+    fun resumeAllDownloads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.resumeAllPausedDownloads()
+            com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+        }
+    }
+
+    fun deleteDownload(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getDownloadById(downloadId)
+            repository.deleteDownloadById(downloadId)
+            if (existing != null) {
+                com.example.downloads.DownloadStorage.deleteFilesForPaths(
+                    localFilePath = existing.localFilePath,
+                    tempFilePath = existing.tempFilePath
+                )
+            }
+        }
+    }
+
+    fun clearCompletedDownloads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val completed = repository.getCompletedDownloadsOnce()
+            repository.deleteAllCompletedDownloads()
+            completed.forEach { item ->
+                com.example.downloads.DownloadStorage.deleteFilesForPaths(
+                    localFilePath = item.localFilePath,
+                    tempFilePath = item.tempFilePath
+                )
+            }
+        }
+    }
+
+    fun playDownloadedScene(
+        download: com.example.data.local.entity.DownloadEntity,
+        onFileMissing: (() -> Unit)? = null
+    ) {
+        val file = java.io.File(download.localFilePath)
+        if (download.localFilePath.isBlank() || !file.exists() || file.length() <= 0L) {
+            onFileMissing?.invoke()
+            return
+        }
+        val displayTitle = if (download.isJavStash) {
+            download.javCode?.takeIf { it.isNotBlank() } ?: download.title
+        } else {
+            download.title
+        }.ifBlank { "Offline Scene" }
+
+        val localUri = android.net.Uri.fromFile(file).toString()
+        val qualityLabel = download.resolvedQualityLabel.ifBlank { "Offline" }
+        resolveVideoJob?.cancel()
+        _videoResolutionError.value = null
+        _resolvingCardId.value = null
+        _resolvingVideoStatus.value = null
+        _activeInlineVideo.value = null
+        _activeVideo.value = ActiveVideoPlayback(
+            title = displayTitle,
+            qualities = listOf(
+                StreamQuality(
+                    quality = "$qualityLabel • Offline",
+                    url = localUri,
+                    format = if (file.extension.equals("mkv", ignoreCase = true)) "MKV" else "MP4",
+                    isDefault = true
+                )
+            ),
+            subtitles = emptyList(),
+            headers = emptyMap(),
+            initialPositionMs = 0L,
+            startInLandscape = true,
+            startInVrMode = false
+        )
+    }
+
+    fun openDownloadedSceneDetails(download: com.example.data.local.entity.DownloadEntity) {
+        val scene = download.toStashScene()
+        navigateTo(ScreenState.StashSceneDetails(scene))
     }
 }

@@ -50,182 +50,206 @@ fun SettingsMainMenu(
     supabaseSyncState: com.example.ui.SupabaseSyncUiState = com.example.ui.SupabaseSyncUiState(),
     onNavigateTo: (SettingsSection) -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val surfaces = rememberDshSurfaceTokens()
+
+    val profileTitle = remember(supabaseSyncState.isAuthenticated, supabaseSyncState.username) {
+        if (supabaseSyncState.isAuthenticated) {
+            supabaseSyncState.username.trim().ifBlank { "Profile" }
+        } else {
+            "Profile"
+        }
+    }
 
     val profileSubtitle = remember(
         supabaseSyncState.isAuthenticated,
-        supabaseSyncState.username,
+        supabaseSyncState.email,
+        supabaseSyncState.awaitingEmailConfirmation
+    ) {
+        when {
+            supabaseSyncState.isAuthenticated ->
+                supabaseSyncState.email.trim().ifBlank { "Cloud Vault & Backup" }
+            supabaseSyncState.awaitingEmailConfirmation ->
+                "Pending email confirmation"
+            else -> "Account sign-in, cloud sync & backup"
+        }
+    }
+
+    val profileFooterText = remember(
+        supabaseSyncState.isAuthenticated,
         supabaseSyncState.uploadedCompressedBytes,
         supabaseSyncState.awaitingEmailConfirmation
     ) {
         when {
             supabaseSyncState.isAuthenticated -> {
-                val suffix = if (supabaseSyncState.uploadedCompressedBytes > 0) {
-                    " • ${com.example.util.CloudBackupCodec.formatByteSize(supabaseSyncState.uploadedCompressedBytes)} uploaded"
+                if (supabaseSyncState.uploadedCompressedBytes > 0) {
+                    "Cloud Vault synced • ${com.example.util.CloudBackupCodec.formatByteSize(supabaseSyncState.uploadedCompressedBytes)}"
                 } else {
-                    " • Ready to sync"
+                    "Cloud Vault connected • Ready to sync"
                 }
-                val handle = supabaseSyncState.username.trim().ifBlank { "Signed in" }
-                "$handle$suffix"
             }
-            supabaseSyncState.awaitingEmailConfirmation -> {
-                "Pending email confirmation"
-            }
-            else -> "Account sign-in, cloud sync & backup"
+            supabaseSyncState.awaitingEmailConfirmation -> "Awaiting email verification"
+            else -> "Local storage only • Tap to sign in"
         }
     }
 
+    val profileFooterDotColor = when {
+        supabaseSyncState.isAuthenticated ->
+            if (surfaces.isLight) DshIdentityTints.LightSuccess else DshIdentityTints.DarkSuccess
+        supabaseSyncState.awaitingEmailConfirmation ->
+            if (surfaces.isLight) DshIdentityTints.LightWarning else DshIdentityTints.DarkWarning
+        else -> surfaces.textTertiary.copy(alpha = 0.55f)
+    }
+
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        modifier = modifier.padding(horizontal = DshSettingsTokens.PageGutter),
+        verticalArrangement = Arrangement.spacedBy(DshSettingsTokens.GroupSpacing)
     ) {
-        GroupedCard {
-            // 1. Profile (Standalone card at top of Settings)
-            SettingsRow(
-                title = "Profile",
-                subtitle = profileSubtitle,
-                iconRole = AppIconRole.ACTOR,
-                avatarUrl = if (supabaseSyncState.isAuthenticated) supabaseSyncState.avatarUrl else null,
-                avatarPosX = supabaseSyncState.avatarPosX,
-                avatarPosY = supabaseSyncState.avatarPosY,
-                avatarZoom = supabaseSyncState.avatarZoom,
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (supabaseSyncState.isAuthenticated) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF30D158))
-                            )
-                        } else if (supabaseSyncState.awaitingEmailConfirmation) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFF9F0A))
-                            )
-                        }
-                        SettingsNavigationChevron()
-                    }
-                },
-                onClick = { onNavigateTo(SettingsSection.PROFILE) },
-                modifier = Modifier.testTag("settings_profile_row")
-            )
+        // 1. Top Profile OverviewCard (exact dsh-Go OverviewCard + OverviewFooter)
+        SettingsOverviewCard(
+            title = profileTitle,
+            subtitle = profileSubtitle,
+            footerText = profileFooterText,
+            footerDotColor = profileFooterDotColor,
+            fallbackIcon = appIcon(AppIconRole.ACTOR),
+            avatarUrl = if (supabaseSyncState.isAuthenticated) supabaseSyncState.avatarUrl else null,
+            avatarPosX = supabaseSyncState.avatarPosX,
+            avatarPosY = supabaseSyncState.avatarPosY,
+            avatarZoom = supabaseSyncState.avatarZoom,
+            tintIndex = DshSettingsHues.PROFILE,
+            onClick = { onNavigateTo(SettingsSection.PROFILE) },
+            modifier = Modifier.testTag("settings_profile_row")
+        )
+
+        // 2. Appearance & Content Group (Sky Blue hue)
+        Column {
+            SettingsSectionHeader(text = "Appearance & Content")
+            GroupedCard {
+                SettingsRow(
+                    title = "Display",
+                    subtitle = "Theme, accent & display options",
+                    iconRole = AppIconRole.SETTINGS_DISPLAY,
+                    tintIndex = DshSettingsHues.APPEARANCE,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.DISPLAY) }
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "Captions",
+                    subtitle = if (currentSettings.enableSubtitleCat) {
+                        "SubtitleCat • ${GoogleTranslateService.getLanguageShortName(currentSettings.preferredCaptionLang)}"
+                    } else {
+                        "SubtitleCat & description translation"
+                    },
+                    iconRole = AppIconRole.SETTINGS_CAPTIONS,
+                    tintIndex = DshSettingsHues.APPEARANCE,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.CAPTIONS) },
+                    modifier = Modifier.testTag("settings_captions_row")
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "Catalogues Management",
+                    subtitle = "Reorder home screen carousels",
+                    iconRole = AppIconRole.SETTINGS_CATALOGUES,
+                    tintIndex = DshSettingsHues.APPEARANCE,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.CATALOGUES_MANAGEMENT) }
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        GroupedCard {
-            // 2. Display
-            SettingsRow(
-                title = "Display",
-                subtitle = "Theme, accent & display options",
-                iconRole = AppIconRole.SETTINGS_DISPLAY,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.DISPLAY) }
-            )
-            SettingsDivider()
-            // 3. Captions
-            SettingsRow(
-                title = "Captions",
-                subtitle = if (currentSettings.enableSubtitleCat) {
-                    "SubtitleCat • ${GoogleTranslateService.getLanguageShortName(currentSettings.preferredCaptionLang)}"
-                } else {
-                    "SubtitleCat & description translation"
-                },
-                iconRole = AppIconRole.SETTINGS_CAPTIONS,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.CAPTIONS) },
-                modifier = Modifier.testTag("settings_captions_row")
-            )
-            SettingsDivider()
-            // 4. Privacy
-            SettingsRow(
-                title = "Privacy",
-                subtitle = "Content privacy blur",
-                iconRole = AppIconRole.SETTINGS_PRIVACY,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.PRIVACY) }
-            )
-            SettingsDivider()
-            // 5. Notifications
-            SettingsRow(
-                title = "Notifications",
-                subtitle = "Permissions, alerts & test notification",
-                iconRole = AppIconRole.NOTIFICATION,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.NOTIFICATIONS) }
-            )
-            SettingsDivider()
-            // 6. Integrations
-            SettingsRow(
-                title = "Integrations",
-                subtitle = "Real-Debrid, Torbox & StashDB",
-                iconRole = AppIconRole.SETTINGS_INTEGRATIONS,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.INTEGRATIONS) }
-            )
-            SettingsDivider()
-            // 7. Filter
-            SettingsRow(
-                title = "Filter",
-                subtitle = if (currentSettings.blockedStudioNames.isNotEmpty()) {
-                    "${currentSettings.blockedStudioNames.size} studio(s) blocked"
-                } else {
-                    "Blocked studios & content filters"
-                },
-                iconRole = AppIconRole.SETTINGS_FILTER,
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (currentSettings.blockedStudioNames.isNotEmpty()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = accent.copy(alpha = 0.15f),
-                                modifier = Modifier.size(22.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "${currentSettings.blockedStudioNames.size}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accent
-                                    )
+        // 3. Privacy & Alerts Group (Moss Green hue)
+        Column {
+            SettingsSectionHeader(text = "Privacy & Alerts")
+            GroupedCard {
+                SettingsRow(
+                    title = "Privacy",
+                    subtitle = "Passcode lock & content privacy blur",
+                    iconRole = AppIconRole.SETTINGS_PRIVACY,
+                    tintIndex = DshSettingsHues.PRIVACY,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.PRIVACY) }
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "Notifications",
+                    subtitle = "Permissions, alerts & background sync",
+                    iconRole = AppIconRole.NOTIFICATION,
+                    tintIndex = DshSettingsHues.PRIVACY,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.NOTIFICATIONS) }
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "Filter",
+                    subtitle = if (currentSettings.blockedStudioNames.isNotEmpty()) {
+                        "${currentSettings.blockedStudioNames.size} studio(s) blocked"
+                    } else {
+                        "Blocked studios & content filters"
+                    },
+                    iconRole = AppIconRole.SETTINGS_FILTER,
+                    tintIndex = DshSettingsHues.PRIVACY,
+                    tinted = true,
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (currentSettings.blockedStudioNames.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "${currentSettings.blockedStudioNames.size}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent
+                                        )
+                                    }
                                 }
                             }
+                            SettingsNavigationChevron()
                         }
-                        SettingsNavigationChevron()
-                    }
-                },
-                onClick = { onNavigateTo(SettingsSection.FILTER) }
-            )
-            SettingsDivider()
-            // 8. Sample Dataset
-            SettingsRow(
-                title = "Sample Dataset",
-                subtitle = "Demo data for testing",
-                iconRole = AppIconRole.SETTINGS_SAMPLE_DATA,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.SAMPLE_DATA) }
-            )
-            SettingsDivider()
-            // 9. Catalogues Management
-            SettingsRow(
-                title = "Catalogues Management",
-                subtitle = "Reorder home screen carousels",
-                iconRole = AppIconRole.SETTINGS_CATALOGUES,
-                trailing = { SettingsNavigationChevron() },
-                onClick = { onNavigateTo(SettingsSection.CATALOGUES_MANAGEMENT) }
-            )
+                    },
+                    onClick = { onNavigateTo(SettingsSection.FILTER) }
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(96.dp))
+        // 4. Services & Tools Group (Lavender hue)
+        Column {
+            SettingsSectionHeader(text = "Services & Tools")
+            GroupedCard {
+                SettingsRow(
+                    title = "Integrations",
+                    subtitle = "Real-Debrid, Torbox, StashDB & Gemini",
+                    iconRole = AppIconRole.SETTINGS_INTEGRATIONS,
+                    tintIndex = DshSettingsHues.SERVICES,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.INTEGRATIONS) }
+                )
+                SettingsDivider()
+                SettingsRow(
+                    title = "Sample Dataset",
+                    subtitle = "Demo data for testing",
+                    iconRole = AppIconRole.SETTINGS_SAMPLE_DATA,
+                    tintIndex = DshSettingsHues.SERVICES,
+                    tinted = true,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = { onNavigateTo(SettingsSection.SAMPLE_DATA) }
+                )
+            }
+        }
     }
 }
 
@@ -262,41 +286,43 @@ fun SettingsDisplaySection(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(DshSettingsTokens.GroupSpacing)
     ) {
-        // Theme selection in Grouped Card
-        GroupedCard {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    "Theme",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = palette.textPrimary
-                )
+        // 1. Theme & Color Palette Group
+        Column {
+            SettingsSectionHeader(text = "Theme & Color")
+            GroupedCard {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        "Theme",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = palette.textPrimary
+                    )
 
-                NativeThemeSelector(
-                    selectedTheme = themeName,
-                    onSelectTheme = onThemeChange
-                )
+                    NativeThemeSelector(
+                        selectedTheme = themeName,
+                        onSelectTheme = onThemeChange
+                    )
+                }
+
+                SettingsDivider(showHairline = true)
+
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    ColorPalettePicker(
+                        selectedId = accentHex,
+                        onSelectPalette = onAccentChange
+                    )
+                }
             }
         }
 
-        // Color Palette in Grouped Card
-        GroupedCard {
-            Box(modifier = Modifier.padding(20.dp)) {
-                ColorPalettePicker(
-                    selectedId = accentHex,
-                    onSelectPalette = onAccentChange
-                )
-            }
-        }
-
-        // Icon Style regular row that opens a centered Dialog
+        // 2. Style & Surfaces Group
         var showIconStyleDialog by remember { mutableStateOf(false) }
         val parsedIconStyleEnum = com.example.ui.theme.icons.AppIconStyle.fromName(iconStyle)
         val activeIconStyleEnum = if (parsedIconStyleEnum == com.example.ui.theme.icons.AppIconStyle.SOLID) {
@@ -305,34 +331,53 @@ fun SettingsDisplaySection(
             parsedIconStyleEnum
         }
 
-        GroupedCard {
-            SettingsRow(
-                title = stringResource(id = R.string.settings_icon_style_title),
-                subtitle = stringResource(id = R.string.settings_icon_style_subtitle),
-                iconRole = AppIconRole.BRUSH_ADJUST,
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = accent.copy(alpha = 0.14f)
+        Column {
+            SettingsSectionHeader(text = "Style")
+            GroupedCard {
+                SettingsRow(
+                    title = stringResource(id = R.string.settings_icon_style_title),
+                    subtitle = stringResource(id = R.string.settings_icon_style_subtitle),
+                    iconRole = AppIconRole.BRUSH_ADJUST,
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = activeIconStyleEnum.label,
-                                color = accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = accent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = activeIconStyleEnum.label,
+                                    color = accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            SettingsNavigationChevron()
                         }
-                        SettingsNavigationChevron()
-                    }
-                },
-                onClick = { showIconStyleDialog = true },
-                modifier = Modifier.testTag("settings_icon_style_row")
-            )
+                    },
+                    onClick = { showIconStyleDialog = true },
+                    modifier = Modifier.testTag("settings_icon_style_row")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Edge Effect",
+                    subtitle = "Add a soft, thin white edge frame around cards",
+                    trailing = {
+                        Switch(
+                            checked = edgeEffectEnabled,
+                            onCheckedChange = onEdgeEffectEnabledChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("edge_effect_switch")
+                        )
+                    },
+                    onClick = { onEdgeEffectEnabledChange(!edgeEffectEnabled) }
+                )
+            }
         }
 
         if (showIconStyleDialog) {
@@ -399,166 +444,137 @@ fun SettingsDisplaySection(
             }
         }
 
-        // Edge Effect toggle in Grouped Card
-        GroupedCard {
-            SettingsRow(
-                title = "Edge Effect",
-                subtitle = "Add a soft, thin white edge frame around cards",
-                trailing = {
-                    Switch(
-                        checked = edgeEffectEnabled,
-                        onCheckedChange = onEdgeEffectEnabledChange,
-                        colors = museSwitchColors(),
-                        modifier = Modifier.testTag("edge_effect_switch")
-                    )
-                },
-                onClick = { onEdgeEffectEnabledChange(!edgeEffectEnabled) }
-            )
-        }
-
-        // Navigation Bar Controls: Transparency (%), Background Blur (dp), and Active Tab Blur (dp)
-        GroupedCard {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Column {
-                    Text(
-                        "Navigation Bar",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = palette.textPrimary
-                    )
+        // 3. Navigation Bar Controls Group
+        Column {
+            SettingsSectionHeader(text = "Navigation Bar")
+            GroupedCard {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     Text(
                         "Floating glass transparency, blur & density controls",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
+
+                    NavBarSliderItem(
+                        title = "Transparency",
+                        valueDisplay = "${(navBarTransparency * 100).toInt()}%",
+                        icon = appIcon(AppIconRole.OPACITY),
+                        value = navBarTransparency,
+                        valueRange = 0f..1f,
+                        onValueChange = { onNavBarTransparencyChange(it.coerceIn(0f, 1f)) },
+                        testTag = "navbar_transparency_slider",
+                        accent = accent,
+                        palette = palette
+                    )
+
+                    NavBarSliderItem(
+                        title = "Background Blur",
+                        valueDisplay = "$navBarBlurDp dp",
+                        icon = appIcon(AppIconRole.BLUR),
+                        value = navBarBlurDp.toFloat(),
+                        valueRange = 0f..40f,
+                        onValueChange = { onNavBarBlurDpChange(it.toInt().coerceIn(0, 40)) },
+                        testTag = "navbar_blur_slider",
+                        accent = accent,
+                        palette = palette
+                    )
+
+                    NavBarSliderItem(
+                        title = "Active Tab Blur",
+                        valueDisplay = "$navBarActiveTabBlurDp dp",
+                        icon = appIcon(AppIconRole.BLUR),
+                        value = navBarActiveTabBlurDp.toFloat(),
+                        valueRange = 0f..40f,
+                        onValueChange = { onNavBarActiveTabBlurDpChange(it.toInt().coerceIn(0, 40)) },
+                        testTag = "navbar_active_tab_blur_slider",
+                        accent = accent,
+                        palette = palette
+                    )
+
+                    NavBarSliderItem(
+                        title = "Active Tab Intensity",
+                        valueDisplay = "${(navBarActiveTabIntensity * 100).toInt()}%",
+                        icon = appIcon(AppIconRole.TUNE),
+                        value = navBarActiveTabIntensity,
+                        valueRange = 0f..1f,
+                        onValueChange = { onNavBarActiveTabIntensityChange(it.coerceIn(0f, 1f)) },
+                        testTag = "navbar_active_tab_intensity_slider",
+                        accent = accent,
+                        palette = palette
+                    )
                 }
-
-                // 1. Navigation Bar Transparency percentage
-                NavBarSliderItem(
-                    title = "Transparency",
-                    valueDisplay = "${(navBarTransparency * 100).toInt()}%",
-                    icon = appIcon(AppIconRole.OPACITY),
-                    value = navBarTransparency,
-                    valueRange = 0f..1f,
-                    onValueChange = { onNavBarTransparencyChange(it.coerceIn(0f, 1f)) },
-                    testTag = "navbar_transparency_slider",
-                    accent = accent,
-                    palette = palette
-                )
-
-                // 2. Navigation Bar Blur Radius in dp
-                NavBarSliderItem(
-                    title = "Background Blur",
-                    valueDisplay = "$navBarBlurDp dp",
-                    icon = appIcon(AppIconRole.BLUR),
-                    value = navBarBlurDp.toFloat(),
-                    valueRange = 0f..40f,
-                    onValueChange = { onNavBarBlurDpChange(it.toInt().coerceIn(0, 40)) },
-                    testTag = "navbar_blur_slider",
-                    accent = accent,
-                    palette = palette
-                )
-
-                // 3. Active Tab Blur in dp
-                NavBarSliderItem(
-                    title = "Active Tab Blur",
-                    valueDisplay = "$navBarActiveTabBlurDp dp",
-                    icon = appIcon(AppIconRole.BLUR),
-                    value = navBarActiveTabBlurDp.toFloat(),
-                    valueRange = 0f..40f,
-                    onValueChange = { onNavBarActiveTabBlurDpChange(it.toInt().coerceIn(0, 40)) },
-                    testTag = "navbar_active_tab_blur_slider",
-                    accent = accent,
-                    palette = palette
-                )
-
-                // 4. Active Tab Intensity / Density percentage
-                NavBarSliderItem(
-                    title = "Active Tab Intensity",
-                    valueDisplay = "${(navBarActiveTabIntensity * 100).toInt()}%",
-                    icon = appIcon(AppIconRole.TUNE),
-                    value = navBarActiveTabIntensity,
-                    valueRange = 0f..1f,
-                    onValueChange = { onNavBarActiveTabIntensityChange(it.coerceIn(0f, 1f)) },
-                    testTag = "navbar_active_tab_intensity_slider",
-                    accent = accent,
-                    palette = palette
-                )
             }
         }
 
-        // Cards layout toggle in Grouped Card
-        GroupedCard {
-            SettingsRow(
-                title = "Cards Layout",
-                subtitle = "Display cards for Actors and Studios management",
-                trailing = {
-                    Switch(
-                        checked = showManagementCards,
-                        onCheckedChange = onShowManagementCardsChange,
-                        colors = museSwitchColors(),
-                        modifier = Modifier.testTag("cards_management_switch")
-                    )
-                },
-                onClick = { onShowManagementCardsChange(!showManagementCards) }
-            )
-        }
+        // 4. Layout & Playback Group
+        Column {
+            SettingsSectionHeader(text = "Layout & Playback")
+            GroupedCard {
+                SettingsRow(
+                    title = "Cards Layout",
+                    subtitle = "Display cards for Actors and Studios management",
+                    trailing = {
+                        Switch(
+                            checked = showManagementCards,
+                            onCheckedChange = onShowManagementCardsChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("cards_management_switch")
+                        )
+                    },
+                    onClick = { onShowManagementCardsChange(!showManagementCards) }
+                )
 
-        // Adaptive Cover Aspect Ratio toggle in Grouped Card
-        GroupedCard {
-            SettingsRow(
-                title = "Adaptive Cover Aspect Ratio",
-                subtitle = "Adapt link cards to match each cover image's natural dimensions and smoothly transition to 16:9 when playing video. When turned off, all cards default to 16:9.",
-                trailing = {
-                    Switch(
-                        checked = adaptiveCoverAspectRatio,
-                        onCheckedChange = onAdaptiveCoverAspectRatioChange,
-                        colors = museSwitchColors(),
-                        modifier = Modifier.testTag("adaptive_cover_aspect_ratio_switch")
-                    )
-                },
-                onClick = { onAdaptiveCoverAspectRatioChange(!adaptiveCoverAspectRatio) }
-            )
-        }
+                SettingsDivider()
 
+                SettingsRow(
+                    title = "Adaptive Cover Aspect Ratio",
+                    subtitle = "Adapt link cards to match each cover image's natural dimensions and smoothly transition to 16:9 when playing video. When turned off, all cards default to 16:9.",
+                    trailing = {
+                        Switch(
+                            checked = adaptiveCoverAspectRatio,
+                            onCheckedChange = onAdaptiveCoverAspectRatioChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("adaptive_cover_aspect_ratio_switch")
+                        )
+                    },
+                    onClick = { onAdaptiveCoverAspectRatioChange(!adaptiveCoverAspectRatio) }
+                )
 
-        // Player Gestures toggle in Grouped Card
-        GroupedCard {
-            SettingsRow(
-                title = "Player Gestures",
-                subtitle = "Control volume and brightness by vertical swipes in the video overlay player. When turned off, vertical scrolling over the video passes through smoothly.",
-                trailing = {
-                    Switch(
-                        checked = enableVideoPlayerGestures,
-                        onCheckedChange = onEnableVideoPlayerGesturesChange,
-                        colors = museSwitchColors(),
-                        modifier = Modifier.testTag("player_gestures_switch")
-                    )
-                },
-                onClick = { onEnableVideoPlayerGesturesChange(!enableVideoPlayerGestures) }
-            )
-        }
+                SettingsDivider()
 
-        // Lock Card Player Orientation toggle in Grouped Card
-        GroupedCard {
-            SettingsRow(
-                title = "Lock Card Player Orientation",
-                subtitle = "Prevent screen auto-rotation while playing video inline inside a link card. Landscape rotation remains active in fullscreen mode.",
-                trailing = {
-                    Switch(
-                        checked = lockInlinePlayerPortrait,
-                        onCheckedChange = onLockInlinePlayerPortraitChange,
-                        colors = museSwitchColors(),
-                        modifier = Modifier.testTag("lock_inline_player_portrait_switch")
-                    )
-                },
-                onClick = { onLockInlinePlayerPortraitChange(!lockInlinePlayerPortrait) }
-            )
+                SettingsRow(
+                    title = "Player Gestures",
+                    subtitle = "Control volume and brightness by vertical swipes in the video overlay player. When turned off, vertical scrolling over the video passes through smoothly.",
+                    trailing = {
+                        Switch(
+                            checked = enableVideoPlayerGestures,
+                            onCheckedChange = onEnableVideoPlayerGesturesChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("player_gestures_switch")
+                        )
+                    },
+                    onClick = { onEnableVideoPlayerGesturesChange(!enableVideoPlayerGestures) }
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Lock Card Player Orientation",
+                    subtitle = "Prevent screen auto-rotation while playing video inline inside a link card. Landscape rotation remains active in fullscreen mode.",
+                    trailing = {
+                        Switch(
+                            checked = lockInlinePlayerPortrait,
+                            onCheckedChange = onLockInlinePlayerPortraitChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("lock_inline_player_portrait_switch")
+                        )
+                    },
+                    onClick = { onLockInlinePlayerPortraitChange(!lockInlinePlayerPortrait) }
+                )
+            }
         }
     }
 }
@@ -603,12 +619,12 @@ fun SettingsPrivacySection(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(DshSettingsTokens.GroupSpacing)
     ) {
         // App Security & Lock Section
-        GroupedCard {
-            Column {
-                val currentMode = activeDialogMode
+        Column {
+            SettingsSectionHeader(text = "App Security")
+            GroupedCard {
                 SettingsRow(
                     title = "App Passcode Lock",
                     subtitle = if (isPasscodeEnabled) {
@@ -641,11 +657,7 @@ fun SettingsPrivacySection(
                 )
 
                 if (isPasscodeEnabled) {
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.4f),
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                    SettingsDivider()
 
                     SettingsRow(
                         title = "Change Passcode",
@@ -661,20 +673,23 @@ fun SettingsPrivacySection(
         }
 
         // Media privacy blur section
-        GroupedCard {
-            SettingsRow(
-                title = "Beta Test Privacy",
-                subtitle = "Loads all media seamlessly in the app while applying a smart privacy blur to obscure image content across all screens.",
-                trailing = {
-                    Switch(
-                        checked = betaTestPrivacy,
-                        onCheckedChange = onBetaTestPrivacyChange,
-                        colors = museSwitchColors(),
-                        modifier = Modifier.testTag("beta_test_privacy_switch")
-                    )
-                },
-                onClick = { onBetaTestPrivacyChange(!betaTestPrivacy) }
-            )
+        Column {
+            SettingsSectionHeader(text = "Media Privacy")
+            GroupedCard {
+                SettingsRow(
+                    title = "Beta Test Privacy",
+                    subtitle = "Loads all media seamlessly in the app while applying a smart privacy blur to obscure image content across all screens.",
+                    trailing = {
+                        Switch(
+                            checked = betaTestPrivacy,
+                            onCheckedChange = onBetaTestPrivacyChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("beta_test_privacy_switch")
+                        )
+                    },
+                    onClick = { onBetaTestPrivacyChange(!betaTestPrivacy) }
+                )
+            }
         }
     }
 }
@@ -793,10 +808,10 @@ fun SettingsNotificationsSection(
 
     Column(
         modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(DshSettingsTokens.GroupSpacing)
     ) {
         // 1. System Alerts & Permissions Group
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             SettingsSectionHeader(text = "System Alerts")
 
             GroupedCard {
@@ -844,7 +859,7 @@ fun SettingsNotificationsSection(
         }
 
         // 2. Background Delivery & Battery Exemption Group
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             SettingsSectionHeader(text = "Background Delivery")
 
             GroupedCard {
@@ -945,7 +960,7 @@ fun SettingsNotificationsSection(
         }
 
         // 3. Activity & Diagnostics Group
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             SettingsSectionHeader(text = "Activity & Diagnostics")
 
             GroupedCard {
@@ -1143,10 +1158,10 @@ fun SettingsCaptionsSection(
 
     Column(
         modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(DshSettingsTokens.GroupSpacing)
     ) {
         // 1. SubtitleCat Source & Preferred Language
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             SettingsSectionHeader(text = "Subtitle Source")
 
             GroupedCard {
@@ -1180,7 +1195,7 @@ fun SettingsCaptionsSection(
         }
 
         // 2. Translate Descriptions (Google Translate Online for Scene Details & Kanime)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             SettingsSectionHeader(text = "Description Translation")
 
             GroupedCard {

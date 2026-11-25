@@ -77,20 +77,12 @@ fun KanimeCatalogScreen(
     }
 
     val scrollKey = remember(order) { "kanime_catalog_grid_${order.name}" }
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = state.items.size,
+        isLoading = state.isLoading
     )
-
-    LaunchedEffect(gridState, scrollKey, state.isLoading, state.items.isNotEmpty()) {
-        if (!state.isLoading && state.items.isNotEmpty()) {
-            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                .collect { (index, offset) ->
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-        }
-    }
 
     val shouldTriggerLoadMore by remember(
         gridState,

@@ -96,27 +96,13 @@ fun HomeSearchScenesScreen(
     }
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
-    val initialScroll = remember(filterKey) { viewModel.getScrollPosition(filterKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = filterKey,
+        viewModel = viewModel,
+        itemCount = displayedScenes.size,
+        isLoading = isSearchLoading,
+        isSearchActive = localFilterQuery.isNotBlank()
     )
-
-    LaunchedEffect(gridState, displayedScenes.isNotEmpty(), isSearchLoading) {
-        if (displayedScenes.isNotEmpty() && !isSearchLoading) {
-            snapshotFlow {
-                val idx = gridState.firstVisibleItemIndex
-                val off = if (gridState.isScrollInProgress) {
-                    (gridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    gridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(filterKey, index, offset)
-            }
-        }
-    }
 
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {

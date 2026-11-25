@@ -212,6 +212,12 @@ fun NotificationsScreen(
         }
     }
 
+    val notificationsListState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = "notifications_list_${selectedTab.name}",
+        viewModel = viewModel,
+        itemCount = filteredNotifications.size
+    )
+
     val savedActorIndex = remember(allActors) {
         com.example.data.util.ActorLookupIndex(allActors)
     }
@@ -515,6 +521,7 @@ fun NotificationsScreen(
                 }
             } else {
                 LazyColumn(
+                    state = notificationsListState,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("notifications_list"),

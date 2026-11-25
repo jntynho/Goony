@@ -214,11 +214,6 @@ fun StudioScreen(
     var sexMexNextPageUrl by remember(screenKey) { mutableStateOf(initialCache?.sexMexNextPageUrl) }
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
 
     BackHandler {
         when {
@@ -240,12 +235,6 @@ fun StudioScreen(
         } else if (performerSearchQuery.trim() != debouncedPerformerQuery) {
             delay(350L)
             debouncedPerformerQuery = performerSearchQuery.trim()
-        }
-    }
-
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress) {
-            focusManager.clearFocus()
         }
     }
 
@@ -443,10 +432,6 @@ fun StudioScreen(
             latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
             activeOverlayCardId = null
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            if (scenes.isNotEmpty()) {
-                gridState.scrollToItem(0)
-            }
             coroutineScope.launch {
                 loadPage(startPage = 1, append = false)
             }
@@ -495,20 +480,25 @@ fun StudioScreen(
 
     val currentDisplayedScenes by rememberUpdatedState(displayedScenes)
 
-    // Persist scroll position when browsing
-    LaunchedEffect(gridState, isLoading, displayedScenes.isNotEmpty()) {
-        if (!isLoading && displayedScenes.isNotEmpty()) {
-            snapshotFlow {
-                val idx = gridState.firstVisibleItemIndex
-                val off = if (gridState.isScrollInProgress) {
-                    (gridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    gridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(scrollKey, index, offset)
-            }
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = displayedScenes.size,
+        isLoading = isLoading,
+        isSearchActive = performerSearchQuery.isNotBlank(),
+        resetKey = listOf(
+            currentSort,
+            settings.blockMalePerformers,
+            effectiveHideCompilations,
+            effectiveHideVr,
+            effectiveHideUpcoming,
+            currentStudioFilterSignature
+        )
+    )
+
+    LaunchedEffect(gridState.isScrollInProgress) {
+        if (gridState.isScrollInProgress) {
+            focusManager.clearFocus()
         }
     }
 

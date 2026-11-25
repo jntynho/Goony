@@ -514,6 +514,7 @@ class CloudSyncSafetyTest {
             javHideCompilations = true,
             javHideVr = true,
             actorManagementSort = "OLDEST",
+            actorManagementJavOnly = true,
             studioManagementSort = "NEWEST",
             actorSceneSortMode = "RELEASE_DATE_ASC",
             studioSceneSortMode = "TRENDING",
@@ -569,6 +570,7 @@ class CloudSyncSafetyTest {
     fun mainViewModel_persistsManagementAndSceneSortModesAndAppliesBackup() = runBlocking {
         val vm1 = MainViewModel(app)
         vm1.setActorManagementSort(com.example.ui.screens.ManagementSortOption.OLDEST)
+        vm1.setActorManagementJavOnly(true)
         vm1.setStudioManagementSort(com.example.ui.screens.ManagementSortOption.NEWEST)
         vm1.setActorSceneSortMode("stash_actor1_jane", com.example.network.StashSceneSortMode.RELEASE_DATE_ASC)
         vm1.setStudioSceneSortMode("stash_studio1_vixen", com.example.network.StashSceneSortMode.RELEASE_DATE_ASC)
@@ -577,6 +579,7 @@ class CloudSyncSafetyTest {
         // Recreate ViewModel to verify SharedPreferences persistence
         val vm2 = MainViewModel(app)
         assertEquals(com.example.ui.screens.ManagementSortOption.OLDEST, vm2.actorManagementSort.value)
+        assertEquals(true, vm2.actorManagementJavOnly.value)
         assertEquals(com.example.ui.screens.ManagementSortOption.NEWEST, vm2.studioManagementSort.value)
         assertEquals(
             com.example.network.StashSceneSortMode.RELEASE_DATE_ASC,
@@ -592,9 +595,11 @@ class CloudSyncSafetyTest {
         app.getSharedPreferences("vault_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         val vm3 = MainViewModel(app)
         assertEquals(com.example.ui.screens.ManagementSortOption.NAME_AZ, vm3.actorManagementSort.value)
+        assertEquals(false, vm3.actorManagementJavOnly.value)
         val importRes = vm3.importJsonData(exported, triggerAutoSync = false)
         assertTrue(importRes.isSuccess)
         assertEquals(com.example.ui.screens.ManagementSortOption.OLDEST, vm3.actorManagementSort.value)
+        assertEquals(true, vm3.actorManagementJavOnly.value)
         assertEquals(com.example.ui.screens.ManagementSortOption.NEWEST, vm3.studioManagementSort.value)
         assertEquals(
             com.example.network.StashSceneSortMode.RELEASE_DATE_ASC,

@@ -150,12 +150,6 @@ fun XhamsterPerformerScreen(
     var showSortQualitySheet by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
     val effectiveDisplayName = remember(matchedCatalogue?.modelName, profileDetails?.name, cleanDisplayName) {
         matchedCatalogue?.modelName?.trim()?.takeIf { it.isNotEmpty() }
             ?: profileDetails?.name?.trim()?.takeIf { it.isNotEmpty() }
@@ -317,22 +311,14 @@ fun XhamsterPerformerScreen(
         }
     }
 
-    // Persist scroll position per (profile + sort + quality)
-    LaunchedEffect(gridState, scrollKey, displayedScenes.isNotEmpty(), isLoading) {
-        if (!isLoading && displayedScenes.isNotEmpty()) {
-            snapshotFlow {
-                val idx = gridState.firstVisibleItemIndex
-                val off = if (gridState.isScrollInProgress) {
-                    (gridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    gridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(scrollKey, index, offset)
-            }
-        }
-    }
+    // Persist & restore scroll position safely per (profile + sort + quality)
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = displayedScenes.size,
+        isLoading = isLoading,
+        isSearchActive = searchQuery.isNotBlank()
+    )
 
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
@@ -399,9 +385,6 @@ fun XhamsterPerformerScreen(
             activeOverlayCardId = null
             currentSort = selectedSort
             viewModel.setXhamsterProfileSortMode(resolvedProfileUrl, effectiveDisplayName, selectedSort)
-            coroutineScope.launch {
-                gridState.scrollToItem(0)
-            }
         }
     }
 
@@ -410,9 +393,6 @@ fun XhamsterPerformerScreen(
             activeOverlayCardId = null
             currentQuality = selectedQuality
             viewModel.setXhamsterProfileQualityFilter(resolvedProfileUrl, effectiveDisplayName, selectedQuality)
-            coroutineScope.launch {
-                gridState.scrollToItem(0)
-            }
         }
     }
 
@@ -422,9 +402,6 @@ fun XhamsterPerformerScreen(
             currentSort = XhamsterProfileSort.NEWEST
             currentQuality = XhamsterQualityFilter.ALL
             viewModel.resetXhamsterProfileFilters(resolvedProfileUrl, effectiveDisplayName)
-            coroutineScope.launch {
-                gridState.scrollToItem(0)
-            }
         }
     }
 

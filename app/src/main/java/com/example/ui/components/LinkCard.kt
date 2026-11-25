@@ -170,6 +170,7 @@ fun LinkCard(
     resolvingStatus: String? = null,
     isResolvingThisCard: Boolean = false,
     resolutionError: String? = null,
+    onCancelResolution: () -> Unit = {},
     onDismissResolutionError: () -> Unit = {},
     inlinePlayback: ActiveInlineVideoPlayback? = null,
     onCloseInlineVideo: () -> Unit = {},
@@ -800,36 +801,10 @@ fun LinkCard(
 
             // Inline Resolution & Progress Overlay (solid surface, cover is completely hidden)
             if (isResolvingThisCard && resolvingStatus != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(palette.surface)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AppLottieLoadingAnimation(
-                        modifier = Modifier
-                            .size(70.dp)
-                            .align(Alignment.Center)
-                    )
-                    if (!resolvingStatus.isNullOrBlank()) {
-                        Text(
-                            text = resolvingStatus,
-                            color = palette.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 16.sp,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
-                        )
-                    }
-                }
+                InlineResolutionOverlay(
+                    statusText = resolvingStatus,
+                    onStopClick = onCancelResolution
+                )
             } else if (isResolvingThisCard && resolutionError != null) {
                 Box(
                     modifier = Modifier

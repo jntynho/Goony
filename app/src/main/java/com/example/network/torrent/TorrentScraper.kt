@@ -255,7 +255,8 @@ object TorrentScraper {
             if (parsed.hasResult) {
                 parsed.copy(sourceSite = "xxxclub.to (Direct Extract)")
             } else null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             null
         }
     }
@@ -324,6 +325,7 @@ object TorrentScraper {
             val html = fetchHtml(url, timeoutMs = 4000, context = context)
             parseSukebei(html, javCode)
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             throw Exception("Sukebei blocked the request (Cloudflare) or failed: ${e.message}")
         }
     }
@@ -597,7 +599,8 @@ object TorrentScraper {
                     try {
                         val qc = searchSingleQuery(q, datePatterns, studios, actors, context)
                         q to qc
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         q to null
                     }
                 }
@@ -630,7 +633,10 @@ object TorrentScraper {
                             try {
                                 val html = fetchHtml(url, timeoutMs = 4000, context = context)
                                 url to parseXxxclubDetail(html, url)
-                            } catch (_: Exception) { url to null }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                url to null
+                            }
                         }
                     }.awaitAll().toMap()
 

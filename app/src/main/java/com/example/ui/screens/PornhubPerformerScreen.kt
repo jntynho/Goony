@@ -142,12 +142,6 @@ fun PornhubPerformerScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    val initialScroll = remember(scrollKey) { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
     val effectiveDisplayName = remember(matchedCatalogue?.modelName, profileDetails?.name, cleanDisplayName) {
         matchedCatalogue?.modelName?.trim()?.takeIf { it.isNotEmpty() }
             ?: profileDetails?.name?.trim()?.takeIf { it.isNotEmpty() }
@@ -297,22 +291,14 @@ fun PornhubPerformerScreen(
         }
     }
 
-    // Persist scroll position per (performer + sort)
-    LaunchedEffect(gridState, scrollKey, displayedScenes.isNotEmpty(), isLoading) {
-        if (!isLoading && displayedScenes.isNotEmpty()) {
-            snapshotFlow {
-                val idx = gridState.firstVisibleItemIndex
-                val off = if (gridState.isScrollInProgress) {
-                    (gridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    gridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(scrollKey, index, offset)
-            }
-        }
-    }
+    // Persist & restore scroll position safely per (performer + sort)
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = displayedScenes.size,
+        isLoading = isLoading,
+        isSearchActive = searchQuery.isNotBlank()
+    )
 
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
@@ -381,9 +367,6 @@ fun PornhubPerformerScreen(
             activeOverlayCardId = null
             currentSort = selectedSort
             viewModel.setPornhubProfileSortMode(resolvedProfileUrl, effectiveDisplayName, selectedSort)
-            coroutineScope.launch {
-                gridState.scrollToItem(0)
-            }
         }
     }
 

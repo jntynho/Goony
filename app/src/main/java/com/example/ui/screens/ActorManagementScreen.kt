@@ -75,6 +75,7 @@ fun ActorManagementScreen(
 
     var showAddDialog by remember { mutableStateOf(false) }
     val sortOption by viewModel.actorManagementSort.collectAsStateWithLifecycle()
+    val javOnly by viewModel.actorManagementJavOnly.collectAsStateWithLifecycle()
     var showSortMenu by remember { mutableStateOf(false) }
 
     // Search state
@@ -89,52 +90,6 @@ fun ActorManagementScreen(
         }
     }
 
-    val scrollKey = "management_actors"
-    val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus()
-        }
-    }
-
-    LaunchedEffect(listState, searchQuery) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (searchQuery.isBlank()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-            }
-    }
-
-    var previousSort by rememberSaveable { mutableStateOf(sortOption.name) }
-    LaunchedEffect(sortOption) {
-        if (previousSort != sortOption.name) {
-            previousSort = sortOption.name
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            listState.scrollToItem(0)
-        }
-    }
-
-    var previousSearchQuery by rememberSaveable { mutableStateOf(searchQuery) }
-    LaunchedEffect(searchQuery) {
-        if (previousSearchQuery != searchQuery) {
-            val wasSearching = previousSearchQuery.isNotBlank()
-            previousSearchQuery = searchQuery
-            if (searchQuery.isNotEmpty()) {
-                listState.scrollToItem(0)
-            } else if (wasSearching) {
-                val saved = viewModel.getScrollPosition(scrollKey)
-                listState.scrollToItem(saved.first, saved.second)
-            }
-        }
-    }
-
     val sortedActors = remember(actors, sortOption) {
         when (sortOption) {
             ManagementSortOption.NAME_AZ -> actors.sortedBy { it.name.lowercase() }
@@ -144,11 +99,31 @@ fun ActorManagementScreen(
         }
     }
 
-    val filteredActors = remember(sortedActors, searchQuery) {
-        if (searchQuery.isBlank()) sortedActors
+    val javFilteredActors = remember(sortedActors, javOnly) {
+        if (javOnly) sortedActors.filter { it.isJavStash } else sortedActors
+    }
+
+    val scrollKey = "actor_management_list"
+    val listState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = javFilteredActors.size,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = "${sortOption.name}_$javOnly"
+    )
+
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus()
+        }
+    }
+
+    val filteredActors = remember(javFilteredActors, searchQuery) {
+        if (searchQuery.isBlank()) javFilteredActors
         else {
             val q = searchQuery.trim().lowercase()
-            sortedActors.filter { it.name.lowercase().contains(q) }
+            javFilteredActors.filter { it.name.lowercase().contains(q) }
         }
     }
 
@@ -157,7 +132,7 @@ fun ActorManagementScreen(
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             SearchableTophead(
-                title = "Actors (${actors.size})",
+                title = "Actors (${javFilteredActors.size})",
                 searchQuery = searchQuery,
                 onSearchQueryChange = { searchQuery = it },
                 isSearchExpanded = isSearchExpanded,
@@ -190,7 +165,7 @@ fun ActorManagementScreen(
                                 tint = palette.textPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
-                            if (sortOption != ManagementSortOption.NAME_AZ) {
+                            if (sortOption != ManagementSortOption.NAME_AZ || javOnly) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -254,26 +229,42 @@ fun ActorManagementScreen(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 24.dp)
                 ) {
                     Icon(
-                        imageVector = appIcon(AppIconRole.SEARCH),
+                        imageVector = appIcon(
+                            if (searchQuery.isNotBlank()) AppIconRole.SEARCH else AppIconRole.SUBTITLE_CAT
+                        ),
                         contentDescription = null,
                         tint = palette.textMuted,
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "No actors found for \"$searchQuery\"",
+                        text = if (searchQuery.isNotBlank()) {
+                            "No actors found for \"$searchQuery\""
+                        } else {
+                            "No JAV actors saved yet"
+                        },
                         color = palette.textPrimary,
                         fontWeight = FontWeight.Bold
                     )
-                    TextButton(
-                        onClick = {
-                            searchQuery = ""
-                            isSearchExpanded = false
+                    if (searchQuery.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                searchQuery = ""
+                                isSearchExpanded = false
+                            }
+                        ) {
+                            Text("Clear Search", color = accent, fontWeight = FontWeight.SemiBold)
                         }
-                    ) {
-                        Text("Clear Search", color = accent, fontWeight = FontWeight.SemiBold)
+                    } else if (javOnly) {
+                        TextButton(
+                            onClick = { viewModel.setActorManagementJavOnly(false) },
+                            modifier = Modifier.testTag("actors_management_show_all_button")
+                        ) {
+                            Text("Show All Actors", color = accent, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -390,15 +381,36 @@ fun ActorManagementScreen(
                                     )
                                 }
 
-                                Text(
-                                    text = actor.name,
-                                    color = palette.textPrimary,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = actor.name,
+                                        color = palette.textPrimary,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (actor.isJavStash) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = accent.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "JAV",
+                                                color = accent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.4.sp,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             IconButton(
@@ -478,7 +490,7 @@ fun ActorManagementScreen(
                         color = palette.textPrimary
                     )
                     AnimatedVisibility(
-                        visible = sortOption != ManagementSortOption.NAME_AZ,
+                        visible = sortOption != ManagementSortOption.NAME_AZ || javOnly,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150))
                     ) {
@@ -489,6 +501,7 @@ fun ActorManagementScreen(
                                 .clip(CircleShape)
                                 .clickable {
                                     viewModel.setActorManagementSort(ManagementSortOption.NAME_AZ)
+                                    viewModel.setActorManagementJavOnly(false)
                                     showSortMenu = false
                                 }
                                 .padding(horizontal = 12.dp)
@@ -551,6 +564,39 @@ fun ActorManagementScreen(
                             }
                         }
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (javOnly) accent.copy(alpha = 0.12f) else Color.Transparent
+                            )
+                            .clickable {
+                                viewModel.setActorManagementJavOnly(!javOnly)
+                                showSortMenu = false
+                            }
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("actors_management_sort_jav_actor"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Jav Actor",
+                            fontSize = 15.sp,
+                            fontWeight = if (javOnly) FontWeight.Bold else FontWeight.Medium,
+                            color = if (javOnly) accent else palette.textPrimary
+                        )
+                        if (javOnly) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                contentDescription = "Selected",
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -559,6 +605,7 @@ fun ActorManagementScreen(
     if (showAddDialog) {
         var name by remember { mutableStateOf("") }
         var imageUrl by remember { mutableStateOf("") }
+        var isJavActor by remember { mutableStateOf(false) }
 
         val isDuplicate = remember(name, actors) {
             val trimmed = name.trim()
@@ -679,6 +726,44 @@ fun ActorManagementScreen(
                             )
                         }
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surface.copy(alpha = 0.6f))
+                            .clickable { isJavActor = !isJavActor }
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("add_actor_jav_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Jav Actor",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "Include in Jav Actor filter",
+                                fontSize = 11.5.sp,
+                                color = palette.textMuted
+                            )
+                        }
+                        Switch(
+                            checked = isJavActor,
+                            onCheckedChange = { isJavActor = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = accent,
+                                uncheckedThumbColor = palette.textMuted,
+                                uncheckedTrackColor = palette.surface,
+                                uncheckedBorderColor = palette.border
+                            )
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -691,7 +776,8 @@ fun ActorManagementScreen(
                                 imageUrl = imageUrl.trim(),
                                 imagePositionX = 50f,
                                 imagePositionY = 0f,
-                                imageZoom = 1.0f
+                                imageZoom = 1.0f,
+                                isJavStash = isJavActor
                             )
                             viewModel.saveActor(newActor)
                             showAddDialog = false

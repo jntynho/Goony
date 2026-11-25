@@ -411,10 +411,12 @@ fun SavedScreen(
     }
 
     val scrollKey = "saved_scenes_grid"
-    val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = activeVisibleScenes.size,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = currentSort
     )
 
     BackHandler {
@@ -444,38 +446,8 @@ fun SavedScreen(
         }
     }
 
-    // Record scroll position when browsing (not during temporary search filtering)
-    LaunchedEffect(gridState, searchQuery) {
-        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (searchQuery.isBlank()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-            }
-    }
-
-    var previousSort by rememberSaveable { mutableStateOf(currentSort.name) }
     LaunchedEffect(currentSort) {
-        if (previousSort != currentSort.name) {
-            previousSort = currentSort.name
-            activeOverlayCardId = null
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            runCatching { gridState.scrollToItem(0) }
-        }
-    }
-
-    var previousSearchQuery by rememberSaveable { mutableStateOf(searchQuery) }
-    LaunchedEffect(searchQuery) {
-        if (previousSearchQuery != searchQuery) {
-            val wasSearching = previousSearchQuery.isNotBlank()
-            previousSearchQuery = searchQuery
-            if (searchQuery.isNotEmpty()) {
-                runCatching { gridState.scrollToItem(0) }
-            } else if (wasSearching) {
-                val saved = viewModel.getScrollPosition(scrollKey)
-                runCatching { gridState.scrollToItem(saved.first, saved.second) }
-            }
-        }
+        activeOverlayCardId = null
     }
 
     val allVisibleSelected = remember(activeVisibleScenes, selectedSceneIds) {

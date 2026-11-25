@@ -130,12 +130,6 @@ fun SexMexPerformerScreen(
     var sexMexError by remember(sexMexCacheKey) { mutableStateOf<String?>(null) }
     var sexMexSort by rememberSaveable(sexMexCacheKey) { mutableStateOf(SexMexPerformerSortMode.LATEST) }
 
-    val initialSexMexScroll = remember(sexMexScrollKey) { viewModel.getScrollPosition(sexMexScrollKey) }
-    val sexMexGridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialSexMexScroll.first,
-        initialFirstVisibleItemScrollOffset = initialSexMexScroll.second
-    )
-
     // --- Avatar Resolution & Framing (Matches Actor.kt) ---
     val immediateAvatarUrl = remember(fallbackFramingActor?.imageUrl, performer.imageUrl) {
         fallbackFramingActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
@@ -249,22 +243,14 @@ fun SexMexPerformerScreen(
         }
     }
 
-    // Persist scroll position
-    LaunchedEffect(sexMexGridState, displayedSexMexScenes.isNotEmpty(), isSexMexLoading) {
-        if (!isSexMexLoading && displayedSexMexScenes.isNotEmpty()) {
-            snapshotFlow {
-                val idx = sexMexGridState.firstVisibleItemIndex
-                val off = if (sexMexGridState.isScrollInProgress) {
-                    (sexMexGridState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    sexMexGridState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(sexMexScrollKey, index, offset)
-            }
-        }
-    }
+    val sexMexGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = sexMexScrollKey,
+        viewModel = viewModel,
+        itemCount = displayedSexMexScenes.size,
+        isLoading = isSexMexLoading,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = sexMexSort
+    )
 
     LaunchedEffect(sexMexGridState.isScrollInProgress) {
         if (sexMexGridState.isScrollInProgress) {

@@ -124,6 +124,10 @@ fun StashSceneDetailsScreen(
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
     val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
+    val downloadsBySceneId by viewModel.downloadsBySceneId.collectAsStateWithLifecycle()
+    val sceneDownload = downloadsBySceneId[currentScene.id]
+    var showDownloadQualitySheet by remember { mutableStateOf(false) }
+    var showCompletedDownloadSheet by remember { mutableStateOf(false) }
     val isSaving = savingSceneIds.contains(currentScene.id)
 
     val studioLogoConfigs = remember(currentSettings.studioLogoConfigsJson) {
@@ -322,6 +326,9 @@ fun StashSceneDetailsScreen(
     var draftMagnet4K by remember(currentScene.id) { mutableStateOf(embeddedStreams.magnet4K) }
     var draftUrlHD by remember(currentScene.id) { mutableStateOf(embeddedStreams.urlHD) }
     var draftUrl4K by remember(currentScene.id) { mutableStateOf(embeddedStreams.url4K) }
+    var draftMagnetVR by remember(currentScene.id) { mutableStateOf(embeddedStreams.magnetVR) }
+    var draftUrlVR by remember(currentScene.id) { mutableStateOf(embeddedStreams.urlVR) }
+    var directPreviewPhotoIndex by remember(currentScene.id) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(showStreamLinksSheet, embeddedStreams) {
         if (showStreamLinksSheet) {
@@ -329,6 +336,8 @@ fun StashSceneDetailsScreen(
             draftMagnet4K = embeddedStreams.magnet4K
             draftUrlHD = embeddedStreams.urlHD
             draftUrl4K = embeddedStreams.url4K
+            draftMagnetVR = embeddedStreams.magnetVR
+            draftUrlVR = embeddedStreams.urlVR
         }
     }
 
@@ -417,6 +426,33 @@ fun StashSceneDetailsScreen(
                     )
                 }
 
+                // Row 3: VR Magnet & VR URL (matching Add Scene design)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SceneInputField(
+                        value = draftMagnetVR,
+                        onValueChange = { draftMagnetVR = it },
+                        placeholder = "VR Magnet",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = { draftMagnetVR = it })
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_vr_magnet_input"
+                    )
+                    SceneInputField(
+                        value = draftUrlVR,
+                        onValueChange = { draftUrlVR = it },
+                        placeholder = "VR URL",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = { draftUrlVR = it })
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_vr_url_input"
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Row(
@@ -463,7 +499,9 @@ fun StashSceneDetailsScreen(
             magnetHD = draftMagnetHD.trim(),
             magnet4K = draftMagnet4K.trim(),
             urlHD = draftUrlHD.trim(),
-            url4K = draftUrl4K.trim()
+            url4K = draftUrl4K.trim(),
+            magnetVR = draftMagnetVR.trim(),
+            urlVR = draftUrlVR.trim()
         )
         AlertDialog(
             onDismissRequest = { showStreamSaveModeDialog = false },
@@ -530,6 +568,158 @@ fun StashSceneDetailsScreen(
         )
     }
 
+    if (showDownloadQualitySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showDownloadQualitySheet = false },
+            containerColor = palette.dialogBg,
+            contentColor = palette.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Select Download Quality",
+                    color = palette.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Added to the sequential queue — Debrid links are extracted only when this download starts.",
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                listOf("1080p" to "Full HD (1080p)", "4K" to "Ultra HD (4K)").forEach { (key, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.cardBg)
+                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                            .clickable {
+                                showDownloadQualitySheet = false
+                                viewModel.enqueueSceneDownload(currentScene, preferredQuality = key) { outcome ->
+                                    val msg = when (outcome) {
+                                        MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
+                                        MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
+                                        MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                                        MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .defaultMinSize(minHeight = 52.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = label,
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = appIcon(AppIconRole.DOWNLOAD),
+                            contentDescription = label,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCompletedDownloadSheet && sceneDownload != null) {
+        ModalBottomSheet(
+            onDismissRequest = { showCompletedDownloadSheet = false },
+            containerColor = palette.dialogBg,
+            contentColor = palette.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Offline Download Ready",
+                    color = palette.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .clickable {
+                            showCompletedDownloadSheet = false
+                            viewModel.playDownloadedScene(sceneDownload) {
+                                Toast.makeText(context, "Offline file not found. Re-queueing download...", Toast.LENGTH_SHORT).show()
+                                viewModel.retryDownload(sceneDownload.id)
+                            }
+                        }
+                        .defaultMinSize(minHeight = 52.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.PLAY, isActive = true),
+                        contentDescription = "Play Offline",
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Play Offline (${com.example.downloads.DownloadStorage.formatBytes(sceneDownload.totalBytes)})",
+                        color = accent,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            showCompletedDownloadSheet = false
+                            viewModel.navigateTo(ScreenState.Downloads)
+                        }
+                        .defaultMinSize(minHeight = 50.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.DOWNLOAD),
+                        contentDescription = "Open Downloads",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Open Downloads",
+                        color = palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+
     var isStoryExpanded by remember { mutableStateOf(false) }
 
     val isCurrentSceneSexMex = remember(
@@ -565,8 +755,9 @@ fun StashSceneDetailsScreen(
         formatDurationSeconds(currentScene.durationSeconds)
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         containerColor = palette.bg,
         topBar = {
             AppTophead(
@@ -605,6 +796,90 @@ fun StashSceneDetailsScreen(
                         )
                     }
 
+                    // Download button in Scene Details top head
+                    val isDownloadActive = sceneDownload != null &&
+                        com.example.data.local.entity.DownloadStatus.isPendingOrActive(sceneDownload.status)
+                    val isDownloadCompleted = sceneDownload?.status == com.example.data.local.entity.DownloadStatus.COMPLETED
+                    val hasBothEmbeddedQualities =
+                        (embeddedStreams.urlHD.isNotBlank() || embeddedStreams.magnetHD.isNotBlank()) &&
+                            (embeddedStreams.url4K.isNotBlank() || embeddedStreams.magnet4K.isNotBlank())
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when {
+                                isDownloadCompleted -> {
+                                    showCompletedDownloadSheet = true
+                                }
+                                isDownloadActive -> {
+                                    viewModel.navigateTo(ScreenState.Downloads)
+                                }
+                                hasBothEmbeddedQualities -> {
+                                    showDownloadQualitySheet = true
+                                }
+                                else -> {
+                                    viewModel.enqueueSceneDownload(currentScene) { outcome ->
+                                        val msg = when (outcome) {
+                                            MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Added to Downloads queue"
+                                            MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed in Downloads queue"
+                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("scene_details_download_top_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.size(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (sceneDownload?.status == com.example.data.local.entity.DownloadStatus.DOWNLOADING) {
+                                val frac = (sceneDownload.progressPercent / 100f).coerceIn(0f, 1f)
+                                CircularProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.size(28.dp),
+                                    color = accent,
+                                    trackColor = palette.border,
+                                    strokeWidth = 2.4.dp
+                                )
+                                Text(
+                                    text = "${sceneDownload.progressPercent}",
+                                    color = accent,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            } else if (isDownloadActive) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(26.dp),
+                                    color = accent,
+                                    trackColor = palette.border,
+                                    strokeWidth = 2.dp
+                                )
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.DOWNLOAD, isActive = true),
+                                    contentDescription = "Download Queued",
+                                    tint = accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isDownloadCompleted) {
+                                        appIcon(AppIconRole.CHECK_CIRCLE, isActive = true)
+                                    } else {
+                                        appIcon(AppIconRole.DOWNLOAD)
+                                    },
+                                    contentDescription = if (isDownloadCompleted) "Downloaded Offline" else "Download Scene",
+                                    tint = if (isDownloadCompleted) accent else palette.textPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+
                     // Quick Save / Bookmark button in top bar
                     IconButton(
                         onClick = {
@@ -622,11 +897,15 @@ fun StashSceneDetailsScreen(
             )
         }
     ) { paddingValues ->
+        val sceneDetailsScrollState = com.example.ui.components.rememberRestorableScrollState(
+            scrollKey = "scene_details_${currentScene.id}",
+            viewModel = viewModel
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(sceneDetailsScrollState)
                 .testTag("stash_scene_details_container")
         ) {
             // Capture trailer in the background upon entering the page, but do NOT play until user gestures on the cover
@@ -946,33 +1225,12 @@ fun StashSceneDetailsScreen(
 
                 // Inline Resolution & Progress Overlay
                 if (isResolvingThisCard && resolvingStatus != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(20f)
-                            .background(palette.surface)
-                            .clickable(enabled = false) {},
-                        contentAlignment = Alignment.Center
-                    ) {
-                        com.example.ui.components.AppLottieLoadingAnimation(
-                            modifier = Modifier
-                                .size(70.dp)
-                                .align(Alignment.Center)
-                        )
-                        if (!resolvingStatus.isNullOrBlank()) {
-                            Text(
-                                text = resolvingStatus!!,
-                                color = palette.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 16.sp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
-                            )
-                        }
-                    }
+                    com.example.ui.components.InlineResolutionOverlay(
+                        statusText = resolvingStatus,
+                        onStopClick = { viewModel.cancelVideoResolution() },
+                        modifier = Modifier.zIndex(20f),
+                        stopButtonTestTag = "scene_details_stop_extraction_button"
+                    )
                 } else if (isResolvingThisCard && videoResolutionError != null) {
                     Box(
                         modifier = Modifier
@@ -1467,15 +1725,22 @@ fun StashSceneDetailsScreen(
                                     contentDescription = "Photoset Thumbnail",
                                     isBetaTest = isBetaTest,
                                     isLoaded = isThumbLoaded,
-                                    onImageSuccess = { isThumbLoaded = true },
+                                    onImageSuccess = { state ->
+                                        val drawable = state.result.drawable
+                                        val w = drawable.intrinsicWidth
+                                        val h = drawable.intrinsicHeight
+                                        if (w > 0 && h > 0) {
+                                            com.example.ui.components.PhotosetAspectRatioCache.put(
+                                                thumbUrl,
+                                                (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.2f)
+                                            )
+                                        }
+                                        isThumbLoaded = true
+                                    },
                                     onImageError = { isThumbLoaded = true },
                                     shimmerBrush = shimmerBrush,
                                     onClick = {
-                                        viewModel.openScenePhotoset(
-                                            scene = currentScene,
-                                            items = photosetItems,
-                                            initialPreviewIndex = null
-                                        )
+                                        directPreviewPhotoIndex = idx
                                     },
                                     modifier = Modifier
                                         .width(124.dp)
@@ -1819,6 +2084,33 @@ fun StashSceneDetailsScreen(
                     viewModel.openSexMexPerformer(chosen)
                 }
             )
+        }
+    }
+
+        // Direct in-place full-screen photo preview (zero Masonry grid allocation, instant return)
+        val previewPhotos = photosetResult?.items.orEmpty()
+        AnimatedVisibility(
+            visible = directPreviewPhotoIndex != null && previewPhotos.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(60f)
+        ) {
+            val startIdx = (directPreviewPhotoIndex ?: 0).coerceIn(0, (previewPhotos.size - 1).coerceAtLeast(0))
+            val previewPerformers = remember(currentScene.femalePerformers, allPerformers) {
+                currentScene.femalePerformers.ifEmpty { allPerformers }
+            }
+            key(startIdx) {
+                PhotosetPreviewOverlay(
+                    viewModel = viewModel,
+                    items = previewPhotos,
+                    femalePerformers = previewPerformers,
+                    isJavStash = currentScene.isJavStash,
+                    initialIndex = startIdx,
+                    onClose = { directPreviewPhotoIndex = null }
+                )
+            }
         }
     }
 }

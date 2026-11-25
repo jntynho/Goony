@@ -106,44 +106,6 @@ fun HistoryScreen(
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    val scrollKey = "history_scenes_grid"
-    val initialScroll = remember { viewModel.getScrollPosition(scrollKey) }
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second
-    )
-
-    BackHandler {
-        when {
-            showSortSheet -> showSortSheet = false
-            showClearConfirmDialog -> showClearConfirmDialog = false
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
-        }
-    }
-
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress) {
-            focusManager.clearFocus()
-        }
-    }
-
-    LaunchedEffect(gridState, searchQuery) {
-        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (searchQuery.isBlank()) {
-                    viewModel.saveScrollPosition(scrollKey, index, offset)
-                }
-            }
-    }
-
     val searchFilteredScenes = remember(historyScenes, searchQuery, settings.blockMalePerformers) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
@@ -174,28 +136,39 @@ fun HistoryScreen(
             scene.studioId.equals("pornhub", ignoreCase = true)
     }
 
-    var previousSort by rememberSaveable { mutableStateOf(currentSort.name) }
-    LaunchedEffect(currentSort) {
-        if (previousSort != currentSort.name) {
-            previousSort = currentSort.name
-            activeOverlayCardId = null
-            viewModel.saveScrollPosition(scrollKey, 0, 0)
-            runCatching { gridState.scrollToItem(0) }
+    val scrollKey = "history_scenes_grid"
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = searchFilteredScenes.size,
+        isSearchActive = searchQuery.isNotBlank(),
+        resetKey = currentSort
+    )
+
+    BackHandler {
+        when {
+            showSortSheet -> showSortSheet = false
+            showClearConfirmDialog -> showClearConfirmDialog = false
+            activeOverlayCardId != null -> activeOverlayCardId = null
+            isSearchExpanded -> {
+                if (searchQuery.isNotEmpty()) {
+                    searchQuery = ""
+                } else {
+                    isSearchExpanded = false
+                }
+            }
+            else -> onBack()
         }
     }
 
-    var previousSearchQuery by rememberSaveable { mutableStateOf(searchQuery) }
-    LaunchedEffect(searchQuery) {
-        if (previousSearchQuery != searchQuery) {
-            val wasSearching = previousSearchQuery.isNotBlank()
-            previousSearchQuery = searchQuery
-            if (searchQuery.isNotEmpty()) {
-                runCatching { gridState.scrollToItem(0) }
-            } else if (wasSearching) {
-                val saved = viewModel.getScrollPosition(scrollKey)
-                runCatching { gridState.scrollToItem(saved.first, saved.second) }
-            }
+    LaunchedEffect(gridState.isScrollInProgress) {
+        if (gridState.isScrollInProgress) {
+            focusManager.clearFocus()
         }
+    }
+
+    LaunchedEffect(currentSort) {
+        activeOverlayCardId = null
     }
 
     if (showClearConfirmDialog) {

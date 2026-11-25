@@ -123,6 +123,7 @@ fun HomeScreen(
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
 
     val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
+    val activeDownloadsCount by viewModel.activeDownloadsCount.collectAsStateWithLifecycle()
     val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val currentSettings by viewModel.settings.collectAsStateWithLifecycle()
     val homeSkeletonBlueprint by viewModel.homeSkeletonBlueprint.collectAsStateWithLifecycle()
@@ -393,27 +394,13 @@ fun HomeScreen(
     val isSearchMode = searchQuery.trim().isNotEmpty()
 
     val verticalScrollKey = "home_main_vertical"
-    val initialVerticalScroll = remember { viewModel.getScrollPosition(verticalScrollKey) }
-    val verticalListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialVerticalScroll.first,
-        initialFirstVisibleItemScrollOffset = initialVerticalScroll.second
+    val verticalListState = rememberRestorableLazyListState(
+        scrollKey = verticalScrollKey,
+        viewModel = viewModel,
+        itemCount = activeCatalogIds.size,
+        isLoading = activeCatalogIds.isEmpty(),
+        isSearchActive = isSearchMode
     )
-
-    LaunchedEffect(verticalListState, isSearchMode, activeCatalogIds.isNotEmpty()) {
-        if (!isSearchMode && activeCatalogIds.isNotEmpty()) {
-            snapshotFlow {
-                val idx = verticalListState.firstVisibleItemIndex
-                val off = if (verticalListState.isScrollInProgress) {
-                    (verticalListState.firstVisibleItemScrollOffset / 32) * 32
-                } else {
-                    verticalListState.firstVisibleItemScrollOffset
-                }
-                idx to off
-            }.distinctUntilChanged().collect { (index, offset) ->
-                viewModel.saveScrollPosition(verticalScrollKey, index, offset)
-            }
-        }
-    }
 
     LaunchedEffect(verticalListState.isScrollInProgress) {
         if (verticalListState.isScrollInProgress) {
@@ -421,11 +408,11 @@ fun HomeScreen(
         }
     }
 
-    val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
-    LaunchedEffect(scrollToTopTrigger) {
-        if (scrollToTopTrigger > 0) {
-            viewModel.saveScrollPosition(verticalScrollKey, 0, 0)
-            verticalListState.animateScrollToItem(0)
+    LaunchedEffect(Unit) {
+        viewModel.scrollToTopEvents.collect { targetTab ->
+            if (targetTab == "home") {
+                verticalListState.scrollToTopAndReset(verticalScrollKey, viewModel)
+            }
         }
     }
 
@@ -452,6 +439,48 @@ fun HomeScreen(
                 navIconType = NavIconType.DRAWER,
                 onNavClick = onOpenDrawer,
                 actions = {
+                    IconButton(
+                        onClick = { viewModel.navigateTo(ScreenState.Downloads) },
+                        modifier = Modifier.testTag("home_downloads_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = appIcon(
+                                    AppIconRole.DOWNLOAD,
+                                    isActive = activeDownloadsCount > 0
+                                ),
+                                contentDescription = "Downloads",
+                                tint = if (activeDownloadsCount > 0) accent else palette.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            if (activeDownloadsCount > 0) {
+                                val dlBadgeText = if (activeDownloadsCount > 99) "99+" else activeDownloadsCount.toString()
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 6.dp, y = (-5).dp)
+                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(accent)
+                                        .border(1.5.dp, palette.surface, RoundedCornerShape(50))
+                                        .padding(horizontal = if (activeDownloadsCount > 9) 3.5.dp else 2.dp)
+                                        .testTag("home_downloads_badge"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = dlBadgeText,
+                                        color = Color.White,
+                                        fontSize = if (activeDownloadsCount > 9) 8.5.sp else 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        lineHeight = 10.sp,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     IconButton(
                         onClick = { viewModel.navigateTo(ScreenState.Notifications) },
                         modifier = Modifier.testTag("home_notifications_button")
@@ -1062,48 +1091,6 @@ fun HomeScreen(
                     shrinkTowards = Alignment.Top
                 ) + fadeOut(tween(180))
             ) {
-                val initialSearchVertical = remember { viewModel.getScrollPosition("home_search_vertical") }
-                val searchVerticalListState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialSearchVertical.first,
-                    initialFirstVisibleItemScrollOffset = initialSearchVertical.second
-                )
-
-                val initialActorRow = remember { viewModel.getScrollPosition("home_search_row_actor") }
-                val searchActorRowState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialActorRow.first,
-                    initialFirstVisibleItemScrollOffset = initialActorRow.second
-                )
-
-                val initialJavActorRow = remember { viewModel.getScrollPosition("home_search_row_jav_actor") }
-                val searchJavActorRowState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialJavActorRow.first,
-                    initialFirstVisibleItemScrollOffset = initialJavActorRow.second
-                )
-
-                val initialStudioRow = remember { viewModel.getScrollPosition("home_search_row_studio") }
-                val searchStudioRowState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialStudioRow.first,
-                    initialFirstVisibleItemScrollOffset = initialStudioRow.second
-                )
-
-                val initialJavStudioRow = remember { viewModel.getScrollPosition("home_search_row_jav_studio") }
-                val searchJavStudioRowState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialJavStudioRow.first,
-                    initialFirstVisibleItemScrollOffset = initialJavStudioRow.second
-                )
-
-                val initialSceneRow = remember { viewModel.getScrollPosition("home_search_row_scene") }
-                val searchSceneRowState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialSceneRow.first,
-                    initialFirstVisibleItemScrollOffset = initialSceneRow.second
-                )
-
-                val initialJavSceneRow = remember { viewModel.getScrollPosition("home_search_row_jav_scene") }
-                val searchJavSceneRowState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialJavSceneRow.first,
-                    initialFirstVisibleItemScrollOffset = initialJavSceneRow.second
-                )
-
                 val trimmedQuery = searchQuery.trim()
                 val lastRenderedQuery = remember { mutableStateOf("") }
                 if (trimmedQuery.isNotEmpty()) {
@@ -1112,140 +1099,70 @@ fun HomeScreen(
                 val displaySearchQuery = trimmedQuery.ifEmpty { lastRenderedQuery.value }
                 val isPendingDebounce = trimmedQuery.isNotEmpty() &&
                     !homeSearchExecutedQuery.equals(trimmedQuery, ignoreCase = true)
-
-                var lastResetExecutedQuery by remember { mutableStateOf(homeSearchExecutedQuery) }
-                LaunchedEffect(homeSearchExecutedQuery) {
-                    if (homeSearchExecutedQuery.isNotEmpty() &&
-                        !homeSearchExecutedQuery.equals(lastResetExecutedQuery, ignoreCase = true)
-                    ) {
-                        lastResetExecutedQuery = homeSearchExecutedQuery
-                        searchVerticalListState.scrollToItem(0)
-                        searchActorRowState.scrollToItem(0)
-                        searchJavActorRowState.scrollToItem(0)
-                        searchStudioRowState.scrollToItem(0)
-                        searchJavStudioRowState.scrollToItem(0)
-                        searchSceneRowState.scrollToItem(0)
-                        searchJavSceneRowState.scrollToItem(0)
-                    } else if (homeSearchExecutedQuery.isEmpty()) {
-                        lastResetExecutedQuery = ""
-                    }
+                val searchResetKey = remember(homeSearchExecutedQuery) {
+                    homeSearchExecutedQuery.trim().lowercase()
                 }
+                val searchResultSectionsCount =
+                    (if (homeSearchActors.isNotEmpty()) 1 else 0) +
+                        (if (homeSearchJavActors.isNotEmpty()) 1 else 0) +
+                        (if (homeSearchStudios.isNotEmpty()) 1 else 0) +
+                        (if (homeSearchJavStudios.isNotEmpty()) 1 else 0) +
+                        (if (homeSearchScenes.isNotEmpty()) 1 else 0) +
+                        (if (homeSearchJavScenes.isNotEmpty()) 1 else 0)
+
+                val searchVerticalListState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_vertical",
+                    viewModel = viewModel,
+                    itemCount = searchResultSectionsCount.coerceAtLeast(if (homeSearchExecutedQuery.isNotEmpty()) 1 else 0),
+                    isLoading = isHomeSearchLoading || isPendingDebounce || homeSearchExecutedQuery.isEmpty(),
+                    resetKey = searchResetKey
+                )
+                val searchActorRowState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_row_actor",
+                    viewModel = viewModel,
+                    itemCount = homeSearchActors.size,
+                    isLoading = isHomeSearchLoading || isPendingDebounce,
+                    resetKey = searchResetKey
+                )
+                val searchJavActorRowState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_row_jav_actor",
+                    viewModel = viewModel,
+                    itemCount = homeSearchJavActors.size,
+                    isLoading = isHomeSearchLoading || isPendingDebounce,
+                    resetKey = searchResetKey
+                )
+                val searchStudioRowState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_row_studio",
+                    viewModel = viewModel,
+                    itemCount = homeSearchStudios.size,
+                    isLoading = isHomeSearchLoading || isPendingDebounce,
+                    resetKey = searchResetKey
+                )
+                val searchJavStudioRowState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_row_jav_studio",
+                    viewModel = viewModel,
+                    itemCount = homeSearchJavStudios.size,
+                    isLoading = isHomeSearchLoading || isPendingDebounce,
+                    resetKey = searchResetKey
+                )
+                val searchSceneRowState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_row_scene",
+                    viewModel = viewModel,
+                    itemCount = homeSearchScenes.size,
+                    isLoading = isHomeSearchLoading || isPendingDebounce,
+                    resetKey = searchResetKey
+                )
+                val searchJavSceneRowState = rememberRestorableLazyListState(
+                    scrollKey = "home_search_row_jav_scene",
+                    viewModel = viewModel,
+                    itemCount = homeSearchJavScenes.size,
+                    isLoading = isHomeSearchLoading || isPendingDebounce,
+                    resetKey = searchResetKey
+                )
 
                 LaunchedEffect(searchVerticalListState.isScrollInProgress) {
                     if (searchVerticalListState.isScrollInProgress) {
                         focusManager.clearFocus()
-                    }
-                }
-
-                LaunchedEffect(searchVerticalListState, isHomeSearchLoading, isPendingDebounce, homeSearchExecutedQuery) {
-                    if (!isHomeSearchLoading && !isPendingDebounce && homeSearchExecutedQuery.isNotEmpty()) {
-                        snapshotFlow {
-                            val idx = searchVerticalListState.firstVisibleItemIndex
-                            val off = if (searchVerticalListState.isScrollInProgress) {
-                                (searchVerticalListState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchVerticalListState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_vertical", idx, off)
-                        }
-                    }
-                }
-
-                LaunchedEffect(searchActorRowState, homeSearchActors.isNotEmpty(), isHomeSearchLoading) {
-                    if (homeSearchActors.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow {
-                            val idx = searchActorRowState.firstVisibleItemIndex
-                            val off = if (searchActorRowState.isScrollInProgress) {
-                                (searchActorRowState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchActorRowState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_row_actor", idx, off)
-                        }
-                    }
-                }
-
-                LaunchedEffect(searchJavActorRowState, homeSearchJavActors.isNotEmpty(), isHomeSearchLoading) {
-                    if (homeSearchJavActors.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow {
-                            val idx = searchJavActorRowState.firstVisibleItemIndex
-                            val off = if (searchJavActorRowState.isScrollInProgress) {
-                                (searchJavActorRowState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchJavActorRowState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_row_jav_actor", idx, off)
-                        }
-                    }
-                }
-
-                LaunchedEffect(searchStudioRowState, homeSearchStudios.isNotEmpty(), isHomeSearchLoading) {
-                    if (homeSearchStudios.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow {
-                            val idx = searchStudioRowState.firstVisibleItemIndex
-                            val off = if (searchStudioRowState.isScrollInProgress) {
-                                (searchStudioRowState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchStudioRowState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_row_studio", idx, off)
-                        }
-                    }
-                }
-
-                LaunchedEffect(searchJavStudioRowState, homeSearchJavStudios.isNotEmpty(), isHomeSearchLoading) {
-                    if (homeSearchJavStudios.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow {
-                            val idx = searchJavStudioRowState.firstVisibleItemIndex
-                            val off = if (searchJavStudioRowState.isScrollInProgress) {
-                                (searchJavStudioRowState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchJavStudioRowState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_row_jav_studio", idx, off)
-                        }
-                    }
-                }
-
-                LaunchedEffect(searchSceneRowState, homeSearchScenes.isNotEmpty(), isHomeSearchLoading) {
-                    if (homeSearchScenes.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow {
-                            val idx = searchSceneRowState.firstVisibleItemIndex
-                            val off = if (searchSceneRowState.isScrollInProgress) {
-                                (searchSceneRowState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchSceneRowState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_row_scene", idx, off)
-                        }
-                    }
-                }
-
-                LaunchedEffect(searchJavSceneRowState, homeSearchJavScenes.isNotEmpty(), isHomeSearchLoading) {
-                    if (homeSearchJavScenes.isNotEmpty() && !isHomeSearchLoading) {
-                        snapshotFlow {
-                            val idx = searchJavSceneRowState.firstVisibleItemIndex
-                            val off = if (searchJavSceneRowState.isScrollInProgress) {
-                                (searchJavSceneRowState.firstVisibleItemScrollOffset / 32) * 32
-                            } else {
-                                searchJavSceneRowState.firstVisibleItemScrollOffset
-                            }
-                            idx to off
-                        }.distinctUntilChanged().collect { (idx, off) ->
-                            viewModel.saveScrollPosition("home_search_row_jav_scene", idx, off)
-                        }
                     }
                 }
 
@@ -1860,10 +1777,27 @@ private fun HomeCatalogCarouselSection(
         initialFirstVisibleItemIndex = initialScroll.first,
         initialFirstVisibleItemScrollOffset = initialScroll.second
     )
+    val latestOnSaveScroll by rememberUpdatedState(onSaveScroll)
+    val latestScenesSize by rememberUpdatedState(scenes.size)
+    val latestIsLoading by rememberUpdatedState(isLoading)
+    var restoredSectionTag by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(sectionTag, scenes.isNotEmpty(), isLoading) {
+        if (restoredSectionTag != sectionTag && !isLoading && scenes.isNotEmpty()) {
+            val clampedIdx = initialScroll.first.coerceIn(0, scenes.lastIndex)
+            val clampedOff = if (clampedIdx == initialScroll.first) initialScroll.second.coerceAtLeast(0) else 0
+            if (rowState.firstVisibleItemIndex != clampedIdx ||
+                rowState.firstVisibleItemScrollOffset != clampedOff
+            ) {
+                runCatching { rowState.scrollToItem(clampedIdx, clampedOff) }
+            }
+            restoredSectionTag = sectionTag
+        }
+    }
 
     if (onSaveScroll != null) {
-        LaunchedEffect(rowState, isLoading, scenes.isNotEmpty()) {
-            if (!isLoading && scenes.isNotEmpty()) {
+        LaunchedEffect(rowState, sectionTag, restoredSectionTag == sectionTag, isLoading, scenes.isNotEmpty()) {
+            if (restoredSectionTag == sectionTag && !isLoading && scenes.isNotEmpty()) {
                 snapshotFlow {
                     val idx = rowState.firstVisibleItemIndex
                     val off = if (rowState.isScrollInProgress) {
@@ -1873,7 +1807,20 @@ private fun HomeCatalogCarouselSection(
                     }
                     idx to off
                 }.distinctUntilChanged().collect { (index, offset) ->
-                    onSaveScroll(index, offset)
+                    if (!latestIsLoading && latestScenesSize > 0) {
+                        latestOnSaveScroll?.invoke(index, offset)
+                    }
+                }
+            }
+        }
+
+        DisposableEffect(sectionTag) {
+            onDispose {
+                if (restoredSectionTag == sectionTag && !latestIsLoading && latestScenesSize > 0) {
+                    latestOnSaveScroll?.invoke(
+                        rowState.firstVisibleItemIndex,
+                        rowState.firstVisibleItemScrollOffset
+                    )
                 }
             }
         }
@@ -2169,6 +2116,7 @@ private fun HomeSearchScenesSectionHeader(
 fun CompactCatalogLinkCard(
     scene: StashScene,
     isDirectVideoSource: Boolean,
+    showLiveBadge: Boolean = false,
     isActiveCard: Boolean,
     isSaved: Boolean,
     isSaving: Boolean,
@@ -2632,7 +2580,7 @@ fun CompactCatalogLinkCard(
                     }
 
                     // Thumbnail Badges (native TopStart position)
-                    if (isDirectVideoSource) {
+                    if (showLiveBadge) {
                         val badgeCoverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverImageAlpha
                         val badgeAlpha = (1f - menuProgress).coerceIn(0f, 1f) * badgeCoverReadyAlpha
                         Row(

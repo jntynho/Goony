@@ -48,6 +48,7 @@ import com.example.ui.components.NavIconType
 import com.example.ui.components.OnlyhavenPopularPostCard
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
+import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -90,7 +91,14 @@ fun OnlyhavenPopularPostsScreen(
     var selectedPreviewPost by remember { mutableStateOf<OnlyhavenPopularPost?>(null) }
     var initialPreviewIndex by remember { mutableIntStateOf(0) }
 
-    val gridState = rememberLazyGridState()
+    val scrollKey = "onlyhaven_popular_posts_grid"
+    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = scrollKey,
+        viewModel = viewModel,
+        itemCount = posts.size,
+        isLoading = isLoading,
+        resetKey = listOf(period, serviceFilter, typeFilter, activeDate)
+    )
     val pullToRefreshState = rememberPullToRefreshState()
 
     LaunchedEffect(Unit) {
@@ -102,12 +110,6 @@ fun OnlyhavenPopularPostsScreen(
     LaunchedEffect(isLoading) {
         if (!isLoading) {
             isManualRefreshing = false
-        }
-    }
-
-    LaunchedEffect(period, serviceFilter, typeFilter, activeDate) {
-        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
-            gridState.scrollToItem(0)
         }
     }
 
@@ -463,7 +465,7 @@ fun OnlyhavenPopularPostsScreen(
                     ScrollToTopButton(
                         visible = showScrollToTop,
                         onClick = {
-                            coroutineScope.launch { gridState.animateScrollToItem(0) }
+                            coroutineScope.launch { gridState.scrollToTopAndReset(scrollKey, viewModel) }
                         },
                         modifier = Modifier.align(Alignment.BottomEnd),
                         size = 42.dp,

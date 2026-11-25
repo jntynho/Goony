@@ -29,6 +29,7 @@ data class VaultUiPreferences(
     val javHideCompilations: Boolean = false,
     val javHideVr: Boolean = false,
     val actorManagementSort: String = "NAME_AZ",
+    val actorManagementJavOnly: Boolean = false,
     val studioManagementSort: String = "NAME_AZ",
     val actorSceneSortMode: String = "RELEASE_DATE",
     val studioSceneSortMode: String = "RELEASE_DATE",
@@ -559,6 +560,9 @@ object CloudBackupCodec {
             if (uiPrefs.javHideVr != defUi.javHideVr) upfObj.put("jhv", uiPrefs.javHideVr)
             if (uiPrefs.actorManagementSort != defUi.actorManagementSort && uiPrefs.actorManagementSort.isNotBlank()) {
                 upfObj.put("ams", uiPrefs.actorManagementSort)
+            }
+            if (uiPrefs.actorManagementJavOnly != defUi.actorManagementJavOnly) {
+                upfObj.put("amj", uiPrefs.actorManagementJavOnly)
             }
             if (uiPrefs.studioManagementSort != defUi.studioManagementSort && uiPrefs.studioManagementSort.isNotBlank()) {
                 upfObj.put("sms", uiPrefs.studioManagementSort)
@@ -1148,6 +1152,7 @@ object CloudBackupCodec {
                 javHideCompilations = upfObj.optBoolean("jhc", defUi.javHideCompilations),
                 javHideVr = upfObj.optBoolean("jhv", defUi.javHideVr),
                 actorManagementSort = upfObj.optString("ams", defUi.actorManagementSort).ifBlank { defUi.actorManagementSort },
+                actorManagementJavOnly = upfObj.optBoolean("amj", defUi.actorManagementJavOnly),
                 studioManagementSort = upfObj.optString("sms", defUi.studioManagementSort).ifBlank { defUi.studioManagementSort },
                 actorSceneSortMode = upfObj.optString("ass", defUi.actorSceneSortMode).ifBlank { defUi.actorSceneSortMode },
                 studioSceneSortMode = upfObj.optString("sss", defUi.studioSceneSortMode).ifBlank { defUi.studioSceneSortMode },

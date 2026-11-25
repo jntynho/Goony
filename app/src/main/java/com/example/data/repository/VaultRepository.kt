@@ -75,6 +75,23 @@ class GoonyRepository(private val db: AppDatabase) {
         db.pendingUpcomingReleaseDao().deleteById(id)
     suspend fun deletePendingUpcomingBySourceKey(sourceKey: String) =
         db.pendingUpcomingReleaseDao().deleteBySourceKey(sourceKey)
+
+    // Scene Downloads Queue & Offline Files
+    val allDownloads: Flow<List<DownloadEntity>> = db.downloadDao().getAllDownloads()
+    val activeDownloadsCount: Flow<Int> = db.downloadDao().getActiveDownloadsCount()
+    suspend fun getDownloadById(id: String): DownloadEntity? = db.downloadDao().getById(id)
+    suspend fun getDownloadBySceneId(sceneId: String): DownloadEntity? = db.downloadDao().getBySceneId(sceneId)
+    suspend fun getMinQueuedDownloadOrder(): Long? = db.downloadDao().getMinQueuedOrder()
+    suspend fun getMaxDownloadQueueOrder(): Long? = db.downloadDao().getMaxQueueOrder()
+    suspend fun upsertDownload(download: DownloadEntity) = db.downloadDao().upsert(download)
+    suspend fun updateDownloadStatus(id: String, status: String, statusDetail: String = "", errorMessage: String? = null) =
+        db.downloadDao().updateStatus(id, status, statusDetail, errorMessage)
+    suspend fun requeueDownload(id: String, queueOrder: Long) = db.downloadDao().requeue(id, queueOrder)
+    suspend fun pauseAllActiveDownloads() = db.downloadDao().pauseAllActive()
+    suspend fun resumeAllPausedDownloads() = db.downloadDao().resumeAllPaused()
+    suspend fun deleteDownloadById(id: String) = db.downloadDao().deleteById(id)
+    suspend fun getCompletedDownloadsOnce(): List<DownloadEntity> = db.downloadDao().getCompletedOnce()
+    suspend fun deleteAllCompletedDownloads() = db.downloadDao().deleteAllCompleted()
 }
 
 // Backward-compatible alias for existing components
