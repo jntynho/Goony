@@ -869,10 +869,10 @@ fun PlayerControlsOverlay(
 
                                                         if (isSelected) {
                                                             Icon(
-                                                                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                                                 contentDescription = "Selected",
                                                                 tint = accent,
-                                                                modifier = Modifier.size(16.dp)
+                                                                modifier = Modifier.size(18.dp)
                                                             )
                                                         }
                                                     }
@@ -1310,10 +1310,10 @@ fun PlayerControlsOverlay(
 
                                                             if (isOffSelected) {
                                                                 Icon(
-                                                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                                                     contentDescription = "Selected",
                                                                     tint = accent,
-                                                                    modifier = Modifier.size(16.dp)
+                                                                    modifier = Modifier.size(18.dp)
                                                                 )
                                                             }
                                                         }
@@ -1353,10 +1353,10 @@ fun PlayerControlsOverlay(
 
                                                                 if (isSelected) {
                                                                     Icon(
-                                                                        imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                                                        imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                                                         contentDescription = "Selected",
                                                                         tint = accent,
-                                                                        modifier = Modifier.size(16.dp)
+                                                                        modifier = Modifier.size(18.dp)
                                                                     )
                                                                 }
                                                             }

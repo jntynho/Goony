@@ -10,8 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -39,13 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -163,39 +161,73 @@ fun AppTophead(
     val titleContentComposable: @Composable () -> Unit = {
         AnimatedContent(
             targetState = isSearchActive,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clipToBounds(),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.CenterStart,
             transitionSpec = {
                 if (targetState) {
                     (
-                        fadeIn(tween(240, delayMillis = 30, easing = HeaderSearchEaseOut)) +
-                            slideInHorizontally(tween(260, easing = HeaderSearchEaseOut)) { w ->
-                                (w / 10).coerceAtLeast(24)
-                            } +
-                            scaleIn(
-                                initialScale = 0.98f,
-                                animationSpec = tween(250, easing = HeaderSearchEaseOut)
+                        fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 220,
+                                delayMillis = 40,
+                                easing = HeaderSearchEaseOut
                             )
-                        ) togetherWith (
-                        fadeOut(tween(150, easing = FastOutLinearInEasing)) +
-                            slideOutHorizontally(tween(160, easing = FastOutLinearInEasing)) { w ->
-                                -(w / 14).coerceAtLeast(16)
-                            }
+                        ) + scaleIn(
+                            initialScale = 0.965f,
+                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                delayMillis = 20,
+                                easing = HeaderSearchEaseOut
+                            )
                         )
+                    ) togetherWith (
+                        fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 140,
+                                easing = FastOutLinearInEasing
+                            )
+                        ) + scaleOut(
+                            targetScale = 0.98f,
+                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            animationSpec = tween(
+                                durationMillis = 140,
+                                easing = FastOutLinearInEasing
+                            )
+                        )
+                    )
                 } else {
                     (
-                        fadeIn(tween(230, delayMillis = 35, easing = HeaderSearchEaseOut)) +
-                            slideInHorizontally(tween(250, easing = HeaderSearchEaseOut)) { w ->
-                                -(w / 14).coerceAtLeast(16)
-                            }
-                        ) togetherWith (
-                        fadeOut(tween(150, easing = FastOutLinearInEasing)) +
-                            slideOutHorizontally(tween(160, easing = FastOutLinearInEasing)) { w ->
-                                (w / 10).coerceAtLeast(24)
-                            }
+                        fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 220,
+                                delayMillis = 35,
+                                easing = HeaderSearchEaseOut
+                            )
+                        ) + scaleIn(
+                            initialScale = 0.975f,
+                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            animationSpec = tween(
+                                durationMillis = 230,
+                                delayMillis = 20,
+                                easing = HeaderSearchEaseOut
+                            )
                         )
+                    ) togetherWith (
+                        fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 140,
+                                easing = FastOutLinearInEasing
+                            )
+                        ) + scaleOut(
+                            targetScale = 0.965f,
+                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            animationSpec = tween(
+                                durationMillis = 140,
+                                easing = FastOutLinearInEasing
+                            )
+                        )
+                    )
                 }.using(SizeTransform(clip = false))
             },
             label = "tophead_title_search_anim"

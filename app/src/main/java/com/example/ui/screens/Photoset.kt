@@ -93,6 +93,7 @@ fun PhotosetScreen(
 ) {
     val palette = LocalVaultPalette.current
     val isBetaTest = LocalBetaTestPrivacy.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     val firstThumbKey = items.firstOrNull()?.thumbnailUrl.orEmpty()
     var activePreviewIndex by rememberSaveable(title, firstThumbKey) { mutableStateOf(initialPreviewIndex) }
@@ -243,12 +244,16 @@ fun PhotosetScreen(
                 ) {
                     itemsIndexed(
                         items = items,
-                        key = { idx, item -> "${idx}_${item.thumbnailUrl}" }
+                        key = { idx, item -> "${idx}_${item.originalUrl.ifBlank { item.thumbnailUrl }}" }
                     ) { index, item ->
+                        val isJavPhotosetItem = isJavStash ||
+                            item.originalUrl.contains("pics.dmm.co.jp", ignoreCase = true) ||
+                            item.thumbnailUrl.contains("pics.dmm.co.jp", ignoreCase = true)
                         PhotosetMasonryCard(
                             item = item,
                             index = index,
                             isBetaTest = isBetaTest,
+                            preferOriginalDirect = settings.highQualityJavPhotoset && isJavPhotosetItem,
                             shimmerBrush = sharedShimmerBrush,
                             onClick = {
                                 activePreviewIndex = index
@@ -288,11 +293,19 @@ private fun PhotosetMasonryCard(
     item: ViperPhotosetItem,
     index: Int,
     isBetaTest: Boolean,
+    preferOriginalDirect: Boolean = false,
     shimmerBrush: Brush,
     onClick: () -> Unit
 ) {
-    val thumbUrl = remember(item.thumbnailUrl) {
-        Vipercrape.getThumbnailUrl(item.thumbnailUrl)
+    val fallbackThumbUrl = remember(item.thumbnailUrl, item.originalUrl) {
+        Vipercrape.getThumbnailUrl(item.thumbnailUrl.ifBlank { item.originalUrl })
+    }
+    val displayUrl = remember(item.originalUrl, item.thumbnailUrl, preferOriginalDirect) {
+        if (preferOriginalDirect) {
+            Vipercrape.getOriginalUrl(item.originalUrl.ifBlank { item.thumbnailUrl })
+        } else {
+            fallbackThumbUrl
+        }
     }
     val placeholderRatio = remember(index) {
         when (index % 4) {
@@ -303,13 +316,13 @@ private fun PhotosetMasonryCard(
         }
     }
 
-    val cachedRatio = remember(thumbUrl) {
-        com.example.ui.components.PhotosetAspectRatioCache.get(thumbUrl)
+    val cachedRatio = remember(displayUrl) {
+        com.example.ui.components.PhotosetAspectRatioCache.get(displayUrl)
     }
-    var isLoaded by remember(thumbUrl) { mutableStateOf(false) }
-    var wasInstantMemoryHit by remember(thumbUrl) { mutableStateOf(cachedRatio != null) }
-    var resolvedRatio by remember(thumbUrl) { mutableStateOf(cachedRatio) }
-    var animateRatioChange by remember(thumbUrl) { mutableStateOf(false) }
+    var isLoaded by remember(displayUrl) { mutableStateOf(false) }
+    var wasInstantMemoryHit by remember(displayUrl) { mutableStateOf(cachedRatio != null) }
+    var resolvedRatio by remember(displayUrl) { mutableStateOf(cachedRatio) }
+    var animateRatioChange by remember(displayUrl) { mutableStateOf(false) }
 
     val targetRatio = resolvedRatio ?: placeholderRatio
     val smoothAspectRatio by animateFloatAsState(
@@ -327,12 +340,14 @@ private fun PhotosetMasonryCard(
     )
 
     com.example.ui.components.PhotosetEditorialCard(
-        imageUrl = thumbUrl,
+        imageUrl = displayUrl,
         index = index,
         contentDescription = "Photo ${index + 1}",
         isBetaTest = isBetaTest,
         isLoaded = isLoaded,
         instantReveal = wasInstantMemoryHit,
+        highQuality = preferOriginalDirect,
+        fallbackImageUrl = if (preferOriginalDirect) fallbackThumbUrl else null,
         shimmerBrush = shimmerBrush,
         onImageSuccess = { state ->
             if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
@@ -343,7 +358,7 @@ private fun PhotosetMasonryCard(
             val h = drawable.intrinsicHeight
             if (w > 0 && h > 0) {
                 val decodedRatio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.2f)
-                com.example.ui.components.PhotosetAspectRatioCache.put(thumbUrl, decodedRatio)
+                com.example.ui.components.PhotosetAspectRatioCache.put(displayUrl, decodedRatio)
                 val previousRatio = resolvedRatio ?: placeholderRatio
                 val significantDelta = kotlin.math.abs(decodedRatio - previousRatio) > 0.03f
                 animateRatioChange = cachedRatio == null && !wasInstantMemoryHit && significantDelta

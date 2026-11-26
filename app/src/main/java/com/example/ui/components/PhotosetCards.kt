@@ -25,7 +25,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -164,32 +166,46 @@ fun PhotosetEditorialCard(
     onImageSuccess: (AsyncImagePainter.State.Success) -> Unit,
     onImageError: () -> Unit,
     shimmerBrush: Brush = rememberPhotosetShimmerBrush(),
-    instantReveal: Boolean = false
+    instantReveal: Boolean = false,
+    highQuality: Boolean = false,
+    fallbackImageUrl: String? = null
 ) {
     val context = LocalContext.current
     val palette = LocalVaultPalette.current
+    var useFallback by androidx.compose.runtime.remember(imageUrl, fallbackImageUrl) {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val effectiveUrl = if (useFallback && !fallbackImageUrl.isNullOrBlank()) {
+        fallbackImageUrl
+    } else {
+        imageUrl
+    }
 
     val imageAlpha by animateFloatAsState(
         targetValue = if (isLoaded) 1f else 0f,
-        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 280, easing = PhotosetCardEaseOut),
+        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 320, easing = PhotosetCardEaseOut),
         label = "photoset_editorial_alpha"
     )
     val imageScale by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 1.025f,
-        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 300, easing = PhotosetCardEaseOut),
+        targetValue = if (isLoaded) 1f else 0.985f,
+        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 360, easing = PhotosetCardEaseOut),
         label = "photoset_editorial_scale"
     )
 
-    val imageRequest = remember(imageUrl, context) {
-        ImageRequest.Builder(context)
-            .data(imageUrl)
-            .size(360, 480)
+    val imageRequest = remember(effectiveUrl, highQuality, context) {
+        val builder = ImageRequest.Builder(context)
+            .data(effectiveUrl)
             .precision(coil.size.Precision.INEXACT)
             .allowHardware(true)
-            .memoryCacheKey("photoset_thumb_$imageUrl")
-            .diskCacheKey(imageUrl)
+            .memoryCacheKey(if (highQuality && !useFallback) "photoset_hq_$effectiveUrl" else "photoset_thumb_$effectiveUrl")
+            .diskCacheKey(effectiveUrl)
             .crossfade(false)
-            .build()
+        if (highQuality && !useFallback) {
+            builder.size(1080, 1440)
+        } else {
+            builder.size(360, 480)
+        }
+        builder.build()
     }
 
     Box(
@@ -204,7 +220,16 @@ fun PhotosetEditorialCard(
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             onSuccess = onImageSuccess,
-            onError = { onImageError() },
+            onError = {
+                if (!useFallback &&
+                    !fallbackImageUrl.isNullOrBlank() &&
+                    !fallbackImageUrl.equals(imageUrl, ignoreCase = true)
+                ) {
+                    useFallback = true
+                } else {
+                    onImageError()
+                }
+            },
             modifier = imageModifier
                 .graphicsLayer {
                     alpha = imageAlpha
@@ -219,7 +244,7 @@ fun PhotosetEditorialCard(
             AnimatedVisibility(
                 visible = !isLoaded,
                 enter = fadeIn(tween(100)),
-                exit = fadeOut(tween(220, easing = PhotosetCardEaseOut)),
+                exit = fadeOut(tween(260, easing = PhotosetCardEaseOut)),
                 modifier = Modifier.matchParentSize()
             ) {
                 PhotosetCardSkeletonLayer(shimmerBrush = shimmerBrush)

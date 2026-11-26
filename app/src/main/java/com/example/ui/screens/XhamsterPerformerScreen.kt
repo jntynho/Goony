@@ -149,6 +149,7 @@ fun XhamsterPerformerScreen(
     var isSearchExpanded by rememberSaveable(profileKey) { mutableStateOf(false) }
     var showSortQualitySheet by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
+    var activeSwipeTrailerCardId by remember { mutableStateOf<String?>(null) }
 
     val effectiveDisplayName = remember(matchedCatalogue?.modelName, profileDetails?.name, cleanDisplayName) {
         matchedCatalogue?.modelName?.trim()?.takeIf { it.isNotEmpty() }
@@ -323,6 +324,15 @@ fun XhamsterPerformerScreen(
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
             focusManager.clearFocus()
+            if (activeSwipeTrailerCardId != null) {
+                activeSwipeTrailerCardId = null
+            }
+        }
+    }
+
+    LaunchedEffect(searchQuery) {
+        if (activeSwipeTrailerCardId != null) {
+            activeSwipeTrailerCardId = null
         }
     }
 
@@ -383,6 +393,7 @@ fun XhamsterPerformerScreen(
     val onSelectSort: (XhamsterProfileSort) -> Unit = { selectedSort ->
         if (currentSort != selectedSort) {
             activeOverlayCardId = null
+            activeSwipeTrailerCardId = null
             currentSort = selectedSort
             viewModel.setXhamsterProfileSortMode(resolvedProfileUrl, effectiveDisplayName, selectedSort)
         }
@@ -391,6 +402,7 @@ fun XhamsterPerformerScreen(
     val onSelectQuality: (XhamsterQualityFilter) -> Unit = { selectedQuality ->
         if (currentQuality != selectedQuality) {
             activeOverlayCardId = null
+            activeSwipeTrailerCardId = null
             currentQuality = selectedQuality
             viewModel.setXhamsterProfileQualityFilter(resolvedProfileUrl, effectiveDisplayName, selectedQuality)
         }
@@ -399,6 +411,7 @@ fun XhamsterPerformerScreen(
     val onResetFilters: () -> Unit = {
         if (currentSort != XhamsterProfileSort.NEWEST || currentQuality != XhamsterQualityFilter.ALL) {
             activeOverlayCardId = null
+            activeSwipeTrailerCardId = null
             currentSort = XhamsterProfileSort.NEWEST
             currentQuality = XhamsterQualityFilter.ALL
             viewModel.resetXhamsterProfileFilters(resolvedProfileUrl, effectiveDisplayName)
@@ -409,6 +422,7 @@ fun XhamsterPerformerScreen(
 
     BackHandler {
         when {
+            activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
             activeOverlayCardId != null -> activeOverlayCardId = null
             isSearchExpanded -> {
                 if (searchQuery.isNotEmpty()) {
@@ -629,30 +643,49 @@ fun XhamsterPerformerScreen(
                                     isActiveCard = activeOverlayCardId == cardKey,
                                     isSaved = isSaved,
                                     isSaving = isSaving,
-                                    onActivate = { activeOverlayCardId = cardKey },
+                                    onActivate = {
+                                        activeSwipeTrailerCardId = null
+                                        activeOverlayCardId = cardKey
+                                    },
                                     onDismissActive = {
                                         if (activeOverlayCardId == cardKey) activeOverlayCardId = null
                                     },
                                     onPlay = {
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         viewModel.playHomeCatalogScene(scene)
                                     },
                                     onSave = {
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         viewModel.quickSaveHomeCatalogScene(scene)
                                     },
                                     onActorClick = { perf ->
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         if (perf != null && !perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
                                             viewModel.openHomeCatalogActor(scene, perf)
                                         }
                                     },
                                     onStudioClick = {
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
+                                        activeSwipeTrailerCardId = null
                                         viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                    },
+                                    enableSwipeTrailerPreview = true,
+                                    isSwipeTrailerActive = activeSwipeTrailerCardId == cardKey,
+                                    onStartSwipeTrailer = {
+                                        activeOverlayCardId = null
+                                        activeSwipeTrailerCardId = cardKey
+                                    },
+                                    onStopSwipeTrailer = {
+                                        if (activeSwipeTrailerCardId == cardKey) {
+                                            activeSwipeTrailerCardId = null
+                                        }
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -879,10 +912,10 @@ private fun XhamsterPerformerSortQualitySheet(
                         )
                         if (isSelected) {
                             Icon(
-                                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                 contentDescription = "Selected",
                                 tint = accent,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

@@ -514,6 +514,7 @@ object CloudBackupCodec {
             if (settings.translateDescriptions != def.translateDescriptions) stObj.put("td", settings.translateDescriptions)
             if (settings.descriptionTargetLang != def.descriptionTargetLang) stObj.put("dl", settings.descriptionTargetLang)
             if (settings.hideUpcomingJavScenes != def.hideUpcomingJavScenes) stObj.put("hu", settings.hideUpcomingJavScenes)
+            if (settings.highQualityJavPhotoset != def.highQualityJavPhotoset) stObj.put("hqjp", settings.highQualityJavPhotoset)
             if (settings.adaptiveCoverAspectRatio != def.adaptiveCoverAspectRatio) stObj.put("ar", settings.adaptiveCoverAspectRatio)
             if (settings.showManagementCards != def.showManagementCards) stObj.put("mc", settings.showManagementCards)
             if (settings.enableVideoPlayerGestures != def.enableVideoPlayerGestures) stObj.put("vg", settings.enableVideoPlayerGestures)
@@ -1060,6 +1061,7 @@ object CloudBackupCodec {
                 translateDescriptions = if (stObj.has("td")) stObj.optBoolean("td", base.translateDescriptions) else base.translateDescriptions,
                 descriptionTargetLang = stObj.optString("dl", base.descriptionTargetLang).ifBlank { base.descriptionTargetLang },
                 hideUpcomingJavScenes = if (stObj.has("hu")) stObj.optBoolean("hu", base.hideUpcomingJavScenes) else base.hideUpcomingJavScenes,
+                highQualityJavPhotoset = if (stObj.has("hqjp")) stObj.optBoolean("hqjp", base.highQualityJavPhotoset) else base.highQualityJavPhotoset,
                 adaptiveCoverAspectRatio = if (stObj.has("ar")) stObj.optBoolean("ar", base.adaptiveCoverAspectRatio) else base.adaptiveCoverAspectRatio,
                 showManagementCards = if (stObj.has("mc")) stObj.optBoolean("mc", base.showManagementCards) else base.showManagementCards,
                 enableVideoPlayerGestures = if (stObj.has("vg")) stObj.optBoolean("vg", base.enableVideoPlayerGestures) else base.enableVideoPlayerGestures,

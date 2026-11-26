@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -252,37 +259,79 @@ fun StudioManagementScreen(
                 }
             }
         } else {
-            // Sleek Vertical List Layout matching App Design Language
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(
-                    top = padding.calculateTopPadding() + 8.dp,
-                    bottom = 116.dp
-                ),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("studio_management_list")
-            ) {
-                items(filteredStudios, key = { it.id }) { studio ->
-                    val isBetaTest = LocalBetaTestPrivacy.current
-                    val manualBgHex = remember(studio.logoBgColor, studio.name, studioLogoConfigs) {
-                        studio.logoBgColor?.trim()?.takeIf { it.isNotEmpty() }
-                            ?: studioLogoConfigs[normalizeStudioConfigKey(studio.name)]?.circleBgColorHex?.trim()?.takeIf { it.isNotEmpty() }
+            // Sleek Vertical List Layout with smooth sort-switch transition
+            AnimatedContent(
+                targetState = sortOption,
+                transitionSpec = {
+                    val easeOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+                    (
+                        fadeIn(tween(durationMillis = 240, delayMillis = 30, easing = easeOut)) +
+                            scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = tween(durationMillis = 260, easing = easeOut)
+                            )
+                        ) togetherWith (
+                        fadeOut(tween(durationMillis = 140, easing = FastOutLinearInEasing)) +
+                            scaleOut(
+                                targetScale = 0.992f,
+                                animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing)
+                            )
+                        ) using SizeTransform(clip = false)
+                },
+                label = "studio_management_sort_transition"
+            ) { renderedSort ->
+                val renderedStudios = remember(studios, renderedSort, searchQuery) {
+                    val sorted = when (renderedSort) {
+                        ManagementSortOption.NAME_AZ -> studios.sortedBy { it.name.lowercase() }
+                        ManagementSortOption.NAME_ZA -> studios.sortedByDescending { it.name.lowercase() }
+                        ManagementSortOption.NEWEST -> studios.sortedByDescending { it.createdAt }
+                        ManagementSortOption.OLDEST -> studios.sortedBy { it.createdAt }
                     }
-                    val effectiveLogoUrl = remember(studio.logoUrl, studio.name) {
-                        studio.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
-                            ?: if (studio.name.trim().equals("SexMex", ignoreCase = true)) {
-                                com.example.network.SexMexScraper.SEXMEX_LOGO_URL
-                            } else {
-                                null
-                            }
+                    if (searchQuery.isBlank()) sorted
+                    else {
+                        val q = searchQuery.trim().lowercase()
+                        sorted.filter { it.name.lowercase().contains(q) }
                     }
-                    val studioCustomBg = rememberResolvedStudioCircleBackground(
-                        logoUrl = effectiveLogoUrl,
-                        manualBgColorHex = manualBgHex
-                    ).color
+                }
+                val renderedListState = if (renderedSort == sortOption) {
+                    listState
+                } else {
+                    rememberLazyListState()
+                }
+                LazyColumn(
+                    state = renderedListState,
+                    contentPadding = PaddingValues(
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = 116.dp
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("studio_management_list")
+                ) {
+                    items(renderedStudios, key = { it.id }) { studio ->
+                        val isBetaTest = LocalBetaTestPrivacy.current
+                        val manualBgHex = remember(studio.logoBgColor, studio.name, studioLogoConfigs) {
+                            studio.logoBgColor?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: studioLogoConfigs[normalizeStudioConfigKey(studio.name)]?.circleBgColorHex?.trim()?.takeIf { it.isNotEmpty() }
+                        }
+                        val effectiveLogoUrl = remember(studio.logoUrl, studio.name) {
+                            studio.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: if (studio.name.trim().equals("SexMex", ignoreCase = true)) {
+                                    com.example.network.SexMexScraper.SEXMEX_LOGO_URL
+                                } else {
+                                    null
+                                }
+                        }
+                        val studioCustomBg = rememberResolvedStudioCircleBackground(
+                            logoUrl = effectiveLogoUrl,
+                            manualBgColorHex = manualBgHex
+                        ).color
 
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -391,6 +440,7 @@ fun StudioManagementScreen(
                             thickness = 0.5.dp,
                             color = palette.border.copy(alpha = 0.35f)
                         )
+                        }
                     }
                 }
             }
@@ -504,10 +554,10 @@ fun StudioManagementScreen(
                             )
                             if (isSelected) {
                                 Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                     contentDescription = "Selected",
                                     tint = accent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }

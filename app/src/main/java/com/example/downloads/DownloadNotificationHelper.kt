@@ -40,13 +40,13 @@ object DownloadNotificationHelper {
         }
     }
 
-    fun buildForegroundInfo(
+    fun buildForegroundNotification(
         context: Context,
         title: String,
         subtitle: String,
         progressPercent: Int,
         indeterminate: Boolean
-    ): ForegroundInfo {
+    ): android.app.Notification {
         ensureChannelCreated(context)
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -58,8 +58,8 @@ object DownloadNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title.ifBlank { "Downloading scene..." })
             .setContentText(subtitle.ifBlank { "Preparing download..." })
             .setOngoing(true)
@@ -69,6 +69,41 @@ object DownloadNotificationHelper {
             .setContentIntent(pendingIntent)
             .setProgress(100, progressPercent.coerceIn(0, 100), indeterminate)
             .build()
+    }
+
+    fun updateOngoingNotification(
+        context: Context,
+        title: String,
+        subtitle: String,
+        progressPercent: Int,
+        indeterminate: Boolean
+    ) {
+        runCatching {
+            val notification = buildForegroundNotification(
+                context = context,
+                title = title,
+                subtitle = subtitle,
+                progressPercent = progressPercent,
+                indeterminate = indeterminate
+            )
+            NotificationManagerCompat.from(context).notify(FOREGROUND_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun buildForegroundInfo(
+        context: Context,
+        title: String,
+        subtitle: String,
+        progressPercent: Int,
+        indeterminate: Boolean
+    ): ForegroundInfo {
+        val notification = buildForegroundNotification(
+            context = context,
+            title = title,
+            subtitle = subtitle,
+            progressPercent = progressPercent,
+            indeterminate = indeterminate
+        )
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
@@ -99,7 +134,7 @@ object DownloadNotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_download)
                 .setContentTitle("Download completed")
                 .setContentText("${title.ifBlank { "Scene" }} • ${DownloadStorage.formatBytes(sizeBytes)}")
                 .setAutoCancel(true)

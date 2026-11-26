@@ -741,10 +741,10 @@ private fun FilterSheetRow(
         )
         if (isSelected) {
             Icon(
-                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                 contentDescription = "Selected",
                 tint = accent,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -736,9 +737,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prev = perPornhubProfileSortModes.put(key, sort)
         if (prev != sort) {
             persistUiPreferencesToDisk()
-            findMatchingCustomPornhubCatalogue(profileUrl, profileName)?.let { matchedCat ->
-                loadScenesForCustomPornhubCatalogue(matchedCat, forceRefresh = true)
-            }
         }
     }
 
@@ -759,9 +757,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prev = perXhamsterProfileSortModes.put(key, sort)
         if (prev != sort) {
             persistUiPreferencesToDisk()
-            findMatchingCustomXhamsterCatalogue(profileUrl, profileName)?.let { matchedCat ->
-                loadScenesForCustomXhamsterCatalogue(matchedCat, forceRefresh = true)
-            }
         }
     }
 
@@ -782,9 +777,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prev = perXhamsterProfileQualityFilters.put(key, quality)
         if (prev != quality) {
             persistUiPreferencesToDisk()
-            findMatchingCustomXhamsterCatalogue(profileUrl, profileName)?.let { matchedCat ->
-                loadScenesForCustomXhamsterCatalogue(matchedCat, forceRefresh = true)
-            }
         }
     }
 
@@ -794,9 +786,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prevQuality = perXhamsterProfileQualityFilters.put(key, XhamsterQualityFilter.ALL)
         if (prevSort != XhamsterProfileSort.NEWEST || prevQuality != XhamsterQualityFilter.ALL) {
             persistUiPreferencesToDisk()
-            findMatchingCustomXhamsterCatalogue(profileUrl, profileName)?.let { matchedCat ->
-                loadScenesForCustomXhamsterCatalogue(matchedCat, forceRefresh = true)
-            }
         }
     }
 
@@ -7791,11 +7780,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _loadingCatalogIds.update { it + catalogue.id }
             _customPornhubCatalogErrors.update { it - catalogue.id }
             try {
-                val preferredSort = getPornhubProfileSortMode(catalogue.profileUrl, catalogue.modelName)
+                // Home PornHub carousel is permanently locked to Latest (MOST_RECENT)
                 val pageData = PornhubScraper.fetchProfileVideos(
                     profileName = catalogue.modelName,
                     profileUrl = catalogue.profileUrl,
-                    sort = preferredSort,
+                    sort = PornhubProfileSort.MOST_RECENT,
                     page = 1
                 )
                 val mapped = pageData.items
@@ -7841,11 +7830,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             imageUrl = catalogue.avatarUrl.trim().takeIf { it.isNotEmpty() },
             isJavStash = false
         )
-        val preferredSort = getPornhubProfileSortMode(catalogue.profileUrl, cleanName)
+        val homeSort = PornhubProfileSort.MOST_RECENT
         val existingScenes = _customPornhubCatalogScenes.value[catalogue.id].orEmpty()
         if (existingScenes.isNotEmpty()) {
             val profileKey = PornhubScraper.buildProfileSortPreferenceKey(catalogue.profileUrl, cleanName)
-            val cacheKey = "${profileKey}_${preferredSort.name}"
+            val cacheKey = "${profileKey}_${homeSort.name}"
             if (getPornhubPerformerCache(cacheKey)?.scenes.isNullOrEmpty()) {
                 putPornhubPerformerCache(
                     cacheKey,
@@ -7854,7 +7843,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         scenes = existingScenes,
                         currentPage = 1,
                         canLoadMore = existingScenes.size >= 12,
-                        sort = preferredSort
+                        sort = homeSort
                     )
                 )
             }
@@ -8076,13 +8065,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _loadingCatalogIds.update { it + catalogue.id }
             _customXhamsterCatalogErrors.update { it - catalogue.id }
             try {
-                val preferredSort = getXhamsterProfileSortMode(catalogue.profileUrl, catalogue.modelName)
-                val preferredQuality = getXhamsterProfileQualityFilter(catalogue.profileUrl, catalogue.modelName)
+                // Home xHamster carousel is permanently locked to Latest (NEWEST, ALL)
                 val pageData = XhamsterCatalogScraper.fetchProfileVideos(
                     profileName = catalogue.modelName,
                     profileUrl = catalogue.profileUrl,
-                    sort = preferredSort,
-                    quality = preferredQuality,
+                    sort = XhamsterProfileSort.NEWEST,
+                    quality = XhamsterQualityFilter.ALL,
                     page = 1
                 )
                 val mapped = pageData.items
@@ -8127,12 +8115,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             imageUrl = catalogue.avatarUrl.trim().takeIf { it.isNotEmpty() },
             isJavStash = false
         )
-        val preferredSort = getXhamsterProfileSortMode(catalogue.profileUrl, cleanName)
-        val preferredQuality = getXhamsterProfileQualityFilter(catalogue.profileUrl, cleanName)
+        val homeSort = XhamsterProfileSort.NEWEST
+        val homeQuality = XhamsterQualityFilter.ALL
         val existingScenes = _customXhamsterCatalogScenes.value[catalogue.id].orEmpty()
         if (existingScenes.isNotEmpty()) {
             val profileKey = XhamsterCatalogScraper.buildProfilePreferenceKey(catalogue.profileUrl, cleanName)
-            val cacheKey = "${profileKey}_${preferredSort.name}_${preferredQuality.name}"
+            val cacheKey = "${profileKey}_${homeSort.name}_${homeQuality.name}"
             if (getXhamsterPerformerCache(cacheKey)?.scenes.isNullOrEmpty()) {
                 putXhamsterPerformerCache(
                     cacheKey,
@@ -8141,8 +8129,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         scenes = existingScenes,
                         currentPage = 1,
                         canLoadMore = existingScenes.size >= 12,
-                        sort = preferredSort,
-                        quality = preferredQuality
+                        sort = homeSort,
+                        quality = homeQuality
                     )
                 )
             }
@@ -8229,7 +8217,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allPerformers = performers,
             durationSeconds = item.durationSeconds ?: XhamsterCatalogScraper.parseDurationToSeconds(item.duration),
             studioUrl = item.uploaderUrl?.takeIf { it.isNotBlank() } ?: item.videoUrl,
-            sceneUrls = listOf(com.example.network.StashSceneLink(url = item.videoUrl, type = "xHamster"))
+            sceneUrls = listOf(com.example.network.StashSceneLink(url = item.videoUrl, type = "xHamster")),
+            previewVideoUrl = item.previewVideoUrl
         )
     }
 
@@ -8409,7 +8398,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allPerformers = performers,
             durationSeconds = parsedDur,
             studioUrl = enriched.uploaderUrl?.takeIf { it.isNotBlank() } ?: enriched.videoUrl,
-            sceneUrls = listOf(com.example.network.StashSceneLink(url = enriched.videoUrl, type = "PornHub"))
+            sceneUrls = listOf(com.example.network.StashSceneLink(url = enriched.videoUrl, type = "PornHub")),
+            previewVideoUrl = enriched.previewVideoUrl
         )
     }
 
@@ -11546,11 +11536,762 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         REQUEUED
     }
 
+    enum class DownloadCacheStatus {
+        CHECKING,
+        CACHED,
+        UNCACHED,
+        HOSTER_READY,
+        HOSTER_ALBUM,
+        HOSTER_OFFLINE,
+        DIRECT,
+        UNKNOWN
+    }
+
+    data class DownloadAlbumClip(
+        val clipId: String,
+        val index: Int,
+        val title: String,
+        val durableUri: String,
+        val sizeBytes: Long? = null,
+        val hosterName: String,
+        val compositeSceneId: String,
+        val existingStatus: String? = null
+    )
+
+    data class DownloadQualityOption(
+        val id: String,
+        val qualityKey: String,
+        val displayTitle: String,
+        val sourceLabel: String,
+        val durableUri: String,
+        val sourceType: String,
+        val isMagnet: Boolean,
+        val cacheStatus: DownloadCacheStatus,
+        val cachedProviderName: String? = null,
+        val estimatedSizeBytes: Long? = null,
+        val hosterName: String? = null,
+        val filenameHint: String? = null,
+        val albumTitle: String? = null,
+        val albumClips: List<DownloadAlbumClip> = emptyList()
+    ) {
+        val isAlbum: Boolean get() = albumClips.size > 1
+    }
+
+    sealed class DownloadPreparationState {
+        object Idle : DownloadPreparationState()
+        data class ExtractingSources(
+            val sceneId: String,
+            val statusText: String = "Inspecting stream sources & magnets..."
+        ) : DownloadPreparationState()
+        data class Ready(
+            val sceneId: String,
+            val options: List<DownloadQualityOption>,
+            val isCheckingCache: Boolean,
+            val hasDebridConfigured: Boolean,
+            val accountWarning: String? = null,
+            val isCheckingHosters: Boolean = false
+        ) : DownloadPreparationState()
+        data class Error(
+            val sceneId: String,
+            val message: String
+        ) : DownloadPreparationState()
+    }
+
+    private val _downloadPreparationState = MutableStateFlow<DownloadPreparationState>(DownloadPreparationState.Idle)
+    val downloadPreparationState: StateFlow<DownloadPreparationState> = _downloadPreparationState.asStateFlow()
+
+    private var downloadPreparationJob: Job? = null
+
+    fun cancelDownloadPreparation() {
+        downloadPreparationJob?.cancel()
+        downloadPreparationJob = null
+        _downloadPreparationState.value = DownloadPreparationState.Idle
+    }
+
+    /**
+     * Upfront preparation flow triggered when tapping Download in Scene Details or Saved:
+     * 1. Collects attached Stream Links (Pixeldrain, Bunkr, Gofile, Filester, CyberFile, Tube sites, Direct)
+     *    and magnets/torrents across HD, 4K, and VR slots.
+     * 2. Runs lightweight metadata/source checks ONLY (Debrid cache status + hoster reachability/album clip listing)
+     *    WITHOUT minting or caching any temporary signed CDN download link.
+     * 3. Publishes results live for the unified Quality & Album Clip Picker Bottom Sheet.
+     */
+    fun prepareSceneDownloadOptions(scene: StashScene) {
+        downloadPreparationJob?.cancel()
+        _downloadPreparationState.value = DownloadPreparationState.ExtractingSources(
+            sceneId = scene.id,
+            statusText = "Inspecting stream sources & magnets..."
+        )
+
+        downloadPreparationJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val collected = mutableListOf<DownloadQualityOption>()
+                val seenKeys = HashSet<String>()
+
+                suspend fun addOptionIfNew(
+                    qualityKey: String,
+                    displayTitle: String,
+                    sourceLabel: String,
+                    rawUri: String?
+                ) {
+                    val trimmed = rawUri?.trim().orEmpty()
+                    if (trimmed.isEmpty()) return
+
+                    var effectiveUri = trimmed
+                    // Resolve xxxclub.to details pages to real magnet URIs upfront so Debrid cache check works
+                    if (effectiveUri.contains("xxxclub.to/torrents/details/", ignoreCase = true) &&
+                        com.example.network.torrent.MagnetParser.parseHash(effectiveUri) == null
+                    ) {
+                        val directRes = runCatching {
+                            com.example.network.torrent.TorrentScraper.directExtract(effectiveUri, getApplication())
+                        }.getOrNull()
+                        val resolvedMag = when (qualityKey.uppercase(java.util.Locale.US)) {
+                            "4K", "2160P" -> directRes?.magnet2160p ?: directRes?.magnet1080p ?: directRes?.magnetVR
+                            "VR" -> directRes?.magnetVR ?: directRes?.magnet2160p ?: directRes?.magnet1080p
+                            else -> directRes?.magnet1080p ?: directRes?.magnet2160p ?: directRes?.magnetVR
+                        }
+                        if (!resolvedMag.isNullOrBlank()) {
+                            effectiveUri = resolvedMag.trim()
+                        }
+                    }
+
+                    val hash = com.example.network.torrent.MagnetParser.parseHash(effectiveUri)?.lowercase()
+                    val isMagnet = hash != null
+                    val dedupKey = "${qualityKey.uppercase(java.util.Locale.US)}|${hash ?: effectiveUri.lowercase()}"
+                    if (!seenKeys.add(dedupKey)) return
+
+                    val detectedHoster = if (isMagnet) {
+                        null
+                    } else {
+                        com.example.network.HosterSourceInspector.detectHoster(effectiveUri)
+                    }
+                    val hosterDisplay = detectedHoster?.displayName
+                    val isSupportedHoster = detectedHoster != null &&
+                        detectedHoster != com.example.network.HosterSourceInspector.SupportedHoster.DIRECT
+
+                    val refinedSourceLabel = if (!isMagnet && isSupportedHoster && !sourceLabel.contains(hosterDisplay.orEmpty(), ignoreCase = true)) {
+                        "$hosterDisplay • $sourceLabel"
+                    } else {
+                        sourceLabel
+                    }
+
+                    val sourceType = when {
+                        isMagnet -> com.example.data.local.entity.DownloadSourceType.DEBRID_MAGNET
+                        isSupportedHoster -> com.example.data.local.entity.DownloadSourceType.HOSTER_URL
+                        else -> com.example.data.local.entity.DownloadSourceType.DIRECT_URL
+                    }
+
+                    collected.add(
+                        DownloadQualityOption(
+                            id = "${qualityKey.lowercase(java.util.Locale.US)}_${collected.size}",
+                            qualityKey = qualityKey,
+                            displayTitle = displayTitle,
+                            sourceLabel = refinedSourceLabel,
+                            durableUri = effectiveUri,
+                            sourceType = sourceType,
+                            isMagnet = isMagnet,
+                            cacheStatus = DownloadCacheStatus.CHECKING,
+                            hosterName = hosterDisplay
+                        )
+                    )
+                }
+
+                // 1. Check direct PornHub / xHamster catalog sources
+                var isDirectCatalogSite = false
+                val phItem = _homePornhubItemsMap[scene.id]
+                val phDirectUrl = phItem?.videoUrl?.takeIf { it.isNotBlank() }
+                    ?: if (scene.id.startsWith("ph_", ignoreCase = true) ||
+                        scene.studioId.equals("pornhub", ignoreCase = true) ||
+                        scene.studioName.equals("PornHub", ignoreCase = true)
+                    ) {
+                        scene.sceneUrls.firstOrNull {
+                            it.url.contains("pornhub.com/view_video", ignoreCase = true) ||
+                                it.url.contains("pornhub.com/embed", ignoreCase = true)
+                        }?.url
+                            ?: scene.studioUrl?.takeIf {
+                                it.contains("pornhub.com/view_video", ignoreCase = true) ||
+                                    it.contains("pornhub.com/embed", ignoreCase = true)
+                            }
+                            ?: com.example.data.util.SceneSavePolicy.extractPornhubViewKey(scene.id)?.let {
+                                "https://www.pornhub.com/view_video.php?viewkey=$it"
+                            }
+                            ?: scene.sceneUrls.firstOrNull { it.url.contains("pornhub.com", ignoreCase = true) }?.url
+                    } else null
+                if (!phDirectUrl.isNullOrBlank()) {
+                    isDirectCatalogSite = true
+                    addOptionIfNew("HD", "Best Available (HD)", "PornHub Stream", phDirectUrl)
+                }
+
+                val xhItem = _homeXhamsterItemsMap[scene.id]
+                val xhDirectUrl = xhItem?.videoUrl?.takeIf { it.isNotBlank() }
+                    ?: if (scene.id.startsWith("xh_", ignoreCase = true) ||
+                        scene.studioId.equals("xhamster", ignoreCase = true) ||
+                        scene.studioName.equals("xHamster", ignoreCase = true)
+                    ) {
+                        scene.sceneUrls.firstOrNull {
+                            XhamsterScraper.isXhamsterUrl(it.url) && it.url.contains("/videos/", ignoreCase = true)
+                        }?.url
+                            ?: scene.sceneUrls.firstOrNull { XhamsterScraper.isXhamsterUrl(it.url) }?.url
+                            ?: scene.studioUrl?.takeIf {
+                                XhamsterScraper.isXhamsterUrl(it) && it.contains("/videos/", ignoreCase = true)
+                            }
+                    } else null
+                if (!xhDirectUrl.isNullOrBlank()) {
+                    isDirectCatalogSite = true
+                    addOptionIfNew("HD", "Best Available (HD)", "xHamster Stream", xhDirectUrl)
+                }
+
+                // 2. Collect embedded & saved stream links (HD, 4K, VR — Pixeldrain, Bunkr, Gofile, CyberFile, Filester, Magnets, etc.)
+                val embeddedStreams = getEmbeddedStreamsForScene(scene)
+                val existingLink = findSavedLinkForScene(scene)
+                val isManualSavedScene = existingLink != null && existingLink.stashDbId.isNullOrBlank()
+
+                addOptionIfNew("1080p", "Full HD (1080p)", "Attached Stream", embeddedStreams.urlHD.ifBlank { existingLink?.urlHD.orEmpty() })
+                addOptionIfNew("1080p", "Full HD (1080p)", "Saved Magnet", embeddedStreams.magnetHD.ifBlank { existingLink?.magnet.orEmpty() })
+                addOptionIfNew("1080p", "Full HD (1080p)", "Saved Torrent", existingLink?.torrentUrlHD)
+
+                addOptionIfNew("4K", "Ultra HD (4K)", "Attached Stream", embeddedStreams.url4K.ifBlank { existingLink?.url4K.orEmpty() })
+                addOptionIfNew("4K", "Ultra HD (4K)", "Saved Magnet", embeddedStreams.magnet4K.ifBlank { existingLink?.magnet4K.orEmpty() })
+                addOptionIfNew("4K", "Ultra HD (4K)", "Saved Torrent", existingLink?.torrentUrl4K)
+
+                addOptionIfNew("VR", "VR Edition", "Attached VR Stream", embeddedStreams.urlVR.ifBlank { existingLink?.urlVR.orEmpty() })
+                addOptionIfNew("VR", "VR Edition", "Saved VR Magnet", embeddedStreams.magnetVR.ifBlank { existingLink?.magnetVR.orEmpty() })
+                addOptionIfNew("VR", "VR Edition", "Saved VR Torrent", existingLink?.torrentUrlVR)
+
+                // Also surface any supported hoster URLs stored in scene.sceneUrls (e.g., Pixeldrain/Bunkr/Gofile/Filester/CyberFile)
+                scene.sceneUrls.forEach { urlEntry ->
+                    if (com.example.network.HosterSourceInspector.isSupportedStreamHoster(urlEntry.url)) {
+                        addOptionIfNew("HD", "Stream Source", "Scene Link", urlEntry.url)
+                    }
+                }
+
+                // 3. Run torrent magnet scraper for StashDB / JAVStash / SexMex scenes to discover additional qualities
+                // Skip heavy torrent scraping if this is a manually created scene that already has attached stream links/magnets
+                val hasHdMagnet = collected.any { it.qualityKey == "1080p" && it.isMagnet }
+                val has4kMagnet = collected.any { it.qualityKey == "4K" && it.isMagnet }
+                val shouldRunTorrentScraper = !isDirectCatalogSite &&
+                    !(isManualSavedScene && collected.isNotEmpty()) &&
+                    (!hasHdMagnet || !has4kMagnet)
+
+                if (shouldRunTorrentScraper) {
+                    _downloadPreparationState.value = DownloadPreparationState.ExtractingSources(
+                        sceneId = scene.id,
+                        statusText = "Searching torrent magnets & qualities..."
+                    )
+
+                    val performersSource = if (scene.femalePerformers.isNotEmpty()) {
+                        scene.femalePerformers
+                    } else {
+                        scene.allPerformers
+                    }
+                    val actorEntities = performersSource.mapNotNull { perf ->
+                        val pName = perf.name.trim()
+                        if (pName.isBlank()) null
+                        else ActorEntity(id = perf.id, name = pName, imageUrl = perf.imageUrl.orEmpty())
+                    }
+                    val effectiveStudioName = scene.studioName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: scene.parentStudioName?.trim()?.takeIf { it.isNotEmpty() }
+                    val studioEntities = if (!effectiveStudioName.isNullOrBlank()) {
+                        listOf(StudioEntity(id = scene.studioId ?: "studio", name = effectiveStudioName))
+                    } else emptyList()
+                    val parsedDate = StashDbApiService.parseDateToMillis(scene.date)
+                    val effectiveCode = scene.code?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: StashDbApiService.extractJavCode(null, scene.title)
+                    val searchTitle = if (!effectiveCode.isNullOrBlank() && !scene.title.contains(effectiveCode, ignoreCase = true)) {
+                        "$effectiveCode ${scene.title}".trim()
+                    } else {
+                        scene.title
+                    }
+
+                    val torrentResult = fetchMagnetInternal(
+                        title = searchTitle,
+                        selectedActors = actorEntities,
+                        selectedStudios = studioEntities,
+                        assignedDate = parsedDate,
+                        urlHD = scene.coverUrl.orEmpty(),
+                        url4K = ""
+                    )
+
+                    if (torrentResult != null && torrentResult.hasResult) {
+                        val siteLabel = torrentResult.sourceSite.ifBlank { "Torrent" }
+                        addOptionIfNew(
+                            qualityKey = "1080p",
+                            displayTitle = "Full HD (1080p)",
+                            sourceLabel = "Magnet • $siteLabel",
+                            rawUri = torrentResult.magnet1080p?.takeIf { it.isNotBlank() } ?: torrentResult.url1080p
+                        )
+                        addOptionIfNew(
+                            qualityKey = "4K",
+                            displayTitle = "Ultra HD (4K)",
+                            sourceLabel = "Magnet • $siteLabel",
+                            rawUri = torrentResult.magnet2160p?.takeIf { it.isNotBlank() } ?: torrentResult.url2160p
+                        )
+                        addOptionIfNew(
+                            qualityKey = "VR",
+                            displayTitle = "VR Edition",
+                            sourceLabel = "VR Magnet • $siteLabel",
+                            rawUri = torrentResult.magnetVR?.takeIf { it.isNotBlank() } ?: torrentResult.urlVR
+                        )
+                    }
+                }
+
+                if (collected.isEmpty()) {
+                    _downloadPreparationState.value = DownloadPreparationState.Error(
+                        sceneId = scene.id,
+                        message = "No downloadable stream links (Pixeldrain, Bunkr, Gofile, etc.) or torrent magnets were found for this scene. Attach a link to download it."
+                    )
+                    return@launch
+                }
+
+                // Sort options: attached stream hosters & 1080p -> 4K -> VR -> HD
+                val qualityRank = mapOf("1080p" to 0, "4K" to 1, "VR" to 2, "HD" to 3)
+                val orderedOptions = collected.sortedWith(
+                    compareBy<DownloadQualityOption> { if (it.isMagnet) 1 else 0 }
+                        .thenBy { qualityRank[it.qualityKey] ?: 9 }
+                )
+
+                val currentSettings = settings.value
+                val tbKey = currentSettings.torboxApiKey.trim()
+                val rdKey = currentSettings.realDebridApiKey.trim()
+                val hasDebrid = tbKey.isNotEmpty() || rdKey.isNotEmpty()
+                val magnetOptions = orderedOptions.filter { it.isMagnet }
+                val hosterOptions = orderedOptions.filter { !it.isMagnet }
+
+                val initialOptions = orderedOptions.map { opt ->
+                    when {
+                        opt.isMagnet && !hasDebrid -> opt.copy(cacheStatus = DownloadCacheStatus.UNKNOWN)
+                        else -> opt
+                    }
+                }
+
+                _downloadPreparationState.value = DownloadPreparationState.Ready(
+                    sceneId = scene.id,
+                    options = initialOptions,
+                    isCheckingCache = hasDebrid && magnetOptions.isNotEmpty(),
+                    hasDebridConfigured = hasDebrid,
+                    isCheckingHosters = hosterOptions.isNotEmpty()
+                )
+
+                // 4. Run lightweight Hoster Probe + Debrid Cache Probe concurrently (NEVER extracts temporary CDN download URLs!)
+                kotlinx.coroutines.coroutineScope {
+                    val hosterJob = if (hosterOptions.isNotEmpty()) {
+                        launch(Dispatchers.IO) {
+                            hosterOptions.map { opt ->
+                                async(Dispatchers.IO) {
+                                    val inspected = com.example.network.HosterSourceInspector.inspectSource(opt.durableUri)
+                                    val albumClips = if (inspected.clips.size > 1) {
+                                        inspected.clips.map { clip ->
+                                            val compositeId = com.example.network.HosterSourceInspector.buildCompositeClipSceneId(
+                                                parentSceneId = scene.id,
+                                                durableClipUri = clip.durableUri
+                                            )
+                                            val existingClipDl = repository.getDownloadBySceneId(compositeId)
+                                            val liveStatus = existingClipDl?.let { dl ->
+                                                when {
+                                                    dl.status == com.example.data.local.entity.DownloadStatus.COMPLETED &&
+                                                        dl.localFilePath.isNotBlank() &&
+                                                        java.io.File(dl.localFilePath).exists() ->
+                                                        com.example.data.local.entity.DownloadStatus.COMPLETED
+                                                    com.example.data.local.entity.DownloadStatus.isPendingOrActive(dl.status) ->
+                                                        dl.status
+                                                    else -> null
+                                                }
+                                            }
+                                            DownloadAlbumClip(
+                                                clipId = compositeId,
+                                                index = clip.index,
+                                                title = clip.title,
+                                                durableUri = clip.durableUri,
+                                                sizeBytes = clip.sizeBytes,
+                                                hosterName = clip.hosterName,
+                                                compositeSceneId = compositeId,
+                                                existingStatus = liveStatus
+                                            )
+                                        }
+                                    } else {
+                                        emptyList()
+                                    }
+
+                                    val resolvedStatus = when {
+                                        albumClips.size > 1 -> DownloadCacheStatus.HOSTER_ALBUM
+                                        !inspected.isOnline -> DownloadCacheStatus.HOSTER_OFFLINE
+                                        inspected.hoster == com.example.network.HosterSourceInspector.SupportedHoster.DIRECT ->
+                                            DownloadCacheStatus.DIRECT
+                                        else -> DownloadCacheStatus.HOSTER_READY
+                                    }
+
+                                    _downloadPreparationState.update { current ->
+                                        if (current !is DownloadPreparationState.Ready || current.sceneId != scene.id) {
+                                            current
+                                        } else {
+                                            current.copy(
+                                                options = current.options.map { existing ->
+                                                    if (existing.id == opt.id) {
+                                                        val updatedDisplayTitle = when {
+                                                            albumClips.size > 1 -> inspected.albumTitle?.takeIf { it.isNotBlank() }
+                                                                ?: "${inspected.hoster.displayName} Album"
+                                                            !inspected.filenameHint.isNullOrBlank() &&
+                                                                existing.displayTitle == "Stream Source" -> inspected.filenameHint
+                                                            else -> existing.displayTitle
+                                                        }
+                                                        existing.copy(
+                                                            displayTitle = updatedDisplayTitle,
+                                                            durableUri = inspected.canonicalDurableUri,
+                                                            cacheStatus = resolvedStatus,
+                                                            hosterName = inspected.hoster.displayName,
+                                                            filenameHint = inspected.filenameHint,
+                                                            estimatedSizeBytes = inspected.estimatedSizeBytes ?: existing.estimatedSizeBytes,
+                                                            albumTitle = inspected.albumTitle,
+                                                            albumClips = albumClips
+                                                        )
+                                                    } else existing
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }.awaitAll()
+
+                            _downloadPreparationState.update { current ->
+                                if (current !is DownloadPreparationState.Ready || current.sceneId != scene.id) {
+                                    current
+                                } else {
+                                    current.copy(isCheckingHosters = false)
+                                }
+                            }
+                        }
+                    } else null
+
+                    val debridJob = if (hasDebrid && magnetOptions.isNotEmpty()) {
+                        launch(Dispatchers.IO) {
+                            val orderEnum = when (currentSettings.debridOrder) {
+                                "REAL_DEBRID_FIRST" -> com.example.network.debrid.DebridOrder.REAL_DEBRID_FIRST
+                                "TORBOX_FIRST" -> com.example.network.debrid.DebridOrder.TORBOX_FIRST
+                                else -> com.example.network.debrid.DebridOrder.AUTO
+                            }
+
+                            val magnetsMap = magnetOptions.associate { it.id to it.durableUri }
+                            com.example.network.debrid.DebridCacheProber.probeBatch(
+                                magnetsById = magnetsMap,
+                                torboxApiKey = tbKey,
+                                realDebridApiKey = rdKey,
+                                debridOrder = orderEnum,
+                                onAccountWarning = { warning ->
+                                    _downloadPreparationState.update { current ->
+                                        if (current !is DownloadPreparationState.Ready || current.sceneId != scene.id) {
+                                            current
+                                        } else {
+                                            current.copy(accountWarning = warning)
+                                        }
+                                    }
+                                },
+                                onSingleResult = { optId, outcome ->
+                                    _downloadPreparationState.update { current ->
+                                        if (current !is DownloadPreparationState.Ready || current.sceneId != scene.id) {
+                                            current
+                                        } else {
+                                            val newStatus = when (outcome.isCached) {
+                                                true -> DownloadCacheStatus.CACHED
+                                                false -> DownloadCacheStatus.UNCACHED
+                                                null -> DownloadCacheStatus.UNKNOWN
+                                            }
+                                            current.copy(
+                                                options = current.options.map { opt ->
+                                                    if (opt.id == optId) {
+                                                        opt.copy(
+                                                            cacheStatus = newStatus,
+                                                            cachedProviderName = outcome.providerName,
+                                                            estimatedSizeBytes = outcome.estimatedSizeBytes ?: opt.estimatedSizeBytes
+                                                        )
+                                                    } else opt
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+
+                            _downloadPreparationState.update { current ->
+                                if (current !is DownloadPreparationState.Ready || current.sceneId != scene.id) {
+                                    current
+                                } else {
+                                    current.copy(
+                                        isCheckingCache = false,
+                                        options = current.options.map { opt ->
+                                            if (opt.isMagnet && opt.cacheStatus == DownloadCacheStatus.CHECKING) {
+                                                opt.copy(cacheStatus = DownloadCacheStatus.UNKNOWN)
+                                            } else opt
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else null
+
+                    hosterJob?.join()
+                    debridJob?.join()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _downloadPreparationState.value = DownloadPreparationState.Error(
+                    sceneId = scene.id,
+                    message = t.message?.takeIf { it.isNotBlank() } ?: "Failed to prepare download sources."
+                )
+            }
+        }
+    }
+
+    /**
+     * Enqueues the user-confirmed quality/hoster option from the Download Picker Bottom Sheet.
+     * Stores ONLY the durable magnet/hoster URL — temporary signed CDN links are extracted Just-In-Time
+     * inside SequentialDownloadService when this item reaches the front of the FIFO queue.
+     */
+    fun enqueuePreparedDownload(
+        scene: StashScene,
+        selectedOption: DownloadQualityOption,
+        allOptions: List<DownloadQualityOption> = emptyList(),
+        onResult: ((EnqueueDownloadOutcome) -> Unit)? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getDownloadBySceneId(scene.id)
+            val backupUri = allOptions
+                .firstOrNull { !it.isAlbum && it.id != selectedOption.id && it.durableUri != selectedOption.durableUri }
+                ?.durableUri
+                .orEmpty()
+
+            val resolvedBadgeLabel = if (!selectedOption.isMagnet && !selectedOption.hosterName.isNullOrBlank()) {
+                val h = selectedOption.hosterName
+                if (selectedOption.qualityKey.equals("HD", ignoreCase = true) || h.equals("Direct", ignoreCase = true)) {
+                    h
+                } else {
+                    "$h • ${selectedOption.qualityKey}"
+                }
+            } else {
+                selectedOption.qualityKey
+            }
+
+            if (existing != null) {
+                when {
+                    existing.status == com.example.data.local.entity.DownloadStatus.COMPLETED &&
+                        existing.localFilePath.isNotBlank() &&
+                        java.io.File(existing.localFilePath).exists() -> {
+                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_COMPLETED) }
+                        return@launch
+                    }
+
+                    com.example.data.local.entity.DownloadStatus.isPendingOrActive(existing.status) -> {
+                        com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
+                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_IN_QUEUE) }
+                        return@launch
+                    }
+
+                    else -> {
+                        // Replace paused/failed row cleanly with the newly selected quality & durable URI
+                        val sourceChanged = !existing.durableSourceUri.equals(selectedOption.durableUri, ignoreCase = true)
+                        if (sourceChanged) {
+                            com.example.downloads.DownloadStorage.deleteFilesForPaths(
+                                localFilePath = existing.localFilePath,
+                                tempFilePath = existing.tempFilePath
+                            )
+                        }
+                        val now = System.currentTimeMillis()
+                        val nextOrder = (repository.getMaxDownloadQueueOrder() ?: (now - 1L)) + 1L
+                        val updated = existing.copy(
+                            sourceType = selectedOption.sourceType,
+                            durableSourceUri = selectedOption.durableUri,
+                            backupSourceUri = backupUri,
+                            preferredQuality = selectedOption.qualityKey,
+                            resolvedQualityLabel = resolvedBadgeLabel,
+                            status = com.example.data.local.entity.DownloadStatus.QUEUED,
+                            statusDetail = if (selectedOption.cacheStatus == DownloadCacheStatus.UNCACHED) {
+                                "Queued (Uncached • Cloud)..."
+                            } else {
+                                "Waiting in queue..."
+                            },
+                            downloadedBytes = if (sourceChanged) 0L else existing.downloadedBytes,
+                            totalBytes = if (sourceChanged) (selectedOption.estimatedSizeBytes ?: 0L) else existing.totalBytes,
+                            progressPercent = if (sourceChanged) 0 else existing.progressPercent,
+                            speedBytesPerSec = 0L,
+                            tempFilePath = if (sourceChanged) "" else existing.tempFilePath,
+                            localFilePath = "",
+                            errorMessage = null,
+                            queueOrder = nextOrder,
+                            updatedAt = now
+                        )
+                        repository.upsertDownload(updated)
+                        com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
+                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.REQUEUED) }
+                        return@launch
+                    }
+                }
+            }
+
+            val isJav = scene.isJavStash || StashDbApiService.isJavScene(scene)
+            val javCode = scene.code?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (isJav) StashDbApiService.extractStrictJavCode(scene)
+                    ?: StashDbApiService.extractJavCode(scene.code, scene.title) else null
+
+            val performersSummary = (scene.femalePerformers.ifEmpty { scene.allPerformers })
+                .map { it.name.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+
+            val now = System.currentTimeMillis()
+            val nextOrder = (repository.getMaxDownloadQueueOrder() ?: (now - 1L)) + 1L
+
+            val entity = com.example.data.local.entity.DownloadEntity(
+                sceneId = scene.id,
+                title = scene.title.ifBlank { javCode ?: "Untitled Scene" },
+                javCode = javCode,
+                studioName = scene.studioName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: scene.parentStudioName?.trim()?.takeIf { it.isNotEmpty() },
+                performersSummary = performersSummary,
+                coverUrl = scene.coverUrl.orEmpty(),
+                fallbackCoverUrl = scene.fallbackCoverUrl.orEmpty(),
+                isJavStash = scene.isJavStash,
+                durationSeconds = scene.durationSeconds,
+                releaseDate = scene.date,
+                sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene),
+                sourceType = selectedOption.sourceType,
+                durableSourceUri = selectedOption.durableUri,
+                backupSourceUri = backupUri,
+                preferredQuality = selectedOption.qualityKey,
+                resolvedQualityLabel = resolvedBadgeLabel,
+                status = com.example.data.local.entity.DownloadStatus.QUEUED,
+                statusDetail = if (selectedOption.cacheStatus == DownloadCacheStatus.UNCACHED) {
+                    "Queued (Uncached • Cloud)..."
+                } else {
+                    "Waiting in queue..."
+                },
+                totalBytes = selectedOption.estimatedSizeBytes ?: 0L,
+                queueOrder = nextOrder,
+                createdAt = now,
+                updatedAt = now
+            )
+
+            repository.upsertDownload(entity)
+            com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
+            withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.QUEUED) }
+        }
+    }
+
+    /**
+     * Enqueues multiple user-selected clips from a Pixeldrain list, Bunkr album, or Gofile folder
+     * into the strict FIFO sequential download queue. Each clip stores ONLY its durable URI and
+     * receives its own composite sceneId so clips download strictly one-by-one without colliding.
+     */
+    fun enqueueAlbumClipsDownload(
+        scene: StashScene,
+        parentOption: DownloadQualityOption,
+        selectedClips: List<DownloadAlbumClip>,
+        onResult: ((queuedCount: Int, skippedCount: Int) -> Unit)? = null
+    ) {
+        if (selectedClips.isEmpty()) {
+            onResult?.invoke(0, 0)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val orderedClips = selectedClips.sortedBy { it.index }
+            val isJav = scene.isJavStash || StashDbApiService.isJavScene(scene)
+            val javCode = scene.code?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (isJav) StashDbApiService.extractStrictJavCode(scene)
+                    ?: StashDbApiService.extractJavCode(scene.code, scene.title) else null
+            val performersSummary = (scene.femalePerformers.ifEmpty { scene.allPerformers })
+                .map { it.name.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+            val serializedScene = com.example.data.local.entity.serializeStashSceneForNotification(scene)
+            val baseSceneTitle = scene.title.ifBlank { javCode ?: parentOption.albumTitle ?: "Album" }
+            val resolvedStudio = scene.studioName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: scene.parentStudioName?.trim()?.takeIf { it.isNotEmpty() }
+
+            val now = System.currentTimeMillis()
+            var nextOrder = (repository.getMaxDownloadQueueOrder() ?: (now - 1L)) + 1L
+            var queuedCount = 0
+            var skippedCount = 0
+
+            for (clip in orderedClips) {
+                val existing = repository.getDownloadBySceneId(clip.compositeSceneId)
+                if (existing != null) {
+                    val alreadyDone = existing.status == com.example.data.local.entity.DownloadStatus.COMPLETED &&
+                        existing.localFilePath.isNotBlank() &&
+                        java.io.File(existing.localFilePath).exists()
+                    if (alreadyDone || com.example.data.local.entity.DownloadStatus.isPendingOrActive(existing.status)) {
+                        skippedCount++
+                        continue
+                    }
+                    // Re-queue previously failed or paused clip cleanly
+                    val updated = existing.copy(
+                        sourceType = com.example.data.local.entity.DownloadSourceType.HOSTER_URL,
+                        durableSourceUri = clip.durableUri,
+                        preferredQuality = parentOption.qualityKey,
+                        resolvedQualityLabel = "${clip.hosterName} • #${clip.index}",
+                        status = com.example.data.local.entity.DownloadStatus.QUEUED,
+                        statusDetail = "Waiting in queue...",
+                        speedBytesPerSec = 0L,
+                        errorMessage = null,
+                        queueOrder = nextOrder++,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    repository.upsertDownload(updated)
+                    queuedCount++
+                    continue
+                }
+
+                val cleanClipTitle = clip.title
+                    .replace(Regex("(?i)\\.(mp4|m4v|mkv|webm|mov|avi|ts)$"), "")
+                    .trim()
+                val itemDisplayTitle = if (cleanClipTitle.isNotEmpty() && !cleanClipTitle.equals(baseSceneTitle, ignoreCase = true)) {
+                    "$baseSceneTitle • $cleanClipTitle"
+                } else {
+                    "$baseSceneTitle • Part ${clip.index}"
+                }
+
+                val entity = com.example.data.local.entity.DownloadEntity(
+                    sceneId = clip.compositeSceneId,
+                    title = itemDisplayTitle,
+                    javCode = javCode,
+                    studioName = resolvedStudio,
+                    performersSummary = performersSummary,
+                    coverUrl = scene.coverUrl.orEmpty(),
+                    fallbackCoverUrl = scene.fallbackCoverUrl.orEmpty(),
+                    isJavStash = scene.isJavStash,
+                    durationSeconds = scene.durationSeconds,
+                    releaseDate = scene.date,
+                    sceneJson = serializedScene,
+                    sourceType = com.example.data.local.entity.DownloadSourceType.HOSTER_URL,
+                    durableSourceUri = clip.durableUri,
+                    backupSourceUri = "",
+                    preferredQuality = parentOption.qualityKey,
+                    resolvedQualityLabel = "${clip.hosterName} • #${clip.index}",
+                    status = com.example.data.local.entity.DownloadStatus.QUEUED,
+                    statusDetail = "Waiting in queue...",
+                    totalBytes = clip.sizeBytes ?: 0L,
+                    queueOrder = nextOrder++,
+                    createdAt = now + queuedCount,
+                    updatedAt = now + queuedCount
+                )
+                repository.upsertDownload(entity)
+                queuedCount++
+            }
+
+            if (queuedCount > 0) {
+                com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
+            }
+            withContext(Dispatchers.Main) {
+                onResult?.invoke(queuedCount, skippedCount)
+            }
+        }
+    }
+
     /**
      * Enqueues a scene for strictly sequential background download.
      * IMPORTANT: Never extracts temporary Debrid links here — only durable source references
      * (magnet, direct page/file URL, or StashDB/JAVStash scene metadata) are stored in Room.
-     * Debrid unrestriction happens Just-In-Time in SequentialDownloadWorker right when this
+     * Debrid unrestriction happens Just-In-Time in SequentialDownloadService right when this
      * scene reaches the head of the queue.
      */
     fun enqueueSceneDownload(
@@ -11571,16 +12312,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     com.example.data.local.entity.DownloadStatus.isPendingOrActive(existing.status) -> {
-                        com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+                        com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
                         withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_IN_QUEUE) }
                         return@launch
                     }
 
                     else -> {
-                        // Requeue paused, failed, or missing-file download
                         val nextOrder = (repository.getMaxDownloadQueueOrder() ?: System.currentTimeMillis()) + 1L
                         repository.requeueDownload(existing.id, nextOrder)
-                        com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+                        com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
                         withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.REQUEUED) }
                         return@launch
                     }
@@ -11634,7 +12374,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             repository.upsertDownload(entity)
-            com.example.downloads.DownloadQueueController.enqueueWorkerIfNeeded(getApplication())
+            com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
             withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.QUEUED) }
         }
     }

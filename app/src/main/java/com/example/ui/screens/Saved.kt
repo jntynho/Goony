@@ -45,12 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entity.LinkEntity
+import com.example.network.HosterSourceInspector
 import com.example.network.StashDbApiService
 import com.example.network.StashScene
 import com.example.network.VideoResolvers
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
+import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.components.NavIconType
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -368,6 +370,7 @@ fun SavedScreen(
     val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
     val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val downloadPreparationState by viewModel.downloadPreparationState.collectAsStateWithLifecycle()
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -378,6 +381,7 @@ fun SavedScreen(
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedSceneIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var longPressedScene by remember { mutableStateOf<StashScene?>(null) }
+    var downloadTargetScene by remember { mutableStateOf<StashScene?>(null) }
     var pendingDeleteScenes by remember { mutableStateOf<List<StashScene>>(emptyList()) }
 
     val activeVisibleScenes = remember(
@@ -422,6 +426,10 @@ fun SavedScreen(
     BackHandler {
         when {
             pendingDeleteScenes.isNotEmpty() -> pendingDeleteScenes = emptyList()
+            downloadTargetScene != null -> {
+                downloadTargetScene = null
+                viewModel.cancelDownloadPreparation()
+            }
             longPressedScene != null -> longPressedScene = null
             showSortSheet -> showSortSheet = false
             isSelectionMode -> {
@@ -915,10 +923,10 @@ fun SavedScreen(
                             )
                             if (isSelected) {
                                 Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                     contentDescription = "Selected",
                                     tint = accent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -951,6 +959,28 @@ fun SavedScreen(
             val sceneDisplayTitle = remember(targetScene) {
                 SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { "Saved Scene" }
             }
+            val matchedLink = remember(targetScene.id, allLinks) {
+                val targetKey = targetScene.id.trim().lowercase(Locale.US)
+                allLinks.firstOrNull { link ->
+                    link.id.trim().lowercase(Locale.US) == targetKey ||
+                        link.stashDbId?.trim()?.lowercase(Locale.US) == targetKey
+                }
+            }
+            val attachedSourceHint = remember(matchedLink) {
+                val urls = listOfNotNull(
+                    matchedLink?.urlHD?.takeIf { it.isNotBlank() },
+                    matchedLink?.url4K?.takeIf { it.isNotBlank() },
+                    matchedLink?.urlVR?.takeIf { it.isNotBlank() }
+                )
+                val firstHoster = urls.firstNotNullOfOrNull { HosterSourceInspector.detectHosterLabel(it) }
+                when {
+                    !firstHoster.isNullOrBlank() -> firstHoster
+                    !matchedLink?.magnet.isNullOrBlank() ||
+                        !matchedLink?.magnet4K.isNullOrBlank() ||
+                        !matchedLink?.magnetVR.isNullOrBlank() -> "Magnet"
+                    else -> null
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -970,6 +1000,53 @@ fun SavedScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            val chosen = targetScene
+                            longPressedScene = null
+                            downloadTargetScene = chosen
+                            viewModel.prepareSceneDownloadOptions(chosen)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("saved_sheet_download_scene_option"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.DOWNLOAD, isActive = true),
+                        contentDescription = "Download Scene",
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Download Scene",
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!attachedSourceHint.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(accent.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = attachedSourceHint,
+                                color = accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier
@@ -1034,6 +1111,82 @@ fun SavedScreen(
                 }
             }
         }
+    }
+
+    downloadTargetScene?.let { targetScene ->
+        val matchedManualLinkId = remember(targetScene.id, allLinks) {
+            val targetKey = targetScene.id.trim().lowercase(Locale.US)
+            allLinks.firstOrNull { link ->
+                link.stashDbId.isNullOrBlank() && link.id.trim().lowercase(Locale.US) == targetKey
+            }?.id
+        }
+        DownloadQualityPickerSheet(
+            sceneTitle = SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { targetScene.title },
+            preparationState = downloadPreparationState,
+            onDismiss = {
+                downloadTargetScene = null
+                viewModel.cancelDownloadPreparation()
+            },
+            onRetry = {
+                viewModel.prepareSceneDownloadOptions(targetScene)
+            },
+            onOpenStreamLinks = {
+                val target = targetScene
+                downloadTargetScene = null
+                viewModel.cancelDownloadPreparation()
+                if (!matchedManualLinkId.isNullOrBlank()) {
+                    viewModel.navigateTo(ScreenState.AddEditLink(linkId = matchedManualLinkId))
+                } else {
+                    viewModel.navigateTo(ScreenState.StashSceneDetails(target))
+                }
+            },
+            onOpenSettings = {
+                downloadTargetScene = null
+                viewModel.cancelDownloadPreparation()
+                viewModel.navigateTo(ScreenState.Settings)
+            },
+            onConfirmDownload = { selectedOption, allOptions ->
+                val target = targetScene
+                downloadTargetScene = null
+                viewModel.cancelDownloadPreparation()
+                viewModel.enqueuePreparedDownload(
+                    scene = target,
+                    selectedOption = selectedOption,
+                    allOptions = allOptions
+                ) { outcome ->
+                    val label = if (!selectedOption.isMagnet && !selectedOption.hosterName.isNullOrBlank()) {
+                        selectedOption.hosterName
+                    } else {
+                        selectedOption.qualityKey
+                    }
+                    val msg = when (outcome) {
+                        MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
+                        MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
+                        MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                        MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onConfirmAlbumClips = { parentOption, selectedClips ->
+                val target = targetScene
+                downloadTargetScene = null
+                viewModel.cancelDownloadPreparation()
+                viewModel.enqueueAlbumClipsDownload(
+                    scene = target,
+                    parentOption = parentOption,
+                    selectedClips = selectedClips
+                ) { queuedCount, skippedCount ->
+                    val msg = when {
+                        queuedCount == 0 -> "Selected clips are already in Downloads"
+                        queuedCount == 1 && skippedCount == 0 -> "Queued 1 clip for sequential download"
+                        skippedCount > 0 -> "Queued $queuedCount clip(s) ($skippedCount already in Downloads)"
+                        else -> "Queued $queuedCount clips sequentially"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
     }
 
     if (pendingDeleteScenes.isNotEmpty()) {

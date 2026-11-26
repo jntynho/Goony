@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -269,24 +276,64 @@ fun ActorManagementScreen(
                 }
             }
         } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(
-                    top = padding.calculateTopPadding() + 8.dp,
-                    bottom = 116.dp
-                ),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("actors_management_list")
-            ) {
-                items(filteredActors, key = { it.id }) { actor ->
-                    val isBetaTest = LocalBetaTestPrivacy.current
+            val activeSortKey = sortOption to javOnly
+            AnimatedContent(
+                targetState = activeSortKey,
+                transitionSpec = {
+                    val easeOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+                    (
+                        fadeIn(tween(durationMillis = 240, delayMillis = 30, easing = easeOut)) +
+                            scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = tween(durationMillis = 260, easing = easeOut)
+                            )
+                        ) togetherWith (
+                        fadeOut(tween(durationMillis = 140, easing = FastOutLinearInEasing)) +
+                            scaleOut(
+                                targetScale = 0.992f,
+                                animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing)
+                            )
+                        ) using SizeTransform(clip = false)
+                },
+                label = "actor_management_sort_transition"
+            ) { (renderedSort, renderedJavOnly) ->
+                val renderedActors = remember(actors, renderedSort, renderedJavOnly, searchQuery) {
+                    val sorted = when (renderedSort) {
+                        ManagementSortOption.NAME_AZ -> actors.sortedBy { it.name.lowercase() }
+                        ManagementSortOption.NAME_ZA -> actors.sortedByDescending { it.name.lowercase() }
+                        ManagementSortOption.NEWEST -> actors.sortedByDescending { it.createdAt }
+                        ManagementSortOption.OLDEST -> actors.sortedBy { it.createdAt }
+                    }
+                    val javFiltered = if (renderedJavOnly) sorted.filter { it.isJavStash } else sorted
+                    if (searchQuery.isBlank()) javFiltered
+                    else {
+                        val q = searchQuery.trim().lowercase()
+                        javFiltered.filter { it.name.lowercase().contains(q) }
+                    }
+                }
+                val renderedListState = if (renderedSort == sortOption && renderedJavOnly == javOnly) {
+                    listState
+                } else {
+                    rememberLazyListState()
+                }
+                LazyColumn(
+                    state = renderedListState,
+                    contentPadding = PaddingValues(
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = 116.dp
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("actors_management_list")
+                ) {
+                    items(renderedActors, key = { it.id }) { actor ->
+                        val isBetaTest = LocalBetaTestPrivacy.current
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
-                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -381,36 +428,15 @@ fun ActorManagementScreen(
                                     )
                                 }
 
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = actor.name,
-                                        color = palette.textPrimary,
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (actor.isJavStash) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = accent.copy(alpha = 0.14f)
-                                        ) {
-                                            Text(
-                                                text = "JAV",
-                                                color = accent,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 0.4.sp,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                Text(
+                                    text = actor.name,
+                                    color = palette.textPrimary,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
 
                             IconButton(
@@ -442,6 +468,7 @@ fun ActorManagementScreen(
                             thickness = 0.5.dp,
                             modifier = Modifier.padding(start = 86.dp, end = 16.dp)
                         )
+                        }
                     }
                 }
             }
@@ -556,10 +583,10 @@ fun ActorManagementScreen(
                             )
                             if (isSelected) {
                                 Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                     contentDescription = "Selected",
                                     tint = accent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -590,10 +617,10 @@ fun ActorManagementScreen(
                         )
                         if (javOnly) {
                             Icon(
-                                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                 contentDescription = "Selected",
                                 tint = accent,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

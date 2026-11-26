@@ -77,7 +77,8 @@ data class StashScene(
     val tagNames: List<String> = emptyList(),
     val isJavStash: Boolean = false,
     val rawTitle: String? = null,
-    val fallbackCoverUrl: String? = null
+    val fallbackCoverUrl: String? = null,
+    val previewVideoUrl: String? = null
 )
 
 fun isPornhubCatalogScene(scene: StashScene): Boolean {

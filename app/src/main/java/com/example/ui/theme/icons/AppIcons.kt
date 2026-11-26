@@ -129,6 +129,7 @@ enum class AppIconRole {
     COMPRESS,
     OPEN_IN_NEW,
     CHECK_CIRCLE,
+    CHECK_BOX,
     MULTI_SELECT,
     STORAGE
 }
@@ -573,9 +574,9 @@ object AppIcons {
                 AppIconStyle.SOLID -> Iconsax.Bold.Global
             }
             AppIconRole.TRANSLATE -> when (effectiveStyle) {
-                AppIconStyle.OUTLINE -> Iconsax.Outline.LanguageSquare
-                AppIconStyle.BROKEN -> Iconsax.Broken.LanguageSquare
-                AppIconStyle.SOLID -> Iconsax.Bold.LanguageSquare
+                AppIconStyle.OUTLINE -> Iconsax.Linear.Translate
+                AppIconStyle.BROKEN -> Iconsax.Broken.Translate
+                AppIconStyle.SOLID -> Iconsax.Bold.Translate
             }
             AppIconRole.SETTINGS_INTEGRATIONS -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.CpuSetting
@@ -656,6 +657,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.TickCircle
                 AppIconStyle.BROKEN -> Iconsax.Broken.TickCircle
                 AppIconStyle.SOLID -> Iconsax.Bold.TickCircle
+            }
+            AppIconRole.CHECK_BOX -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.TickSquare
+                AppIconStyle.BROKEN -> Iconsax.Broken.TickSquare
+                AppIconStyle.SOLID -> Iconsax.Bold.TickSquare
             }
             AppIconRole.MULTI_SELECT -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.TaskSquare

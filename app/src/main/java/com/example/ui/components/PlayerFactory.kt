@@ -57,6 +57,15 @@ object PlayerFactory {
         } catch (_: Exception) {}
     }
 
+    fun purgeUrlFromCache(context: Context, rawUrl: String?) {
+        val cleanUrl = rawUrl?.trim()?.substringBefore("#res=").orEmpty()
+        if (cleanUrl.isBlank()) return
+        try {
+            val cache = simpleCache ?: getCache(context)
+            cache.removeResource(cleanUrl)
+        } catch (_: Exception) {}
+    }
+
     fun createPlayer(context: Context): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(

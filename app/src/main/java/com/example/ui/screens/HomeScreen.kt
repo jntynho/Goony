@@ -39,7 +39,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -304,19 +306,17 @@ fun HomeScreen(
                 }
                 catalogId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
                     val phCat = customPornhubById[catalogId] ?: return@mapNotNull null
-                    val phSortLabel = viewModel.getPornhubProfileSortMode(phCat.profileUrl, phCat.modelName).displayName
                     com.example.ui.util.HomeSkeletonBlueprint.createSlot(
                         catalogId = catalogId,
-                        headerText = "${phCat.modelName} • $phSortLabel",
+                        headerText = "${phCat.modelName} • Latest",
                         isJavRatio = false
                     )
                 }
                 catalogId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
                     val xhCat = customXhamsterById[catalogId] ?: return@mapNotNull null
-                    val xhSortLabel = viewModel.getXhamsterProfileSortMode(xhCat.profileUrl, xhCat.modelName).displayName
                     com.example.ui.util.HomeSkeletonBlueprint.createSlot(
                         catalogId = catalogId,
-                        headerText = "${xhCat.modelName} • $xhSortLabel",
+                        headerText = "${xhCat.modelName} • Latest",
                         isJavRatio = false
                     )
                 }
@@ -440,6 +440,42 @@ fun HomeScreen(
                 onNavClick = onOpenDrawer,
                 actions = {
                     IconButton(
+                        onClick = { isSearchExpanded = true },
+                        modifier = Modifier.testTag("search_action_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH),
+                            contentDescription = "Search",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.navigateTo(ScreenState.Saved) },
+                        modifier = Modifier.testTag("home_saved_scenes_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.BOOKMARK),
+                            contentDescription = "Saved Scenes",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.navigateTo(ScreenState.History) },
+                        modifier = Modifier.testTag("home_history_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.HISTORY),
+                            contentDescription = "Watch History",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
                         onClick = { viewModel.navigateTo(ScreenState.Downloads) },
                         modifier = Modifier.testTag("home_downloads_button")
                     ) {
@@ -519,42 +555,6 @@ fun HomeScreen(
                                 }
                             }
                         }
-                    }
-
-                    IconButton(
-                        onClick = { viewModel.navigateTo(ScreenState.History) },
-                        modifier = Modifier.testTag("home_history_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.HISTORY),
-                            contentDescription = "Watch History",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { viewModel.navigateTo(ScreenState.Saved) },
-                        modifier = Modifier.testTag("home_saved_scenes_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.BOOKMARK),
-                            contentDescription = "Saved Scenes",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("search_action_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
                 }
             )
@@ -955,11 +955,10 @@ fun HomeScreen(
                                         val phScenes = customPornhubCatalogScenes[phCat.id].orEmpty()
                                         val isPhLoading = loadingCatalogIds.contains(phCat.id)
                                         val phError = customPornhubCatalogErrors[phCat.id]
-                                        val phSortLabel = viewModel.getPornhubProfileSortMode(phCat.profileUrl, phCat.modelName).displayName
                                         val sectionTag = "home_custom_ph_${phCat.id.hashCode()}"
                                         HomeCatalogCarouselSection(
                                             title = phCat.modelName,
-                                            subtitle = phSortLabel,
+                                            subtitle = "Latest",
                                             separator = " • ",
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,
@@ -1011,17 +1010,10 @@ fun HomeScreen(
                                         val xhScenes = customXhamsterCatalogScenes[xhCat.id].orEmpty()
                                         val isXhLoading = loadingCatalogIds.contains(xhCat.id)
                                         val xhError = customXhamsterCatalogErrors[xhCat.id]
-                                        val xhSort = viewModel.getXhamsterProfileSortMode(xhCat.profileUrl, xhCat.modelName)
-                                        val xhQuality = viewModel.getXhamsterProfileQualityFilter(xhCat.profileUrl, xhCat.modelName)
-                                        val xhSubtitle = if (xhQuality == com.example.network.XhamsterQualityFilter.ALL) {
-                                            xhSort.displayName
-                                        } else {
-                                            "${xhSort.displayName} · ${xhQuality.displayName}"
-                                        }
                                         val sectionTag = "home_custom_xh_${xhCat.id.hashCode()}"
                                         HomeCatalogCarouselSection(
                                             title = xhCat.modelName,
-                                            subtitle = xhSubtitle,
+                                            subtitle = "Latest",
                                             separator = " • ",
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,
@@ -1915,7 +1907,10 @@ private fun HomeCatalogCarouselSection(
         // Horizontal Compact LinkCards Carousel
         Crossfade(
             targetState = carouselVisualState,
-            animationSpec = tween(durationMillis = 220),
+            animationSpec = tween(
+                durationMillis = 320,
+                easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+            ),
             label = "${sectionTag}_content_fade"
         ) { visualState ->
             when (visualState) {
@@ -2133,6 +2128,10 @@ fun CompactCatalogLinkCard(
     preferCatalogueNativeAvatars: Boolean = false,
     onPeekCatalogueNativeAvatar: ((StashPerformer) -> String?)? = null,
     onResolveCatalogueNativeAvatar: (suspend (StashPerformer) -> String?)? = null,
+    enableSwipeTrailerPreview: Boolean = false,
+    isSwipeTrailerActive: Boolean = false,
+    onStartSwipeTrailer: (() -> Unit)? = null,
+    onStopSwipeTrailer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2153,6 +2152,7 @@ fun CompactCatalogLinkCard(
     }
     var isImageLoaded by remember(coverUrl) { mutableStateOf(false) }
     var isImageError by remember(coverUrl) { mutableStateOf(false) }
+    var wasMemoryCacheHit by remember(coverUrl) { mutableStateOf(false) }
     var isAnyActionButtonPressed by remember { mutableStateOf(false) }
     var isActorsMenuMode by remember(scene.id) { mutableStateOf(false) }
 
@@ -2297,19 +2297,27 @@ fun CompactCatalogLinkCard(
 
     val coverImageAlpha by animateFloatAsState(
         targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 340,
-            easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-        ),
+        animationSpec = if (wasMemoryCacheHit) {
+            androidx.compose.animation.core.snap()
+        } else {
+            tween(
+                durationMillis = 420,
+                easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f)
+            )
+        },
         label = "compact_link_card_alpha"
     )
 
     val coverRevealScale by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0.985f,
-        animationSpec = tween(
-            durationMillis = 360,
-            easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-        ),
+        targetValue = if (isImageLoaded && !isImageError) 1f else 0.978f,
+        animationSpec = if (wasMemoryCacheHit) {
+            androidx.compose.animation.core.snap()
+        } else {
+            tween(
+                durationMillis = 460,
+                easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f)
+            )
+        },
         label = "compact_link_card_reveal"
     )
 
@@ -2467,6 +2475,51 @@ fun CompactCatalogLinkCard(
                         Modifier.cardEdgeEffect(enabled = edgeEffectEnabled, cornerRadiusDp = 10f)
                     }
                 )
+                .then(
+                    if (enableSwipeTrailerPreview && !isMultiSelectMode) {
+                        val currentIsSwipeTrailerActive by rememberUpdatedState(isSwipeTrailerActive)
+                        val currentIsActiveCard by rememberUpdatedState(isActiveCard)
+                        val currentOnStartSwipeTrailer by rememberUpdatedState(onStartSwipeTrailer)
+                        val currentOnStopSwipeTrailer by rememberUpdatedState(onStopSwipeTrailer)
+                        val currentOnDismissActive by rememberUpdatedState(onDismissActive)
+                        Modifier.pointerInput(scene.id, enableSwipeTrailerPreview) {
+                            val startThresholdPx = 28.dp.toPx()
+                            val stopThresholdPx = -24.dp.toPx()
+                            var totalDragX = 0f
+                            var gestureTriggered = false
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    totalDragX = 0f
+                                    gestureTriggered = false
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    totalDragX += dragAmount
+                                    if (!gestureTriggered) {
+                                        if (totalDragX >= startThresholdPx) {
+                                            gestureTriggered = true
+                                            change.consume()
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (currentIsActiveCard) {
+                                                isActorsMenuMode = false
+                                                currentOnDismissActive()
+                                            }
+                                            currentOnStartSwipeTrailer?.invoke()
+                                        } else if (currentIsSwipeTrailerActive && totalDragX <= stopThresholdPx) {
+                                            gestureTriggered = true
+                                            change.consume()
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnStopSwipeTrailer?.invoke()
+                                        }
+                                    } else {
+                                        change.consume()
+                                    }
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -2478,8 +2531,14 @@ fun CompactCatalogLinkCard(
                             isActorsMenuMode = false
                             onDismissActive()
                         } else if (onCardClick != null) {
+                            if (isSwipeTrailerActive) {
+                                onStopSwipeTrailer?.invoke()
+                            }
                             onCardClick()
                         } else {
+                            if (isSwipeTrailerActive) {
+                                onStopSwipeTrailer?.invoke()
+                            }
                             isActorsMenuMode = false
                             onActivate()
                         }
@@ -2523,7 +2582,10 @@ fun CompactCatalogLinkCard(
                                 model = coverImageRequest,
                                 contentDescription = scene.title,
                                 contentScale = ContentScale.Crop,
-                                onSuccess = {
+                                onSuccess = { state ->
+                                    if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                        wasMemoryCacheHit = true
+                                    }
                                     isImageLoaded = true
                                     isImageError = false
                                 },
@@ -2577,6 +2639,14 @@ fun CompactCatalogLinkCard(
                                 )
                             }
                         }
+                    }
+
+                    // Swipe Left-to-Right Inline Muted Trailer Preview Layer
+                    if (isSwipeTrailerActive) {
+                        CardSwipeMutedTrailerPreview(
+                            scene = scene,
+                            onStopAndPurge = { onStopSwipeTrailer?.invoke() }
+                        )
                     }
 
                     // Thumbnail Badges (native TopStart position)

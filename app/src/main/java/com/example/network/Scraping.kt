@@ -62,6 +62,115 @@ object PixeldrainScraper {
         return if (matcher.find()) matcher.group(1) else null
     }
 
+    data class PixeldrainFileInfo(
+        val fileId: String,
+        val name: String,
+        val sizeBytes: Long?,
+        val mimeType: String?,
+        val isAvailable: Boolean
+    )
+
+    private val VIDEO_EXT_REGEX = Regex(
+        """.*\.(mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|m2ts|mts)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun isVideoCandidate(name: String, mime: String): Boolean {
+        if (mime.startsWith("video/", ignoreCase = true)) return true
+        if (mime.isNotBlank() && (mime.startsWith("image/", ignoreCase = true) || mime.startsWith("text/", ignoreCase = true))) {
+            return false
+        }
+        return mime.isBlank() || VIDEO_EXT_REGEX.matches(name.trim())
+    }
+
+    /**
+     * Lightweight metadata-only probe (/api/file/{id}/info) — transfers zero media bytes.
+     */
+    suspend fun inspectFileInfo(fileId: String): PixeldrainFileInfo? = withContext(Dispatchers.IO) {
+        val cleanId = fileId.trim()
+        if (cleanId.isEmpty()) return@withContext null
+        runCatching {
+            val req = Request.Builder()
+                .url("https://pixeldrain.com/api/file/$cleanId/info")
+                .header("User-Agent", SCRAPER_USER_AGENT)
+                .header("Accept", "application/json")
+                .build()
+            NetworkClient.apiClient.newCall(req).await().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful || body.isBlank()) {
+                    return@runCatching PixeldrainFileInfo(
+                        fileId = cleanId,
+                        name = "Pixeldrain Video",
+                        sizeBytes = null,
+                        mimeType = null,
+                        isAvailable = false
+                    )
+                }
+                val json = JSONObject(body)
+                val success = json.optBoolean("success", true)
+                val availability = json.optString("availability", "")
+                val available = success && !availability.contains("not_found", ignoreCase = true) &&
+                    !availability.contains("deleted", ignoreCase = true)
+                val name = json.optString("name").trim().ifBlank { "Pixeldrain Video" }
+                val size = json.optLong("size", -1L).takeIf { it > 0L }
+                val mime = json.optString("mime_type").takeIf { it.isNotBlank() }
+                PixeldrainFileInfo(
+                    fileId = cleanId,
+                    name = name,
+                    sizeBytes = size,
+                    mimeType = mime,
+                    isAvailable = available
+                )
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Lightweight list inspection (/api/list/{id}) — discovers all video clips without downloading media.
+     */
+    suspend fun inspectList(listId: String): Pair<String, List<PixeldrainFileInfo>> = withContext(Dispatchers.IO) {
+        val cleanId = listId.trim()
+        val req = Request.Builder()
+            .url("https://pixeldrain.com/api/list/$cleanId")
+            .header("User-Agent", SCRAPER_USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        NetworkClient.apiClient.newCall(req).await().use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            if (!response.isSuccessful || bodyStr.isBlank()) {
+                throw Exception("Pixeldrain list unavailable (HTTP ${response.code})")
+            }
+            val json = JSONObject(bodyStr)
+            if (json.has("success") && !json.optBoolean("success", true)) {
+                throw Exception(json.optString("message").ifBlank { "Pixeldrain list not found" })
+            }
+            val title = json.optString("title").trim().ifBlank { "Pixeldrain Album" }
+            val filesArr = json.optJSONArray("files") ?: JSONArray()
+            val allItems = mutableListOf<PixeldrainFileInfo>()
+            for (i in 0 until filesArr.length()) {
+                val f = filesArr.optJSONObject(i) ?: continue
+                val id = f.optString("id").trim()
+                if (id.isEmpty()) continue
+                val name = f.optString("name").trim().ifBlank { "Video ${i + 1}" }
+                val mime = f.optString("mime_type").takeIf { it.isNotBlank() }
+                val size = f.optLong("size", -1L).takeIf { it > 0L }
+                val avail = f.optString("availability", "")
+                val isAvail = !avail.contains("not_found", ignoreCase = true) && !avail.contains("deleted", ignoreCase = true)
+                allItems.add(
+                    PixeldrainFileInfo(
+                        fileId = id,
+                        name = name,
+                        sizeBytes = size,
+                        mimeType = mime,
+                        isAvailable = isAvail
+                    )
+                )
+            }
+            val videos = allItems.filter { isVideoCandidate(it.name, it.mimeType.orEmpty()) }
+            title to (videos.ifEmpty { allItems })
+        }
+    }
+
     suspend fun extractStreams(url: String): List<StreamQuality> = withContext(Dispatchers.IO) {
         val headers = mapOf(
             "User-Agent" to SCRAPER_USER_AGENT,
@@ -85,42 +194,18 @@ object PixeldrainScraper {
         val listId = parseListId(url)
         if (!listId.isNullOrBlank()) {
             try {
-                val req = Request.Builder()
-                    .url("https://pixeldrain.com/api/list/$listId")
-                    .header("User-Agent", SCRAPER_USER_AGENT)
-                    .header("Accept", "application/json")
-                    .build()
-                val response = NetworkClient.apiClient.newCall(req).await()
-                val bodyStr = response.body?.string().orEmpty()
-                response.close()
-
-                if (response.isSuccessful && bodyStr.isNotBlank()) {
-                    val json = JSONObject(bodyStr)
-                    val filesArr = json.optJSONArray("files")
-                    if (filesArr != null && filesArr.length() > 0) {
-                        val streams = mutableListOf<StreamQuality>()
-                        for (i in 0 until filesArr.length()) {
-                            val f = filesArr.optJSONObject(i) ?: continue
-                            val id = f.optString("id")
-                            val mime = f.optString("mime_type")
-                            val name = f.optString("name")
-                            if (id.isNotBlank() && (mime.isEmpty() || mime.startsWith("video/") || name.matches(Regex(".*\\.(mp4|mkv|webm|mov|avi)$", RegexOption.IGNORE_CASE)))) {
-                                val streamUrl = "https://pixeldrain.com/api/file/$id"
-                                streams.add(
-                                    StreamQuality(
-                                        quality = if (streams.isEmpty()) "Direct Stream" else "Stream ${streams.size + 1}",
-                                        url = streamUrl,
-                                        format = detectStreamFormat(name),
-                                        isDefault = streams.isEmpty(),
-                                        headers = headers
-                                    )
-                                )
-                            }
-                        }
-                        if (streams.isNotEmpty()) {
-                            return@withContext streams
-                        }
-                    }
+                val (_, items) = inspectList(listId)
+                val streams = items.mapIndexed { idx, info ->
+                    StreamQuality(
+                        quality = info.name.ifBlank { if (idx == 0) "Direct Stream" else "Stream ${idx + 1}" },
+                        url = "https://pixeldrain.com/api/file/${info.fileId}",
+                        format = detectStreamFormat(info.name),
+                        isDefault = idx == 0,
+                        headers = headers
+                    )
+                }
+                if (streams.isNotEmpty()) {
+                    return@withContext streams
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to extract Pixeldrain list $listId: ${e.message}")
@@ -292,8 +377,178 @@ object BunkrScraper {
                 trimmed.contains("/api/bunkr")
     }
 
+    data class BunkrClipMetadata(
+        val pageUrl: String,
+        val title: String,
+        val sizeBytes: Long?
+    )
+
+    private val ALBUM_PATH_REGEX = Regex("""https?://[^/]*bunkrr?\.[^/]+/a/[a-zA-Z0-9_-]+""", RegexOption.IGNORE_CASE)
+    private val CLIP_HREF_REGEX = Regex("""^(?:https?://[^/]*bunkrr?\.[^/]+)?/(?:f|v|d)/[^"'#\s]+$""", RegexOption.IGNORE_CASE)
+    private val IMAGE_EXT_REGEX = Regex("""\.(?:jpg|jpeg|png|gif|webp|bmp|svg|avif)(?:\?.*)?$""", RegexOption.IGNORE_CASE)
+    private val VIDEO_EXT_REGEX = Regex("""\.(?:mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|m2ts|mts)(?:\?.*)?$""", RegexOption.IGNORE_CASE)
+    private val SIZE_TEXT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(TB|GB|MB|KB|B)\b""", RegexOption.IGNORE_CASE)
+
+    fun isAlbumUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return ALBUM_PATH_REGEX.containsMatchIn(url.trim())
+    }
+
+    private fun parseHumanSizeBytes(text: String?): Long? {
+        if (text.isNullOrBlank()) return null
+        val m = SIZE_TEXT_REGEX.find(text) ?: return null
+        val value = m.groupValues[1].toDoubleOrNull() ?: return null
+        val unit = m.groupValues[2].uppercase()
+        val mult = when (unit) {
+            "TB" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
+            "GB" -> 1024.0 * 1024.0 * 1024.0
+            "MB" -> 1024.0 * 1024.0
+            "KB" -> 1024.0
+            else -> 1.0
+        }
+        return (value * mult).toLong().takeIf { it > 0L }
+    }
+
+    private fun resolveBunkrAbsoluteUrl(baseUrl: String, href: String): String? {
+        val clean = href.trim()
+        if (clean.isEmpty()) return null
+        return runCatching {
+            if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+                clean
+            } else {
+                URI(baseUrl).resolve(clean).toString()
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Lightweight Bunkr album scraper (/a/{slug}) — discovers individual durable video page URLs
+     * without invoking the temporary glb-apisign.cdn.cr/sign endpoint.
+     */
+    suspend fun inspectAlbum(url: String): Pair<String, List<BunkrClipMetadata>> = withContext(Dispatchers.IO) {
+        val rawUrl = url.trim()
+        val pageReq = Request.Builder()
+            .url(rawUrl)
+            .header("User-Agent", SCRAPER_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .build()
+
+        val (status, html, finalUrl) = NetworkClient.okHttpClient.newCall(pageReq).await().use { res ->
+            Triple(res.code, res.body?.string().orEmpty(), res.request.url.toString())
+        }
+
+        if (status !in 200..299 || html.isBlank()) {
+            throw Exception("Bunkr album unavailable (HTTP $status)")
+        }
+
+        val doc = Jsoup.parse(html, finalUrl)
+        val albumTitle = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.title().replace(Regex("(?i)\\s*[-|•]\\s*bunkrr?.*$"), "").trim().ifBlank { "Bunkr Album" }
+
+        val discovered = LinkedHashMap<String, BunkrClipMetadata>()
+
+        // Strategy 1: Standard Bunkr album grid cards
+        val cards = doc.select(".grid-images_box, .theItem, [class*=grid-images], article")
+        for (card in cards) {
+            val anchor = card.select("a[href]").firstOrNull { a ->
+                val href = a.attr("href").trim()
+                CLIP_HREF_REGEX.matches(href)
+            } ?: continue
+            val absUrl = resolveBunkrAbsoluteUrl(finalUrl, anchor.attr("href")) ?: continue
+            if (discovered.containsKey(absUrl)) continue
+
+            val candidateTitle = card.selectFirst(".theName, [class*=name], p, span, h2, h3")
+                ?.text()?.trim()?.takeIf { it.isNotBlank() }
+                ?: anchor.attr("title").trim().takeIf { it.isNotBlank() }
+                ?: anchor.text().trim().takeIf { it.isNotBlank() }
+                ?: absUrl.substringAfterLast("/").substringBefore("?")
+
+            val cardText = card.text()
+            val isExplicitImage = IMAGE_EXT_REGEX.containsMatchIn(candidateTitle) ||
+                (IMAGE_EXT_REGEX.containsMatchIn(absUrl) && !absUrl.contains("/v/", ignoreCase = true))
+            if (isExplicitImage) continue
+
+            val isVideo = absUrl.contains("/v/", ignoreCase = true) ||
+                VIDEO_EXT_REGEX.containsMatchIn(candidateTitle) ||
+                VIDEO_EXT_REGEX.containsMatchIn(absUrl) ||
+                card.selectFirst("[class*=video], svg, .ic-videos") != null ||
+                !IMAGE_EXT_REGEX.containsMatchIn(cardText)
+
+            if (isVideo) {
+                val sizeBytes = parseHumanSizeBytes(card.selectFirst(".theSize, [class*=size]")?.text() ?: cardText)
+                discovered[absUrl] = BunkrClipMetadata(
+                    pageUrl = absUrl,
+                    title = candidateTitle.ifBlank { "Bunkr Clip ${discovered.size + 1}" },
+                    sizeBytes = sizeBytes
+                )
+            }
+        }
+
+        // Strategy 2: Broad anchor fallback across document if card structure changed
+        if (discovered.isEmpty()) {
+            for (anchor in doc.select("a[href]")) {
+                val href = anchor.attr("href").trim()
+                if (!CLIP_HREF_REGEX.matches(href)) continue
+                val absUrl = resolveBunkrAbsoluteUrl(finalUrl, href) ?: continue
+                if (discovered.containsKey(absUrl)) continue
+                val title = anchor.attr("title").trim().ifBlank {
+                    anchor.text().trim().ifBlank { absUrl.substringAfterLast("/").substringBefore("?") }
+                }
+                if (IMAGE_EXT_REGEX.containsMatchIn(title) || IMAGE_EXT_REGEX.containsMatchIn(absUrl)) continue
+                val parentSize = parseHumanSizeBytes(anchor.parent()?.text())
+                discovered[absUrl] = BunkrClipMetadata(
+                    pageUrl = absUrl,
+                    title = title.ifBlank { "Bunkr Clip ${discovered.size + 1}" },
+                    sizeBytes = parentSize
+                )
+            }
+        }
+
+        albumTitle to discovered.values.toList()
+    }
+
+    /**
+     * Lightweight single-clip reachability & metadata probe — NEVER calls glb-apisign.cdn.cr/sign.
+     */
+    suspend fun inspectSingleClip(url: String): BunkrClipMetadata? = withContext(Dispatchers.IO) {
+        val rawUrl = url.trim()
+        runCatching {
+            val pageReq = Request.Builder()
+                .url(rawUrl)
+                .header("User-Agent", SCRAPER_USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .build()
+            NetworkClient.okHttpClient.newCall(pageReq).await().use { res ->
+                val html = res.body?.string().orEmpty()
+                if (res.code !in 200..299 || html.isBlank()) return@runCatching null
+                val lower = html.lowercase()
+                if (lower.contains("file not found") && !lower.contains("jscdn") && !lower.contains("<video")) {
+                    return@runCatching null
+                }
+                val doc = Jsoup.parse(html, res.request.url.toString())
+                val title = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+                    ?: doc.title().replace(Regex("(?i)\\s*[-|•]\\s*bunkrr?.*$"), "").trim().ifBlank { "Bunkr Video" }
+                val sizeBytes = parseHumanSizeBytes(doc.selectFirst(".theSize, [class*=size], .text-subs")?.text() ?: doc.body()?.text()?.take(2000))
+                BunkrClipMetadata(
+                    pageUrl = rawUrl,
+                    title = title,
+                    sizeBytes = sizeBytes
+                )
+            }
+        }.getOrNull()
+    }
+
     suspend fun extractStreams(url: String): List<StreamQuality> = withContext(Dispatchers.IO) {
         val rawUrl = url.trim()
+
+        // If an album URL is passed directly to playback/download, resolve its first video clip page
+        if (isAlbumUrl(rawUrl)) {
+            val (_, clips) = inspectAlbum(rawUrl)
+            val firstClip = clips.firstOrNull()
+                ?: throw Exception("No playable video clips found in Bunkr album")
+            return@withContext extractStreams(firstClip.pageUrl)
+        }
+
         val playbackHeaders = mapOf(
             "User-Agent" to SCRAPER_USER_AGENT,
             "Referer" to rawUrl

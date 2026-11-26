@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,10 +22,18 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.network.NetworkClient
+import com.example.network.await
+import com.example.network.debrid.RealDebridProvider
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONObject
 
 enum class DebridServiceOption(
     val id: String,
@@ -76,6 +85,11 @@ fun IntegrationsDropdownDebridSection(
     var isServicesDropdownExpanded by remember { mutableStateOf(false) }
     var isOrderDropdownExpanded by remember { mutableStateOf(false) }
     var showApiKey by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    var isVerifyingKey by remember(selectedService) { mutableStateOf(false) }
+    var keyVerifyStatus by remember(selectedService, realDebridKey, torboxKey) {
+        mutableStateOf<Pair<Boolean, String>?>(null)
+    }
 
     val activeKey = when (selectedService) {
         DebridServiceOption.REAL_DEBRID -> realDebridKey
@@ -329,6 +343,104 @@ fun IntegrationsDropdownDebridSection(
                         color = palette.textSecondary,
                         modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleanKey = RealDebridProvider.sanitizeApiKey(activeKey)
+                                if (cleanKey.isEmpty()) {
+                                    keyVerifyStatus = false to "Enter an API key first."
+                                    return@OutlinedButton
+                                }
+                                isVerifyingKey = true
+                                keyVerifyStatus = null
+                                coroutineScope.launch {
+                                    val result: Pair<Boolean, String> = if (selectedService == DebridServiceOption.REAL_DEBRID) {
+                                        val st = RealDebridProvider.inspectAccountStatus(cleanKey)
+                                        when {
+                                            !st.isReachable -> false to "Connection error: ${st.errorMessage}"
+                                            !st.isAuthorized -> false to "Invalid / rejected token (${st.errorMessage})"
+                                            st.isPremium -> {
+                                                val userPart = st.username.takeIf { it.isNotBlank() }?.let { "$it • " }.orEmpty()
+                                                true to "Premium active (${userPart}${st.premiumDaysLeft}d left)"
+                                            }
+                                            else -> {
+                                                val userPart = st.username.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                                                false to "Free / Premium expired$userPart — downloads require Premium"
+                                            }
+                                        }
+                                    } else {
+                                        withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                val req = Request.Builder()
+                                                    .url("https://api.torbox.app/v1/api/user/me")
+                                                    .header("Authorization", "Bearer $cleanKey")
+                                                    .build()
+                                                val resp = NetworkClient.apiClient.newCall(req).await()
+                                                val body = resp.body?.string().orEmpty()
+                                                val code = resp.code
+                                                resp.close()
+                                                val json = runCatching { JSONObject(body) }.getOrNull()
+                                                val ok = code in 200..299 && json?.optBoolean("success", false) == true
+                                                if (ok) {
+                                                    val email = json?.optJSONObject("data")?.optString("email", "").orEmpty()
+                                                    true to if (email.isNotBlank()) "Connected ($email)" else "TorBox key verified"
+                                                } else {
+                                                    val detail = json?.optString("detail", "HTTP $code").orEmpty()
+                                                    false to "TorBox error: $detail"
+                                                }
+                                            }.getOrElse { false to "Network error: ${it.message}" }
+                                        }
+                                    }
+                                    isVerifyingKey = false
+                                    keyVerifyStatus = result
+                                }
+                            },
+                            enabled = !isVerifyingKey,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .testTag("debrid_verify_key_button")
+                        ) {
+                            if (isVerifyingKey) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    color = accent,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Checking...", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            } else {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.VERIFIED),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Verify Account", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        keyVerifyStatus?.let { (isOk, msg) ->
+                            Text(
+                                text = msg,
+                                color = if (isOk) Color(0xFF10B981) else Color(0xFFEF4444),
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
 
                 // Divider 2

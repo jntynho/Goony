@@ -279,7 +279,9 @@ fun SettingsDisplaySection(
     edgeEffectEnabled: Boolean = false,
     onEdgeEffectEnabledChange: (Boolean) -> Unit = {},
     iconStyle: String = "OUTLINE",
-    onIconStyleChange: (String) -> Unit = {}
+    onIconStyleChange: (String) -> Unit = {},
+    highQualityJavPhotoset: Boolean = false,
+    onHighQualityJavPhotosetChange: (Boolean) -> Unit = {}
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
@@ -573,6 +575,22 @@ fun SettingsDisplaySection(
                         )
                     },
                     onClick = { onLockInlinePlayerPortraitChange(!lockInlinePlayerPortrait) }
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "High Quality JAV Photoset",
+                    subtitle = "Load original full-resolution JavTrailers DMM photos directly in Scene Details and Photoset without low-res thumbnails.",
+                    trailing = {
+                        Switch(
+                            checked = highQualityJavPhotoset,
+                            onCheckedChange = onHighQualityJavPhotosetChange,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("high_quality_jav_photoset_switch")
+                        )
+                    },
+                    onClick = { onHighQualityJavPhotosetChange(!highQualityJavPhotoset) }
                 )
             }
         }

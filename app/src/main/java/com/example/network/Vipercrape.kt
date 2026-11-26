@@ -282,16 +282,51 @@ object Vipercrape {
         return "${scene.id.trim()}|$codePart|${scene.title.trim().lowercase(Locale.US)}|${scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()}|${scene.date?.trim().orEmpty()}|$performers"
     }
 
-    fun getCachedPhotosetForScene(scene: StashScene): ViperPhotosetResult? {
-        return resultCache[buildCacheKey(scene)] ?: resultCache[scene.id.trim()]
+    fun applyJavPhotosetQuality(
+        result: ViperPhotosetResult,
+        preferOriginalDirect: Boolean
+    ): ViperPhotosetResult {
+        if (!preferOriginalDirect) return result
+        val upgradedItems = result.items.map { item ->
+            val directOriginal = getOriginalUrl(item.originalUrl.ifBlank { item.thumbnailUrl })
+            item.copy(
+                thumbnailUrl = directOriginal,
+                originalUrl = directOriginal
+            )
+        }
+        return result.copy(
+            items = upgradedItems,
+            images = upgradedItems.map { it.originalUrl },
+            thumbnails = upgradedItems.map { it.thumbnailUrl }
+        )
     }
 
-    suspend fun extractPhotosetForScene(scene: StashScene): ViperPhotosetResult? = withContext(Dispatchers.IO) {
+    fun getCachedPhotosetForScene(
+        scene: StashScene,
+        preferOriginalDirect: Boolean = false
+    ): ViperPhotosetResult? {
+        val cached = resultCache[buildCacheKey(scene)] ?: resultCache[scene.id.trim()] ?: return null
+        return if (preferOriginalDirect && StashDbApiService.isJavScene(scene)) {
+            applyJavPhotosetQuality(cached, preferOriginalDirect = true)
+        } else {
+            cached
+        }
+    }
+
+    suspend fun extractPhotosetForScene(
+        scene: StashScene,
+        preferOriginalDirect: Boolean = false
+    ): ViperPhotosetResult? = withContext(Dispatchers.IO) {
         val key = buildCacheKey(scene)
         val trimmedId = scene.id.trim()
-        resultCache[key]?.let { return@withContext it }
+        val isJav = StashDbApiService.isJavScene(scene)
+        resultCache[key]?.let { cached ->
+            return@withContext if (isJav) applyJavPhotosetQuality(cached, preferOriginalDirect) else cached
+        }
         if (trimmedId.isNotEmpty()) {
-            resultCache[trimmedId]?.let { return@withContext it }
+            resultCache[trimmedId]?.let { cached ->
+                return@withContext if (isJav) applyJavPhotosetQuality(cached, preferOriginalDirect) else cached
+            }
         }
 
         val currentJob = currentCoroutineContext()[Job]
@@ -315,11 +350,12 @@ object Vipercrape {
 
         try {
             coroutineScope {
-                val isJav = StashDbApiService.isJavScene(scene)
-
                 // Strict routing: JAV scenes (from JAVStash or StashDB) use JavTrailers + DMM ONLY and never touch ViperGirls
                 val extracted = if (isJav) {
-                    extractJavTrailersPhotosetForScene(scene)
+                    extractJavTrailersPhotosetForScene(
+                        scene = scene,
+                        preferOriginalDirect = preferOriginalDirect
+                    )
                 } else {
                     val performers = extractTargetPerformers(scene)
                     val actorNames = performers
@@ -531,7 +567,10 @@ object Vipercrape {
      * 2. Reuses the shared `getOrFetchJavTrailersPage` fetch (also used by Trailer extraction) to extract DMM gallery images.
      * 3. Falls back to Direct Zero-Scraping DMM HTTP HEAD probing (`pics.dmm.co.jp/digital/video/{cid}/{cid}jp-{1..12}.jpg`).
      */
-    suspend fun extractJavTrailersPhotosetForScene(scene: StashScene): ViperPhotosetResult? = withContext(Dispatchers.IO) {
+    suspend fun extractJavTrailersPhotosetForScene(
+        scene: StashScene,
+        preferOriginalDirect: Boolean = false
+    ): ViperPhotosetResult? = withContext(Dispatchers.IO) {
         val javCode = StashDbApiService.extractStrictJavCode(scene)
             ?: if (scene.isJavStash) StashDbApiService.extractJavCode(scene.code, scene.title) else null
 
@@ -545,8 +584,16 @@ object Vipercrape {
         // Step 1: Shared JavTrailers page fetch (deduplicated with JAV trailer extraction)
         val sharedPage = getOrFetchJavTrailersPage(scene)
         if (sharedPage != null && sharedPage.photosetItems.isNotEmpty()) {
+            val resolvedItems = if (preferOriginalDirect) {
+                sharedPage.photosetItems.map { item ->
+                    val directOriginal = getOriginalUrl(item.originalUrl.ifBlank { item.thumbnailUrl })
+                    item.copy(thumbnailUrl = directOriginal, originalUrl = directOriginal)
+                }
+            } else {
+                sharedPage.photosetItems
+            }
             return@withContext buildResult(
-                items = sharedPage.photosetItems,
+                items = resolvedItems,
                 threadUrl = sharedPage.pageUrl,
                 matchedThreadTitle = displayLabel
             )
@@ -576,9 +623,15 @@ object Vipercrape {
 
                 val allNums = listOf(1) + probedNumbers
                 val items = allNums.map { num ->
+                    val originalUrl = "https://pics.dmm.co.jp/digital/video/$verifiedCid/${verifiedCid}jp-$num.jpg"
+                    val thumbUrl = if (preferOriginalDirect) {
+                        originalUrl
+                    } else {
+                        "https://pics.dmm.co.jp/digital/video/$verifiedCid/$verifiedCid-$num.jpg"
+                    }
                     ViperPhotosetItem(
-                        thumbnailUrl = "https://pics.dmm.co.jp/digital/video/$verifiedCid/$verifiedCid-$num.jpg",
-                        originalUrl = "https://pics.dmm.co.jp/digital/video/$verifiedCid/${verifiedCid}jp-$num.jpg"
+                        thumbnailUrl = thumbUrl,
+                        originalUrl = originalUrl
                     )
                 }
 

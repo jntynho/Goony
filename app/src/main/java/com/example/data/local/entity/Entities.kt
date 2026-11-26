@@ -111,7 +111,8 @@ data class SettingsEntity(
     val enableAiCaptionFallback: Boolean = true,
     val translateDescriptions: Boolean = true,
     val descriptionTargetLang: String = "ar",
-    val hideUpcomingJavScenes: Boolean = false
+    val hideUpcomingJavScenes: Boolean = false,
+    val highQualityJavPhotoset: Boolean = false
 )
 
 enum class StudioLogoCorner(val label: String, val defaultX: Float, val defaultY: Float) {

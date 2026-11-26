@@ -26,6 +26,7 @@ object DownloadStatus {
 object DownloadSourceType {
     const val DEBRID_MAGNET = "DEBRID_MAGNET"
     const val STASH_AUTO_TORRENT = "STASH_AUTO_TORRENT"
+    const val HOSTER_URL = "HOSTER_URL"
     const val DIRECT_URL = "DIRECT_URL"
 }
 
@@ -122,7 +123,7 @@ fun DownloadEntity.toStashScene(): StashScene {
         }
     }
     return StashScene(
-        id = sceneId,
+        id = sceneId.substringBefore("::clip_"),
         title = title,
         code = javCode,
         date = releaseDate,

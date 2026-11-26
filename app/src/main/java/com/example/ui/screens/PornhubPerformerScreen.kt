@@ -141,6 +141,7 @@ fun PornhubPerformerScreen(
     var isSearchExpanded by rememberSaveable(profileKey) { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
+    var activeSwipeTrailerCardId by remember { mutableStateOf<String?>(null) }
 
     val effectiveDisplayName = remember(matchedCatalogue?.modelName, profileDetails?.name, cleanDisplayName) {
         matchedCatalogue?.modelName?.trim()?.takeIf { it.isNotEmpty() }
@@ -303,6 +304,15 @@ fun PornhubPerformerScreen(
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
             focusManager.clearFocus()
+            if (activeSwipeTrailerCardId != null) {
+                activeSwipeTrailerCardId = null
+            }
+        }
+    }
+
+    LaunchedEffect(searchQuery) {
+        if (activeSwipeTrailerCardId != null) {
+            activeSwipeTrailerCardId = null
         }
     }
 
@@ -365,6 +375,7 @@ fun PornhubPerformerScreen(
     val onSelectSort: (PornhubProfileSort) -> Unit = { selectedSort ->
         if (currentSort != selectedSort) {
             activeOverlayCardId = null
+            activeSwipeTrailerCardId = null
             currentSort = selectedSort
             viewModel.setPornhubProfileSortMode(resolvedProfileUrl, effectiveDisplayName, selectedSort)
         }
@@ -374,6 +385,7 @@ fun PornhubPerformerScreen(
 
     BackHandler {
         when {
+            activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
             activeOverlayCardId != null -> activeOverlayCardId = null
             isSearchExpanded -> {
                 if (searchQuery.isNotEmpty()) {
@@ -581,30 +593,49 @@ fun PornhubPerformerScreen(
                                     isActiveCard = activeOverlayCardId == cardKey,
                                     isSaved = isSaved,
                                     isSaving = isSaving,
-                                    onActivate = { activeOverlayCardId = cardKey },
+                                    onActivate = {
+                                        activeSwipeTrailerCardId = null
+                                        activeOverlayCardId = cardKey
+                                    },
                                     onDismissActive = {
                                         if (activeOverlayCardId == cardKey) activeOverlayCardId = null
                                     },
                                     onPlay = {
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         viewModel.playHomeCatalogScene(scene)
                                     },
                                     onSave = {
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         viewModel.quickSaveHomeCatalogScene(scene)
                                     },
                                     onActorClick = { perf ->
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         if (perf != null && !perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
                                             viewModel.openHomeCatalogActor(scene, perf)
                                         }
                                     },
                                     onStudioClick = {
+                                        activeSwipeTrailerCardId = null
                                         activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
+                                        activeSwipeTrailerCardId = null
                                         viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                    },
+                                    enableSwipeTrailerPreview = true,
+                                    isSwipeTrailerActive = activeSwipeTrailerCardId == cardKey,
+                                    onStartSwipeTrailer = {
+                                        activeOverlayCardId = null
+                                        activeSwipeTrailerCardId = cardKey
+                                    },
+                                    onStopSwipeTrailer = {
+                                        if (activeSwipeTrailerCardId == cardKey) {
+                                            activeSwipeTrailerCardId = null
+                                        }
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -766,10 +797,10 @@ private fun PornhubPerformerSortSheet(
                         )
                         if (isSelected) {
                             Icon(
-                                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
                                 contentDescription = "Selected",
                                 tint = accent,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

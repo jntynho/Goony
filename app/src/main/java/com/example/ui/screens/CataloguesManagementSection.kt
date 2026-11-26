@@ -176,11 +176,10 @@ fun CataloguesManagementSection(
         )
 
         for (phCat in customPornhubCatalogues) {
-            val phSortLabel = viewModel.getPornhubProfileSortMode(phCat.profileUrl, phCat.modelName).displayName
             list.add(
                 ManageableCatalogItem(
                     id = phCat.id,
-                    title = "${phCat.modelName} • $phSortLabel",
+                    title = "${phCat.modelName} • Latest",
                     subtitle = "PornHub  |  ${phCat.badgeType.ifBlank { "Pornstar" }}",
                     badge = "PornHub"
                 )
@@ -188,11 +187,10 @@ fun CataloguesManagementSection(
         }
 
         for (xhCat in customXhamsterCatalogues) {
-            val xhSortLabel = viewModel.getXhamsterProfileSortMode(xhCat.profileUrl, xhCat.modelName).displayName
             list.add(
                 ManageableCatalogItem(
                     id = xhCat.id,
-                    title = "${xhCat.modelName} • $xhSortLabel",
+                    title = "${xhCat.modelName} • Latest",
                     subtitle = "xHamster  |  ${xhCat.badgeType.ifBlank { "Pornstar" }}",
                     badge = "xHamster"
                 )
@@ -1369,12 +1367,6 @@ fun SceneCardStudioActionsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 6.dp, bottom = 18.dp)
@@ -1811,9 +1803,11 @@ fun StudioLogoCustomizerContent(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Pinned Header with Optional Back Arrow + Enable/Disable Switch
+        // Pinned Header with Optional Back Arrow + Enable/Disable Switch (Locked 48.dp height for zero height shift)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1861,7 +1855,9 @@ fun StudioLogoCustomizerContent(
                             "Logo is hidden on landscape cards"
                         },
                         color = if (selectedEnabled) palette.textSecondary else palette.textMuted,
-                        fontSize = 12.5.sp
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1962,7 +1958,9 @@ fun StudioLogoCustomizerContent(
                     // 4-Corner Quick Presets Grid
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1970,7 +1968,9 @@ fun StudioLogoCustomizerContent(
                                 text = "Corner Presets",
                                 color = palette.textPrimary,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             val isAtCornerPreset = kotlin.math.abs(selectedXPos - selectedCorner.defaultX) < 0.015f &&
                                 kotlin.math.abs(selectedYPos - selectedCorner.defaultY) < 0.015f
@@ -1978,7 +1978,9 @@ fun StudioLogoCustomizerContent(
                                 text = if (isAtCornerPreset) selectedCorner.label else "${selectedCorner.label} (Custom X/Y)",
                                 color = accent,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -1988,7 +1990,9 @@ fun StudioLogoCustomizerContent(
                         )
                         rows.forEach { rowCorners ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 rowCorners.forEach { corner ->
@@ -2023,7 +2027,8 @@ fun StudioLogoCustomizerContent(
                                                 text = corner.label,
                                                 color = if (isActiveQuadrant) accent else palette.textPrimary,
                                                 fontSize = 12.5.sp,
-                                                fontWeight = if (isActiveQuadrant) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = if (isActiveQuadrant) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -2035,7 +2040,9 @@ fun StudioLogoCustomizerContent(
                     // Horizontal Position (X: 0% Left - 100% Right)
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2043,7 +2050,8 @@ fun StudioLogoCustomizerContent(
                                 text = "Horizontal Position (X)",
                                 color = palette.textPrimary,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
 
                             Row(
@@ -2078,7 +2086,10 @@ fun StudioLogoCustomizerContent(
                                     text = "${(selectedXPos * 100f).roundToInt()}%",
                                     color = accent,
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(min = 42.dp)
                                 )
 
                                 Surface(
@@ -2110,6 +2121,7 @@ fun StudioLogoCustomizerContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(44.dp)
                                 .padding(horizontal = 2.dp)
                         ) {
                             SmoothFluidSlider(
@@ -2134,7 +2146,9 @@ fun StudioLogoCustomizerContent(
                     // Vertical Position (Y: 0% Top - 100% Bottom)
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2142,7 +2156,8 @@ fun StudioLogoCustomizerContent(
                                 text = "Vertical Position (Y)",
                                 color = palette.textPrimary,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
 
                             Row(
@@ -2177,7 +2192,10 @@ fun StudioLogoCustomizerContent(
                                     text = "${(selectedYPos * 100f).roundToInt()}%",
                                     color = accent,
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(min = 42.dp)
                                 )
 
                                 Surface(
@@ -2209,6 +2227,7 @@ fun StudioLogoCustomizerContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(44.dp)
                                 .padding(horizontal = 2.dp)
                         ) {
                             SmoothFluidSlider(
@@ -2233,7 +2252,9 @@ fun StudioLogoCustomizerContent(
                     // Size Scale Slider (1% - 160%) with quick step buttons
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2241,7 +2262,8 @@ fun StudioLogoCustomizerContent(
                                 text = "Logo Size",
                                 color = palette.textPrimary,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
 
                             Row(
@@ -2275,7 +2297,10 @@ fun StudioLogoCustomizerContent(
                                     text = "${(selectedScale * 100f).roundToInt().coerceAtLeast(1)}%",
                                     color = accent,
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(min = 42.dp)
                                 )
 
                                 Surface(
@@ -2306,6 +2331,7 @@ fun StudioLogoCustomizerContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(44.dp)
                                 .padding(horizontal = 2.dp)
                         ) {
                             SmoothFluidSlider(
@@ -2328,7 +2354,9 @@ fun StudioLogoCustomizerContent(
                     // Shadow Strength Slider (0% - 100%) with quick step buttons
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2336,7 +2364,8 @@ fun StudioLogoCustomizerContent(
                                 text = "Shadow Strength",
                                 color = palette.textPrimary,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
 
                             Row(
@@ -2369,7 +2398,10 @@ fun StudioLogoCustomizerContent(
                                     text = "${(selectedShadowIntensity * 100f).roundToInt()}%",
                                     color = accent,
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(min = 42.dp)
                                 )
 
                                 Surface(
@@ -2399,6 +2431,7 @@ fun StudioLogoCustomizerContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(44.dp)
                                 .padding(horizontal = 2.dp)
                         ) {
                             SmoothFluidSlider(
@@ -2425,7 +2458,9 @@ fun StudioLogoCustomizerContent(
                 }
                 val isCurrentlyDefault = draftConfig.isDefaultFor(studioItem.key)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2445,17 +2480,22 @@ fun StudioLogoCustomizerContent(
                             text = "Reset Default",
                             color = if (!isCurrentlyDefault) accent else palette.textMuted.copy(alpha = 0.45f),
                             fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         TextButton(onClick = onDismiss) {
                             Text(
                                 text = "Cancel",
                                 color = palette.textSecondary,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
                             )
                         }
 
@@ -2469,7 +2509,8 @@ fun StudioLogoCustomizerContent(
                                 text = "Save",
                                 color = Color.White,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
                     }

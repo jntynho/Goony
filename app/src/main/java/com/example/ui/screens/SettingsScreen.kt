@@ -369,6 +369,10 @@ fun SettingsScreen(
                                     iconStyle = currentSettings.iconStyle,
                                     onIconStyleChange = {
                                         viewModel.updateSettings(currentSettings.copy(iconStyle = it))
+                                    },
+                                    highQualityJavPhotoset = currentSettings.highQualityJavPhotoset,
+                                    onHighQualityJavPhotosetChange = {
+                                        viewModel.updateSettings(currentSettings.copy(highQualityJavPhotoset = it))
                                     }
                                 )
                             }
@@ -544,13 +548,25 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         realDebridKey = rdKey,
                                         onRealDebridKeyChange = {
-                                            rdKey = it
-                                            viewModel.updateSettings(currentSettings.copy(realDebridApiKey = it.trim(), torboxApiKey = torboxKey.trim()))
+                                            val sanitized = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(it)
+                                            rdKey = sanitized
+                                            viewModel.updateSettings(
+                                                currentSettings.copy(
+                                                    realDebridApiKey = sanitized,
+                                                    torboxApiKey = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(torboxKey)
+                                                )
+                                            )
                                         },
                                         torboxKey = torboxKey,
                                         onTorboxKeyChange = {
-                                            torboxKey = it
-                                            viewModel.updateSettings(currentSettings.copy(torboxApiKey = it.trim(), realDebridApiKey = rdKey.trim()))
+                                            val sanitized = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(it)
+                                            torboxKey = sanitized
+                                            viewModel.updateSettings(
+                                                currentSettings.copy(
+                                                    torboxApiKey = sanitized,
+                                                    realDebridApiKey = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(rdKey)
+                                                )
+                                            )
                                         },
                                         debridOrder = currentSettings.debridOrder,
                                         onDebridOrderChange = {

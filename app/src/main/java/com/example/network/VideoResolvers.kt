@@ -293,6 +293,8 @@ object VideoResolvers {
         flashvarsJson: JSONObject?,
         pageUrl: String
     ): String? {
+        val targetViewKey = PornhubScraper.extractViewKey(pageUrl)?.lowercase()
+
         if (flashvarsJson != null) {
             val candidates = listOf(
                 flashvarsJson.optString("preview_url"),
@@ -303,21 +305,64 @@ object VideoResolvers {
             for (cand in candidates) {
                 val normalized = normalizePornhubAssetUrl(cand, pageUrl)
                 if (normalized != null && !normalized.contains("view_video.php", ignoreCase = true)) {
+                    PornhubScraper.rememberPreviewUrl(targetViewKey, normalized)
                     return normalized
                 }
             }
         }
-        val domAttrs = listOf(
-            doc.selectFirst("[data-mediabook]")?.attr("data-mediabook"),
-            doc.selectFirst("[data-mediabook-src]")?.attr("data-mediabook-src"),
-            doc.selectFirst("video[data-src]")?.attr("data-src")
+
+        // Only inspect elements inside the main video player container OR elements whose own/ancestor viewkey matches targetViewKey.
+        // Never use an unscoped doc.selectFirst("[data-mediabook]") because on watch pages that matches related/sidebar video cards!
+        val mainPlayerSelectors = listOf(
+            "#player [data-mediabook]",
+            "#player [data-mediabook-src]",
+            "#player video[data-src]",
+            ".playerFlvContainer [data-mediabook]",
+            ".playerFlvContainer video[data-src]"
         )
-        for (raw in domAttrs) {
+        for (selector in mainPlayerSelectors) {
+            val el = doc.selectFirst(selector) ?: continue
+            val raw = el.attr("data-mediabook").ifBlank {
+                el.attr("data-mediabook-src").ifBlank { el.attr("data-src") }
+            }
             val normalized = normalizePornhubAssetUrl(raw, pageUrl)
             if (normalized != null && !normalized.contains("view_video.php", ignoreCase = true)) {
+                PornhubScraper.rememberPreviewUrl(targetViewKey, normalized)
                 return normalized
             }
         }
+
+        if (!targetViewKey.isNullOrBlank()) {
+            val vkeyScopedElements = doc.select("[data-mediabook], [data-mediabook-src]")
+            for (el in vkeyScopedElements) {
+                val ownerVkey = generateSequence(el) { it.parent() }
+                    .mapNotNull { anc ->
+                        anc.attr("data-video-vkey").trim()
+                            .ifEmpty { anc.attr("_vkey").trim() }
+                            .ifEmpty { anc.attr("vkey").trim() }
+                            .ifEmpty {
+                                if (anc.tagName().equals("a", ignoreCase = true)) {
+                                    PornhubScraper.extractViewKey(anc.attr("href")).orEmpty()
+                                } else ""
+                            }
+                            .takeIf { it.isNotEmpty() }
+                    }
+                    .firstOrNull()
+                if (ownerVkey != null && ownerVkey.equals(targetViewKey, ignoreCase = true)) {
+                    val raw = el.attr("data-mediabook").ifBlank { el.attr("data-mediabook-src") }
+                    val normalized = normalizePornhubAssetUrl(raw, pageUrl)
+                    if (normalized != null && !normalized.contains("view_video.php", ignoreCase = true)) {
+                        PornhubScraper.rememberPreviewUrl(targetViewKey, normalized)
+                        return normalized
+                    }
+                }
+            }
+
+            PornhubScraper.getRememberedPreviewUrl(targetViewKey)?.let { remembered ->
+                return remembered
+            }
+        }
+
         return null
     }
 

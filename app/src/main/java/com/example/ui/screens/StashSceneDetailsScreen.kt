@@ -72,6 +72,7 @@ import com.example.ui.EmbeddedSceneStreams
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
+import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.components.NavIconType
 import com.example.ui.components.PasteTrailingIcon
 import com.example.ui.components.PhotosetEditorialCard
@@ -125,6 +126,7 @@ fun StashSceneDetailsScreen(
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
     val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val downloadsBySceneId by viewModel.downloadsBySceneId.collectAsStateWithLifecycle()
+    val downloadPreparationState by viewModel.downloadPreparationState.collectAsStateWithLifecycle()
     val sceneDownload = downloadsBySceneId[currentScene.id]
     var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCompletedDownloadSheet by remember { mutableStateOf(false) }
@@ -214,7 +216,10 @@ fun StashSceneDetailsScreen(
                 initialSnapshot.title.isNotBlank()
             val initialPhotosetDeferred = if (photosetResult == null && initialHasInfo) {
                 async {
-                    com.example.network.Vipercrape.extractPhotosetForScene(initialSnapshot)?.also { extracted ->
+                    com.example.network.Vipercrape.extractPhotosetForScene(
+                        scene = initialSnapshot,
+                        preferOriginalDirect = currentSettings.highQualityJavPhotoset
+                    )?.also { extracted ->
                         if (extracted.items.isNotEmpty()) {
                             photosetResult = extracted
                         }
@@ -229,7 +234,10 @@ fun StashSceneDetailsScreen(
             val needsRetry = photosetResult == null &&
                 (initialPhotosetDeferred == null || hasNewPhotosetSearchInputs(initialSnapshot, currentScene))
             if (needsRetry) {
-                val extracted = com.example.network.Vipercrape.extractPhotosetForScene(currentScene)
+                val extracted = com.example.network.Vipercrape.extractPhotosetForScene(
+                    scene = currentScene,
+                    preferOriginalDirect = currentSettings.highQualityJavPhotoset
+                )
                 if (extracted != null && extracted.items.isNotEmpty()) {
                     photosetResult = extracted
                 }
@@ -249,7 +257,10 @@ fun StashSceneDetailsScreen(
                 )
             val initialPhotosetDeferred = if (photosetResult == null && (initialHasJavInputs || initialHasWesternInputs)) {
                 async {
-                    com.example.network.Vipercrape.extractPhotosetForScene(initialSnapshot)?.also { extracted ->
+                    com.example.network.Vipercrape.extractPhotosetForScene(
+                        scene = initialSnapshot,
+                        preferOriginalDirect = currentSettings.highQualityJavPhotoset
+                    )?.also { extracted ->
                         if (extracted.items.isNotEmpty()) {
                             photosetResult = extracted
                         }
@@ -283,7 +294,10 @@ fun StashSceneDetailsScreen(
             val needsRetry = photosetResult == null &&
                 (initialPhotosetDeferred == null || hasNewPhotosetSearchInputs(initialSnapshot, currentScene))
             if (needsRetry) {
-                val extracted = com.example.network.Vipercrape.extractPhotosetForScene(currentScene)
+                val extracted = com.example.network.Vipercrape.extractPhotosetForScene(
+                    scene = currentScene,
+                    preferOriginalDirect = currentSettings.highQualityJavPhotoset
+                )
                 if (extracted != null && extracted.items.isNotEmpty()) {
                     photosetResult = extracted
                 }
@@ -569,73 +583,66 @@ fun StashSceneDetailsScreen(
     }
 
     if (showDownloadQualitySheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showDownloadQualitySheet = false },
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Select Download Quality",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Added to the sequential queue — Debrid links are extracted only when this download starts.",
-                    color = palette.textSecondary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                listOf("1080p" to "Full HD (1080p)", "4K" to "Ultra HD (4K)").forEach { (key, label) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.cardBg)
-                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                            .clickable {
-                                showDownloadQualitySheet = false
-                                viewModel.enqueueSceneDownload(currentScene, preferredQuality = key) { outcome ->
-                                    val msg = when (outcome) {
-                                        MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
-                                        MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
-                                        MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
-                                        MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            .defaultMinSize(minHeight = 52.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = label,
-                            color = palette.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(
-                            imageVector = appIcon(AppIconRole.DOWNLOAD),
-                            contentDescription = label,
-                            tint = accent,
-                            modifier = Modifier.size(20.dp)
-                        )
+        DownloadQualityPickerSheet(
+            sceneTitle = currentScene.title,
+            preparationState = downloadPreparationState,
+            onDismiss = {
+                showDownloadQualitySheet = false
+                viewModel.cancelDownloadPreparation()
+            },
+            onRetry = {
+                viewModel.prepareSceneDownloadOptions(currentScene)
+            },
+            onOpenStreamLinks = {
+                showDownloadQualitySheet = false
+                viewModel.cancelDownloadPreparation()
+                showStreamLinksSheet = true
+            },
+            onOpenSettings = {
+                showDownloadQualitySheet = false
+                viewModel.cancelDownloadPreparation()
+                viewModel.navigateTo(ScreenState.Settings)
+            },
+            onConfirmDownload = { selectedOption, allOptions ->
+                showDownloadQualitySheet = false
+                viewModel.cancelDownloadPreparation()
+                viewModel.enqueuePreparedDownload(
+                    scene = currentScene,
+                    selectedOption = selectedOption,
+                    allOptions = allOptions
+                ) { outcome ->
+                    val label = if (!selectedOption.isMagnet && !selectedOption.hosterName.isNullOrBlank()) {
+                        selectedOption.hosterName
+                    } else {
+                        selectedOption.qualityKey
                     }
+                    val msg = when (outcome) {
+                        MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
+                        MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
+                        MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                        MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onConfirmAlbumClips = { parentOption, selectedClips ->
+                showDownloadQualitySheet = false
+                viewModel.cancelDownloadPreparation()
+                viewModel.enqueueAlbumClipsDownload(
+                    scene = currentScene,
+                    parentOption = parentOption,
+                    selectedClips = selectedClips
+                ) { queuedCount, skippedCount ->
+                    val msg = when {
+                        queuedCount == 0 -> "Selected clips are already in Downloads"
+                        queuedCount == 1 && skippedCount == 0 -> "Queued 1 clip for sequential download"
+                        skippedCount > 0 -> "Queued $queuedCount clip(s) ($skippedCount already in Downloads)"
+                        else -> "Queued $queuedCount clips sequentially"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             }
-        }
+        )
     }
 
     if (showCompletedDownloadSheet && sceneDownload != null) {
@@ -800,9 +807,6 @@ fun StashSceneDetailsScreen(
                     val isDownloadActive = sceneDownload != null &&
                         com.example.data.local.entity.DownloadStatus.isPendingOrActive(sceneDownload.status)
                     val isDownloadCompleted = sceneDownload?.status == com.example.data.local.entity.DownloadStatus.COMPLETED
-                    val hasBothEmbeddedQualities =
-                        (embeddedStreams.urlHD.isNotBlank() || embeddedStreams.magnetHD.isNotBlank()) &&
-                            (embeddedStreams.url4K.isNotBlank() || embeddedStreams.magnet4K.isNotBlank())
 
                     IconButton(
                         onClick = {
@@ -814,19 +818,9 @@ fun StashSceneDetailsScreen(
                                 isDownloadActive -> {
                                     viewModel.navigateTo(ScreenState.Downloads)
                                 }
-                                hasBothEmbeddedQualities -> {
-                                    showDownloadQualitySheet = true
-                                }
                                 else -> {
-                                    viewModel.enqueueSceneDownload(currentScene) { outcome ->
-                                        val msg = when (outcome) {
-                                            MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Added to Downloads queue"
-                                            MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed in Downloads queue"
-                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
-                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
-                                        }
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    }
+                                    showDownloadQualitySheet = true
+                                    viewModel.prepareSceneDownloadOptions(currentScene)
                                 }
                             }
                         },
@@ -1301,10 +1295,7 @@ fun StashSceneDetailsScreen(
                 val isUpcomingScene = remember(currentScene.date) {
                     com.example.data.util.SceneReleasePolicy.isUpcomingScene(currentScene)
                 }
-                val formattedScheduledDate = remember(currentScene.date) {
-                    com.example.data.util.SceneReleasePolicy.formatReleaseDateLabel(currentScene.date)
-                }
-                if (dateText != null || formattedDuration != null) {
+                if (dateText != null || formattedDuration != null || isUpcomingScene) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
@@ -1313,61 +1304,54 @@ fun StashSceneDetailsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = dateText ?: "",
-                            color = if (isUpcomingScene) accent else palette.textSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = if (isUpcomingScene) FontWeight.SemiBold else FontWeight.Medium,
-                            modifier = Modifier.testTag("scene_details_date_text")
-                        )
-                        Text(
-                            text = formattedDuration ?: "",
-                            color = palette.textSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.testTag("scene_details_duration_text")
-                        )
-                    }
-                }
-
-                if (isUpcomingScene) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    val displayScheduledDate = formattedScheduledDate.ifBlank { dateText.orEmpty() }
-                    Surface(
-                        color = accent.copy(alpha = 0.08f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("scene_details_prerelease_banner")
-                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CALENDAR),
-                                contentDescription = "Pre-release scheduled date",
-                                tint = accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            if (!dateText.isNullOrBlank()) {
                                 Text(
-                                    text = "Pre-Release Scene",
-                                    color = palette.textPrimary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Scheduled for release on $displayScheduledDate. Torrents and streams may not be available yet, though search remains optional.",
-                                    color = palette.textSecondary,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp
+                                    text = dateText,
+                                    color = if (isUpcomingScene) accent else palette.textSecondary,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isUpcomingScene) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("scene_details_date_text")
                                 )
                             }
+                            if (isUpcomingScene) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = accent.copy(alpha = 0.14f),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        width = 0.8.dp,
+                                        color = accent.copy(alpha = 0.34f)
+                                    ),
+                                    modifier = Modifier.testTag("scene_details_prerelease_badge")
+                                ) {
+                                    Text(
+                                        text = "Pre-Release",
+                                        color = accent,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.2.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (!formattedDuration.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = formattedDuration,
+                                color = palette.textSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                modifier = Modifier.testTag("scene_details_duration_text")
+                            )
                         }
                     }
                 }
@@ -1439,7 +1423,7 @@ fun StashSceneDetailsScreen(
                         if (currentSettings.translateDescriptions) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .clickable(enabled = !isTranslatingStory) {
                                         if (isShowingTranslatedStory) {
@@ -1488,7 +1472,7 @@ fun StashSceneDetailsScreen(
                                             "Translate Description"
                                         },
                                         tint = if (isShowingTranslatedStory) palette.textPrimary else palette.textSecondary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                             }
@@ -1712,26 +1696,40 @@ fun StashSceneDetailsScreen(
                         ) {
                             itemsIndexed(
                                 items = previewThumbnails,
-                                key = { idx, item -> "${idx}_${item.thumbnailUrl}" }
+                                key = { idx, item -> "${idx}_${item.originalUrl.ifBlank { item.thumbnailUrl }}" }
                             ) { idx, item ->
-                                val thumbUrl = remember(item.thumbnailUrl) {
-                                    com.example.network.Vipercrape.getThumbnailUrl(item.thumbnailUrl)
+                                val isJavPhotosetItem = currentScene.isJavStash ||
+                                    com.example.network.StashDbApiService.isJavScene(currentScene) ||
+                                    item.originalUrl.contains("pics.dmm.co.jp", ignoreCase = true) ||
+                                    item.thumbnailUrl.contains("pics.dmm.co.jp", ignoreCase = true)
+                                val useDirectOriginal = currentSettings.highQualityJavPhotoset && isJavPhotosetItem
+                                val fallbackThumbUrl = remember(item.thumbnailUrl, item.originalUrl) {
+                                    com.example.network.Vipercrape.getThumbnailUrl(item.thumbnailUrl.ifBlank { item.originalUrl })
                                 }
-                                var isThumbLoaded by remember(thumbUrl) { mutableStateOf(false) }
+                                val displayUrl = remember(item.originalUrl, item.thumbnailUrl, useDirectOriginal) {
+                                    if (useDirectOriginal) {
+                                        com.example.network.Vipercrape.getOriginalUrl(item.originalUrl.ifBlank { item.thumbnailUrl })
+                                    } else {
+                                        fallbackThumbUrl
+                                    }
+                                }
+                                var isThumbLoaded by remember(displayUrl) { mutableStateOf(false) }
 
                                 PhotosetEditorialCard(
-                                    imageUrl = thumbUrl,
+                                    imageUrl = displayUrl,
                                     index = idx,
                                     contentDescription = "Photoset Thumbnail",
                                     isBetaTest = isBetaTest,
                                     isLoaded = isThumbLoaded,
+                                    highQuality = useDirectOriginal,
+                                    fallbackImageUrl = if (useDirectOriginal) fallbackThumbUrl else null,
                                     onImageSuccess = { state ->
                                         val drawable = state.result.drawable
                                         val w = drawable.intrinsicWidth
                                         val h = drawable.intrinsicHeight
                                         if (w > 0 && h > 0) {
                                             com.example.ui.components.PhotosetAspectRatioCache.put(
-                                                thumbUrl,
+                                                displayUrl,
                                                 (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.2f)
                                             )
                                         }

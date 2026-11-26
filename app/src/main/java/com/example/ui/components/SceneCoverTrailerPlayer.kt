@@ -681,3 +681,289 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
     }
 }
 
+/**
+ * Lightweight, always-muted inline trailer preview for Pornhub and xHamster catalogue cards
+ * triggered by a left-to-right horizontal swipe gesture.
+ * Automatically stops and purges the trailer from memory & disk cache upon completion,
+ * reverse swipe, scrolling, or disposal.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.CardSwipeMutedTrailerPreview(
+    scene: StashScene,
+    onStopAndPurge: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val accent = LocalAccentColor.current
+    val isBetaTest = LocalBetaTestPrivacy.current
+    val currentOnStopAndPurge by androidx.compose.runtime.rememberUpdatedState(onStopAndPurge)
+
+    var resolvedTrailer by remember(scene.id) {
+        mutableStateOf(StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}"))
+    }
+    var isExtracting by remember(scene.id) { mutableStateOf(resolvedTrailer == null) }
+    var triedHlsFallback by remember(scene.id) { mutableStateOf(false) }
+    var isFirstFrameRendered by remember(scene.id) { mutableStateOf(false) }
+    var playbackProgress by remember(scene.id) { mutableFloatStateOf(0f) }
+
+    var trailerPlayer by remember(scene.id) { mutableStateOf<ExoPlayer?>(null) }
+
+    fun releaseAndPurge() {
+        val player = trailerPlayer
+        trailerPlayer = null
+        if (player != null) {
+            try {
+                player.playWhenReady = false
+                player.stop()
+                player.clearVideoSurface()
+                player.release()
+            } catch (_: Exception) {}
+        }
+        StudioTrailerExtractor.purgeTrailerCacheForScene(
+            context = context,
+            scene = scene,
+            playedUrl = resolvedTrailer?.url
+        )
+    }
+
+    DisposableEffect(scene.id) {
+        onDispose {
+            releaseAndPurge()
+        }
+    }
+
+    LaunchedEffect(scene.id) {
+        val cached = StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}")
+        if (cached != null) {
+            resolvedTrailer = cached
+            isExtracting = false
+            return@LaunchedEffect
+        }
+        isExtracting = true
+        val extracted = StudioTrailerExtractor.extractTrailerForScene(
+            context = context,
+            scene = scene,
+            forceWebView = false
+        )
+        isExtracting = false
+        if (extracted != null) {
+            resolvedTrailer = extracted
+        } else {
+            releaseAndPurge()
+            currentOnStopAndPurge()
+        }
+    }
+
+    LaunchedEffect(resolvedTrailer?.url, resolvedTrailer?.format) {
+        val active = resolvedTrailer ?: return@LaunchedEffect
+        isFirstFrameRendered = false
+        playbackProgress = 0f
+        try {
+            val player = trailerPlayer ?: run {
+                val loadControl = DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(1_000, 12_000, 200, 400)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+                val renderersFactory = DefaultRenderersFactory(context.applicationContext)
+                    .setEnableDecoderFallback(true)
+                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                val audioAttributes = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build()
+                ExoPlayer.Builder(context.applicationContext, renderersFactory)
+                    .setLoadControl(loadControl)
+                    .setAudioAttributes(audioAttributes, false)
+                    .build().apply {
+                        repeatMode = Player.REPEAT_MODE_OFF
+                        volume = 0f // Strictly muted at all times for quick preview
+                    }.also { created ->
+                        trailerPlayer = created
+                    }
+            }
+            val mediaSource = PlayerFactory.buildMediaSource(
+                context = context,
+                rawUrl = active.url,
+                headers = active.headers,
+                formatHint = active.format
+            )
+            player.volume = 0f
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.playWhenReady = true
+            player.setMediaSource(mediaSource)
+            player.prepare()
+            player.play()
+        } catch (_: Exception) {
+            releaseAndPurge()
+            currentOnStopAndPurge()
+        }
+    }
+
+    LaunchedEffect(trailerPlayer, isFirstFrameRendered) {
+        val player = trailerPlayer ?: return@LaunchedEffect
+        while (true) {
+            val dur = player.duration
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            if (dur > 0L && dur != C.TIME_UNSET) {
+                playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            }
+            delay(45L)
+        }
+    }
+
+    DisposableEffect(trailerPlayer, resolvedTrailer?.url, resolvedTrailer?.format) {
+        val player = trailerPlayer
+        if (player == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    isFirstFrameRendered = true
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0 && player.isPlaying) {
+                        isFirstFrameRendered = true
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY && player.isPlaying) {
+                        isFirstFrameRendered = true
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        releaseAndPurge()
+                        currentOnStopAndPurge()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val active = resolvedTrailer
+                    val isHttpStatusError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                        error.cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                    if (active != null && active.format != "HLS" && !triedHlsFallback && !isHttpStatusError) {
+                        triedHlsFallback = true
+                        resolvedTrailer = active.copy(format = "HLS")
+                    } else {
+                        releaseAndPurge()
+                        currentOnStopAndPurge()
+                    }
+                }
+            }
+            player.addListener(listener)
+            onDispose {
+                player.removeListener(listener)
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                releaseAndPurge()
+                currentOnStopAndPurge()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val activePlayer = trailerPlayer
+    val isShowing = resolvedTrailer != null && activePlayer != null && isFirstFrameRendered
+    val videoAlpha by animateFloatAsState(
+        targetValue = if (isShowing) 1f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "card_swipe_trailer_alpha"
+    )
+
+    if (resolvedTrailer != null && activePlayer != null) {
+        var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+        DisposableEffect(activePlayer) {
+            onDispose {
+                playerViewRef?.player = null
+                activePlayer.clearVideoSurface()
+            }
+        }
+
+        AndroidView(
+            factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(
+                    R.layout.view_trailer_texture_player,
+                    null,
+                    false
+                ) as PlayerView).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    setKeepContentOnPlayerReset(false)
+                    clipChildren = true
+                    clipToPadding = true
+                    clipToOutline = true
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    player = activePlayer
+                    playerViewRef = this
+                }
+            },
+            update = { view ->
+                playerViewRef = view
+                if (view.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                }
+                if (view.player !== activePlayer) {
+                    view.player = activePlayer
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .alpha(videoAlpha)
+                .privacyImageBlur(isBetaTest)
+                .testTag("card_swipe_trailer_player_${scene.id}")
+        )
+    }
+
+    if (isExtracting || (resolvedTrailer != null && !isFirstFrameRendered)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .testTag("card_swipe_trailer_loading_${scene.id}"),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                color = accent,
+                strokeWidth = 1.8.dp
+            )
+        }
+    }
+
+    if (isShowing) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(2.2.dp)
+                .background(Color.White.copy(alpha = 0.24f))
+                .testTag("card_swipe_trailer_progress_${scene.id}")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(playbackProgress.coerceIn(0f, 1f))
+                    .background(accent)
+            )
+        }
+    }
+}
+
+

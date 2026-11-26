@@ -18,9 +18,29 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
     private val tag = "RealDebridProvider"
     private val baseUrl = "https://api.real-debrid.com/rest/1.0"
 
+    data class RdAccountStatus(
+        val isReachable: Boolean,
+        val isAuthorized: Boolean,
+        val isPremium: Boolean,
+        val username: String = "",
+        val accountType: String = "",
+        val premiumDaysLeft: Int = 0,
+        val httpCode: Int = 0,
+        val errorMessage: String = ""
+    )
+
     companion object {
         private val cacheCheckResults = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, CacheState>>()
         private const val CACHE_STATE_TTL_MS = 5 * 60 * 1000L // 5 minutes verified cache state
+
+        fun sanitizeApiKey(raw: String): String {
+            val trimmed = raw.trim().replace("\r", "").replace("\n", "").trim()
+            return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+                trimmed.substring(7).trim()
+            } else {
+                trimmed
+            }
+        }
 
         fun clearCache() {
             cacheCheckResults.clear()
@@ -29,6 +49,73 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
         fun invalidateHash(hash: String?) {
             if (!hash.isNullOrBlank()) {
                 cacheCheckResults.remove(hash.lowercase().trim())
+            }
+        }
+
+        fun markHashCached(hash: String?) {
+            if (!hash.isNullOrBlank()) {
+                cacheCheckResults[hash.lowercase().trim()] = Pair(System.currentTimeMillis(), CacheState.CACHED)
+            }
+        }
+
+        /**
+         * Lightweight read-only GET /user check to verify token validity and active Premium status.
+         * Never adds or modifies torrents on the user's account.
+         */
+        suspend fun inspectAccountStatus(rawKey: String): RdAccountStatus = withContext(Dispatchers.IO) {
+            val key = sanitizeApiKey(rawKey)
+            if (key.isEmpty()) {
+                return@withContext RdAccountStatus(
+                    isReachable = false,
+                    isAuthorized = false,
+                    isPremium = false,
+                    errorMessage = "Real-Debrid API key is empty."
+                )
+            }
+            try {
+                val req = Request.Builder()
+                    .url("https://api.real-debrid.com/rest/1.0/user")
+                    .header("Authorization", "Bearer $key")
+                    .build()
+                val resp = NetworkClient.apiClient.newCall(req).await()
+                val body = resp.body?.string().orEmpty()
+                val code = resp.code
+                resp.close()
+
+                val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+                if (code in 200..299 && body.isNotEmpty()) {
+                    val username = json.optString("username", "")
+                    val type = json.optString("type", "").lowercase(Locale.US)
+                    val premiumSeconds = json.optLong("premium", 0L)
+                    val daysLeft = (premiumSeconds / 86_400L).toInt().coerceAtLeast(0)
+                    val isPrem = type == "premium" && premiumSeconds > 0L
+                    return@withContext RdAccountStatus(
+                        isReachable = true,
+                        isAuthorized = true,
+                        isPremium = isPrem,
+                        username = username,
+                        accountType = type.ifBlank { if (isPrem) "premium" else "free" },
+                        premiumDaysLeft = daysLeft,
+                        httpCode = code
+                    )
+                }
+
+                val errMsg = json.optString("error", "HTTP $code")
+                return@withContext RdAccountStatus(
+                    isReachable = true,
+                    isAuthorized = false,
+                    isPremium = false,
+                    httpCode = code,
+                    errorMessage = errMsg
+                )
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                return@withContext RdAccountStatus(
+                    isReachable = false,
+                    isAuthorized = false,
+                    isPremium = false,
+                    errorMessage = e.message ?: "Network error"
+                )
             }
         }
 
@@ -44,7 +131,7 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
         }
     }
 
-    override fun isConfigured(): Boolean = apiKeyProvider().trim().isNotEmpty()
+    override fun isConfigured(): Boolean = sanitizeApiKey(apiKeyProvider()).isNotEmpty()
 
     override suspend fun checkCache(hash: String): CacheState {
         val key = apiKeyProvider().trim()
@@ -76,13 +163,57 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
         }
     }
 
+    private suspend fun buildFriendlyRdErrorMessage(
+        statusCode: Int,
+        errorCode: Int,
+        rawError: String,
+        apiKey: String
+    ): String {
+        val lower = rawError.lowercase(Locale.US)
+        return when {
+            errorCode == 8 || lower.contains("bad_token") || statusCode == 401 ->
+                "Real-Debrid API token is invalid or expired. Generate a fresh token at real-debrid.com/apitoken and update Settings."
+
+            errorCode == 20 || lower.contains("not_premium") || lower.contains("premium_needed") ->
+                "Real-Debrid Premium subscription is required for downloads. Check your account or update your API token in Settings."
+
+            errorCode == 9 || lower.contains("permission_denied") -> {
+                val acct = inspectAccountStatus(apiKey)
+                when {
+                    acct.isReachable && acct.isAuthorized && !acct.isPremium -> {
+                        val userHint = acct.username.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                        "Real-Debrid Premium expired or Free account$userHint. Renew Premium or enter your own API token in Settings."
+                    }
+                    acct.isReachable && !acct.isAuthorized ->
+                        "Real-Debrid rejected your API token (${acct.errorMessage}). Refresh your token at real-debrid.com/apitoken."
+                    else ->
+                        "Real-Debrid permission_denied (code 9): account restricted, VPN/datacenter IP blocked, or API token needs refresh in Settings."
+                }
+            }
+
+            errorCode == 22 || lower.contains("ip_not_allowed") ->
+                "Real-Debrid blocked this IP/VPN (ip_not_allowed). Disable VPN or switch network."
+
+            errorCode == 21 || lower.contains("active_downloads") ->
+                "Real-Debrid active torrent limit reached. Clear old torrents on your Real-Debrid account."
+
+            errorCode == 35 || lower.contains("infringing") ->
+                "Real-Debrid blocked this file (infringing_file)."
+
+            statusCode == 429 || errorCode == 34 || lower.contains("too_many_requests") ->
+                "Real-Debrid rate limit reached (HTTP 429). Please wait a moment and retry."
+
+            else -> "Real-Debrid error: ${rawError.ifEmpty { "HTTP $statusCode" }}"
+        }
+    }
+
     override suspend fun resolveStream(
         magnetOrQuery: String,
         episodeHint: String?,
         allowUncachedDownload: Boolean,
         onProgressUpdate: ((String) -> Unit)?
     ): DebridResult = withContext(Dispatchers.IO) {
-        val key = apiKeyProvider().trim()
+        val key = sanitizeApiKey(apiKeyProvider())
         if (key.isEmpty()) {
             return@withContext DebridResult.Error(
                 type = DebridErrorType.InvalidKey,
@@ -100,10 +231,13 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
             return@withContext unrestrictLink(trimmed, key, null)
         }
 
+        // Wait for any in-flight cache probe cleanup on this hash so we never grab a torrent mid-DELETE
+        DebridCacheProber.awaitPendingCleanup(infoHash!!)
+
         val canonicalMagnet = if (trimmed.startsWith("magnet:", ignoreCase = true)) {
             trimmed
         } else {
-            MagnetParser.toCanonicalMagnet(infoHash!!)
+            MagnetParser.toCanonicalMagnet(infoHash)
         }
         var addedTorrentId: String? = null
         var isExisting = false
@@ -113,7 +247,7 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
             Log.d(tag, "[REAL-DEBRID] Resolving infoHash: ${MagnetParser.redact(infoHash)} (allowUncachedDownload=$allowUncachedDownload)")
 
             // Pre-check if torrent is already downloaded, waiting selection, or actively downloading in account
-            val existingId = findExistingTorrentId(infoHash!!, key, allowDownloading = allowUncachedDownload)
+            val existingId = findExistingTorrentId(infoHash, key, allowDownloading = allowUncachedDownload)
             if (!existingId.isNullOrEmpty()) {
                 addedTorrentId = existingId
                 isExisting = true
@@ -140,9 +274,15 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
                 if (addCode !in 200..299 || errorMsg.isNotEmpty()) {
                     val errType = classifyRdError(addCode, errorCode, errorMsg.ifEmpty { addStr })
                     if (errType != DebridErrorType.Unknown || addCode in listOf(401, 403, 429, 451)) {
+                        val friendlyMsg = buildFriendlyRdErrorMessage(
+                            statusCode = addCode,
+                            errorCode = errorCode,
+                            rawError = errorMsg.ifEmpty { "HTTP $addCode" },
+                            apiKey = key
+                        )
                         return DebridResult.Error(
                             type = errType,
-                            message = "Real-Debrid error: ${errorMsg.ifEmpty { "HTTP $addCode" }}",
+                            message = friendlyMsg,
                             statusCode = addCode,
                             providerName = name
                         )
@@ -157,9 +297,15 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
                         addedTorrentId = fallbackId
                         isExisting = true
                     } else {
+                        val friendlyMsg = buildFriendlyRdErrorMessage(
+                            statusCode = addCode,
+                            errorCode = errorCode,
+                            rawError = errorMsg.ifEmpty { addStr },
+                            apiKey = key
+                        )
                         return DebridResult.Error(
                             type = classifyRdError(addCode, errorCode, errorMsg),
-                            message = "Real-Debrid failed to add torrent: ${errorMsg.ifEmpty { addStr }}",
+                            message = friendlyMsg,
                             statusCode = addCode,
                             providerName = name
                         )
@@ -551,9 +697,15 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
             val errMsg = errJson.optString("error", errJson.optString("message", bodyStr))
             val errCode = errJson.optInt("error_code", -1)
             val errType = classifyRdError(code, errCode, errMsg)
+            val friendlyMsg = buildFriendlyRdErrorMessage(
+                statusCode = code,
+                errorCode = errCode,
+                rawError = errMsg,
+                apiKey = key
+            )
             return DebridResult.Error(
                 type = errType,
-                message = "Real-Debrid unrestrict failed: $errMsg",
+                message = friendlyMsg,
                 statusCode = code,
                 providerName = name
             )

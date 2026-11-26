@@ -121,6 +121,38 @@ object PornhubScraper {
     const val CUSTOM_CATALOGUE_ID_PREFIX = "PORNHUB_MODEL:"
     const val ACTOR_PROFILE_ID_PREFIX = "ph_profile:"
 
+    private const val MAX_REMEMBERED_PREVIEWS = 600
+    private val rememberedPreviewByViewKey = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun rememberPreviewUrl(viewKey: String?, previewUrl: String?) {
+        val cleanKey = viewKey?.trim()?.removePrefix("ph_")?.removePrefix("PH_")?.lowercase().orEmpty()
+        val rawUrl = previewUrl?.replace("\\/", "/")?.trim().orEmpty()
+        val cleanUrl = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
+        if (cleanKey.isBlank() ||
+            cleanUrl.isBlank() ||
+            (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true)) ||
+            cleanUrl.contains("view_video.php", ignoreCase = true) ||
+            VideoResolvers.isPornhubStreamUrlExpired(cleanUrl)
+        ) {
+            return
+        }
+        if (rememberedPreviewByViewKey.size >= MAX_REMEMBERED_PREVIEWS && !rememberedPreviewByViewKey.containsKey(cleanKey)) {
+            rememberedPreviewByViewKey.keys.firstOrNull()?.let { rememberedPreviewByViewKey.remove(it) }
+        }
+        rememberedPreviewByViewKey[cleanKey] = cleanUrl
+    }
+
+    fun getRememberedPreviewUrl(viewKey: String?): String? {
+        val cleanKey = viewKey?.trim()?.removePrefix("ph_")?.removePrefix("PH_")?.lowercase().orEmpty()
+        if (cleanKey.isBlank()) return null
+        val cached = rememberedPreviewByViewKey[cleanKey] ?: return null
+        if (VideoResolvers.isPornhubStreamUrlExpired(cached)) {
+            rememberedPreviewByViewKey.remove(cleanKey)
+            return null
+        }
+        return cached
+    }
+
     fun buildActorProfilePerformerId(profileUrl: String): String {
         val cleanUrl = profileUrl.trim().substringBefore('?').trimEnd('/')
         return "$ACTOR_PROFILE_ID_PREFIX$cleanUrl"
@@ -1766,20 +1798,50 @@ object PornhubScraper {
             else -> (mediumResCandidates + highResCandidates).firstOrNull { it != primaryCover }
         }
 
+        fun findScopedMediabookAttr(attrName: String): String? {
+            for (node in el.select("[$attrName]")) {
+                val rawVal = node.attr(attrName).trim()
+                if (rawVal.isBlank()) continue
+                val ownerVkey = generateSequence(node) { if (it == el) null else it.parent() }
+                    .mapNotNull { anc ->
+                        anc.attr("data-video-vkey").trim()
+                            .ifEmpty { anc.attr("_vkey").trim() }
+                            .ifEmpty { anc.attr("vkey").trim() }
+                            .ifEmpty {
+                                if (anc.tagName().equals("a", ignoreCase = true)) {
+                                    extractViewKey(anc.attr("href")).orEmpty()
+                                } else ""
+                            }
+                            .takeIf { it.isNotEmpty() }
+                    }
+                    .firstOrNull()
+                if (ownerVkey == null || ownerVkey.equals(vkey, ignoreCase = true)) {
+                    return rawVal
+                }
+            }
+            return null
+        }
+
         val previewVideoUrl = listOfNotNull(
-            el.selectFirst("[data-mediabook]")?.attr("data-mediabook"),
-            el.selectFirst(".phimage [data-mediabook]")?.attr("data-mediabook"),
-            el.selectFirst("a.linkVideoThumb[data-mediabook]")?.attr("data-mediabook"),
             imgEl?.attr("data-mediabook"),
             linkEl.attr("data-mediabook"),
             el.attr("data-mediabook"),
-            el.selectFirst("img[data-mediabook]")?.attr("data-mediabook"),
-            el.selectFirst("[data-preview]")?.attr("data-preview"),
+            findScopedMediabookAttr("data-mediabook"),
+            findScopedMediabookAttr("data-mediabook-src"),
             imgEl?.attr("data-preview"),
             imgEl?.attr("data-trailer"),
-            imgEl?.attr("data-video-preview")
-        ).map { it.trim() }
-            .firstOrNull { it.isNotBlank() && (it.startsWith("http://") || it.startsWith("https://")) }
+            imgEl?.attr("data-video-preview"),
+            findScopedMediabookAttr("data-preview")
+        ).map { raw ->
+            val trimmed = raw.replace("\\/", "/").trim()
+            if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+        }.firstOrNull {
+            it.isNotBlank() &&
+                (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                !it.contains("view_video.php", ignoreCase = true)
+        }
+
+        rememberPreviewUrl(vkey, previewVideoUrl)
 
         val duration = el.selectFirst("var.duration, .marker-overlays var.duration, span.duration")
             ?.text()

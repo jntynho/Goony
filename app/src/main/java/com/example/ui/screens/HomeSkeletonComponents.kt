@@ -245,13 +245,6 @@ fun AdvancedCatalogLinkCardSkeleton(
             else -> 80.dp
         }
     }
-    val badgeOverlayTint = remember(palette.bg, palette.textPrimary, isLight) {
-        if (isLight) {
-            Color.Black.copy(alpha = 0.08f)
-        } else {
-            palette.bg.copy(alpha = 0.42f)
-        }
-    }
     val borderColor = remember(palette.border, isLight) {
         palette.border.copy(alpha = if (isLight) 0.42f else 0.24f)
     }
@@ -265,30 +258,7 @@ fun AdvancedCatalogLinkCardSkeleton(
                 .background(palette.cardBg)
                 .background(effectiveShimmerBrush)
                 .border(width = 0.75.dp, color = borderColor, shape = cardShape)
-        ) {
-            if (showStudioBadgeHint) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .width(if (isJavStash) 44.dp else 52.dp)
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(badgeOverlayTint)
-                )
-            }
-            if (showDurationHint) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .width(36.dp)
-                        .height(15.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(badgeOverlayTint)
-                )
-            }
-        }
+        )
 
         Spacer(modifier = Modifier.height(7.dp))
 
