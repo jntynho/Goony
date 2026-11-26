@@ -2,6 +2,10 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
@@ -1615,6 +1619,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        stopHomeNetworkRecoveryObserver()
         if (sharedPlayerDelegate.isInitialized()) {
             sharedPlayerManager.release()
         }
@@ -9661,6 +9666,195 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun retrySavedActorCatalog(actor: ActorEntity) {
+        if (_loadingCatalogIds.value.contains(actor.name)) return
+        loadScenesForSavedActor(actor)
+    }
+
+    fun retrySavedStudioCatalog(studio: StudioEntity) {
+        if (_loadingCatalogIds.value.contains(studio.name)) return
+        loadScenesForSavedStudio(studio)
+    }
+
+    private var homeNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var homeNetworkRecoveryJob: Job? = null
+    @Volatile
+    private var wasNetworkUnavailableForHome: Boolean = false
+
+    private fun isNetworkValidatedOnline(cm: ConnectivityManager): Boolean {
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun hasAnyEmptyOrFailedHomeCatalog(): Boolean {
+        val disabled = settings.value.disabledCatalogIds.toSet()
+        if (!disabled.contains("STASHDB_TRENDING") && _rawHomeStashScenes.value.isEmpty() && !_isHomeStashLoading.value) {
+            return true
+        }
+        if (!disabled.contains("JAVSTASH_TRENDING") && _rawHomeJavStashScenes.value.isEmpty() && !_isHomeJavStashLoading.value) {
+            return true
+        }
+        if (!disabled.contains("SEXMEX_LATEST") && _rawHomeSexMexScenes.value.isEmpty() && !_isHomeSexMexLoading.value) {
+            return true
+        }
+        if (_customPornhubCatalogues.value.any { cat ->
+                !disabled.contains(cat.id) &&
+                    _customPornhubCatalogScenes.value[cat.id].isNullOrEmpty() &&
+                    !_loadingCatalogIds.value.contains(cat.id)
+            }
+        ) {
+            return true
+        }
+        if (_customXhamsterCatalogues.value.any { cat ->
+                !disabled.contains(cat.id) &&
+                    _customXhamsterCatalogScenes.value[cat.id].isNullOrEmpty() &&
+                    !_loadingCatalogIds.value.contains(cat.id)
+            }
+        ) {
+            return true
+        }
+        return _homeStashError.value != null ||
+            _homeJavStashError.value != null ||
+            _homeSexMexError.value != null ||
+            _customPornhubCatalogErrors.value.isNotEmpty() ||
+            _customXhamsterCatalogErrors.value.isNotEmpty()
+    }
+
+    private fun scheduleHomeCatalogRecoveryOnReconnect() {
+        homeNetworkRecoveryJob?.cancel()
+        homeNetworkRecoveryJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(850L)
+            retryFailedHomeCatalogs()
+        }
+    }
+
+    private fun startHomeNetworkRecoveryObserver() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        wasNetworkUnavailableForHome = !isNetworkValidatedOnline(cm)
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                val validated = caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (validated && (wasNetworkUnavailableForHome || hasAnyEmptyOrFailedHomeCatalog())) {
+                    wasNetworkUnavailableForHome = false
+                    scheduleHomeCatalogRecoveryOnReconnect()
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (validated) {
+                    if (wasNetworkUnavailableForHome || (hasInitializedHomeCatalog && hasAnyEmptyOrFailedHomeCatalog())) {
+                        wasNetworkUnavailableForHome = false
+                        scheduleHomeCatalogRecoveryOnReconnect()
+                    }
+                } else {
+                    wasNetworkUnavailableForHome = true
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (!isNetworkValidatedOnline(cm)) {
+                    wasNetworkUnavailableForHome = true
+                }
+            }
+
+            override fun onUnavailable() {
+                wasNetworkUnavailableForHome = true
+            }
+        }
+
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            homeNetworkCallback = callback
+        }
+    }
+
+    private fun stopHomeNetworkRecoveryObserver() {
+        homeNetworkRecoveryJob?.cancel()
+        homeNetworkRecoveryJob = null
+        val cb = homeNetworkCallback ?: return
+        homeNetworkCallback = null
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        }
+    }
+
+    fun retryFailedHomeCatalogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val disabled = settings.value.disabledCatalogIds.toSet()
+
+            if (!disabled.contains("STASHDB_TRENDING") &&
+                _rawHomeStashScenes.value.isEmpty() &&
+                !_isHomeStashLoading.value
+            ) {
+                refreshHomeStashSection(force = true)
+            }
+            if (!disabled.contains("JAVSTASH_TRENDING") &&
+                _rawHomeJavStashScenes.value.isEmpty() &&
+                !_isHomeJavStashLoading.value
+            ) {
+                refreshHomeJavStashSection(force = true)
+            }
+            if (!disabled.contains("SEXMEX_LATEST") &&
+                _rawHomeSexMexScenes.value.isEmpty() &&
+                !_isHomeSexMexLoading.value
+            ) {
+                refreshHomeSexMexSection(force = true)
+            }
+
+            val actors = repository.allActors.first()
+            actors.forEach { actor ->
+                if (!disabled.contains("ACTOR:${actor.name}") &&
+                    _savedActorCatalogs.value[actor.name].isNullOrEmpty() &&
+                    !_loadingCatalogIds.value.contains(actor.name)
+                ) {
+                    loadScenesForSavedActor(actor)
+                }
+            }
+
+            val studios = repository.allStudios.first()
+            studios.forEach { studio ->
+                if (!disabled.contains("STUDIO:${studio.name}") &&
+                    _savedStudioCatalogs.value[studio.name].isNullOrEmpty() &&
+                    !_loadingCatalogIds.value.contains(studio.name)
+                ) {
+                    loadScenesForSavedStudio(studio)
+                }
+            }
+
+            _customPornhubCatalogues.value.forEach { phCat ->
+                if (!disabled.contains(phCat.id) &&
+                    _customPornhubCatalogScenes.value[phCat.id].isNullOrEmpty() &&
+                    !_loadingCatalogIds.value.contains(phCat.id)
+                ) {
+                    loadScenesForCustomPornhubCatalogue(phCat, forceRefresh = true)
+                }
+            }
+
+            _customXhamsterCatalogues.value.forEach { xhCat ->
+                if (!disabled.contains(xhCat.id) &&
+                    _customXhamsterCatalogScenes.value[xhCat.id].isNullOrEmpty() &&
+                    !_loadingCatalogIds.value.contains(xhCat.id)
+                ) {
+                    loadScenesForCustomXhamsterCatalogue(xhCat, forceRefresh = true)
+                }
+            }
+        }
+    }
+
     fun syncSavedCatalogsOnStartup(forceCheckAll: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             val actors = repository.allActors.first()
@@ -11478,6 +11672,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSupabaseSyncPrefs()
         loadAutoLocalBackupState()
         startPeriodicNotificationMonitor()
+        startHomeNetworkRecoveryObserver()
         viewModelScope.launch {
             combine(
                 combine(

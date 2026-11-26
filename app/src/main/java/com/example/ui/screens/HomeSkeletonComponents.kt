@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import com.example.network.StashDbApiService
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
 import com.example.ui.util.HomeSkeletonCatalogSlot
 
 /**
@@ -302,6 +306,157 @@ fun AdvancedCatalogLinkCardSkeleton(
                     .clip(RoundedCornerShape(4.dp))
                     .background(palette.cardBg)
                     .background(effectiveShimmerBrush)
+            )
+        }
+    }
+}
+
+/**
+ * Calm offline/failure placeholder card preserving pixel-exact catalogue geometry:
+ * - Identical JAV (545:366) vs Widescreen (16:9) cover aspect ratio and width
+ * - Centered circular Info icon from the active Iconsax style with zero raw error text
+ * - Static (non-animated) bottom metadata skeleton bars preserving exact vertical height
+ * - Tappable with ripple feedback to immediately retry reloading the parent catalogue
+ */
+@Composable
+fun FailedCatalogPlaceholderCard(
+    catalogTitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isJavStash: Boolean = false,
+    cardIndex: Int = 0
+) {
+    val palette = LocalVaultPalette.current
+    val isLight = palette.name.equals("light", ignoreCase = true)
+    val density = LocalDensity.current
+    val cardAspectRatio = if (isJavStash) {
+        StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO
+    } else {
+        16f / 9f
+    }
+    val cardShape = remember { RoundedCornerShape(10.dp) }
+    val titleRowHeightDp = remember(density) {
+        maxOf(19.dp, with(density) { 19.sp.toDp() })
+    }
+    val metaRowHeightDp = remember(density) {
+        maxOf(16.dp, with(density) { 16.sp.toDp() })
+    }
+
+    val titleWidthFraction = remember(isJavStash, cardIndex) {
+        if (isJavStash) {
+            when (cardIndex % 4) {
+                0 -> 0.44f
+                1 -> 0.38f
+                2 -> 0.48f
+                else -> 0.41f
+            }
+        } else {
+            when (cardIndex % 4) {
+                0 -> 0.82f
+                1 -> 0.72f
+                2 -> 0.86f
+                else -> 0.76f
+            }
+        }
+    }
+    val actorWidthDp = remember(cardIndex) {
+        when (cardIndex % 4) {
+            0 -> 88.dp
+            1 -> 74.dp
+            2 -> 94.dp
+            else -> 80.dp
+        }
+    }
+    val borderColor = remember(palette.border, isLight) {
+        palette.border.copy(alpha = if (isLight) 0.42f else 0.24f)
+    }
+    val staticFillColor = remember(palette.skeletonBg, isLight) {
+        palette.skeletonBg.copy(alpha = if (isLight) 0.50f else 0.36f)
+    }
+    val iconBadgeBg = remember(palette.textPrimary, isLight) {
+        palette.textPrimary.copy(alpha = if (isLight) 0.06f else 0.08f)
+    }
+    val iconBadgeBorder = remember(palette.border, isLight) {
+        palette.border.copy(alpha = if (isLight) 0.50f else 0.30f)
+    }
+    val iconTint = remember(palette.textSecondary, isLight) {
+        palette.textSecondary.copy(alpha = if (isLight) 0.74f else 0.68f)
+    }
+
+    Column(
+        modifier = modifier
+            .clip(cardShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(cardAspectRatio)
+                .clip(cardShape)
+                .background(palette.cardBg)
+                .background(staticFillColor)
+                .border(width = 0.75.dp, color = borderColor, shape = cardShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(iconBadgeBg)
+                    .border(width = 0.75.dp, color = iconBadgeBorder, shape = CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = appIcon(AppIconRole.INFO),
+                    contentDescription = "Reload $catalogTitle",
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(7.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(titleRowHeightDp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(titleWidthFraction)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.cardBg)
+                    .background(staticFillColor)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metaRowHeightDp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(actorWidthDp)
+                    .height(11.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.cardBg)
+                    .background(staticFillColor)
+            )
+            Box(
+                modifier = Modifier
+                    .width(50.dp)
+                    .height(11.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.cardBg)
+                    .background(staticFillColor)
             )
         }
     }

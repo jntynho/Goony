@@ -78,7 +78,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -96,13 +95,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.data.local.entity.DownloadEntity
 import com.example.data.local.entity.DownloadSourceType
 import com.example.data.local.entity.DownloadStatus
+import com.example.data.local.entity.defaultStudioLogoConfigFor
+import com.example.data.local.entity.normalizeStudioConfigKey
 import com.example.data.local.entity.toStashScene
 import com.example.downloads.DownloadStorage
 import com.example.network.HosterSourceInspector
+import com.example.network.PornhubScraper
 import com.example.network.StashDbApiService
+import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
@@ -120,8 +124,6 @@ import java.io.File
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.cos
-import kotlin.math.sin
 
 enum class DownloadSortOption(
     val displayName: String,
@@ -1073,7 +1075,7 @@ private fun DownloadSceneRowCard(
 ) {
     val context = LocalContext.current
     val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
+    val landscapeLogoState = LocalLandscapeLogoState.current
 
     val isJav = item.isJavStash
     val coverAspectRatio = if (isJav) {
@@ -1081,12 +1083,17 @@ private fun DownloadSceneRowCard(
     } else {
         16f / 9f
     }
-    // Exact cover card dimensions & height lock so right-hand elements never exceed cover bounds
-    val thumbnailWidth = if (isJav) 130.dp else 138.dp
+    // Unified cover width so JAVStash and 16:9 cards align identically along the left column,
+    // while each preserves its authentic cover aspect ratio (545:366 for JAVStash vs 16:9).
+    val thumbnailWidth = 138.dp
     val thumbnailHeight = if (isJav) {
         thumbnailWidth * (366f / 545f)
     } else {
         thumbnailWidth * (9f / 16f)
+    }
+
+    val parsedScene = remember(item.id, item.sceneJson) {
+        runCatching { item.toStashScene() }.getOrNull()
     }
 
     val displayTitle = remember(item.id, item.isJavStash, item.javCode, item.title) {
@@ -1109,11 +1116,89 @@ private fun DownloadSceneRowCard(
         DownloadsFilterEngine.resolveStrictCoverQualityBadge(item)
     }
 
+    // Studio Logo on Landscape resolution (honors exact per-studio position, scale, and shadow settings)
+    val rawStudioName = remember(
+        parsedScene?.studioName,
+        parsedScene?.parentStudioName,
+        parsedScene?.studioId,
+        item.studioName,
+        item.sceneId
+    ) {
+        parsedScene?.studioName?.trim().orEmpty()
+            .ifEmpty { item.studioName?.trim().orEmpty() }
+            .ifEmpty { parsedScene?.parentStudioName?.trim().orEmpty() }
+            .ifEmpty {
+                if (parsedScene?.studioId.equals("sexmex", ignoreCase = true) ||
+                    item.sceneId.contains("sexmex", ignoreCase = true)
+                ) {
+                    "SexMex"
+                } else {
+                    ""
+                }
+            }
+    }
+    val parentStudioName = parsedScene?.parentStudioName?.trim().orEmpty()
+    val studioId = parsedScene?.studioId?.trim().orEmpty()
+    val studioKey = remember(rawStudioName) {
+        normalizeStudioConfigKey(rawStudioName)
+    }
+    val parentKey = remember(parentStudioName) {
+        normalizeStudioConfigKey(parentStudioName)
+    }
+    val isParentCustomized = remember(landscapeLogoState.configs, studioKey, parentKey) {
+        !landscapeLogoState.configs.containsKey(studioKey) &&
+            parentKey.isNotEmpty() &&
+            landscapeLogoState.configs.containsKey(parentKey)
+    }
+    val logoConfig = remember(landscapeLogoState.configs, studioKey, parentKey) {
+        landscapeLogoState.configs[studioKey]
+            ?: landscapeLogoState.configs[parentKey]
+            ?: defaultStudioLogoConfigFor(studioKey)
+    }
+    val immediateLogoUrl = remember(
+        parsedScene?.studioLogo,
+        studioId,
+        landscapeLogoState.studioLogosByName,
+        studioKey,
+        parentKey,
+        rawStudioName,
+        parentStudioName,
+        isParentCustomized
+    ) {
+        val isPornhubCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+            studioId.equals("pornhub", ignoreCase = true)
+        val isXhamsterCard = rawStudioName.equals("xHamster", ignoreCase = true) ||
+            studioId.equals("xhamster", ignoreCase = true)
+        val directFallbackLogo = when {
+            isPornhubCard -> PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+            isXhamsterCard -> XhamsterCatalogScraper.XHAMSTER_LOGO_URL
+            else -> null
+        }
+        val sceneStudioLogo = parsedScene?.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
+        if (isParentCustomized) {
+            landscapeLogoState.studioLogosByName[parentKey]
+                ?: StashDbApiService.getCachedStudioLogo(parentStudioName)
+                ?: sceneStudioLogo
+                ?: landscapeLogoState.studioLogosByName[studioKey]
+                ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
+                ?: directFallbackLogo
+        } else {
+            sceneStudioLogo
+                ?: landscapeLogoState.studioLogosByName[studioKey]
+                ?: landscapeLogoState.studioLogosByName[parentKey]
+                ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
+                ?: directFallbackLogo
+        }
+    }
+    var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
+        mutableStateOf<String?>(null)
+    }
+
     // Resolve video duration (from metadata or probed asynchronously from completed local file)
     var resolvedDurationSeconds by remember(item.id, item.durationSeconds) {
         val initial = item.durationSeconds?.takeIf { it > 0 }
             ?: DownloadsFilterEngine.getCachedDurationSeconds(item.id)
-            ?: runCatching { item.toStashScene().durationSeconds?.takeIf { it > 0 } }.getOrNull()
+            ?: parsedScene?.durationSeconds?.takeIf { it > 0 }
             ?: 0
         mutableIntStateOf(initial)
     }
@@ -1155,6 +1240,7 @@ private fun DownloadSceneRowCard(
     val statusText = remember(
         item.status,
         item.statusDetail,
+        item.progressPercent,
         item.downloadedBytes,
         item.totalBytes,
         item.speedBytesPerSec,
@@ -1166,22 +1252,26 @@ private fun DownloadSceneRowCard(
         when (item.status) {
             DownloadStatus.QUEUED -> {
                 val posLabel = queuePosition?.let { "#$it in queue" } ?: "Queued"
-                "$posLabel • Waiting for previous"
+                "$posLabel • Waiting"
             }
             DownloadStatus.RESOLVING_SOURCE -> item.statusDetail.ifBlank {
-                if (!detectedHosterLabel.isNullOrBlank()) "Preparing $detectedHosterLabel source..." else "Finding torrent source..."
+                if (!detectedHosterLabel.isNullOrBlank()) "Preparing $detectedHosterLabel..." else "Finding source..."
             }
             DownloadStatus.RESOLVING_DEBRID -> item.statusDetail.ifBlank {
-                if (!detectedHosterLabel.isNullOrBlank()) "Extracting fresh $detectedHosterLabel link..." else "Extracting fresh Debrid link..."
+                if (!detectedHosterLabel.isNullOrBlank()) "Extracting $detectedHosterLabel..." else "Extracting link..."
             }
             DownloadStatus.DOWNLOADING -> {
                 if (item.statusDetail.isNotBlank()) {
                     item.statusDetail
                 } else {
+                    val pct = item.progressPercent.coerceIn(0, 100)
                     val dl = DownloadStorage.formatBytes(item.downloadedBytes)
                     val total = if (item.totalBytes > 0L) " / ${DownloadStorage.formatBytes(item.totalBytes)}" else ""
                     val spd = DownloadStorage.formatSpeed(item.speedBytesPerSec)
                     buildString {
+                        if (pct > 0) {
+                            append("$pct% • ")
+                        }
                         append(dl)
                         append(total)
                         if (spd.isNotEmpty()) append(" • $spd")
@@ -1189,9 +1279,14 @@ private fun DownloadSceneRowCard(
                 }
             }
             DownloadStatus.PAUSED -> {
+                val pct = item.progressPercent.coerceIn(0, 100)
                 if (item.downloadedBytes > 0L) {
                     val total = if (item.totalBytes > 0L) " / ${DownloadStorage.formatBytes(item.totalBytes)}" else ""
-                    "Paused • ${DownloadStorage.formatBytes(item.downloadedBytes)}$total"
+                    if (pct > 0) {
+                        "Paused $pct% • ${DownloadStorage.formatBytes(item.downloadedBytes)}$total"
+                    } else {
+                        "Paused • ${DownloadStorage.formatBytes(item.downloadedBytes)}$total"
+                    }
                 } else {
                     "Paused"
                 }
@@ -1215,13 +1310,14 @@ private fun DownloadSceneRowCard(
     val statusColor = when (item.status) {
         DownloadStatus.DOWNLOADING,
         DownloadStatus.RESOLVING_DEBRID,
-        DownloadStatus.RESOLVING_SOURCE -> accent
+        DownloadStatus.RESOLVING_SOURCE -> palette.textPrimary.copy(alpha = 0.84f)
         DownloadStatus.COMPLETED -> palette.textSecondary.copy(alpha = 0.88f)
         DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
         else -> palette.textSecondary.copy(alpha = 0.78f)
     }
 
     val isCompleted = item.status == DownloadStatus.COMPLETED
+    val showInlineQuality = !strictQualityBadge.isNullOrBlank() && item.status != DownloadStatus.FAILED
 
     // Frameless scene row: NO outer card background or border around the item
     Row(
@@ -1246,7 +1342,7 @@ private fun DownloadSceneRowCard(
                 .background(palette.surface)
                 .border(
                     width = 0.8.dp,
-                    color = if (isActiveHighlight) accent.copy(alpha = 0.55f) else palette.border.copy(alpha = 0.65f),
+                    color = palette.border.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(10.dp)
                 )
         ) {
@@ -1254,12 +1350,13 @@ private fun DownloadSceneRowCard(
             val fallbackUrl = item.fallbackCoverUrl.trim()
             var useFallback by remember(item.id, primaryUrl, fallbackUrl) { mutableStateOf(false) }
             val effectiveUrl = if (useFallback && fallbackUrl.isNotEmpty()) fallbackUrl else primaryUrl.ifEmpty { fallbackUrl }
+            var isCoverLoaded by remember(effectiveUrl) { mutableStateOf(effectiveUrl.isEmpty()) }
 
             if (effectiveUrl.isNotEmpty()) {
                 val imgRequest = remember(effectiveUrl, context, isJav) {
                     ImageRequest.Builder(context)
                         .data(effectiveUrl)
-                        .size(520, if (isJav) 350 else 292)
+                        .size(if (isJav) 552 else 520, if (isJav) 372 else 292)
                         .crossfade(true)
                         .build()
                 }
@@ -1267,9 +1364,12 @@ private fun DownloadSceneRowCard(
                     model = imgRequest,
                     contentDescription = displayTitle,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { isCoverLoaded = true },
                     onError = {
                         if (!useFallback && fallbackUrl.isNotEmpty() && fallbackUrl != effectiveUrl) {
                             useFallback = true
+                        } else {
+                            isCoverLoaded = true
                         }
                     },
                     modifier = Modifier
@@ -1290,40 +1390,59 @@ private fun DownloadSceneRowCard(
                 }
             }
 
-            // Strict quality badge (ONLY 1080p, 2160p, <res> VR, or VR)
-            if (!strictQualityBadge.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color.Black.copy(alpha = 0.76f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(5.dp))
-                        .padding(horizontal = 5.5.dp, vertical = 2.dp)
-                        .testTag("download_item_quality_badge_${item.sceneId}")
-                ) {
-                    Text(
-                        text = strictQualityBadge,
-                        color = Color.White,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        lineHeight = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            // Studio Logo on Landscape Card (reuses exact per-studio position, scale, and shadow config)
+            if (landscapeLogoState.enabled && logoConfig.enabled && rawStudioName.isNotBlank()) {
+                LaunchedEffect(rawStudioName, studioId, immediateLogoUrl, isParentCustomized) {
+                    val isDirectPlatformCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+                        studioId.equals("pornhub", ignoreCase = true) ||
+                        rawStudioName.equals("xHamster", ignoreCase = true) ||
+                        studioId.equals("xhamster", ignoreCase = true)
+                    if (!isDirectPlatformCard && immediateLogoUrl.isNullOrBlank()) {
+                        val lookupName = if (isParentCustomized && parentStudioName.isNotBlank()) {
+                            parentStudioName
+                        } else {
+                            rawStudioName
+                        }
+                        fetchedStudioLogoUrl = StashDbApiService.resolveStudioLogoFromStashDb(
+                            studioName = lookupName,
+                            apiKey = if (isJav) landscapeLogoState.javstashApiKey else landscapeLogoState.stashDbApiKey,
+                            isJavStash = isJav
+                        )
+                    }
                 }
+
+                val effectiveLogoUrl = immediateLogoUrl ?: fetchedStudioLogoUrl
+                val fallbackRes = if (effectiveLogoUrl.isNullOrBlank() && rawStudioName.equals("SexMex", ignoreCase = true)) {
+                    R.drawable.ic_sexmex
+                } else {
+                    null
+                }
+                val logoAlpha by animateFloatAsState(
+                    targetValue = if (isCoverLoaded) 1f else 0f,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "download_card_studio_logo_alpha"
+                )
+
+                LandscapeCardStudioLogoBadge(
+                    studioLogoUrl = effectiveLogoUrl,
+                    fallbackDrawableRes = fallbackRes,
+                    studioName = rawStudioName,
+                    config = logoConfig,
+                    alphaMultiplier = logoAlpha,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // MIDDLE (Right of the cover card): Title + Actress Name (+N) + Status / Size • Duration
-        // Strictly locked to thumbnailHeight so text never overflows above or below the cover card
+        // MIDDLE (Right of the cover card): Title + Actress Name (+N) + Size • Duration • Quality
+        // Strictly locked to thumbnailHeight with tailored vertical proportions for JAVStash vs 16:9
         Column(
             modifier = Modifier
                 .weight(1f)
                 .height(thumbnailHeight)
-                .padding(vertical = if (isJav) 2.5.dp else 1.dp)
+                .padding(vertical = if (isJav) 4.dp else 1.dp)
                 .animateContentSize(
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -1335,9 +1454,9 @@ private fun DownloadSceneRowCard(
             Text(
                 text = displayTitle,
                 color = palette.textPrimary,
-                fontSize = if (isJav) 14.sp else 13.5.sp,
+                fontSize = if (isJav) 14.5.sp else 13.5.sp,
                 fontWeight = FontWeight.Bold,
-                lineHeight = if (isJav) 17.5.sp else 16.5.sp,
+                lineHeight = if (isJav) 18.5.sp else 16.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1354,8 +1473,8 @@ private fun DownloadSceneRowCard(
                     Text(
                         text = performerInfo.primaryName,
                         color = palette.textSecondary.copy(alpha = 0.92f),
-                        fontSize = if (isJav) 12.sp else 11.5.sp,
-                        lineHeight = 14.sp,
+                        fontSize = if (isJav) 12.5.sp else 11.5.sp,
+                        lineHeight = if (isJav) 15.sp else 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1368,8 +1487,8 @@ private fun DownloadSceneRowCard(
                         Text(
                             text = "+${performerInfo.remainingCount}",
                             color = palette.textSecondary.copy(alpha = 0.85f),
-                            fontSize = if (isJav) 11.5.sp else 11.sp,
-                            lineHeight = 13.sp,
+                            fontSize = if (isJav) 12.sp else 11.sp,
+                            lineHeight = if (isJav) 14.sp else 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -1377,25 +1496,50 @@ private fun DownloadSceneRowCard(
                 }
             }
 
-            Text(
-                text = statusText,
-                color = statusColor,
-                fontSize = if (isJav) 11.5.sp else 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = if (isActiveHighlight || isCompleted) {
-                    FontWeight.SemiBold
-                } else {
-                    FontWeight.Medium
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("download_item_status_${item.sceneId}")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = statusText,
+                    color = statusColor,
+                    fontSize = if (isJav) 12.sp else 11.sp,
+                    lineHeight = if (isJav) 15.sp else 14.sp,
+                    fontWeight = if (isActiveHighlight || isCompleted) {
+                        FontWeight.SemiBold
+                    } else {
+                        FontWeight.Medium
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .testTag("download_item_status_${item.sceneId}")
+                )
+
+                if (showInlineQuality) {
+                    Text(
+                        text = " • ",
+                        color = palette.textSecondary.copy(alpha = 0.6f),
+                        fontSize = if (isJav) 12.sp else 11.sp,
+                        lineHeight = if (isJav) 15.sp else 14.sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = strictQualityBadge.orEmpty(),
+                        color = palette.textPrimary.copy(alpha = 0.80f),
+                        fontSize = if (isJav) 12.sp else 11.sp,
+                        lineHeight = if (isJav) 15.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("download_item_quality_badge_${item.sceneId}")
+                    )
+                }
+            }
         }
 
-        // FAR RIGHT: Glowing Double-Ring Glassmorphic Progress Badge
+        // FAR RIGHT: Simple, Soft Circular Progress & Pause/Resume Control
         // Smoothly fades & collapses out when download completes so title & metadata expand into the space
         AnimatedVisibility(
             visible = !isCompleted,
@@ -1406,11 +1550,11 @@ private fun DownloadSceneRowCard(
                 ),
                 expandFrom = Alignment.End
             ) + scaleIn(
-                initialScale = 0.82f,
-                animationSpec = tween(240, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                initialScale = 0.86f,
+                animationSpec = tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
             ),
             exit = fadeOut(
-                animationSpec = tween(260, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                animationSpec = tween(240, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
             ) + shrinkHorizontally(
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -1418,12 +1562,12 @@ private fun DownloadSceneRowCard(
                 ),
                 shrinkTowards = Alignment.End
             ) + scaleOut(
-                targetScale = 0.78f,
-                animationSpec = tween(240)
+                targetScale = 0.84f,
+                animationSpec = tween(220)
             )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 DownloadProgressRingBadge(
                     status = item.status,
                     progressPercent = item.progressPercent,
@@ -1437,7 +1581,7 @@ private fun DownloadSceneRowCard(
 }
 
 /**
- * Glowing Double-Ring Glassmorphic Circular Download Indicator with prominent percentage typography.
+ * Simple, calm, non-glowing circular download progress & pause/resume button.
  */
 @Composable
 private fun DownloadProgressRingBadge(
@@ -1448,7 +1592,6 @@ private fun DownloadProgressRingBadge(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
     val errorColor = MaterialTheme.colorScheme.error
 
     val animatedProgress by animateFloatAsState(
@@ -1459,51 +1602,34 @@ private fun DownloadProgressRingBadge(
             else -> 0f
         },
         animationSpec = tween(
-            durationMillis = 360,
+            durationMillis = 320,
             easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
         ),
         label = "download_progress_sweep"
     )
 
     val isIndeterminate = status == DownloadStatus.RESOLVING_SOURCE || status == DownloadStatus.RESOLVING_DEBRID
-    val infiniteTransition = rememberInfiniteTransition(label = "download_double_ring_transition")
+    val infiniteTransition = rememberInfiniteTransition(label = "download_soft_ring_transition")
     val spinAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "download_spin_angle"
     )
-    val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "download_glow_pulse"
-    )
 
-    val ringColor = when (status) {
+    val surfaceFill = palette.surface.copy(alpha = 0.90f)
+    val trackColor = palette.border.copy(alpha = 0.55f)
+    val progressColor = when (status) {
         DownloadStatus.DOWNLOADING,
         DownloadStatus.RESOLVING_DEBRID,
-        DownloadStatus.RESOLVING_SOURCE -> accent
-        DownloadStatus.PAUSED -> accent.copy(alpha = 0.70f)
-        DownloadStatus.FAILED -> errorColor
-        else -> palette.textSecondary.copy(alpha = 0.55f)
+        DownloadStatus.RESOLVING_SOURCE -> palette.textPrimary.copy(alpha = 0.78f)
+        DownloadStatus.PAUSED -> palette.textSecondary.copy(alpha = 0.52f)
+        DownloadStatus.FAILED -> errorColor.copy(alpha = 0.82f)
+        else -> palette.textSecondary.copy(alpha = 0.42f)
     }
-
-    val isActive = status == DownloadStatus.DOWNLOADING || isIndeterminate
-    val effectiveGlowAlpha = if (isActive) glowPulse else 0.12f
-    val glassCoreBg = palette.cardBg.copy(alpha = 0.78f)
-    val outerRingColor = if (isActive || status == DownloadStatus.PAUSED || status == DownloadStatus.FAILED) {
-        ringColor.copy(alpha = 0.30f)
-    } else {
-        palette.border.copy(alpha = 0.55f)
-    }
-    val innerTrackColor = palette.border.copy(alpha = 0.42f)
 
     Box(
         modifier = modifier
@@ -1512,199 +1638,112 @@ private fun DownloadProgressRingBadge(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(46.dp)) {
+        Canvas(modifier = Modifier.size(40.dp)) {
             val centerOffset = Offset(size.width / 2f, size.height / 2f)
-            val fullRadius = size.minDimension / 2f
+            val strokePx = 2.1.dp.toPx()
+            val inset = strokePx / 2f
+            val arcDiameter = size.minDimension - strokePx
+            val arcTopLeft = Offset(inset, inset)
+            val arcSize = Size(arcDiameter, arcDiameter)
 
-            // 1. Glassmorphic disc base + soft radial ambient glow
+            // Soft, flat circular base (no radial glow or pulsing halos)
             drawCircle(
-                color = glassCoreBg,
-                radius = fullRadius - 1.dp.toPx(),
-                center = centerOffset
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ringColor.copy(alpha = effectiveGlowAlpha),
-                        ringColor.copy(alpha = effectiveGlowAlpha * 0.35f),
-                        Color.Transparent
-                    ),
-                    center = centerOffset,
-                    radius = fullRadius
-                ),
-                radius = fullRadius - 1.dp.toPx(),
+                color = surfaceFill,
+                radius = (size.minDimension / 2f) - inset,
                 center = centerOffset
             )
 
-            // 2. Outer Ring (Ring #1 of the Double-Ring design)
-            val outerStroke = 1.15.dp.toPx()
-            val outerInset = outerStroke / 2f
+            // Subtle circular track
             drawArc(
-                color = outerRingColor,
+                color = trackColor,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
-                topLeft = Offset(outerInset, outerInset),
-                size = Size(size.width - outerStroke, size.height - outerStroke),
-                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
-            )
-
-            // 3. Inner Ring Track + Glowing Progress Sweep (Ring #2 of the Double-Ring design)
-            val innerStroke = 3.1.dp.toPx()
-            val glowStroke = 6.2.dp.toPx()
-            val ringGap = 3.4.dp.toPx()
-            val innerInset = outerStroke + ringGap + (innerStroke / 2f)
-            val innerArcDiameter = size.width - (innerInset * 2f)
-            val innerTopLeft = Offset(innerInset, innerInset)
-            val innerArcSize = Size(innerArcDiameter, innerArcDiameter)
-            val innerRadius = innerArcDiameter / 2f
-
-            drawArc(
-                color = innerTrackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = innerTopLeft,
-                size = innerArcSize,
-                style = Stroke(width = innerStroke, cap = StrokeCap.Round)
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
             if (isIndeterminate) {
-                val startDeg = spinAngle - 90f
-                val sweepDeg = 104f
-                // Soft glow halo behind the spinning arc
                 drawArc(
-                    color = ringColor.copy(alpha = 0.24f),
-                    startAngle = startDeg,
-                    sweepAngle = sweepDeg,
+                    color = progressColor,
+                    startAngle = spinAngle - 90f,
+                    sweepAngle = 96f,
                     useCenter = false,
-                    topLeft = innerTopLeft,
-                    size = innerArcSize,
-                    style = Stroke(width = glowStroke, cap = StrokeCap.Round)
-                )
-                // Main crisp spinning arc
-                drawArc(
-                    color = ringColor,
-                    startAngle = startDeg,
-                    sweepAngle = sweepDeg,
-                    useCenter = false,
-                    topLeft = innerTopLeft,
-                    size = innerArcSize,
-                    style = Stroke(width = innerStroke, cap = StrokeCap.Round)
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
             } else if (animatedProgress > 0.005f) {
-                val sweepDeg = 360f * animatedProgress
-                // Soft luminous halo behind active progress arc
                 drawArc(
-                    color = ringColor.copy(alpha = 0.25f),
+                    color = progressColor,
                     startAngle = -90f,
-                    sweepAngle = sweepDeg,
+                    sweepAngle = 360f * animatedProgress,
                     useCenter = false,
-                    topLeft = innerTopLeft,
-                    size = innerArcSize,
-                    style = Stroke(width = glowStroke, cap = StrokeCap.Round)
-                )
-                // Main crisp progress arc
-                drawArc(
-                    color = ringColor,
-                    startAngle = -90f,
-                    sweepAngle = sweepDeg,
-                    useCenter = false,
-                    topLeft = innerTopLeft,
-                    size = innerArcSize,
-                    style = Stroke(width = innerStroke, cap = StrokeCap.Round)
-                )
-
-                // Glowing leading tip dot on the progress arc
-                val endAngleRad = Math.toRadians((-90f + sweepDeg).toDouble())
-                val tipX = centerOffset.x + (innerRadius * cos(endAngleRad)).toFloat()
-                val tipY = centerOffset.y + (innerRadius * sin(endAngleRad)).toFloat()
-                val tipOffset = Offset(tipX, tipY)
-                drawCircle(
-                    color = ringColor.copy(alpha = 0.35f),
-                    radius = 4.2.dp.toPx(),
-                    center = tipOffset
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.92f),
-                    radius = 1.45.dp.toPx(),
-                    center = tipOffset
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
             }
         }
 
-        // Center content inside the glassmorphic double-ring
-        when (status) {
-            DownloadStatus.DOWNLOADING -> {
-                Text(
-                    text = "${progressPercent.coerceIn(0, 100)}%",
-                    color = palette.textPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            DownloadStatus.RESOLVING_SOURCE,
-            DownloadStatus.RESOLVING_DEBRID -> {
-                Icon(
-                    imageVector = appIcon(AppIconRole.CLOUD_DOWNLOAD),
-                    contentDescription = "Extracting Link",
-                    tint = accent,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            DownloadStatus.QUEUED -> {
-                Text(
-                    text = queuePosition?.let { "#$it" } ?: "Q",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
-                )
-            }
-
-            DownloadStatus.PAUSED -> {
-                if (progressPercent > 0) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.PLAY, isActive = true),
-                            contentDescription = "Resume Download",
-                            tint = accent,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "$progressPercent%",
-                            color = palette.textPrimary.copy(alpha = 0.9f),
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.2).sp,
-                            lineHeight = 9.sp
-                        )
-                    }
-                } else {
+        // Clean center icon/state with gentle morph transition
+        AnimatedContent(
+            targetState = status,
+            transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180))) togetherWith
+                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140)))
+            },
+            label = "download_soft_control_icon"
+        ) { targetStatus ->
+            when (targetStatus) {
+                DownloadStatus.DOWNLOADING -> {
                     Icon(
-                        imageVector = appIcon(AppIconRole.PLAY, isActive = true),
-                        contentDescription = "Resume Download",
-                        tint = accent,
+                        imageVector = appIcon(AppIconRole.PAUSE, isActive = false),
+                        contentDescription = "Pause Download",
+                        tint = palette.textPrimary.copy(alpha = 0.88f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
-            }
 
-            DownloadStatus.FAILED -> {
-                Icon(
-                    imageVector = appIcon(AppIconRole.REFRESH),
-                    contentDescription = "Retry Download",
-                    tint = errorColor,
-                    modifier = Modifier.size(17.dp)
-                )
+                DownloadStatus.RESOLVING_SOURCE,
+                DownloadStatus.RESOLVING_DEBRID -> {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.PAUSE, isActive = false),
+                        contentDescription = "Pause Download",
+                        tint = palette.textSecondary.copy(alpha = 0.82f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
+                DownloadStatus.QUEUED -> {
+                    Text(
+                        text = queuePosition?.let { "#$it" } ?: "Q",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                DownloadStatus.PAUSED -> {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.PLAY, isActive = true),
+                        contentDescription = "Resume Download",
+                        tint = palette.textPrimary.copy(alpha = 0.88f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                DownloadStatus.FAILED -> {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.REFRESH),
+                        contentDescription = "Retry Download",
+                        tint = errorColor.copy(alpha = 0.88f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }

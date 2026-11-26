@@ -773,101 +773,99 @@ fun HomeScreen(
                                         val anchoredPending = !hasStartedInitialSavedCatalogsSync && blueprintSlot != null
                                         val isActorLoading = loadingCatalogIds.contains(actor.name) || (anchoredPending && actorScenes.isEmpty())
                                         val sectionTag = "home_saved_actor_${actor.name.hashCode()}"
-                                        if (actorScenes.isNotEmpty() || isActorLoading) {
-                                            val actorSortLabel = if (isSexMexActor) {
-                                                "SexMex"
-                                            } else {
-                                                when (viewModel.getActorSortModeForHome(actor)) {
-                                                    com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
-                                                    com.example.network.StashSceneSortMode.TRENDING -> "Trending"
-                                                    com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
-                                                    com.example.network.StashSceneSortMode.TITLE -> "Title"
-                                                    com.example.network.StashSceneSortMode.DURATION -> "Duration"
-                                                    else -> "Latest"
-                                                }
+                                        val actorSortLabel = if (isSexMexActor) {
+                                            "SexMex"
+                                        } else {
+                                            when (viewModel.getActorSortModeForHome(actor)) {
+                                                com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
+                                                com.example.network.StashSceneSortMode.TRENDING -> "Trending"
+                                                com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
+                                                com.example.network.StashSceneSortMode.TITLE -> "Title"
+                                                com.example.network.StashSceneSortMode.DURATION -> "Duration"
+                                                else -> "Latest"
                                             }
-                                            val actorIsJavRatio = com.example.ui.util.HomeSkeletonBlueprint.resolveIsJavRatio(
-                                                catalogId = catalogId,
-                                                loadedFirstSceneIsJav = actorScenes.firstOrNull()?.isJavStash,
-                                                entityIsJavStash = actor.isJavStash,
-                                                actorStashDbId = actor.stashDbId,
-                                                previousBlueprintIsJav = blueprintSlot?.isJavRatio
-                                            )
-                                            HomeCatalogCarouselSection(
-                                                title = actorDisplayTitle,
-                                                subtitle = actorSortLabel,
-                                                sectionTag = sectionTag,
-                                                isDirectVideoSource = false,
-                                                isJavStash = actorIsJavRatio,
-                                                rowIndex = rowIndex,
-                                                wavePhase = homeSkeletonWavePhase,
-                                                showStudioBadgeHint = blueprintSlot?.showStudioBadgeHint ?: true,
-                                                showDurationHint = blueprintSlot?.showDurationHint ?: true,
-                                                scenes = actorScenes,
-                                                isLoading = isActorLoading,
-                                                isLoadingMore = false,
-                                                canLoadMore = false,
-                                                errorMessage = null,
-                                                activeOverlayCardId = activeOverlayCardId,
-                                                savedSceneKeys = savedSceneKeys,
-                                                savingSceneIds = savingSceneIds,
-                                                onActivateCard = { activeOverlayCardId = it },
-                                                onDismissActiveCard = {
-                                                    if (activeOverlayCardId == it) activeOverlayCardId = null
-                                                },
-                                                onPlayScene = { scene ->
-                                                    activeOverlayCardId = null
-                                                    viewModel.playHomeCatalogScene(scene)
-                                                },
-                                                onSaveScene = { scene ->
-                                                    activeOverlayCardId = null
-                                                    viewModel.quickSaveHomeCatalogScene(scene)
-                                                },
-                                                onActorClick = { scene, perf ->
-                                                    activeOverlayCardId = null
-                                                    if (perf != null) {
-                                                        if (isSexMexActor) {
-                                                            viewModel.openSexMexPerformer(perf)
-                                                        } else {
-                                                            viewModel.openHomeCatalogActor(scene, perf)
-                                                        }
-                                                    }
-                                                },
-                                                onStudioClick = { scene ->
-                                                    activeOverlayCardId = null
-                                                    viewModel.openHomeCatalogStudio(scene)
-                                                },
-                                                onRefresh = { viewModel.syncSavedCatalogsOnStartup() },
-                                                onLoadMore = {},
-                                                onHeaderClick = {
-                                                    if (isSexMexActor) {
-                                                        viewModel.openSexMexPerformer(
-                                                            StashPerformer(
-                                                                id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
-                                                                    ?: actor.stashDbId.orEmpty(),
-                                                                name = actorDisplayTitle,
-                                                                imageUrl = actor.imageUrl,
-                                                                isJavStash = false
-                                                            )
-                                                        )
-                                                    } else {
-                                                        viewModel.navigateTo(
-                                                            ScreenState.HomeActor(
-                                                                StashPerformer(
-                                                                    id = actor.stashDbId.orEmpty(),
-                                                                    name = actor.name,
-                                                                    imageUrl = actor.imageUrl,
-                                                                    isJavStash = actor.isJavStash
-                                                                )
-                                                            )
-                                                        )
-                                                    }
-                                                },
-                                                onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
-                                                initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
-                                                onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
-                                            )
                                         }
+                                        val actorIsJavRatio = com.example.ui.util.HomeSkeletonBlueprint.resolveIsJavRatio(
+                                            catalogId = catalogId,
+                                            loadedFirstSceneIsJav = actorScenes.firstOrNull()?.isJavStash,
+                                            entityIsJavStash = actor.isJavStash,
+                                            actorStashDbId = actor.stashDbId,
+                                            previousBlueprintIsJav = blueprintSlot?.isJavRatio
+                                        )
+                                        HomeCatalogCarouselSection(
+                                            title = actorDisplayTitle,
+                                            subtitle = actorSortLabel,
+                                            sectionTag = sectionTag,
+                                            isDirectVideoSource = false,
+                                            isJavStash = actorIsJavRatio,
+                                            rowIndex = rowIndex,
+                                            wavePhase = homeSkeletonWavePhase,
+                                            showStudioBadgeHint = blueprintSlot?.showStudioBadgeHint ?: true,
+                                            showDurationHint = blueprintSlot?.showDurationHint ?: true,
+                                            scenes = actorScenes,
+                                            isLoading = isActorLoading,
+                                            isLoadingMore = false,
+                                            canLoadMore = false,
+                                            errorMessage = null,
+                                            activeOverlayCardId = activeOverlayCardId,
+                                            savedSceneKeys = savedSceneKeys,
+                                            savingSceneIds = savingSceneIds,
+                                            onActivateCard = { activeOverlayCardId = it },
+                                            onDismissActiveCard = {
+                                                if (activeOverlayCardId == it) activeOverlayCardId = null
+                                            },
+                                            onPlayScene = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.playHomeCatalogScene(scene)
+                                            },
+                                            onSaveScene = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.quickSaveHomeCatalogScene(scene)
+                                            },
+                                            onActorClick = { scene, perf ->
+                                                activeOverlayCardId = null
+                                                if (perf != null) {
+                                                    if (isSexMexActor) {
+                                                        viewModel.openSexMexPerformer(perf)
+                                                    } else {
+                                                        viewModel.openHomeCatalogActor(scene, perf)
+                                                    }
+                                                }
+                                            },
+                                            onStudioClick = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.openHomeCatalogStudio(scene)
+                                            },
+                                            onRefresh = { viewModel.retrySavedActorCatalog(actor) },
+                                            onLoadMore = {},
+                                            onHeaderClick = {
+                                                if (isSexMexActor) {
+                                                    viewModel.openSexMexPerformer(
+                                                        StashPerformer(
+                                                            id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                                                                ?: actor.stashDbId.orEmpty(),
+                                                            name = actorDisplayTitle,
+                                                            imageUrl = actor.imageUrl,
+                                                            isJavStash = false
+                                                        )
+                                                    )
+                                                } else {
+                                                    viewModel.navigateTo(
+                                                        ScreenState.HomeActor(
+                                                            StashPerformer(
+                                                                id = actor.stashDbId.orEmpty(),
+                                                                name = actor.name,
+                                                                imageUrl = actor.imageUrl,
+                                                                isJavStash = actor.isJavStash
+                                                            )
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
+                                            initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
+                                            onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
+                                        )
                                     }
                                 }
                                 catalogId.startsWith("STUDIO:") -> {
@@ -878,75 +876,73 @@ fun HomeScreen(
                                         val anchoredPending = !hasStartedInitialSavedCatalogsSync && blueprintSlot != null
                                         val isStudioLoading = loadingCatalogIds.contains(studio.name) || (anchoredPending && studioScenes.isEmpty())
                                         val sectionTag = "home_saved_studio_${studio.name.hashCode()}"
-                                        if (studioScenes.isNotEmpty() || isStudioLoading) {
-                                            val studioSortLabel = when (viewModel.getStudioSortModeForHome(studio)) {
-                                                com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
-                                                com.example.network.StashSceneSortMode.TRENDING -> "Trending"
-                                                com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
-                                                com.example.network.StashSceneSortMode.TITLE -> "Title"
-                                                com.example.network.StashSceneSortMode.DURATION -> "Duration"
-                                                else -> "Latest"
-                                            }
-                                            val studioIsJavRatio = com.example.ui.util.HomeSkeletonBlueprint.resolveIsJavRatio(
-                                                catalogId = catalogId,
-                                                loadedFirstSceneIsJav = studioScenes.firstOrNull()?.isJavStash,
-                                                entityIsJavStash = studio.isJavStash,
-                                                previousBlueprintIsJav = blueprintSlot?.isJavRatio
-                                            )
-                                            HomeCatalogCarouselSection(
-                                                title = studio.name,
-                                                subtitle = studioSortLabel,
-                                                sectionTag = sectionTag,
-                                                isDirectVideoSource = false,
-                                                isJavStash = studioIsJavRatio,
-                                                rowIndex = rowIndex,
-                                                wavePhase = homeSkeletonWavePhase,
-                                                showStudioBadgeHint = blueprintSlot?.showStudioBadgeHint ?: true,
-                                                showDurationHint = blueprintSlot?.showDurationHint ?: true,
-                                                scenes = studioScenes,
-                                                isLoading = isStudioLoading,
-                                                isLoadingMore = false,
-                                                canLoadMore = false,
-                                                errorMessage = null,
-                                                activeOverlayCardId = activeOverlayCardId,
-                                                savedSceneKeys = savedSceneKeys,
-                                                savingSceneIds = savingSceneIds,
-                                                onActivateCard = { activeOverlayCardId = it },
-                                                onDismissActiveCard = {
-                                                    if (activeOverlayCardId == it) activeOverlayCardId = null
-                                                },
-                                                onPlayScene = { scene ->
-                                                    activeOverlayCardId = null
-                                                    viewModel.playHomeCatalogScene(scene)
-                                                },
-                                                onSaveScene = { scene ->
-                                                    activeOverlayCardId = null
-                                                    viewModel.quickSaveHomeCatalogScene(scene)
-                                                },
-                                                onActorClick = { scene, perf ->
-                                                    activeOverlayCardId = null
-                                                    if (perf != null) viewModel.openHomeCatalogActor(scene, perf)
-                                                },
-                                                onStudioClick = { scene ->
-                                                    activeOverlayCardId = null
-                                                    viewModel.openHomeCatalogStudio(scene)
-                                                },
-                                                onRefresh = { viewModel.syncSavedCatalogsOnStartup() },
-                                                onLoadMore = {},
-                                                onHeaderClick = {
-                                                    viewModel.navigateTo(
-                                                        ScreenState.HomeStudio(
-                                                            studioId = studio.stashDbId,
-                                                            studioName = studio.name,
-                                                            isJavStash = studio.isJavStash
-                                                        )
-                                                    )
-                                                },
-                                                onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
-                                                initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
-                                                onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
-                                            )
+                                        val studioSortLabel = when (viewModel.getStudioSortModeForHome(studio)) {
+                                            com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
+                                            com.example.network.StashSceneSortMode.TRENDING -> "Trending"
+                                            com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
+                                            com.example.network.StashSceneSortMode.TITLE -> "Title"
+                                            com.example.network.StashSceneSortMode.DURATION -> "Duration"
+                                            else -> "Latest"
                                         }
+                                        val studioIsJavRatio = com.example.ui.util.HomeSkeletonBlueprint.resolveIsJavRatio(
+                                            catalogId = catalogId,
+                                            loadedFirstSceneIsJav = studioScenes.firstOrNull()?.isJavStash,
+                                            entityIsJavStash = studio.isJavStash,
+                                            previousBlueprintIsJav = blueprintSlot?.isJavRatio
+                                        )
+                                        HomeCatalogCarouselSection(
+                                            title = studio.name,
+                                            subtitle = studioSortLabel,
+                                            sectionTag = sectionTag,
+                                            isDirectVideoSource = false,
+                                            isJavStash = studioIsJavRatio,
+                                            rowIndex = rowIndex,
+                                            wavePhase = homeSkeletonWavePhase,
+                                            showStudioBadgeHint = blueprintSlot?.showStudioBadgeHint ?: true,
+                                            showDurationHint = blueprintSlot?.showDurationHint ?: true,
+                                            scenes = studioScenes,
+                                            isLoading = isStudioLoading,
+                                            isLoadingMore = false,
+                                            canLoadMore = false,
+                                            errorMessage = null,
+                                            activeOverlayCardId = activeOverlayCardId,
+                                            savedSceneKeys = savedSceneKeys,
+                                            savingSceneIds = savingSceneIds,
+                                            onActivateCard = { activeOverlayCardId = it },
+                                            onDismissActiveCard = {
+                                                if (activeOverlayCardId == it) activeOverlayCardId = null
+                                            },
+                                            onPlayScene = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.playHomeCatalogScene(scene)
+                                            },
+                                            onSaveScene = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.quickSaveHomeCatalogScene(scene)
+                                            },
+                                            onActorClick = { scene, perf ->
+                                                activeOverlayCardId = null
+                                                if (perf != null) viewModel.openHomeCatalogActor(scene, perf)
+                                            },
+                                            onStudioClick = { scene ->
+                                                activeOverlayCardId = null
+                                                viewModel.openHomeCatalogStudio(scene)
+                                            },
+                                            onRefresh = { viewModel.retrySavedStudioCatalog(studio) },
+                                            onLoadMore = {},
+                                            onHeaderClick = {
+                                                viewModel.navigateTo(
+                                                    ScreenState.HomeStudio(
+                                                        studioId = studio.stashDbId,
+                                                        studioName = studio.name,
+                                                        isJavStash = studio.isJavStash
+                                                    )
+                                                )
+                                            },
+                                            onSceneClick = { scene -> viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) },
+                                            initialScroll = viewModel.getScrollPosition("home_row_$sectionTag"),
+                                            onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
+                                        )
                                     }
                                 }
                                 catalogId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
@@ -1941,52 +1937,24 @@ private fun HomeCatalogCarouselSection(
                 }
 
                 1 -> {
-                    Card(
+                    LazyRow(
+                        userScrollEnabled = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                            .vaultTopGlow(cornerRadius = 16.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = palette.cardBg)
+                            .testTag("${sectionTag}_failed_row"),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 18.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = errorMessage ?: "No scenes available in $title",
-                                    color = palette.textPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Tap refresh to reload $subtitle",
-                                    color = palette.textMuted,
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            TextButton(
+                        items(4, key = { "${sectionTag}_failed_$it" }) { cardIdx ->
+                            FailedCatalogPlaceholderCard(
+                                catalogTitle = title,
                                 onClick = onRefresh,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.textButtonColors(contentColor = accent)
-                            ) {
-                                Text(
-                                    text = "Retry",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                                isJavStash = effectiveIsJavStash,
+                                cardIndex = cardIdx,
+                                modifier = Modifier
+                                    .width(CompactLinkCardWidth)
+                                    .testTag("${sectionTag}_failed_card_$cardIdx")
+                            )
                         }
                     }
                 }
