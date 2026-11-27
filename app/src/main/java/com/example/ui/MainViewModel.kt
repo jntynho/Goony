@@ -248,10 +248,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _supabaseSyncState = MutableStateFlow(SupabaseSyncUiState())
     val supabaseSyncState: StateFlow<SupabaseSyncUiState> = _supabaseSyncState.asStateFlow()
 
-    // Automatic Local Backup State (SAF folder + write-verify-delete rotation + Quick Restore)
-    private val _autoLocalBackupState = MutableStateFlow(com.example.data.util.AutoLocalBackupUiState())
-    val autoLocalBackupState: StateFlow<com.example.data.util.AutoLocalBackupUiState> = _autoLocalBackupState.asStateFlow()
-
     // Startup readiness signals to avoid reading empty in-memory collections before disk hydration finishes
     private val initialSeedReadySignal = CompletableDeferred<Unit>()
     private val savedCatalogHydratedSignal = CompletableDeferred<Unit>()
@@ -3854,7 +3850,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun scheduleAutoCloudSync(immediate: Boolean = false) {
         if (isApplyingRemoteRestore) return
-        com.example.data.util.AutoLocalBackupEngine.markDirty(getApplication())
         val sbState = _supabaseSyncState.value
         if (sbState.isAuthenticated) {
             markLocalChangesPending(true)
@@ -6468,6 +6463,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openKanimeItem(item: com.example.network.KstreamMediaItem) {
+        resetScrollPosition("kanime_episodes_${item.id}")
         navigateTo(ScreenState.KanimeEpisodes(item))
     }
 
@@ -8569,230 +8565,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isAppInForeground = MutableStateFlow(true)
 
     fun setAppInForeground(inForeground: Boolean) {
-        val wasForeground = _isAppInForeground.value
         _isAppInForeground.value = inForeground
-        if (wasForeground && !inForeground && !isApplyingRemoteRestore) {
-            val app = getApplication<Application>()
-            if (com.example.data.util.AutoLocalBackupEngine.isEnabled(app) &&
-                com.example.data.util.AutoLocalBackupEngine.isDirty(app)
-            ) {
-                runAutoLocalBackupNow(force = false, silent = true)
-            }
-        }
-    }
-
-    // =========================================================================
-    // AUTOMATIC LOCAL BACKUP (SAF Folder + Write-Verify-Delete + Quick Restore)
-    // =========================================================================
-
-    private fun loadAutoLocalBackupState() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val app = getApplication<Application>()
-            val loaded = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-            _autoLocalBackupState.value = loaded
-            if (loaded.enabled && loaded.hasValidPermission) {
-                com.example.data.util.AutoLocalBackupEngine.scheduleDailyWorker(app)
-            }
-        }
-    }
-
-    fun refreshAutoLocalBackupState() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val app = getApplication<Application>()
-            val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-            _autoLocalBackupState.update { current ->
-                refreshed.copy(
-                    isRunningBackup = current.isRunningBackup,
-                    isRestoringLocal = current.isRestoringLocal,
-                    statusMessage = current.statusMessage,
-                    isError = current.isError
-                )
-            }
-        }
-    }
-
-    fun onAutoLocalBackupFolderSelected(treeUri: android.net.Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val app = getApplication<Application>()
-            com.example.data.util.AutoLocalBackupEngine.persistFolderSelection(
-                context = app,
-                treeUri = treeUri,
-                takeSystemPermission = true
-            )
-            com.example.data.util.AutoLocalBackupEngine.setEnabled(app, true)
-            val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-            val realItems = computeLocalRealUserItemsCount()
-            val hasExistingBackup = refreshed.latestDetectedFile != null && (refreshed.latestDetectedFile.sizeBytes > 0L)
-
-            if (realItems == 0 && hasExistingBackup) {
-                _autoLocalBackupState.value = refreshed.copy(
-                    statusMessage = "Found existing backup (${refreshed.latestDetectedFile?.displayName}). Tap Quick Restore to recover your data.",
-                    isError = false
-                )
-                return@launch
-            }
-
-            _autoLocalBackupState.value = refreshed.copy(
-                statusMessage = "Folder connected. Creating initial backup...",
-                isError = false
-            )
-            runAutoLocalBackupInternal(force = false, silent = false)
-        }
-    }
-
-    fun setAutoLocalBackupEnabled(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val app = getApplication<Application>()
-            com.example.data.util.AutoLocalBackupEngine.setEnabled(app, enabled)
-            val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-            _autoLocalBackupState.value = refreshed.copy(
-                statusMessage = if (enabled) {
-                    "Auto local backup enabled (on exit & daily)"
-                } else {
-                    "Auto local backup paused"
-                },
-                isError = false
-            )
-        }
-    }
-
-    fun runAutoLocalBackupNow(force: Boolean = true, silent: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runAutoLocalBackupInternal(force = force, silent = silent)
-        }
-    }
-
-    private suspend fun runAutoLocalBackupInternal(force: Boolean, silent: Boolean) {
-        val app = getApplication<Application>()
-        if (!awaitAllLocalDataReady()) return
-        if (!silent) {
-            _autoLocalBackupState.update {
-                it.copy(isRunningBackup = true, statusMessage = null, isError = false)
-            }
-        }
-        try {
-            val encoded = buildCompressedBackup()
-            val realCount = computeLocalRealUserItemsCount()
-            val result = com.example.data.util.AutoLocalBackupEngine.performAutoLocalBackup(
-                context = app,
-                force = force,
-                encodedOverride = encoded,
-                realUserItemsOverride = realCount
-            )
-            val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-            when (result) {
-                is com.example.data.util.AutoLocalBackupResult.Success -> {
-                    val sizeLabel = com.example.util.CloudBackupCodec.formatByteSize(result.bytesWritten)
-                    val replacedNote = if (result.deletedPreviousCount > 0) " • previous copy removed" else ""
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRunningBackup = false,
-                        statusMessage = if (silent) refreshed.statusMessage else "Saved ${result.fileName} ($sizeLabel$replacedNote)",
-                        isError = false
-                    )
-                }
-                is com.example.data.util.AutoLocalBackupResult.SkippedUnchanged -> {
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRunningBackup = false,
-                        statusMessage = if (silent) refreshed.statusMessage else "Already up to date (${result.existingFileName})",
-                        isError = false
-                    )
-                }
-                is com.example.data.util.AutoLocalBackupResult.BlockedEmptyVault -> {
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRunningBackup = false,
-                        statusMessage = result.reason,
-                        isError = true
-                    )
-                }
-                com.example.data.util.AutoLocalBackupResult.PermissionRevoked -> {
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRunningBackup = false,
-                        hasValidPermission = false,
-                        statusMessage = if (silent) null else "Folder permission expired. Please re-select the folder.",
-                        isError = !silent
-                    )
-                }
-                com.example.data.util.AutoLocalBackupResult.NotConfigured -> {
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRunningBackup = false,
-                        statusMessage = if (silent) null else "Select a backup folder first.",
-                        isError = !silent
-                    )
-                }
-                is com.example.data.util.AutoLocalBackupResult.Failure -> {
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRunningBackup = false,
-                        statusMessage = if (silent) null else result.message,
-                        isError = !silent
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-            _autoLocalBackupState.value = refreshed.copy(
-                isRunningBackup = false,
-                statusMessage = if (silent) null else "Backup error: ${e.localizedMessage ?: "Unknown error"}",
-                isError = !silent
-            )
-        }
-    }
-
-    fun quickRestoreLatestLocalBackup() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val app = getApplication<Application>()
-            _autoLocalBackupState.update {
-                it.copy(isRestoringLocal = true, statusMessage = null, isError = false)
-            }
-            try {
-                awaitAllLocalDataReady()
-                val readResult = com.example.data.util.AutoLocalBackupEngine.readLatestAutoBackupPayload(app)
-                if (readResult.isFailure) {
-                    val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRestoringLocal = false,
-                        statusMessage = readResult.exceptionOrNull()?.localizedMessage ?: "Unable to read local backup",
-                        isError = true
-                    )
-                    return@launch
-                }
-                val (fileMeta, payload) = readResult.getOrThrow()
-                val decodedResult = com.example.util.CloudBackupCodec.decode(payload)
-                if (decodedResult.isFailure) {
-                    val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-                    _autoLocalBackupState.value = refreshed.copy(
-                        isRestoringLocal = false,
-                        statusMessage = "Invalid backup file: ${decodedResult.exceptionOrNull()?.localizedMessage ?: "Corrupted format"}",
-                        isError = true
-                    )
-                    return@launch
-                }
-                val decoded = decodedResult.getOrThrow()
-                val localRealItems = computeLocalRealUserItemsCount()
-                if (localRealItems > 0) {
-                    saveLocalSafetySnapshot(reason = com.example.data.util.VaultSnapshotReason.BEFORE_RESTORE)
-                }
-                smartMergeRemoteBackupIntoLocal(
-                    remoteData = decoded,
-                    preferCloudSettingsWhenLocalUnchanged = localRealItems == 0,
-                    stripUntouchedSampleDataWhenRemoteHasRealData = localRealItems == 0
-                )
-                com.example.data.util.AutoLocalBackupEngine.markDirty(app)
-                scheduleAutoCloudSync(immediate = false)
-                val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-                _autoLocalBackupState.value = refreshed.copy(
-                    isRestoringLocal = false,
-                    statusMessage = "Restored ${decoded.totalItemCount} items from ${fileMeta.displayName}",
-                    isError = false
-                )
-            } catch (e: Exception) {
-                val refreshed = com.example.data.util.AutoLocalBackupEngine.loadUiState(app)
-                _autoLocalBackupState.value = refreshed.copy(
-                    isRestoringLocal = false,
-                    statusMessage = "Quick restore failed: ${e.localizedMessage ?: "Unknown error"}",
-                    isError = true
-                )
-            }
-        }
     }
 
     fun setSmartPowerGuardEnabled(enabled: Boolean) {
@@ -10960,7 +10733,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSavedOnlyhavenCreators()
         loadSavedOnlyhavenPosts()
         loadSupabaseSyncPrefs()
-        loadAutoLocalBackupState()
         startPeriodicNotificationMonitor()
         startHomeNetworkRecoveryObserver()
         viewModelScope.launch {

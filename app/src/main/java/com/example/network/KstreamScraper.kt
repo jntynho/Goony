@@ -38,7 +38,8 @@ data class KstreamMediaItem(
 data class KanimeEpisodeItem(
     val episodeNumber: Int,
     val title: String,
-    val episodeUrl: String
+    val episodeUrl: String,
+    val posterUrl: String = ""
 )
 
 data class KanimeEpisodeDetails(
@@ -1072,6 +1073,16 @@ object kstreamScraper {
         return desc
     }
 
+    private fun normalizeHstreamPosterUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("data:")) return ""
+        var url = if (trimmed.startsWith("http")) trimmed else "$BASE_URL${if (trimmed.startsWith("/")) "" else "/"}$trimmed"
+        if (url.contains("gallery-ep-") && url.contains("-thumbnail.webp")) {
+            url = url.replace(Regex("""gallery-ep-(\d+)-\d+-thumbnail\.webp"""), "cover-ep-$1.webp")
+        }
+        return url
+    }
+
     private fun extractSeriesEpisodesFromDoc(
         doc: Document,
         seriesSlug: String,
@@ -1087,11 +1098,16 @@ object kstreamScraper {
             val match = slugEpisodeRegex.find(epSlug)
             if (match != null && seenUrls.add(fullUrl)) {
                 val epNum = match.groupValues[1].toIntOrNull() ?: 1
+                val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
+                val rawImg = img?.attr("data-src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                    ?: img?.attr("src").orEmpty()
+                val epPoster = normalizeHstreamPosterUrl(rawImg)
                 episodes.add(
                     KanimeEpisodeItem(
                         episodeNumber = epNum,
                         title = "Episode $epNum",
-                        episodeUrl = fullUrl
+                        episodeUrl = fullUrl,
+                        posterUrl = epPoster
                     )
                 )
             }
@@ -1185,7 +1201,11 @@ object kstreamScraper {
             ?: episodes.first()
 
         val initialEpDetails = try {
-            getEpisodeDetails(targetInitialEp.episodeUrl, fallbackTitle = item.title, fallbackPoster = posterUrl)
+            getEpisodeDetails(
+                episodeUrl = targetInitialEp.episodeUrl,
+                fallbackTitle = item.title,
+                fallbackPoster = targetInitialEp.posterUrl.ifEmpty { posterUrl }
+            )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             null
@@ -1238,11 +1258,18 @@ object kstreamScraper {
                     val isDubbed = fullEpUrl.contains("-dubbed", ignoreCase = true) || a.text().contains("Dubbed", ignoreCase = true)
                     val epNum = extractEpNumber(fullEpUrl)
                     if (!isDubbed && seenEpNumbers.add(epNum)) {
+                        val epImg = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
+                        val rawEpImg = epImg?.attr("data-src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                            ?: epImg?.attr("src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }.orEmpty()
+                        val epPoster = if (rawEpImg.isNotEmpty() && !rawEpImg.startsWith("http")) {
+                            "$WATCHHENTAI_URL${if (rawEpImg.startsWith("/")) "" else "/"}$rawEpImg"
+                        } else rawEpImg
                         episodes.add(
                             KanimeEpisodeItem(
                                 episodeNumber = epNum,
                                 title = "Episode $epNum",
-                                episodeUrl = fullEpUrl
+                                episodeUrl = fullEpUrl,
+                                posterUrl = epPoster
                             )
                         )
                     }
@@ -1256,11 +1283,18 @@ object kstreamScraper {
                         val fullEpUrl = if (href.startsWith("http")) href else "$WATCHHENTAI_URL${if (href.startsWith("/")) "" else "/"}$href"
                         val epNum = extractEpNumber(fullEpUrl)
                         if (seenEpNumbers.add(epNum)) {
+                            val epImg = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
+                            val rawEpImg = epImg?.attr("data-src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                                ?: epImg?.attr("src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }.orEmpty()
+                            val epPoster = if (rawEpImg.isNotEmpty() && !rawEpImg.startsWith("http")) {
+                                "$WATCHHENTAI_URL${if (rawEpImg.startsWith("/")) "" else "/"}$rawEpImg"
+                            } else rawEpImg
                             episodes.add(
                                 KanimeEpisodeItem(
                                     episodeNumber = epNum,
                                     title = "Episode $epNum",
-                                    episodeUrl = fullEpUrl
+                                    episodeUrl = fullEpUrl,
+                                    posterUrl = epPoster
                                 )
                             )
                         }
@@ -1278,7 +1312,8 @@ object kstreamScraper {
                 KanimeEpisodeItem(
                     episodeNumber = epNum,
                     title = "Episode $epNum",
-                    episodeUrl = item.episodeUrl
+                    episodeUrl = item.episodeUrl,
+                    posterUrl = item.posterUrl
                 )
             )
         }
@@ -1290,9 +1325,12 @@ object kstreamScraper {
             ?: episodes.first()
         val firstEpisodeUrl = targetInitialEp.episodeUrl
         val initialEpDetails = try {
-            getEpisodeDetails(firstEpisodeUrl, fallbackTitle = item.title, fallbackPoster = posterUrl).copy(
-                posterUrl = posterUrl.ifEmpty { item.posterUrl },
-                description = description.ifEmpty { "No description available." }
+            val epFallbackPoster = targetInitialEp.posterUrl.ifEmpty { posterUrl.ifEmpty { item.posterUrl } }
+            val fetched = getEpisodeDetails(firstEpisodeUrl, fallbackTitle = item.title, fallbackPoster = epFallbackPoster)
+            fetched.copy(
+                posterUrl = fetched.posterUrl.ifEmpty { epFallbackPoster },
+                description = fetched.description.takeIf { it.isNotBlank() && it != "No description available." }
+                    ?: description.ifEmpty { "No description available." }
             )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -1343,11 +1381,18 @@ object kstreamScraper {
                     val fullEpUrl = if (href.startsWith("http")) href else "$HENTAIMAMA_URL${if (href.startsWith("/")) "" else "/"}$href"
                     val epNum = extractEpNumber(fullEpUrl)
                     if (seenEpNumbers.add(epNum)) {
+                        val epImg = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
+                        val rawEpImg = epImg?.attr("data-src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                            ?: epImg?.attr("src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }.orEmpty()
+                        val epPoster = if (rawEpImg.isNotEmpty() && !rawEpImg.startsWith("http")) {
+                            "$HENTAIMAMA_URL${if (rawEpImg.startsWith("/")) "" else "/"}$rawEpImg"
+                        } else rawEpImg
                         episodes.add(
                             KanimeEpisodeItem(
                                 episodeNumber = epNum,
                                 title = "Episode $epNum",
-                                episodeUrl = fullEpUrl
+                                episodeUrl = fullEpUrl,
+                                posterUrl = epPoster
                             )
                         )
                     }
@@ -1364,7 +1409,8 @@ object kstreamScraper {
                 KanimeEpisodeItem(
                     episodeNumber = epNum,
                     title = "Episode $epNum",
-                    episodeUrl = item.episodeUrl
+                    episodeUrl = item.episodeUrl,
+                    posterUrl = item.posterUrl
                 )
             )
         }
@@ -1376,7 +1422,11 @@ object kstreamScraper {
             ?: episodes.first()
         val firstEpisodeUrl = targetInitialEp.episodeUrl
         val initialEpDetails = try {
-            getEpisodeDetails(firstEpisodeUrl, fallbackTitle = item.title, fallbackPoster = posterUrl)
+            getEpisodeDetails(
+                episodeUrl = firstEpisodeUrl,
+                fallbackTitle = item.title,
+                fallbackPoster = targetInitialEp.posterUrl.ifEmpty { posterUrl }
+            )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             null
@@ -1454,19 +1504,57 @@ object kstreamScraper {
                 }
             }
 
-            // 2. Poster
-            var poster = fallbackPoster
-            if (poster.isEmpty()) {
-                poster = doc.selectFirst("img[src*='cover-ep-'], div.poster img")?.let {
-                    it.attr("data-src").ifEmpty { it.attr("src") }
-                }?.trim().orEmpty()
+            // 2. Episode-Specific Poster (always scrape this episode's own poster first; only fall back to series poster if missing)
+            val baseHost = referer.trimEnd('/')
+            fun resolveEpisodeImg(raw: String?): String {
+                val trimmed = raw?.trim().orEmpty()
+                if (trimmed.isEmpty() || trimmed.startsWith("data:")) return ""
+                var full = if (trimmed.startsWith("http")) trimmed else "$baseHost${if (trimmed.startsWith("/")) "" else "/"}$trimmed"
+                if (full.contains("gallery-ep-") && full.contains("-thumbnail.webp")) {
+                    full = full.replace(Regex("""gallery-ep-(\d+)-\d+-thumbnail\.webp"""), "cover-ep-$1.webp")
+                }
+                return full
             }
-            if (poster.isEmpty()) {
-                poster = doc.selectFirst("meta[property='og:image']")?.attr("content")?.trim().orEmpty()
+
+            var poster = ""
+            // Priority A: Exact episode cover matching this episode number (e.g., hstream cover-ep-{epNum}.webp)
+            val exactCoverImg = doc.selectFirst(
+                "img[src*='cover-ep-$epNum.'], img[data-src*='cover-ep-$epNum.'], " +
+                    "img[src*='cover-ep-$epNum-'], img[data-src*='cover-ep-$epNum-']"
+            )?.let { el ->
+                el.attr("data-src").takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: el.attr("src")
             }
-            if (poster.isNotEmpty() && !poster.startsWith("http")) {
-                val baseHost = referer.trimEnd('/')
-                poster = "$baseHost${if (poster.startsWith("/")) "" else "/"}$poster"
+            poster = resolveEpisodeImg(exactCoverImg)
+
+            if (poster.isEmpty() && cleanUrl.contains("hstream.moe", ignoreCase = true)) {
+                val regexCover = Regex("""(?:https?://[^\s"'<>]+|/)images/hentai/[^\s"'<>]+/cover-ep-$epNum\.(?:webp|jpg|jpeg|png)""", RegexOption.IGNORE_CASE)
+                    .find(html)?.value
+                poster = resolveEpisodeImg(regexCover)
+            }
+
+            // Priority B: Episode page primary poster container (excluding mismatched cover-ep-M from sibling lists)
+            if (poster.isEmpty()) {
+                val containerImg = doc.selectFirst(
+                    "div.poster img, div.sheader img, .ep-poster img, .episode-poster img, img[src*='cover-ep-']"
+                )?.let { el ->
+                    el.attr("data-src").takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: el.attr("src")
+                }
+                val resolvedContainer = resolveEpisodeImg(containerImg)
+                val coverEpMatch = Regex("""cover-ep-(\d+)""").find(resolvedContainer)?.groupValues?.get(1)?.toIntOrNull()
+                if (resolvedContainer.isNotEmpty() && (coverEpMatch == null || coverEpMatch == epNum)) {
+                    poster = resolvedContainer
+                }
+            }
+
+            // Priority C: Episode page og:image (unique per episode on hstream / watchhentai / hentaimama)
+            if (poster.isEmpty()) {
+                val ogImg = doc.selectFirst("meta[property='og:image'], meta[name='twitter:image']")?.attr("content")
+                poster = resolveEpisodeImg(ogImg)
+            }
+
+            // Priority D: Fallback to provided episode/series poster only if episode page exposed none
+            if (poster.isEmpty()) {
+                poster = fallbackPoster
             }
 
             // 3. Date

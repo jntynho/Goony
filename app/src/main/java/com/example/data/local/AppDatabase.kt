@@ -20,7 +20,7 @@ import com.example.data.local.entity.*
         PendingUpcomingReleaseEntity::class,
         DownloadEntity::class
     ],
-    version = 36,
+    version = 37,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -365,6 +365,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_36_37 = object : androidx.room.migration.Migration(36, 37) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN showKanimeCatalogIcons INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private const val INTEGRITY_PREFS_NAME = "db_integrity_prefs"
         private const val KEY_DB_EPOCH_ID = "db_epoch_id"
         private const val KEY_DB_DESTRUCTIVE_MIGRATION_COUNT = "db_destructive_migration_count"
@@ -422,7 +428,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_32_33,
                         MIGRATION_33_34,
                         MIGRATION_34_35,
-                        MIGRATION_35_36
+                        MIGRATION_35_36,
+                        MIGRATION_36_37
                     )
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {

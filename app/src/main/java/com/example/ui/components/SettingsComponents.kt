@@ -1,30 +1,85 @@
 package com.example.ui.components
 
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
@@ -36,163 +91,572 @@ import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 
+/**
+ * Flat, lightweight spacing and geometry tokens for the redesigned Settings UI.
+ * Zero blur, zero custom shadow canvases, zero radial glow effects.
+ */
+object SettingsTokens {
+    val PageGutter: Dp = 16.dp
+    val GroupSpacing: Dp = 16.dp
+    val CardRadius: Dp = 24.dp
+    val FieldRadius: Dp = 14.dp
+    val RowHorizontalPadding: Dp = 20.dp
+    val RowVerticalPadding: Dp = 16.dp
+    val RowMinHeightSingle: Dp = 60.dp
+    val RowMinHeightTwoLine: Dp = 72.dp
+    val IconSize: Dp = 22.dp
+    val IconTextGap: Dp = 16.dp
+    val TopBarHeight: Dp = 60.dp
+    val TopBarButtonSize: Dp = 44.dp
+}
+
+/**
+ * Unified, interruptible, jank-free motion system for all Settings screens and cards.
+ * Uses critically-damped (NoBouncy) springs so layout height changes and horizontal
+ * transitions settle smoothly without overshoot or visual jitter.
+ */
+object SettingsMotion {
+    val ExpandSpringIntSize: FiniteAnimationSpec<IntSize> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    val MicroSpringFloat: FiniteAnimationSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    val ExpandEnter: EnterTransition =
+        expandVertically(
+            animationSpec = ExpandSpringIntSize,
+            expandFrom = Alignment.Top
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing)
+        )
+
+    val CollapseExit: ExitTransition =
+        shrinkVertically(
+            animationSpec = ExpandSpringIntSize,
+            shrinkTowards = Alignment.Top
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
+        )
+}
+
+fun Modifier.settingsAnimateContentSize(): Modifier =
+    this.animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+
+@Composable
+fun SettingsExpandableVisibility(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    label: String = "settings_expandable",
+    content: @Composable AnimatedVisibilityScope.() -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = SettingsMotion.ExpandEnter,
+        exit = SettingsMotion.CollapseExit,
+        label = label,
+        content = content
+    )
+}
+
+@Immutable
+data class SettingsColors(
+    val isLight: Boolean,
+    val background: Color,
+    val cardContainer: Color,
+    val buttonContainer: Color,
+    val fieldContainer: Color,
+    val primaryButtonBg: Color,
+    val primaryButtonText: Color,
+    val divider: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val chevron: Color,
+    val danger: Color
+)
+
+@Composable
+fun rememberSettingsColors(): SettingsColors {
+    val palette = LocalVaultPalette.current
+    val isLight = palette.name.equals("light", ignoreCase = true) ||
+        MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val isAmoled = !isLight && palette.name.equals("amoled", ignoreCase = true)
+
+    return remember(isLight, isAmoled) {
+        when {
+            isLight -> SettingsColors(
+                isLight = true,
+                background = Color(0xFFF3F4F6),
+                cardContainer = Color(0xFFFFFFFF),
+                buttonContainer = Color(0xFFE5E7EB),
+                fieldContainer = Color(0xFFF3F4F6),
+                primaryButtonBg = Color(0xFF0F172A),
+                primaryButtonText = Color(0xFFFFFFFF),
+                divider = Color(0xFF0F172A).copy(alpha = 0.08f),
+                textPrimary = Color(0xFF0F172A),
+                textSecondary = Color(0xFF64748B),
+                chevron = Color(0xFF94A3B8),
+                danger = Color(0xFFD32F2F)
+            )
+            isAmoled -> SettingsColors(
+                isLight = false,
+                background = Color(0xFF000000),
+                cardContainer = Color(0xFF161719),
+                buttonContainer = Color(0xFF222326),
+                fieldContainer = Color(0xFF0E0F11),
+                primaryButtonBg = Color(0xFFFFFFFF),
+                primaryButtonText = Color(0xFF111214),
+                divider = Color.White.copy(alpha = 0.08f),
+                textPrimary = Color(0xFFFFFFFF),
+                textSecondary = Color(0xFF9A9BA0),
+                chevron = Color(0xFF8A8B90),
+                danger = Color(0xFFE53935)
+            )
+            else -> SettingsColors(
+                isLight = false,
+                background = Color(0xFF151618),
+                cardContainer = Color(0xFF232426),
+                buttonContainer = Color(0xFF2C2D30),
+                fieldContainer = Color(0xFF1A1B1D),
+                primaryButtonBg = Color(0xFFFFFFFF),
+                primaryButtonText = Color(0xFF151618),
+                divider = Color.White.copy(alpha = 0.08f),
+                textPrimary = Color(0xFFFFFFFF),
+                textSecondary = Color(0xFF9A9BA0),
+                chevron = Color(0xFF8A8B90),
+                danger = Color(0xFFE53935)
+            )
+        }
+    }
+}
+
 @Composable
 fun museSwitchColors(): SwitchColors {
     val accent = LocalAccentColor.current
-    val palette = LocalVaultPalette.current
-    val isLight = palette.name.equals("light", ignoreCase = true)
+    val colors = rememberSettingsColors()
     return SwitchDefaults.colors(
         checkedTrackColor = accent,
         checkedThumbColor = Color.White,
-        uncheckedTrackColor = if (isLight) Color(0xFF0B152D).copy(alpha = 0.11f) else Color.White.copy(alpha = 0.14f),
-        uncheckedThumbColor = if (isLight) Color(0xFF6B7280) else Color(0xFFA0A4AE),
+        uncheckedTrackColor = if (colors.isLight) Color(0xFFD1D5DB) else Color(0xFF3A3B3F),
+        uncheckedThumbColor = if (colors.isLight) Color(0xFFFFFFFF) else Color(0xFFB5B6BC),
         uncheckedBorderColor = Color.Transparent,
         checkedBorderColor = Color.Transparent
     )
 }
 
 /**
- * Exact Compose port of dsh-Go's `SheetGroup` (`GlassSurface(tier: GlassTier.card, borderRadius: 20dp)`):
- * - 20dp continuous rounded card
- * - Translucent frosted glass fill
- * - Inset 0.6dp hairline border + 0.9dp top specular rim highlight (fading 0% -> 45%)
- * - Outside-only EVEN_ODD dual shadow so the translucent interior stays crystal clear
+ * Flat circular top bar action button (no blur, no drop shadow, 48dp accessible hit target).
+ */
+@Composable
+fun SettingsCircleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    colors: SettingsColors = rememberSettingsColors()
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(48.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(SettingsTokens.TopBarButtonSize)
+                .clip(CircleShape)
+                .background(colors.buttonContainer)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onClick
+                )
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Clean centered top bar with circular back button and optional trailing circular action button.
+ */
+@Composable
+fun SettingsTopBar(
+    currentSection: SettingsSection,
+    statusBarTopPadding: Dp,
+    onBack: () -> Unit,
+    onAddCatalogue: (() -> Unit)? = null,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier
+) {
+    val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(totalHeight + 12.dp)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to colors.background,
+                    0.78f to colors.background,
+                    1.0f to Color.Transparent
+                )
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusBarTopPadding)
+                .height(SettingsTokens.TopBarHeight)
+                .padding(horizontal = 12.dp)
+        ) {
+            SettingsCircleIconButton(
+                icon = appIcon(AppIconRole.BACK),
+                contentDescription = "Back",
+                onClick = onBack,
+                colors = colors,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .testTag("back_button")
+            )
+
+            AnimatedContent(
+                targetState = currentSection,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(180, easing = LinearOutSlowInEasing)) togetherWith
+                        fadeOut(animationSpec = tween(120, easing = FastOutLinearInEasing))
+                },
+                label = "settings_topbar_title",
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 64.dp)
+            ) { sec ->
+                Text(
+                    text = sec.title(),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        lineHeight = 22.sp
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (onAddCatalogue != null) {
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.ADD),
+                    contentDescription = "Add Catalogue",
+                    onClick = onAddCatalogue,
+                    colors = colors,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .testTag("catalogues_management_add_button")
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Flat matte grouped card with 24dp continuous rounded corners and smooth NoBouncy size expansion.
+ * Zero shadows, zero borders, zero glass/blur effects.
  */
 @Composable
 fun GroupedCard(
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(vertical = DshSettingsTokens.GroupInnerVerticalPadding),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    animateSize: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val surfaces = rememberDshSurfaceTokens()
-    val cardShape = RoundedCornerShape(DshSettingsTokens.RadiusLg)
+    val colors = rememberSettingsColors()
+    val cardShape = RoundedCornerShape(SettingsTokens.CardRadius)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .dshGlassSurface(
-                style = surfaces.card,
-                cornerRadius = DshSettingsTokens.RadiusLg
-            )
             .clip(cardShape)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(contentPadding),
-            content = content
-        )
-    }
+            .background(colors.cardContainer)
+            .then(if (animateSize) Modifier.settingsAnimateContentSize() else Modifier)
+            .padding(contentPadding),
+        content = content
+    )
 }
 
 /**
- * Matches dsh-Go's `SheetGroup` row rhythm:
- * - Default (`showHairline = false`): clean 2dp gap with no heavy divider line (grouping by whitespace & glass material).
- * - Optional (`showHairline = true`): ultra-quiet 0.5dp hairline for separating distinct input/footer blocks.
+ * Crisp inset hairline divider between rows inside a GroupedCard.
  */
 @Composable
-fun SettingsDivider(showHairline: Boolean = false) {
+fun SettingsDivider(showHairline: Boolean = true) {
     if (showHairline) {
-        val surfaces = rememberDshSurfaceTokens()
+        val colors = rememberSettingsColors()
         HorizontalDivider(
-            modifier = Modifier.padding(horizontal = DshSettingsTokens.RowInset),
-            thickness = 0.5.dp,
-            color = surfaces.dividerHairline
+            modifier = Modifier.padding(horizontal = SettingsTokens.RowHorizontalPadding),
+            thickness = 0.8.dp,
+            color = colors.divider
         )
     } else {
-        Spacer(modifier = Modifier.height(DshSettingsTokens.GroupRowGap))
+        Spacer(modifier = Modifier.height(2.dp))
     }
 }
 
 /**
- * Exact port of dsh-Go's `groupTitleStyle` (`padding = fromLTRB(8, 0, 8, 8)` inside 16dp page gutter = 24dp from screen edge).
+ * Subtle muted section header aligned cleanly above a GroupedCard.
  */
 @Composable
 fun SettingsSectionHeader(
     text: String,
     modifier: Modifier = Modifier
 ) {
-    val surfaces = rememberDshSurfaceTokens()
+    val colors = rememberSettingsColors()
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge.copy(
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        color = colors.textSecondary,
+        modifier = modifier
+            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            .semantics { heading() }
+    )
+}
+
+/**
+ * Subtle muted helper caption positioned cleanly underneath a GroupedCard.
+ */
+@Composable
+fun SettingsFooterCaption(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = rememberSettingsColors()
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall.copy(
             fontSize = 13.sp,
             lineHeight = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.15.sp
+            fontWeight = FontWeight.Normal
         ),
-        color = surfaces.textTertiary,
-        modifier = modifier
-            .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
-            .semantics { heading() }
+        color = colors.textSecondary,
+        modifier = modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)
     )
 }
 
 @Composable
 fun SettingsNavigationChevron() {
-    val surfaces = rememberDshSurfaceTokens()
+    val colors = rememberSettingsColors()
     Icon(
         imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
         contentDescription = null,
-        tint = surfaces.textTertiary.copy(alpha = 0.72f),
+        tint = colors.chevron,
         modifier = Modifier.size(16.dp)
     )
 }
 
 /**
- * Exact Compose port of dsh-Go's `SettingsTile` (`SettingsMetrics`):
- * - Min height: 52dp (1-line) / 64dp (2-line)
- * - Horizontal inset: 16dp start, 12dp end when trailing present (else 16dp)
- * - Leading icon slot: 32dp wide, 12dp gap to text (text starts at 60dp)
- *   - `tinted = true` (Settings Hub): 32dp pastel identity disc (`DshIdentityTints`) + 18dp glyph
- *   - `tinted = false` (Sub-pages): clean un-boxed 20dp line icon (`SettingsLineIcon`) in secondary color
+ * Inline value label paired with crisp stacked up/down selector chevrons.
+ */
+@Composable
+fun SettingsValueChevron(
+    value: String,
+    modifier: Modifier = Modifier,
+    colors: SettingsColors = rememberSettingsColors()
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Canvas(modifier = Modifier.size(width = 12.dp, height = 16.dp)) {
+            val strokeWidth = 1.6.dp.toPx()
+            val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val cx = size.width / 2f
+            val halfW = size.width * 0.34f
+            // Up chevron
+            val upPeakY = size.height * 0.16f
+            val upBaseY = size.height * 0.38f
+            drawLine(colors.chevron, Offset(cx - halfW, upBaseY), Offset(cx, upPeakY), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawLine(colors.chevron, Offset(cx, upPeakY), Offset(cx + halfW, upBaseY), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            // Down chevron
+            val downBaseY = size.height * 0.62f
+            val downPeakY = size.height * 0.84f
+            drawLine(colors.chevron, Offset(cx - halfW, downBaseY), Offset(cx, downPeakY), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawLine(colors.chevron, Offset(cx, downPeakY), Offset(cx + halfW, downBaseY), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        }
+    }
+}
+
+/**
+ * Circular radio-check indicator matching the reference Mode selector:
+ * - Selected: solid primary circle with contrasting inner checkmark
+ * - Unselected: crisp hollow outline circle
+ */
+@Composable
+fun SettingsRadioIndicator(
+    selected: Boolean,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier
+) {
+    val fillColor by animateColorAsState(
+        targetValue = if (selected) colors.textPrimary else Color.Transparent,
+        animationSpec = tween(180, easing = LinearOutSlowInEasing),
+        label = "settings_radio_fill"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.textPrimary else colors.textPrimary.copy(alpha = if (colors.isLight) 0.38f else 0.82f),
+        animationSpec = tween(180, easing = LinearOutSlowInEasing),
+        label = "settings_radio_border"
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = SettingsMotion.MicroSpringFloat,
+        label = "settings_radio_check_scale"
+    )
+
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(fillColor)
+            .border(width = 1.8.dp, color = borderColor, shape = CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checkScale > 0.01f) {
+            Icon(
+                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                contentDescription = if (selected) "Selected" else null,
+                tint = colors.cardContainer,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer {
+                        scaleX = checkScale
+                        scaleY = checkScale
+                        alpha = checkScale
+                    }
+            )
+        }
+    }
+}
+
+/**
+ * Clean single-selection row used for Mode, Icon Style, and picker lists.
+ */
+@Composable
+fun SettingsRadioRow(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    colors: SettingsColors = rememberSettingsColors()
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = SettingsTokens.RowMinHeightSingle)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(
+                horizontal = SettingsTokens.RowHorizontalPadding,
+                vertical = SettingsTokens.RowVerticalPadding
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(SettingsTokens.IconSize)
+                )
+                Spacer(modifier = Modifier.width(SettingsTokens.IconTextGap))
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        SettingsRadioIndicator(selected = selected, colors = colors)
+    }
+}
+
+/**
+ * Clean flat row inside GroupedCard:
+ * - Unboxed crisp outline leading icon (or circular avatar when avatarUrl is provided)
+ * - SemiBold 16sp primary title + optional 13sp muted subtitle
+ * - Optional trailing widget (chevron, switch, or compact value selector)
  */
 @Composable
 fun SettingsRow(
     title: String,
     subtitle: String? = null,
     icon: Painter? = null,
-    imageVector: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    imageVector: ImageVector? = null,
     iconRole: AppIconRole? = null,
     avatarUrl: String? = null,
     avatarPosX: Float = 50f,
     avatarPosY: Float = 50f,
     avatarZoom: Float = 1.0f,
-    tintIndex: Int? = null,
-    tinted: Boolean = false,
     danger: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
-    val surfaces = rememberDshSurfaceTokens()
+    val colors = rememberSettingsColors()
     val context = LocalContext.current
     val resolvedVector = imageVector ?: iconRole?.let { appIcon(it) }
     val cleanAvatarUrl = avatarUrl?.trim().orEmpty()
     val hasSubtitle = !subtitle.isNullOrBlank()
     val minRowHeight = if (hasSubtitle) {
-        DshSettingsTokens.RowMinHeightTwoLine
+        SettingsTokens.RowMinHeightTwoLine
     } else {
-        DshSettingsTokens.RowMinHeightSingle
+        SettingsTokens.RowMinHeightSingle
     }
-    val endPadding = if (trailing != null) {
-        DshSettingsTokens.RowTrailingPad
-    } else {
-        DshSettingsTokens.RowInset
-    }
-    val dangerColor = if (surfaces.isLight) DshIdentityTints.LightDanger else DshIdentityTints.DarkDanger
 
     val rowModifier = modifier
         .fillMaxWidth()
         .heightIn(min = minRowHeight)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(
-            start = DshSettingsTokens.RowInset,
-            end = endPadding,
-            top = 8.dp,
-            bottom = 8.dp
+            horizontal = SettingsTokens.RowHorizontalPadding,
+            vertical = SettingsTokens.RowVerticalPadding
         )
 
     Row(
@@ -204,121 +668,105 @@ fun SettingsRow(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (icon != null || resolvedVector != null || cleanAvatarUrl.isNotEmpty()) {
-                if (tinted || cleanAvatarUrl.isNotEmpty()) {
-                    val tintPair = when {
-                        danger -> DshIdentityTints.dangerPair(surfaces.isLight)
-                        tintIndex != null -> DshIdentityTints.pair(tintIndex, surfaces.isLight)
-                        else -> DshTintPair(accent.copy(alpha = 0.16f), accent)
+            if (cleanAvatarUrl.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.buttonContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (resolvedVector != null) {
+                        Icon(
+                            imageVector = resolvedVector,
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(DshSettingsTokens.IconDiscSize)
-                            .clip(CircleShape)
-                            .background(tintPair.container),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (resolvedVector != null) {
-                            Icon(
-                                imageVector = resolvedVector,
-                                contentDescription = null,
-                                tint = tintPair.onContainer,
-                                modifier = Modifier.size(DshSettingsTokens.IconGlyphSize)
-                            )
-                        } else if (icon != null) {
-                            Icon(
-                                painter = icon,
-                                contentDescription = null,
-                                tint = tintPair.onContainer,
-                                modifier = Modifier.size(DshSettingsTokens.IconGlyphSize)
-                            )
-                        }
-                        if (cleanAvatarUrl.isNotEmpty()) {
-                            val imageRequest = remember(cleanAvatarUrl, context) {
-                                ImageRequest.Builder(context)
-                                    .data(cleanAvatarUrl)
-                                    .size(128, 128)
-                                    .crossfade(180)
-                                    .build()
-                            }
-                            val painter = rememberAsyncImagePainter(model = imageRequest)
-                            if (painter.state !is AsyncImagePainter.State.Error) {
-                                val z = avatarZoom.coerceIn(1f, 3f)
-                                val biasX = (avatarPosX.coerceIn(0f, 100f) - 50f) / 50f
-                                val biasY = (avatarPosY.coerceIn(0f, 100f) - 50f) / 50f
-                                Image(
-                                    painter = painter,
-                                    contentDescription = title,
-                                    contentScale = ContentScale.Crop,
-                                    alignment = BiasAlignment(biasX, biasY),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(
-                                            if (z > 1.02f) {
-                                                Modifier.graphicsLayer {
-                                                    val maxX = size.width * (z - 1f) / 2f
-                                                    val maxY = size.height * (z - 1f) / 2f
-                                                    scaleX = z
-                                                    scaleY = z
-                                                    translationX = -biasX * maxX
-                                                    translationY = -biasY * maxY
-                                                }
-                                            } else Modifier
-                                        )
+                    val imageRequest = remember(cleanAvatarUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(cleanAvatarUrl)
+                            .size(128, 128)
+                            .crossfade(150)
+                            .build()
+                    }
+                    val painter = rememberAsyncImagePainter(model = imageRequest)
+                    if (painter.state !is AsyncImagePainter.State.Error) {
+                        val z = avatarZoom.coerceIn(1f, 3f)
+                        val biasX = (avatarPosX.coerceIn(0f, 100f) - 50f) / 50f
+                        val biasY = (avatarPosY.coerceIn(0f, 100f) - 50f) / 50f
+                        Image(
+                            painter = painter,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            alignment = BiasAlignment(biasX, biasY),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (z > 1.02f) {
+                                        Modifier.graphicsLayer {
+                                            val maxX = size.width * (z - 1f) / 2f
+                                            val maxY = size.height * (z - 1f) / 2f
+                                            scaleX = z
+                                            scaleY = z
+                                            translationX = -biasX * maxX
+                                            translationY = -biasY * maxY
+                                        }
+                                    } else Modifier
                                 )
-                            }
-                        }
-                    }
-                } else {
-                    // Exact dsh-Go `SettingsLineIcon`: 20dp clean line icon centered in 32dp slot
-                    val glyphColor = if (danger) dangerColor else palette.textSecondary
-                    Box(
-                        modifier = Modifier.size(DshSettingsTokens.IconDiscSize),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (resolvedVector != null) {
-                            Icon(
-                                imageVector = resolvedVector,
-                                contentDescription = null,
-                                tint = glyphColor,
-                                modifier = Modifier.size(DshSettingsTokens.LineIconGlyphSize)
-                            )
-                        } else if (icon != null) {
-                            Icon(
-                                painter = icon,
-                                contentDescription = null,
-                                tint = glyphColor,
-                                modifier = Modifier.size(DshSettingsTokens.LineIconGlyphSize)
-                            )
-                        }
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.width(DshSettingsTokens.IconTextGap))
+                Spacer(modifier = Modifier.width(SettingsTokens.IconTextGap))
+            } else if (icon != null || resolvedVector != null) {
+                val glyphColor = if (danger) colors.danger else colors.textPrimary
+                Box(
+                    modifier = Modifier.size(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (resolvedVector != null) {
+                        Icon(
+                            imageVector = resolvedVector,
+                            contentDescription = null,
+                            tint = glyphColor,
+                            modifier = Modifier.size(SettingsTokens.IconSize)
+                        )
+                    } else if (icon != null) {
+                        Icon(
+                            painter = icon,
+                            contentDescription = null,
+                            tint = glyphColor,
+                            modifier = Modifier.size(SettingsTokens.IconSize)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(SettingsTokens.IconTextGap))
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = if (trailing != null) 10.dp else 0.dp)
+                    .padding(end = if (trailing != null) 12.dp else 0.dp)
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         lineHeight = 21.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     ),
-                    color = if (danger) dangerColor else palette.textPrimary
+                    color = if (danger) colors.danger else colors.textPrimary
                 )
                 if (hasSubtitle) {
-                    Spacer(modifier = Modifier.height(1.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle.orEmpty(),
                         style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
                         ),
-                        color = surfaces.textTertiary
+                        color = colors.textSecondary
                     )
                 }
             }
@@ -343,40 +791,36 @@ private fun SettingsSection.sectionOrder(): Int = when (this) {
     SettingsSection.SAMPLE_DATA -> 9
 }
 
-private val SmoothSettingsEasing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
 fun settingsTransitionSpec(): AnimatedContentTransitionScope<SettingsSection>.() -> ContentTransform = {
-    val isBack = targetState == SettingsSection.MAIN_MENU || (targetState.sectionOrder() < initialState.sectionOrder())
-    if (isBack) {
-        (slideInHorizontally(animationSpec = tween(300, easing = SmoothSettingsEasing)) { width -> -(width * 0.28f).toInt() } +
-                fadeIn(animationSpec = tween(220, easing = LinearOutSlowInEasing)))
+    val isBack = targetState == SettingsSection.MAIN_MENU ||
+        (targetState.sectionOrder() < initialState.sectionOrder())
+    val transform = if (isBack) {
+        (slideInHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> -(width * 0.22f).toInt() } +
+            fadeIn(animationSpec = tween(durationMillis = 190, easing = LinearOutSlowInEasing)))
             .togetherWith(
-                slideOutHorizontally(animationSpec = tween(280, easing = SmoothSettingsEasing)) { width -> width } +
-                        fadeOut(animationSpec = tween(210, easing = FastOutLinearInEasing))
-            ).apply {
-                targetContentZIndex = 0f
-            }
+                slideOutHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> (width * 0.26f).toInt() } +
+                    fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing))
+            )
     } else {
-        (slideInHorizontally(animationSpec = tween(300, easing = SmoothSettingsEasing)) { width -> width } +
-                fadeIn(animationSpec = tween(220, easing = LinearOutSlowInEasing)))
+        (slideInHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> (width * 0.26f).toInt() } +
+            fadeIn(animationSpec = tween(durationMillis = 190, easing = LinearOutSlowInEasing)))
             .togetherWith(
-                slideOutHorizontally(animationSpec = tween(300, easing = SmoothSettingsEasing)) { width -> -(width * 0.28f).toInt() } +
-                        fadeOut(animationSpec = tween(220, easing = FastOutLinearInEasing))
-            ).apply {
-                targetContentZIndex = 1f
-            }
+                slideOutHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> -(width * 0.18f).toInt() } +
+                    fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing))
+            )
     }
+    transform.using(SizeTransform(clip = false))
 }
 
 fun SettingsSection.title(): String = when (this) {
     SettingsSection.MAIN_MENU -> "Settings"
-    SettingsSection.PROFILE -> "Profile"
+    SettingsSection.PROFILE -> "Account"
     SettingsSection.DISPLAY -> "Display"
     SettingsSection.CAPTIONS -> "Captions"
     SettingsSection.PRIVACY -> "Privacy"
     SettingsSection.NOTIFICATIONS -> "Notifications"
     SettingsSection.INTEGRATIONS -> "Integrations"
     SettingsSection.FILTER -> "Filter"
-    SettingsSection.SAMPLE_DATA -> "Sample Data"
+    SettingsSection.SAMPLE_DATA -> "Sample Dataset"
     SettingsSection.CATALOGUES_MANAGEMENT -> "Catalogues Management"
 }

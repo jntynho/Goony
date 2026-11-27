@@ -162,9 +162,9 @@ fun PasscodeSetupDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        val isDarkTheme = palette.name != "Light"
-        val closeBtnBg = if (isDarkTheme) Color(0xFF353638) else Color(0xFFE4E6EB)
-        val keypadButtonBg = if (isDarkTheme) Color(0xFF353638) else Color(0xFFE4E6EB)
+        val settingsColors = rememberSettingsColors()
+        val closeBtnBg = settingsColors.buttonContainer
+        val keypadButtonBg = settingsColors.buttonContainer
 
         Box(
             modifier = Modifier
@@ -173,13 +173,12 @@ fun PasscodeSetupDialog(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = VaultDialogShape,
-                color = palette.dialogBg,
+                shape = RoundedCornerShape(SettingsTokens.CardRadius),
+                color = settingsColors.cardContainer,
                 modifier = Modifier
                     .widthIn(max = 345.dp)
                     .fillMaxWidth()
                     .wrapContentHeight()
-                    .vaultTopGlow(cornerRadius = 26.dp)
                     .testTag("passcode_dialog")
             ) {
                 Column(
@@ -188,7 +187,6 @@ fun PasscodeSetupDialog(
                         .offset(x = shakeOffset.value.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                // Header Row matching app dialog language
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -203,7 +201,7 @@ fun PasscodeSetupDialog(
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
+                        color = settingsColors.textPrimary
                     )
 
                     Box(
@@ -221,7 +219,7 @@ fun PasscodeSetupDialog(
                         Icon(
                             imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                             contentDescription = "Close",
-                            tint = palette.textPrimary,
+                            tint = settingsColors.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -238,14 +236,14 @@ fun PasscodeSetupDialog(
                         else -> ""
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError) MaterialTheme.colorScheme.error else palette.textSecondary,
+                    color = if (isError) settingsColors.danger else settingsColors.textSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 6.dp)
                 )
 
                 Spacer(modifier = Modifier.height(26.dp))
 
-                // Pin Dots matching AppLockScreen aesthetic
+                // Pin Dots in flat monochrome Settings style
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -253,26 +251,26 @@ fun PasscodeSetupDialog(
                     for (i in 0 until 4) {
                         val isFilled = i < currentPinInput.length
                         val dotScale by animateFloatAsState(
-                            targetValue = if (isFilled) 1.15f else 1.0f,
-                            animationSpec = spring(dampingRatio = 0.6f, stiffness = 400f),
+                            targetValue = if (isFilled) 1.12f else 1.0f,
+                            animationSpec = SettingsMotion.MicroSpringFloat,
                             label = "DialogDotScale_$i"
                         )
                         val dotColor by animateColorAsState(
                             targetValue = when {
-                                isError -> MaterialTheme.colorScheme.error
-                                isFilled -> accentColor
-                                else -> palette.cardBg.copy(alpha = 0.5f)
+                                isError -> settingsColors.danger
+                                isFilled -> settingsColors.textPrimary
+                                else -> Color.Transparent
                             },
-                            animationSpec = tween(180),
+                            animationSpec = tween(160),
                             label = "DialogDotColor_$i"
                         )
                         val dotBorderColor by animateColorAsState(
                             targetValue = when {
-                                isError -> MaterialTheme.colorScheme.error
-                                isFilled -> accentColor
-                                else -> palette.border.copy(alpha = 0.6f)
+                                isError -> settingsColors.danger
+                                isFilled -> settingsColors.textPrimary
+                                else -> settingsColors.textSecondary.copy(alpha = 0.55f)
                             },
-                            animationSpec = tween(180),
+                            animationSpec = tween(160),
                             label = "DialogDotBorder_$i"
                         )
 

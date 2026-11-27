@@ -100,7 +100,20 @@ import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 
 internal const val KANIME_POSTER_ASPECT_RATIO = 268f / 394f
+internal val KANIME_POSTER_CORNER_RADIUS = 12.dp
+internal val KANIME_POSTER_TITLE_GAP = 6.dp
+internal val KANIME_POSTER_TITLE_SLOT_HEIGHT = 20.dp
 private val KANIME_CAROUSEL_CARD_WIDTH = 134.dp
+
+internal fun KanimeSortOrder.iconRole(): AppIconRole = when (this) {
+    KanimeSortOrder.RECENTLY_UPLOADED -> AppIconRole.UPLOAD
+    KanimeSortOrder.RECENTLY_RELEASED -> AppIconRole.CALENDAR
+    KanimeSortOrder.OLDEST_UPLOADS -> AppIconRole.HISTORY
+    KanimeSortOrder.OLDEST_RELEASES -> AppIconRole.COMPRESS
+    KanimeSortOrder.VIEW_COUNT -> AppIconRole.VISIBILITY
+    KanimeSortOrder.AZ -> AppIconRole.SORT_ASC
+    KanimeSortOrder.ZA -> AppIconRole.SORT_DESC
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +131,7 @@ fun KanimeScreen(
     val searchError by viewModel.kanimeError.collectAsStateWithLifecycle()
     val searchCanLoadMore by viewModel.kanimeCanLoadMore.collectAsStateWithLifecycle()
     val currentSearchQuery by viewModel.kanimeSearchQuery.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchInput by remember { mutableStateOf(currentSearchQuery) }
@@ -284,6 +298,7 @@ fun KanimeScreen(
                             KanimeCatalogCarouselSection(
                                 order = order,
                                 state = state,
+                                showCatalogIcons = settings.showKanimeCatalogIcons,
                                 onHeaderClick = { viewModel.openKanimeCatalog(order) },
                                 onItemClick = { item -> viewModel.openKanimeItem(item) },
                                 onLoadMore = { viewModel.loadMoreKanimeCatalog(order) },
@@ -353,6 +368,7 @@ fun KanimeScreen(
                     isSearchLoading && searchFeed.isEmpty() -> {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
+                            userScrollEnabled = false,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("kanime_search_skeleton_grid"),
@@ -365,7 +381,7 @@ fun KanimeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            items(6) {
+                            items(6, key = { "kanime_search_skel_$it" }) {
                                 KanimePosterCardSkeleton(modifier = Modifier.fillMaxWidth())
                             }
                         }
@@ -447,17 +463,9 @@ fun KanimeScreen(
                             }
 
                             if (isSearchLoadingMore) {
-                                item(span = { GridItemSpan(2) }) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 16.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AppLottieLoadingAnimation(
-                                            modifier = Modifier.size(36.dp)
-                                        )
-                                    }
+                                val trailingCount = if (searchFeed.size % 2 == 0) 2 else 3
+                                items(trailingCount, key = { "kanime_search_more_skel_$it" }) {
+                                    KanimePosterCardSkeleton(modifier = Modifier.fillMaxWidth())
                                 }
                             }
                         }
@@ -472,6 +480,7 @@ fun KanimeScreen(
 private fun KanimeCatalogCarouselSection(
     order: KanimeSortOrder,
     state: MainViewModel.KanimeCatalogFeedState,
+    showCatalogIcons: Boolean,
     onHeaderClick: () -> Unit,
     onItemClick: (KstreamMediaItem) -> Unit,
     onLoadMore: () -> Unit,
@@ -560,25 +569,42 @@ private fun KanimeCatalogCarouselSection(
             .testTag(sectionTag),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Section Header matching Home Catalogues (pure title + circular forward arrow button)
+        // Section Header (fixed 48dp height; real title stays visible while cards shimmer below)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(48.dp)
                 .padding(start = 16.dp, end = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = order.displayName,
-                color = palette.textPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .clickable(onClick = onHeaderClick)
-            )
+                    .clickable(onClick = onHeaderClick),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showCatalogIcons) {
+                    Icon(
+                        imageVector = appIcon(order.iconRole()),
+                        contentDescription = null,
+                        tint = palette.textPrimary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .testTag("${sectionTag}_icon")
+                    )
+                }
+                Text(
+                    text = order.displayName,
+                    color = palette.textPrimary,
+                    fontSize = 18.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -608,6 +634,7 @@ private fun KanimeCatalogCarouselSection(
         when {
             state.isLoading && state.items.isEmpty() -> {
                 LazyRow(
+                    userScrollEnabled = false,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -723,13 +750,8 @@ internal fun KanimeCleanPosterCard(
 
     val imageAlpha by animateFloatAsState(
         targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "poster_alpha"
-    )
-    val imageScale by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0.96f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "poster_scale"
     )
 
     Column(
@@ -741,7 +763,7 @@ internal fun KanimeCleanPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(KANIME_POSTER_ASPECT_RATIO)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(KANIME_POSTER_CORNER_RADIUS))
                 .background(palette.cardBg)
                 .cardEdgeEffect(enabled = edgeEffectEnabled, cornerRadiusDp = 12f),
             contentAlignment = Alignment.Center
@@ -760,7 +782,7 @@ internal fun KanimeCleanPosterCard(
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(item.posterUrl)
-                        .crossfade(260)
+                        .crossfade(false)
                         .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
@@ -774,11 +796,7 @@ internal fun KanimeCleanPosterCard(
                     },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = imageAlpha
-                            scaleX = imageScale
-                            scaleY = imageScale
-                        }
+                        .graphicsLayer { alpha = imageAlpha }
                         .privacyImageBlur(isBetaTest)
                 )
             } else {
@@ -791,17 +809,25 @@ internal fun KanimeCleanPosterCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(KANIME_POSTER_TITLE_GAP))
 
-        Text(
-            text = item.title,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = palette.textPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(KANIME_POSTER_TITLE_SLOT_HEIGHT),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = item.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -817,21 +843,21 @@ internal fun KanimePosterCardSkeleton(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(KANIME_POSTER_ASPECT_RATIO)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(KANIME_POSTER_CORNER_RADIUS))
                 .background(palette.cardBg)
                 .background(shimmerBrush)
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(KANIME_POSTER_TITLE_GAP))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(18.dp),
+                .height(KANIME_POSTER_TITLE_SLOT_HEIGHT),
             contentAlignment = Alignment.CenterStart
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.76f)
-                    .height(13.dp)
+                    .height(12.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(palette.cardBg)
                     .background(shimmerBrush)

@@ -140,23 +140,25 @@ fun KanimeCatalogScreen(
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding())
         ) {
+            val gridContentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 12.dp,
+                bottom = 24.dp + navBottomPadding
+            )
             when {
                 state.isLoading && state.items.isEmpty() -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
+                        userScrollEnabled = false,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("kanime_catalog_skeleton_grid"),
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 12.dp,
-                            bottom = 24.dp + navBottomPadding
-                        ),
+                        contentPadding = gridContentPadding,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(12) {
+                        items(15, key = { "kanime_catalog_initial_skel_$it" }) {
                             KanimePosterCardSkeleton(modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -212,12 +214,7 @@ fun KanimeCatalogScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("kanime_catalog_grid_${order.name.lowercase()}"),
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 12.dp,
-                            bottom = 24.dp + navBottomPadding
-                        ),
+                        contentPadding = gridContentPadding,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -241,15 +238,13 @@ fun KanimeCatalogScreen(
                         }
 
                         if (state.isLoadingMore) {
-                            item(span = { GridItemSpan(3) }) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    repeat(3) {
-                                        KanimePosterCardSkeleton(modifier = Modifier.weight(1f))
-                                    }
-                                }
+                            val remainder = state.items.size % 3
+                            val paginationSkeletonCount = if (remainder == 0) 3 else (3 - remainder) + 3
+                            items(
+                                count = paginationSkeletonCount,
+                                key = { "kanime_catalog_more_skel_$it" }
+                            ) {
+                                KanimePosterCardSkeleton(modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }

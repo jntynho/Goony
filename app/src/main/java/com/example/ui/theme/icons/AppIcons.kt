@@ -37,6 +37,8 @@ enum class AppIconRole {
     SEARCH,
     SEARCH_OFF,
     SORT,
+    SORT_ASC,
+    SORT_DESC,
     HISTORY,
     ADD,
     ADD_CIRCLE,
@@ -197,6 +199,16 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.Sort
                 AppIconStyle.BROKEN -> Iconsax.Broken.Sort
                 AppIconStyle.SOLID -> Iconsax.Bold.Sort
+            }
+            AppIconRole.SORT_ASC -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.ArrowUp
+                AppIconStyle.BROKEN -> Iconsax.Broken.ArrowUp
+                AppIconStyle.SOLID -> Iconsax.Bold.ArrowUp
+            }
+            AppIconRole.SORT_DESC -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.ArrowDown
+                AppIconStyle.BROKEN -> Iconsax.Broken.ArrowDown
+                AppIconStyle.SOLID -> Iconsax.Bold.ArrowDown
             }
             AppIconRole.HISTORY -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> HistoryClockOutlineIcon

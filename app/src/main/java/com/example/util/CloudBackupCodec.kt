@@ -516,6 +516,7 @@ object CloudBackupCodec {
                 stObj.put("cdc", settings.cardDepthConfigJson)
             }
             if (settings.edgeEffectEnabled != def.edgeEffectEnabled) stObj.put("ee", settings.edgeEffectEnabled)
+            if (settings.showKanimeCatalogIcons != def.showKanimeCatalogIcons) stObj.put("kci", settings.showKanimeCatalogIcons)
             if (settings.betaTestPrivacy != def.betaTestPrivacy) stObj.put("bp", settings.betaTestPrivacy)
             if (settings.torboxApiKey.isNotBlank() && settings.torboxApiKey != def.torboxApiKey) stObj.put("tk", settings.torboxApiKey)
             if (settings.realDebridApiKey.isNotBlank() && settings.realDebridApiKey != def.realDebridApiKey) stObj.put("rk", settings.realDebridApiKey)
@@ -1023,6 +1024,7 @@ object CloudBackupCodec {
                 studioLogoConfigsJson = stObj.optString("slc", base.studioLogoConfigsJson).ifBlank { base.studioLogoConfigsJson },
                 cardDepthConfigJson = stObj.optString("cdc", base.cardDepthConfigJson).ifBlank { base.cardDepthConfigJson },
                 edgeEffectEnabled = if (stObj.has("ee")) stObj.optBoolean("ee", base.edgeEffectEnabled) else base.edgeEffectEnabled,
+                showKanimeCatalogIcons = if (stObj.has("kci")) stObj.optBoolean("kci", base.showKanimeCatalogIcons) else base.showKanimeCatalogIcons,
                 betaTestPrivacy = if (stObj.has("bp")) stObj.optBoolean("bp", base.betaTestPrivacy) else base.betaTestPrivacy,
                 torboxApiKey = stObj.optString("tk", base.torboxApiKey).ifBlank { base.torboxApiKey },
                 realDebridApiKey = stObj.optString("rk", base.realDebridApiKey).ifBlank { base.realDebridApiKey },

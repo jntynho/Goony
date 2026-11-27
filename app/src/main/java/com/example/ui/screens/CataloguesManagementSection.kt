@@ -85,11 +85,14 @@ import com.example.network.StashDbApiService
 import com.example.ui.MainViewModel
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsNavigationChevron
 import com.example.ui.components.SettingsSectionHeader
+import com.example.ui.components.SettingsTokens
 import com.example.ui.components.SmoothFluidSlider
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.museSwitchColors
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -588,13 +591,14 @@ fun CataloguesManagementSection(
     val switchAndHandleZoneWidthPx = with(density) { 136.dp.toPx() }
     val deleteSwitchAndHandleZoneWidthPx = with(density) { 184.dp.toPx() }
     var pendingDeleteCatalogue by remember { mutableStateOf<ManageableCatalogItem?>(null) }
-    val outerCardShape = RoundedCornerShape(24.dp)
-    val opaqueCardRowBg = palette.cardBg.copy(alpha = 1f)
+    val settingsColors = rememberSettingsColors()
+    val outerCardShape = RoundedCornerShape(SettingsTokens.CardRadius)
+    val opaqueCardRowBg = settingsColors.cardContainer
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.bg)
+            .background(settingsColors.background)
             .navigationBarsPadding()
     ) {
         // Allow the reorderable catalogues card height to extend slightly past the middle of the screen (~62% max)
@@ -922,10 +926,9 @@ fun CataloguesManagementSection(
                         )
                     }
 
-                    AnimatedVisibility(
+                    SettingsExpandableVisibility(
                         visible = currentSettings.logoOnLandscape && customizableStudios.isNotEmpty(),
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        label = "catalogues_logo_on_landscape_list"
                     ) {
                         var isLoadingMoreStudios by remember { mutableStateOf(false) }
 
@@ -1152,12 +1155,12 @@ fun CataloguesManagementSection(
     pendingDeleteCatalogue?.let { targetCat ->
         AlertDialog(
             onDismissRequest = { pendingDeleteCatalogue = null },
-            shape = VaultDialogShape,
-            containerColor = palette.surface,
+            shape = RoundedCornerShape(SettingsTokens.CardRadius),
+            containerColor = settingsColors.cardContainer,
             title = {
                 Text(
                     text = "Delete Catalogue",
-                    color = palette.textPrimary,
+                    color = settingsColors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1165,7 +1168,7 @@ fun CataloguesManagementSection(
             text = {
                 Text(
                     text = "Remove \"${targetCat.title}\" from your catalogues list and Home screen?",
-                    color = palette.textSecondary,
+                    color = settingsColors.textSecondary,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp
                 )
@@ -1174,7 +1177,7 @@ fun CataloguesManagementSection(
                 TextButton(onClick = { pendingDeleteCatalogue = null }) {
                     Text(
                         text = "Cancel",
-                        color = palette.textSecondary,
+                        color = settingsColors.textSecondary,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1192,12 +1195,12 @@ fun CataloguesManagementSection(
                     },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFEF4444),
+                        containerColor = settingsColors.danger,
                         contentColor = Color.White
                     ),
                     modifier = Modifier.testTag("confirm_delete_catalogue_button")
                 ) {
-                    Text("Delete", fontWeight = FontWeight.Bold)
+                    Text("Delete", fontWeight = FontWeight.SemiBold)
                 }
             },
             modifier = Modifier.testTag("confirm_delete_catalogue_dialog")
@@ -1346,11 +1349,12 @@ fun SceneCardStudioActionsBottomSheet(
         currentStep = SceneCardActionsStep.MENU
     }
 
+    val sheetColors = rememberSettingsColors()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
+        containerColor = sheetColors.cardContainer,
+        contentColor = sheetColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
             Box(
@@ -1670,13 +1674,14 @@ fun StudioLogoCustomizerBottomSheet(
     onSave: (StudioLogoConfig) -> Unit
 ) {
     val palette = LocalVaultPalette.current
+    val sheetColors = rememberSettingsColors()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
+        containerColor = sheetColors.cardContainer,
+        contentColor = sheetColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
             Box(
