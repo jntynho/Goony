@@ -81,6 +81,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1351,29 +1352,62 @@ private fun DownloadSceneRowCard(
             var useFallback by remember(item.id, primaryUrl, fallbackUrl) { mutableStateOf(false) }
             val effectiveUrl = if (useFallback && fallbackUrl.isNotEmpty()) fallbackUrl else primaryUrl.ifEmpty { fallbackUrl }
             var isCoverLoaded by remember(effectiveUrl) { mutableStateOf(effectiveUrl.isEmpty()) }
+            var isCoverError by remember(effectiveUrl) { mutableStateOf(false) }
+            var wasMemoryCacheHit by remember(effectiveUrl) { mutableStateOf(false) }
 
-            if (effectiveUrl.isNotEmpty()) {
+            val coverImageAlpha = com.example.ui.components.rememberSceneCoverRevealAlpha(
+                isImageLoaded = isCoverLoaded,
+                isImageError = isCoverError,
+                wasMemoryCacheHit = wasMemoryCacheHit,
+                label = "download_cover_alpha"
+            )
+
+            if (coverImageAlpha < 0.99f && effectiveUrl.isNotEmpty() && !isCoverError) {
+                val shimmerBrush = com.example.ui.components.ShimmerBrush(targetValue = 900f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 1f - coverImageAlpha }
+                        .background(palette.cardBg)
+                        .background(shimmerBrush)
+                )
+            }
+
+            if (effectiveUrl.isNotEmpty() && !isCoverError) {
                 val imgRequest = remember(effectiveUrl, context, isJav) {
                     ImageRequest.Builder(context)
                         .data(effectiveUrl)
                         .size(if (isJav) 552 else 520, if (isJav) 372 else 292)
-                        .crossfade(true)
+                        .crossfade(false)
+                        .allowHardware(true)
+                        .memoryCacheKey(effectiveUrl)
+                        .diskCacheKey(effectiveUrl)
                         .build()
                 }
                 AsyncImage(
                     model = imgRequest,
                     contentDescription = displayTitle,
                     contentScale = ContentScale.Crop,
-                    onSuccess = { isCoverLoaded = true },
+                    onSuccess = { state ->
+                        if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                            wasMemoryCacheHit = true
+                        }
+                        isCoverLoaded = true
+                        isCoverError = false
+                    },
                     onError = {
                         if (!useFallback && fallbackUrl.isNotEmpty() && fallbackUrl != effectiveUrl) {
                             useFallback = true
+                            isCoverLoaded = false
+                            isCoverError = false
                         } else {
                             isCoverLoaded = true
+                            isCoverError = true
                         }
                     },
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer { alpha = coverImageAlpha }
                         .privacyImageBlur(isBetaTest)
                 )
             } else {

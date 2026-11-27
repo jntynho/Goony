@@ -410,6 +410,7 @@ fun LinkCard(
 
     var isImageLoaded by remember(activeCandidateUrl) { mutableStateOf(false) }
     var isImageError by remember(activeCandidateUrl) { mutableStateOf(false) }
+    var wasMemoryCacheHit by remember(activeCandidateUrl) { mutableStateOf(false) }
 
     var coverAspectRatio by remember(activeCandidateUrl) {
         mutableFloatStateOf(
@@ -463,22 +464,11 @@ fun LinkCard(
     val effectiveAspectRatio = (1f / animatedHeightRatio.coerceAtLeast(0.1f))
         .coerceIn(MIN_ADAPTIVE_COVER_ASPECT_RATIO, MAX_ADAPTIVE_COVER_ASPECT_RATIO)
 
-    val coverImageAlpha by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 360,
-            easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-        ),
+    val coverImageAlpha = rememberSceneCoverRevealAlpha(
+        isImageLoaded = isImageLoaded,
+        isImageError = isImageError,
+        wasMemoryCacheHit = wasMemoryCacheHit,
         label = "cover_image_alpha"
-    )
-
-    val coverRevealScale by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0.985f,
-        animationSpec = tween(
-            durationMillis = 380,
-            easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-        ),
-        label = "cover_reveal_scale"
     )
 
     val inlinePlayerAlpha by animateFloatAsState(
@@ -565,6 +555,9 @@ fun LinkCard(
                                 CoverAspectRatioCache.put(activeCandidateUrl, resolvedRatio)
                                 coverAspectRatio = resolvedRatio
                             }
+                            if (successState.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                wasMemoryCacheHit = true
+                            }
                             isImageLoaded = true
                             isImageError = false
                             if (candidateIndex > 0) {
@@ -585,8 +578,6 @@ fun LinkCard(
                             .fillMaxSize()
                             .graphicsLayer {
                                 alpha = coverImageAlpha
-                                scaleX = coverRevealScale
-                                scaleY = coverRevealScale
                             }
                             .privacyImageBlur(isBetaTest)
                             .then(

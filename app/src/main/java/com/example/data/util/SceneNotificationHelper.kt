@@ -183,7 +183,22 @@ object SceneNotificationHelper {
 
     fun cancelAllSystemNotifications(context: Context) {
         runCatching {
-            NotificationManagerCompat.from(context).cancelAll()
+            val compatManager = NotificationManagerCompat.from(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val systemManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                val activeAlerts = systemManager?.activeNotifications?.filter { sbn ->
+                    sbn.notification.group == GROUP_KEY_SCENE_ALERTS ||
+                        sbn.id == SUMMARY_NOTIFICATION_ID ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && sbn.notification.channelId == CHANNEL_ID)
+                }.orEmpty()
+                if (activeAlerts.isNotEmpty()) {
+                    activeAlerts.forEach { sbn -> compatManager.cancel(sbn.id) }
+                } else {
+                    compatManager.cancel(SUMMARY_NOTIFICATION_ID)
+                }
+            } else {
+                compatManager.cancelAll()
+            }
         }
     }
 

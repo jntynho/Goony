@@ -183,27 +183,70 @@ object NotificationSyncMetadata {
     }
 
     /**
-     * Opens Android App Details -> Battery settings directly so the user can select
-     * "Unrestricted" without hunting through the full system app list, staying
-     * compliant with Google Play's restricted permissions policy.
+     * Opens the app's own system battery/power configuration screen directly:
+     * 1. OEM per-app power/battery screens (e.g. Xiaomi/Redmi/POCO HyperOS & MIUI HiddenAppsConfigActivity)
+     * 2. Standard Android App Details pre-focused on the Battery section via fragment args
+     * 3. Fallback to system Battery Optimization list
      */
     fun openBatteryOptimizationSettings(context: Context) {
-        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", context.packageName, null)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val started = runCatching {
-            context.startActivity(appDetailsIntent)
-            true
-        }.getOrDefault(false)
+        val pkg = context.packageName
+        val appLabel = runCatching {
+            val ai = context.applicationInfo
+            context.packageManager.getApplicationLabel(ai).toString()
+        }.getOrDefault("App")
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
 
-        if (!started && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                val batteryListIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        val directPowerIntents = buildList {
+            if (manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco")) {
+                add(
+                    Intent().apply {
+                        component = android.content.ComponentName(
+                            "com.miui.powerkeeper",
+                            "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+                        )
+                        putExtra("package_name", pkg)
+                        putExtra("package_label", appLabel)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+
+            // AOSP / Pixel / Samsung App Details with Battery preference highlighted directly
+            add(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", pkg, null)
+                    val fragmentArgs = android.os.Bundle().apply {
+                        putString(":settings:fragment_args_key", "battery")
+                    }
+                    putExtra(":settings:fragment_args_key", "battery")
+                    putExtra(":settings:show_fragment_args", fragmentArgs)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(batteryListIntent)
+            )
+
+            // Clean universal App Details fallback
+            add(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", pkg, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                add(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
             }
+        }
+
+        for (intent in directPowerIntents) {
+            val launched = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (launched) return
         }
     }
 }

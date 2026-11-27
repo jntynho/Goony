@@ -81,6 +81,45 @@ class BackgroundNotificationSchedulerTest {
                 initializedBaseline.copy(isBaselineInitialized = false)
             )
         )
+
+        val pendingUpcoming = listOf(
+            com.example.data.local.entity.PendingUpcomingReleaseEntity(
+                id = "ACTOR_test_scene_future",
+                sourceKey = "ACTOR:test",
+                sourceType = "ACTOR",
+                sourceId = "actor_1",
+                sourceName = "Test",
+                sceneId = "scene_future",
+                sceneTitle = "Future Scene",
+                releaseDateKey = 20261210
+            )
+        )
+        // Unchanged known + unchanged pending -> 0 delta hydration
+        assertEquals(
+            0,
+            NotificationSyncEngine.evaluateProbeEntriesForDeltaHydration(
+                entries = listOf(
+                    com.example.network.SceneProbeEntry(id = "scene_future", date = "2026-12-10"),
+                    com.example.network.SceneProbeEntry(id = "scene_10", date = "2026-11-20")
+                ),
+                existingBaseline = initializedBaseline,
+                existingPending = pendingUpcoming,
+                todayDateKey = 20261127
+            )
+        )
+        // Pending upcoming scene date shifted forward to today -> triggers minimal delta hydration (2)
+        assertEquals(
+            2,
+            NotificationSyncEngine.evaluateProbeEntriesForDeltaHydration(
+                entries = listOf(
+                    com.example.network.SceneProbeEntry(id = "scene_future", date = "2026-11-27"),
+                    com.example.network.SceneProbeEntry(id = "scene_10", date = "2026-11-20")
+                ),
+                existingBaseline = initializedBaseline,
+                existingPending = pendingUpcoming,
+                todayDateKey = 20261127
+            )
+        )
     }
 
     @Test

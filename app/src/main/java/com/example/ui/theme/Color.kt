@@ -29,41 +29,41 @@ open class GoonyThemePalette(
 
     object Dark : GoonyThemePalette(
         name = "Dark",
-        bg = Color(0xFF1F1F1F),
-        surface = Color(0xFF1F1F1F),
-        cardBg = Color(0xFF353638),
+        bg = Color(0xFF151618),
+        surface = Color(0xFF151618),
+        cardBg = Color(0xFF232426),
         textPrimary = Color(0xFFFFFFFF),
-        textSecondary = Color(0xFFABABAF),
-        textMuted = Color(0xFF7C7C80),
-        border = Color(0x1AFFFFFF),
-        skeletonBg = Color(0xFF2A2A2C),
-        dialogBg = Color(0xFF242527)
+        textSecondary = Color(0xFF9A9BA0),
+        textMuted = Color(0xFF7A7B80),
+        border = Color(0x14FFFFFF),
+        skeletonBg = Color(0xFF222326),
+        dialogBg = Color(0xFF232426)
     )
 
     object Amoled : GoonyThemePalette(
         name = "Amoled",
         bg = Color(0xFF000000),
         surface = Color(0xFF000000),
-        cardBg = Color(0xFF1E1E24),
+        cardBg = Color(0xFF161719),
         textPrimary = Color(0xFFFFFFFF),
-        textSecondary = Color(0xFFCCCCCC),
-        textMuted = Color(0xFF888888),
-        border = Color(0x33FFFFFF),
-        skeletonBg = Color(0xFF1B1B20),
-        dialogBg = Color(0xFF111114)
+        textSecondary = Color(0xFF9A9BA0),
+        textMuted = Color(0xFF7A7B80),
+        border = Color(0x14FFFFFF),
+        skeletonBg = Color(0xFF18191C),
+        dialogBg = Color(0xFF161719)
     )
 
     object Light : GoonyThemePalette(
         name = "Light",
-        bg = Color(0xFFF8FAFC),
-        surface = Color(0xFFF8FAFC),
+        bg = Color(0xFFF3F4F6),
+        surface = Color(0xFFF3F4F6),
         cardBg = Color(0xFFFFFFFF),
         textPrimary = Color(0xFF0F172A),
-        textSecondary = Color(0xFF475569),
-        textMuted = Color(0xFF64748B),
-        border = Color(0x1F0F172A),
-        skeletonBg = Color(0xFFE2E8F0),
-        dialogBg = Color(0xFFF1F5F9)
+        textSecondary = Color(0xFF64748B),
+        textMuted = Color(0xFF94A3B8),
+        border = Color(0x140F172A),
+        skeletonBg = Color(0xFFE5E7EB),
+        dialogBg = Color(0xFFFFFFFF)
     )
 
     companion object {

@@ -55,7 +55,6 @@ fun SettingsScreen(
     var showJavstashKey by remember { mutableStateOf(false) }
     var geminiKey by remember { mutableStateOf(currentSettings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
-    var showSignOutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentSettings.torboxApiKey) {
         if (torboxKey.isBlank() && currentSettings.torboxApiKey.isNotBlank()) {
@@ -86,9 +85,8 @@ fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val isCheckingNotifications by viewModel.isCheckingNotifications.collectAsStateWithLifecycle()
+    val isSendingTestNotification by viewModel.isSendingTestNotification.collectAsStateWithLifecycle()
     val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
-    val isPeriodicBackgroundSyncScheduled by viewModel.isPeriodicBackgroundSyncScheduled.collectAsStateWithLifecycle()
 
     var hasNotificationPermission by remember {
         mutableStateOf(com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context))
@@ -97,6 +95,7 @@ fun SettingsScreen(
         mutableStateOf(viewModel.isBatteryOptimizationIgnored())
     }
     var notificationStatusMessage by remember { mutableStateOf("") }
+    var pendingTestNotificationAfterGrant by remember { mutableStateOf(false) }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -117,10 +116,25 @@ fun SettingsScreen(
     ) { granted ->
         val effectiveGranted = granted && com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
         hasNotificationPermission = effectiveGranted
-        notificationStatusMessage = if (effectiveGranted) {
-            "Notifications enabled."
+        if (pendingTestNotificationAfterGrant) {
+            pendingTestNotificationAfterGrant = false
+            if (effectiveGranted) {
+                viewModel.sendRandomTestNotification { entity ->
+                    notificationStatusMessage = if (entity != null) {
+                        "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
+                    } else {
+                        "Could not fetch a random scene for test notification."
+                    }
+                }
+            } else {
+                notificationStatusMessage = "Permission denied. Enable notifications in System Settings to receive alerts."
+            }
         } else {
-            "Permission denied. Enable notifications in System Settings."
+            notificationStatusMessage = if (effectiveGranted) {
+                "Notifications enabled."
+            } else {
+                "Permission denied. Enable notifications in System Settings."
+            }
         }
     }
 
@@ -196,50 +210,6 @@ fun SettingsScreen(
         handleBack()
     }
 
-    if (showSignOutDialog) {
-        AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
-            containerColor = settingsColors.cardContainer,
-            shape = RoundedCornerShape(SettingsTokens.CardRadius),
-            title = {
-                Text(
-                    text = "Log out",
-                    fontWeight = FontWeight.Bold,
-                    color = settingsColors.textPrimary
-                )
-            },
-            text = {
-                Text(
-                    text = "Are you sure you want to log out of your account? Your local vault data will remain on this device.",
-                    color = settingsColors.textSecondary
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showSignOutDialog = false
-                        viewModel.supabaseSignOut()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = settingsColors.danger,
-                        contentColor = Color.White
-                    ),
-                    shape = CircleShape
-                ) {
-                    Text("Log out", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showSignOutDialog = false },
-                    shape = CircleShape
-                ) {
-                    Text("Cancel", color = settingsColors.textSecondary)
-                }
-            }
-        )
-    }
-
     val currentIconStyle = LocalAppIconStyle.current
     val settingsSafeIconStyle = remember(currentIconStyle) {
         if (currentIconStyle == AppIconStyle.SOLID) AppIconStyle.OUTLINE else currentIconStyle
@@ -281,8 +251,7 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 currentSettings = currentSettings,
                                 supabaseSyncState = supabaseSyncState,
-                                onNavigateTo = { navigateToSection(it) },
-                                onSignOutClick = { showSignOutDialog = true }
+                                onNavigateTo = { navigateToSection(it) }
                             )
                         }
                     }
@@ -440,14 +409,10 @@ fun SettingsScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 hasPermission = hasNotificationPermission,
+                                isSendingTest = isSendingTestNotification,
                                 statusMessage = notificationStatusMessage,
                                 monitoredActorsCount = allActors.size,
                                 monitoredStudiosCount = allStudios.size,
-                                isBackgroundSyncScheduled = isPeriodicBackgroundSyncScheduled,
-                                isCheckingBackground = isCheckingNotifications,
-                                lastSyncAtMs = backgroundSyncState.lastSyncAtMs,
-                                lastSyncSource = backgroundSyncState.lastSyncSource,
-                                lastPauseReason = backgroundSyncState.lastPauseReason,
                                 smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
                                 isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                                 onRequestPermission = {
@@ -463,13 +428,22 @@ fun SettingsScreen(
                                 onOpenSystemSettings = {
                                     com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
                                 },
-                                onRunBackgroundCheckNow = {
-                                    com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
-                                    viewModel.checkNewScenesForNotifications { newFound ->
-                                        notificationStatusMessage = if (newFound > 0) {
-                                            "Sync complete: found $newFound new alert${if (newFound == 1) "" else "s"}."
-                                        } else {
-                                            "Sync complete: everything is up to date."
+                                onSendTestNotification = {
+                                    hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                                    if (!hasNotificationPermission &&
+                                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                        !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
+                                    ) {
+                                        pendingTestNotificationAfterGrant = true
+                                        com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
+                                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        viewModel.sendRandomTestNotification { entity ->
+                                            notificationStatusMessage = when {
+                                                entity == null -> "Could not fetch a random scene for test notification."
+                                                !hasNotificationPermission -> "Saved to in-app history only (phone notifications disabled): \"${entity.sceneTitle}\""
+                                                else -> "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
+                                            }
                                         }
                                     }
                                 },
@@ -630,8 +604,19 @@ fun SettingsScreen(
                                 onClearSupabaseStatus = { viewModel.clearSupabaseStatus() },
                                 onSupabaseSignOut = { viewModel.supabaseSignOut() },
                                 onUpdateSupabaseAvatarProfile = { url, x, y, z -> viewModel.updateSupabaseAvatarProfile(url, x, y, z) },
+                                onUpdateSupabaseProfileMedia = { avatarUrl, ax, ay, az, bgUrl, bx, by, bz ->
+                                    viewModel.updateSupabaseProfileMedia(
+                                        rawAvatarUrl = avatarUrl,
+                                        avatarPosX = ax,
+                                        avatarPosY = ay,
+                                        avatarZoom = az,
+                                        rawBackgroundUrl = bgUrl,
+                                        backgroundPosX = bx,
+                                        backgroundPosY = by,
+                                        backgroundZoom = bz
+                                    )
+                                },
                                 onVerifySupabasePassword = { pwd -> viewModel.verifySupabaseAccountPassword(pwd) },
-                                onDeleteAllSupabaseCloudData = { verifiedPwd -> viewModel.deleteAllSupabaseCloudData(verifiedPwd) },
                                 onDeleteSupabaseAccount = { verifiedPwd -> viewModel.deleteSupabaseAccount(verifiedPwd) },
                                 onSupabaseSyncNow = { viewModel.requestManualSupabaseUpload() },
                                 onSupabaseRestoreNow = { viewModel.restoreFromSupabaseNow() },

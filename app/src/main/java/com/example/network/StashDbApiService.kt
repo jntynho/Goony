@@ -120,11 +120,17 @@ data class SceneProbeEntry(
 )
 
 data class SceneProbeResult(
-    val count: Int = 0,
     val entries: List<SceneProbeEntry> = emptyList()
 ) {
     val sceneIds: List<String> get() = entries.map { it.id }
 }
+
+data class BatchProbeSourceRequest(
+    val sourceKey: String,
+    val targetId: String,
+    val isStudio: Boolean,
+    val providedChildIds: List<String>? = null
+)
 
 data class StashSceneQueryResult(
     val count: Int = 0,
@@ -822,17 +828,8 @@ object StashDbApiService {
         }
     """
 
-    private const val PROBE_SCENE_IDS_QUERY = """
-        query ProbeSceneIds(${'$'}input: SceneQueryInput!) {
-          queryScenes(input: ${'$'}input) {
-            count
-            scenes {
-              id
-              date
-            }
-          }
-        }
-    """
+    private const val PROBE_SCENE_IDS_QUERY =
+        "query ProbeSceneIds(\$input:SceneQueryInput!){queryScenes(input:\$input){scenes{id date}}}"
 
     private const val SCENE_FAST_QUERY = """
         query QueryScenesFast(${'$'}input: SceneQueryInput!) {
@@ -1251,8 +1248,12 @@ object StashDbApiService {
             return@withContext Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
         }
         val bodyString = try {
+            val minifiedQuery = query
+                .trimIndent()
+                .replace(Regex("\\s+"), " ")
+                .trim()
             JSONObject().apply {
-                put("query", query.trimIndent())
+                put("query", minifiedQuery)
                 put("variables", variables)
             }.toString()
         } catch (e: Exception) {
@@ -2642,20 +2643,155 @@ object StashDbApiService {
         val vars = JSONObject().apply { put("input", inputObj) }
         return executeGraphQL(PROBE_SCENE_IDS_QUERY, vars, apiKey, isJavStash).map { dataObj ->
             val queryScenesObj = dataObj.optJSONObject("queryScenes")
-            val count = queryScenesObj?.optInt("count", 0) ?: 0
-            val scenesArr = queryScenesObj?.optJSONArray("scenes") ?: JSONArray()
-            val entries = buildList {
-                for (i in 0 until scenesArr.length()) {
-                    val obj = scenesArr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id", "").trim()
-                    if (id.isNotEmpty()) {
-                        val date = obj.optString("date", "").trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-                        add(SceneProbeEntry(id = id, date = date))
+            SceneProbeResult(entries = parseProbeScenesObject(queryScenesObj))
+        }
+    }
+
+    private fun parseProbeScenesObject(queryScenesObj: JSONObject?): List<SceneProbeEntry> {
+        val scenesArr = queryScenesObj?.optJSONArray("scenes") ?: return emptyList()
+        return buildList {
+            for (i in 0 until scenesArr.length()) {
+                val obj = scenesArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                if (id.isNotEmpty()) {
+                    val date = obj.optString("date", "").trim().takeIf {
+                        it.isNotEmpty() && !it.equals("null", ignoreCase = true)
+                    }
+                    add(SceneProbeEntry(id = id, date = date))
+                }
+            }
+        }
+    }
+
+    /**
+     * Multi-source GraphQL alias batching for periodic/manual notification probes.
+     * Collapses up to 12 performer/studio probes per provider into a single HTTP round-trip,
+     * falling back gracefully to individual probes if a chunk encounters a schema/ID error.
+     */
+    suspend fun probeSceneIdsBatch(
+        requests: List<BatchProbeSourceRequest>,
+        apiKey: String,
+        perPage: Int = 5,
+        sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
+        isJavStash: Boolean = false
+    ): Map<String, SceneProbeResult> {
+        if (requests.isEmpty() || apiKey.isBlank()) return emptyMap()
+        val distinctRequests = requests.distinctBy { it.sourceKey }
+        if (distinctRequests.size == 1) {
+            val single = distinctRequests.first()
+            val res = if (single.isStudio) {
+                probeStudioSceneIds(
+                    studioId = single.targetId,
+                    apiKey = apiKey,
+                    perPage = perPage,
+                    providedChildIds = single.providedChildIds,
+                    sortMode = sortMode,
+                    isJavStash = isJavStash
+                )
+            } else {
+                probePerformerSceneIds(
+                    performerId = single.targetId,
+                    apiKey = apiKey,
+                    perPage = perPage,
+                    sortMode = sortMode,
+                    isJavStash = isJavStash
+                )
+            }.getOrNull()
+            return if (res != null) mapOf(single.sourceKey to res) else emptyMap()
+        }
+
+        // Pre-resolve studio hierarchy IDs using persistent cache
+        val resolvedStudioIdsByKey = mutableMapOf<String, List<String>>()
+        for (req in distinctRequests) {
+            if (req.isStudio) {
+                val hKey = hierarchyCacheKey(req.targetId, isJavStash)
+                val allIds = if (req.providedChildIds != null) {
+                    (listOf(req.targetId) + req.providedChildIds).distinct().also {
+                        putCachedStudioHierarchy(hKey, it)
+                    }
+                } else {
+                    getCachedStudioHierarchy(hKey) ?: fetchStudioHierarchyIds(req.targetId, apiKey, isJavStash)
+                }
+                resolvedStudioIdsByKey[req.sourceKey] = allIds
+            }
+        }
+
+        val results = ConcurrentHashMap<String, SceneProbeResult>()
+        val chunks = distinctRequests.chunked(12)
+
+        for (chunk in chunks) {
+            val varDefs = StringBuilder()
+            val bodyFields = StringBuilder()
+            val varsObj = JSONObject()
+
+            chunk.forEachIndexed { idx, req ->
+                val varName = "in$idx"
+                val aliasName = "s$idx"
+                if (idx > 0) varDefs.append(',')
+                varDefs.append('$').append(varName).append(":SceneQueryInput!")
+                bodyFields.append(aliasName).append(":queryScenes(input:$").append(varName).append("){scenes{id date}} ")
+
+                val inputObj = JSONObject().apply {
+                    if (req.isStudio) {
+                        val allStudioIds = resolvedStudioIdsByKey[req.sourceKey] ?: listOf(req.targetId)
+                        put("studios", JSONObject().apply {
+                            val idsArray = JSONArray()
+                            allStudioIds.forEach { idsArray.put(it) }
+                            put("value", idsArray)
+                            put("modifier", "INCLUDES")
+                        })
+                    } else {
+                        put("performers", JSONObject().apply {
+                            put("value", JSONArray().apply { put(req.targetId) })
+                            put("modifier", "INCLUDES")
+                        })
+                    }
+                    put("page", 1)
+                    put("per_page", perPage)
+                    put("direction", sortMode.defaultDirection)
+                    put("sort", sortMode.graphQlSort)
+                }
+                varsObj.put(varName, inputObj)
+            }
+
+            val batchedQuery = "query BatchProbe($varDefs){$bodyFields}"
+            val batchOutcome = executeGraphQL(batchedQuery, varsObj, apiKey, isJavStash).getOrNull()
+
+            if (batchOutcome != null) {
+                chunk.forEachIndexed { idx, req ->
+                    val aliasObj = batchOutcome.optJSONObject("s$idx")
+                    if (aliasObj != null) {
+                        results[req.sourceKey] = SceneProbeResult(entries = parseProbeScenesObject(aliasObj))
+                    }
+                }
+            } else {
+                // Fallback to individual probes for this chunk so one bad UUID never drops valid sources
+                for (req in chunk) {
+                    val singleRes = if (req.isStudio) {
+                        probeStudioSceneIds(
+                            studioId = req.targetId,
+                            apiKey = apiKey,
+                            perPage = perPage,
+                            providedChildIds = resolvedStudioIdsByKey[req.sourceKey],
+                            sortMode = sortMode,
+                            isJavStash = isJavStash
+                        )
+                    } else {
+                        probePerformerSceneIds(
+                            performerId = req.targetId,
+                            apiKey = apiKey,
+                            perPage = perPage,
+                            sortMode = sortMode,
+                            isJavStash = isJavStash
+                        )
+                    }.getOrNull()
+                    if (singleRes != null) {
+                        results[req.sourceKey] = singleRes
                     }
                 }
             }
-            SceneProbeResult(count = count, entries = entries)
         }
+        return results
     }
 
     suspend fun queryStudioScenes(

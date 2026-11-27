@@ -296,7 +296,7 @@ object SubtitleCatScraper {
             candidates.add(
                 RemoteSubtitleCandidate(
                     language = "en",
-                    label = "English (SubtitleCat)",
+                    label = "English",
                     fullUrl = normalizeSubtitleCatUrl(enHref)
                 )
             )
@@ -309,7 +309,7 @@ object SubtitleCatScraper {
             candidates.add(
                 RemoteSubtitleCandidate(
                     language = "ar",
-                    label = "Arabic (SubtitleCat)",
+                    label = "Arabic",
                     fullUrl = normalizeSubtitleCatUrl(arHref)
                 )
             )
@@ -336,7 +336,7 @@ object SubtitleCatScraper {
             candidates.add(
                 RemoteSubtitleCandidate(
                     language = "ja",
-                    label = "Japanese (SubtitleCat)",
+                    label = "Japanese",
                     fullUrl = normalizeSubtitleCatUrl(jaHref)
                 )
             )
@@ -352,7 +352,7 @@ object SubtitleCatScraper {
                     0,
                     RemoteSubtitleCandidate(
                         language = cleanPref,
-                        label = "$langLabel (SubtitleCat)",
+                        label = langLabel,
                         fullUrl = normalizeSubtitleCatUrl(prefHref)
                     )
                 )

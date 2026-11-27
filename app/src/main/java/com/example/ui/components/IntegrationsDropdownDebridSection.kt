@@ -106,11 +106,6 @@ fun IntegrationsDropdownDebridSection(
             Box(modifier = Modifier.fillMaxWidth()) {
                 SettingsRow(
                     title = "Debrid Service",
-                    iconRole = if (selectedService == DebridServiceOption.REAL_DEBRID) {
-                        AppIconRole.CLOUD_DOWNLOAD
-                    } else {
-                        AppIconRole.STORAGE
-                    },
                     trailing = {
                         SettingsValueChevron(
                             value = selectedService.title,

@@ -181,15 +181,15 @@ fun PhotosetEditorialCard(
         imageUrl
     }
 
-    val imageAlpha by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 0f,
-        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 320, easing = PhotosetCardEaseOut),
+    var wasMemoryCacheHit by androidx.compose.runtime.remember(effectiveUrl, instantReveal) {
+        androidx.compose.runtime.mutableStateOf(instantReveal)
+    }
+
+    val imageAlpha = rememberSceneCoverRevealAlpha(
+        isImageLoaded = isLoaded,
+        isImageError = false,
+        wasMemoryCacheHit = instantReveal || wasMemoryCacheHit,
         label = "photoset_editorial_alpha"
-    )
-    val imageScale by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 0.985f,
-        animationSpec = if (instantReveal) tween(durationMillis = 0) else tween(durationMillis = 360, easing = PhotosetCardEaseOut),
-        label = "photoset_editorial_scale"
     )
 
     val imageRequest = remember(effectiveUrl, highQuality, context) {
@@ -215,11 +215,26 @@ fun PhotosetEditorialCard(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
+        if (imageAlpha < 0.99f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = 1f - imageAlpha }
+            ) {
+                PhotosetCardSkeletonLayer(shimmerBrush = shimmerBrush)
+            }
+        }
+
         AsyncImage(
             model = imageRequest,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
-            onSuccess = onImageSuccess,
+            onSuccess = { state ->
+                if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                    wasMemoryCacheHit = true
+                }
+                onImageSuccess(state)
+            },
             onError = {
                 if (!useFallback &&
                     !fallbackImageUrl.isNullOrBlank() &&
@@ -233,23 +248,9 @@ fun PhotosetEditorialCard(
             modifier = imageModifier
                 .graphicsLayer {
                     alpha = imageAlpha
-                    scaleX = imageScale
-                    scaleY = imageScale
                 }
                 .privacyImageBlur(isBetaTest)
         )
-
-        // Sweeping Skeleton Loading Layer on top until image decode finishes
-        if (!instantReveal || !isLoaded) {
-            AnimatedVisibility(
-                visible = !isLoaded,
-                enter = fadeIn(tween(100)),
-                exit = fadeOut(tween(260, easing = PhotosetCardEaseOut)),
-                modifier = Modifier.matchParentSize()
-            ) {
-                PhotosetCardSkeletonLayer(shimmerBrush = shimmerBrush)
-            }
-        }
     }
 }
 

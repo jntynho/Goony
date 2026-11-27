@@ -747,10 +747,12 @@ internal fun KanimeCleanPosterCard(
 
     var isImageLoaded by remember(item.posterUrl) { mutableStateOf(false) }
     var isImageError by remember(item.posterUrl) { mutableStateOf(false) }
+    var wasMemoryCacheHit by remember(item.posterUrl) { mutableStateOf(false) }
 
-    val imageAlpha by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+    val imageAlpha = com.example.ui.components.rememberSceneCoverRevealAlpha(
+        isImageLoaded = isImageLoaded,
+        isImageError = isImageError,
+        wasMemoryCacheHit = wasMemoryCacheHit,
         label = "poster_alpha"
     )
 
@@ -768,11 +770,12 @@ internal fun KanimeCleanPosterCard(
                 .cardEdgeEffect(enabled = edgeEffectEnabled, cornerRadiusDp = 12f),
             contentAlignment = Alignment.Center
         ) {
-            if (!isImageLoaded && !isImageError) {
+            if (imageAlpha < 0.99f && !isImageError) {
                 val shimmerBrush = ShimmerBrush(targetValue = 900f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer { alpha = 1f - imageAlpha }
                         .background(palette.cardBg)
                         .background(shimmerBrush)
                 )
@@ -786,7 +789,10 @@ internal fun KanimeCleanPosterCard(
                         .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
-                    onSuccess = {
+                    onSuccess = { state ->
+                        if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                            wasMemoryCacheHit = true
+                        }
                         isImageLoaded = true
                         isImageError = false
                     },

@@ -2264,8 +2264,8 @@ private fun SceneStudioHierarchySection(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(36.dp)
-                        .background(palette.border.copy(alpha = 0.38f))
+                        .height(44.dp)
+                        .background(palette.border.copy(alpha = 0.42f))
                 )
 
                 val isParentSexMex = resolvedParentName.equals("SexMex", ignoreCase = true)
@@ -2331,17 +2331,17 @@ private fun SceneStudioItem(
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Circular Studio Logo Emblem with contrast-resolved background + long-press shade editor
         Box(
             modifier = Modifier
-                .size(54.dp)
+                .size(66.dp)
                 .clip(CircleShape)
                 .background(circleBgColor)
                 .combinedClickable(
@@ -2360,7 +2360,7 @@ private fun SceneStudioItem(
                     val studioLogoRequest = remember(cleanLogoUrl, context) {
                         ImageRequest.Builder(context)
                             .data(cleanLogoUrl)
-                            .size(220, 220)
+                            .size(264, 264)
                             .precision(coil.size.Precision.INEXACT)
                             .allowHardware(true)
                             .memoryCacheKey(cleanLogoUrl)
@@ -2375,7 +2375,7 @@ private fun SceneStudioItem(
                         onError = { isLogoError = true },
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(8.dp)
+                            .padding(7.dp)
                             .privacyImageBlur(isBetaTest)
                     )
                 }
@@ -2386,7 +2386,7 @@ private fun SceneStudioItem(
                         tint = Color.Unspecified,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(8.dp)
+                            .padding(7.dp)
                             .privacyImageBlur(isBetaTest)
                     )
                 }
@@ -2402,7 +2402,7 @@ private fun SceneStudioItem(
                     Text(
                         text = initials,
                         color = accent,
-                        fontSize = 15.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -2410,12 +2410,12 @@ private fun SceneStudioItem(
         }
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = label,
                 color = labelColor,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2423,7 +2423,7 @@ private fun SceneStudioItem(
             Text(
                 text = studioName,
                 color = palette.textPrimary,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

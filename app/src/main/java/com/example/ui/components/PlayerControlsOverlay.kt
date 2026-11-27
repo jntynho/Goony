@@ -615,16 +615,18 @@ fun PlayerControlsOverlay(
                     .zIndex(20f)
             ) {
                 val fixedPanelWidth = if (isFullscreen) 268.dp else 220.dp
-                val panelBgColor = palette.bg
+                // Distinct matte charcoal gray surface with subtle border so the slide panel stands out clearly over black video frames
+                val panelBgColor = if (isLight) Color(0xFFECEEF2) else Color(0xFF24262B)
+                val panelBorderColor = if (isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.14f)
                 val itemSurfaceColor = if (isLight) {
-                    palette.textPrimary.copy(alpha = 0.06f)
+                    Color.White.copy(alpha = 0.92f)
                 } else {
-                    palette.cardBg.copy(alpha = 0.75f)
+                    Color(0xFF32353D)
                 }
                 val itemSubtleSurfaceColor = if (isLight) {
-                    palette.textPrimary.copy(alpha = 0.05f)
+                    Color.White.copy(alpha = 0.78f)
                 } else {
-                    palette.cardBg.copy(alpha = 0.55f)
+                    Color(0xFF2C2F37)
                 }
 
                 Box(
@@ -644,7 +646,8 @@ fun PlayerControlsOverlay(
                     Surface(
                         shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
                         color = panelBgColor,
-                        shadowElevation = 16.dp,
+                        border = BorderStroke(1.dp, panelBorderColor),
+                        shadowElevation = 18.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Column(
@@ -779,7 +782,7 @@ fun PlayerControlsOverlay(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     val currentSubLabel = if (selectedSubtitleIndex >= 0 && selectedSubtitleIndex < subtitles.size) {
-                                                        subtitles[selectedSubtitleIndex].label
+                                                        formatPlayerSubtitleLabel(subtitles[selectedSubtitleIndex].label)
                                                     } else {
                                                         "Off"
                                                     }
@@ -1345,7 +1348,7 @@ fun PlayerControlsOverlay(
                                                                 horizontalArrangement = Arrangement.SpaceBetween
                                                             ) {
                                                                 Text(
-                                                                    text = sub.label,
+                                                                    text = formatPlayerSubtitleLabel(sub.label),
                                                                     color = subTextColor,
                                                                     fontSize = if (isFullscreen) 13.5.sp else 12.sp,
                                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
@@ -1511,3 +1514,11 @@ private fun PlayerOverlayActionButton(
         }
     }
 }
+
+private val SUBTITLE_CAT_SOURCE_SUFFIX_REGEX = Regex("""\s*\(\s*SubtitleCat\s*\)""", RegexOption.IGNORE_CASE)
+
+private fun formatPlayerSubtitleLabel(rawLabel: String): String {
+    val cleaned = rawLabel.replace(SUBTITLE_CAT_SOURCE_SUFFIX_REGEX, "").trim()
+    return cleaned.ifBlank { rawLabel.trim() }
+}
+

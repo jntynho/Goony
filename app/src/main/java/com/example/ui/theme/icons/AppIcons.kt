@@ -126,6 +126,7 @@ enum class AppIconRole {
     CLOUD_CROSS,
     UPLOAD,
     DOWNLOAD,
+    DOWNLOAD_ARROW,
     FILE_DOWNLOAD,
     FILE_UPLOAD,
     COMPRESS,
@@ -241,9 +242,9 @@ object AppIcons {
                 AppIconStyle.SOLID -> Iconsax.Bold.TickCircle
             }
             AppIconRole.CHECK -> when (effectiveStyle) {
-                AppIconStyle.OUTLINE -> Iconsax.Outline.Check
-                AppIconStyle.BROKEN -> Iconsax.Broken.Check
-                AppIconStyle.SOLID -> Iconsax.Bold.Check
+                AppIconStyle.OUTLINE -> BareCheckOutlineIcon
+                AppIconStyle.BROKEN -> BareCheckBrokenIcon
+                AppIconStyle.SOLID -> BareCheckSolidIcon
             }
             AppIconRole.CANCEL_CLOSE -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.CloseCircle
@@ -644,6 +645,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.ImportCurve
                 AppIconStyle.BROKEN -> Iconsax.Broken.ImportCurve
                 AppIconStyle.SOLID -> Iconsax.Bold.ImportCurve
+            }
+            AppIconRole.DOWNLOAD_ARROW -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.Receive
+                AppIconStyle.BROKEN -> Iconsax.Broken.Receive
+                AppIconStyle.SOLID -> Iconsax.Bold.Receive
             }
             AppIconRole.FILE_DOWNLOAD -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.DocumentDownload
@@ -1219,6 +1225,71 @@ private val InstagramLayersSolidIcon: ImageVector by lazy {
             verticalLineTo(16.4f)
             curveTo(20.7f, 19.0f, 19.0f, 20.7f, 16.4f, 20.7f)
             horizontalLineTo(7.4f)
+        }
+    }.build()
+}
+
+private val BareCheckOutlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BareCheckOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(5.2f, 12.6f)
+            lineTo(9.8f, 17.2f)
+            lineTo(19.0f, 7.6f)
+        }
+    }.build()
+}
+
+private val BareCheckBrokenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BareCheckBroken",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(5.2f, 12.6f)
+            lineTo(9.8f, 17.2f)
+            lineTo(15.2f, 11.55f)
+            moveTo(17.6f, 9.05f)
+            lineTo(19.0f, 7.6f)
+        }
+    }.build()
+}
+
+private val BareCheckSolidIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BareCheckSolid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.45f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(5.2f, 12.6f)
+            lineTo(9.8f, 17.2f)
+            lineTo(19.0f, 7.6f)
         }
     }.build()
 }

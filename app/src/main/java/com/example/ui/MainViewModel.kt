@@ -155,6 +155,10 @@ data class SupabaseSyncUiState(
     val avatarPosX: Float = 50f,
     val avatarPosY: Float = 50f,
     val avatarZoom: Float = 1.0f,
+    val backgroundUrl: String = "",
+    val backgroundPosX: Float = 50f,
+    val backgroundPosY: Float = 50f,
+    val backgroundZoom: Float = 1.0f,
     val isUpdatingAvatar: Boolean = false,
     val isDeletingCloudData: Boolean = false,
     val isDeletingAccount: Boolean = false,
@@ -2814,8 +2818,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.deleteBaselineByKey(baselineKey)
                     repository.deletePendingUpcomingBySourceKey(baselineKey)
                     if (!com.example.network.SexMexScraper.isSexMexActorId(it.stashDbId)) {
-                        repository.deleteBaselineByKey(actorBaselineKey(it.name))
-                        repository.deletePendingUpcomingBySourceKey(actorBaselineKey(it.name))
+                        val nameKey = NotificationSyncEngine.actorBaselineKey(it.name)
+                        repository.deleteBaselineByKey(nameKey)
+                        repository.deletePendingUpcomingBySourceKey(nameKey)
                     }
                 }
 
@@ -2946,8 +2951,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targetKeys.add(it.name.trim().lowercase())
                     _rawSavedStudioCatalogs.update { map -> map - it.name }
                     _savedStudioCatalogs.update { map -> map - it.name }
-                    repository.deleteBaselineByKey(studioBaselineKey(it.name))
-                    repository.deletePendingUpcomingBySourceKey(studioBaselineKey(it.name))
+                    val studioKey = NotificationSyncEngine.studioBaselineKey(it.name)
+                    repository.deleteBaselineByKey(studioKey)
+                    repository.deletePendingUpcomingBySourceKey(studioKey)
                 }
 
                 val links = repository.allLinks.first()
@@ -3096,6 +3102,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val avatarPosX = p.getFloat("sb_avatar_pos_x", 50f).coerceIn(0f, 100f)
             val avatarPosY = p.getFloat("sb_avatar_pos_y", 50f).coerceIn(0f, 100f)
             val avatarZoom = p.getFloat("sb_avatar_zoom", 1.0f).coerceIn(1.0f, 3.0f)
+            val backgroundUrl = p.getString("sb_background_url", "").orEmpty()
+            val backgroundPosX = p.getFloat("sb_background_pos_x", 50f).coerceIn(0f, 100f)
+            val backgroundPosY = p.getFloat("sb_background_pos_y", 50f).coerceIn(0f, 100f)
+            val backgroundZoom = p.getFloat("sb_background_zoom", 1.0f).coerceIn(1.0f, 3.0f)
             val autoSync = p.getBoolean("sb_auto_sync", true)
             val lastSyncAt = p.getLong("sb_last_sync_at", 0L)
             val uploadedCompressed = p.getInt("sb_uploaded_compressed_bytes", 0)
@@ -3118,6 +3128,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     avatarPosX = if (isAuth) avatarPosX else 50f,
                     avatarPosY = if (isAuth) avatarPosY else 50f,
                     avatarZoom = if (isAuth) avatarZoom else 1.0f,
+                    backgroundUrl = if (isAuth) backgroundUrl else "",
+                    backgroundPosX = if (isAuth) backgroundPosX else 50f,
+                    backgroundPosY = if (isAuth) backgroundPosY else 50f,
+                    backgroundZoom = if (isAuth) backgroundZoom else 1.0f,
                     awaitingEmailConfirmation = !isAuth && awaitingConfirm,
                     pendingConfirmationEmail = if (!isAuth) pendingEmail else "",
                     hasPendingConfirmationPassword = !isAuth && awaitingConfirm && hasPendingPwd,
@@ -3210,6 +3224,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     putFloat("sb_avatar_pos_x", session.avatarPosX.coerceIn(0f, 100f))
                     putFloat("sb_avatar_pos_y", session.avatarPosY.coerceIn(0f, 100f))
                     putFloat("sb_avatar_zoom", session.avatarZoom.coerceIn(1.0f, 3.0f))
+                }
+                if (session.backgroundUrl.isNotBlank() || !preserveAvatarIfBlank) {
+                    putString("sb_background_url", session.backgroundUrl)
+                    putFloat("sb_background_pos_x", session.backgroundPosX.coerceIn(0f, 100f))
+                    putFloat("sb_background_pos_y", session.backgroundPosY.coerceIn(0f, 100f))
+                    putFloat("sb_background_zoom", session.backgroundZoom.coerceIn(1.0f, 3.0f))
                 }
             }
             .putLong("sb_expires_at", exp)
@@ -3465,12 +3485,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val cloudProfile = profileRes.getOrNull() ?: com.example.network.SupabaseUserProfile()
                 val resolvedUsername = cloudProfile.username.ifBlank { _supabaseSyncState.value.username }
                 val resolvedAvatarUrl = cloudProfile.avatarUrl.ifBlank { _supabaseSyncState.value.avatarUrl }
+                val resolvedBgUrl = cloudProfile.backgroundUrl.ifBlank { _supabaseSyncState.value.backgroundUrl }
                 supabasePrefs().edit()
                     .putString("sb_username", resolvedUsername)
                     .putString("sb_avatar_url", resolvedAvatarUrl)
                     .putFloat("sb_avatar_pos_x", cloudProfile.avatarPosX)
                     .putFloat("sb_avatar_pos_y", cloudProfile.avatarPosY)
                     .putFloat("sb_avatar_zoom", cloudProfile.avatarZoom)
+                    .putString("sb_background_url", resolvedBgUrl)
+                    .putFloat("sb_background_pos_x", cloudProfile.backgroundPosX)
+                    .putFloat("sb_background_pos_y", cloudProfile.backgroundPosY)
+                    .putFloat("sb_background_zoom", cloudProfile.backgroundZoom)
                     .apply()
                 _supabaseSyncState.update {
                     it.copy(
@@ -3478,7 +3503,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         avatarUrl = resolvedAvatarUrl,
                         avatarPosX = cloudProfile.avatarPosX,
                         avatarPosY = cloudProfile.avatarPosY,
-                        avatarZoom = cloudProfile.avatarZoom
+                        avatarZoom = cloudProfile.avatarZoom,
+                        backgroundUrl = resolvedBgUrl,
+                        backgroundPosX = cloudProfile.backgroundPosX,
+                        backgroundPosY = cloudProfile.backgroundPosY,
+                        backgroundZoom = cloudProfile.backgroundZoom
                     )
                 }
             }
@@ -3774,7 +3803,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             protectionBannerMessage = null,
                             pendingConflictPrompt = null,
                             availableSnapshots = updatedSnaps,
-                            statusMessage = "Restored & merged ${decodedCloud.totalItemCount} cloud items safely",
+                            statusMessage = null,
                             isError = false
                         )
                     }
@@ -3969,6 +3998,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 avatarPosX = session.avatarPosX,
                                 avatarPosY = session.avatarPosY,
                                 avatarZoom = session.avatarZoom,
+                                backgroundUrl = session.backgroundUrl,
+                                backgroundPosX = session.backgroundPosX,
+                                backgroundPosY = session.backgroundPosY,
+                                backgroundZoom = session.backgroundZoom,
                                 awaitingEmailConfirmation = false,
                                 pendingConfirmationEmail = "",
                                 hasPendingConfirmationPassword = false,
@@ -4110,6 +4143,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 avatarPosX = session.avatarPosX,
                 avatarPosY = session.avatarPosY,
                 avatarZoom = session.avatarZoom,
+                backgroundUrl = session.backgroundUrl,
+                backgroundPosX = session.backgroundPosX,
+                backgroundPosY = session.backgroundPosY,
+                backgroundZoom = session.backgroundZoom,
                 awaitingEmailConfirmation = false,
                 pendingConfirmationEmail = "",
                 hasPendingConfirmationPassword = false,
@@ -4283,17 +4320,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateSupabaseAvatarProfile(
-        rawUrl: String,
-        posX: Float = 50f,
-        posY: Float = 50f,
-        zoom: Float = 1.0f
+    fun updateSupabaseProfileMedia(
+        rawAvatarUrl: String,
+        avatarPosX: Float = 50f,
+        avatarPosY: Float = 50f,
+        avatarZoom: Float = 1.0f,
+        rawBackgroundUrl: String,
+        backgroundPosX: Float = 50f,
+        backgroundPosY: Float = 50f,
+        backgroundZoom: Float = 1.0f
     ) {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isNotEmpty() && com.example.network.SupabaseSyncService.sanitizeAvatarUrl(trimmed) == null) {
+        val trimmedAvatar = rawAvatarUrl.trim()
+        val trimmedBg = rawBackgroundUrl.trim()
+        if (trimmedAvatar.isNotEmpty() && com.example.network.SupabaseSyncService.sanitizeAvatarUrl(trimmedAvatar) == null) {
             _supabaseSyncState.update {
                 it.copy(
-                    statusMessage = "Enter a valid HTTP/HTTPS image URL (full file uploads are not supported).",
+                    statusMessage = "Enter a valid HTTP/HTTPS Profile URL.",
+                    isError = true
+                )
+            }
+            return
+        }
+        if (trimmedBg.isNotEmpty() && com.example.network.SupabaseSyncService.sanitizeAvatarUrl(trimmedBg) == null) {
+            _supabaseSyncState.update {
+                it.copy(
+                    statusMessage = "Enter a valid HTTP/HTTPS Background URL.",
                     isError = true
                 )
             }
@@ -4323,14 +4374,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            var res = com.example.network.SupabaseSyncService.updateUserProfileAvatar(
+            var res = com.example.network.SupabaseSyncService.updateUserProfileMedia(
                 projectUrl = state.projectUrl,
                 apiKey = state.publishableKey,
                 accessToken = accessToken,
-                avatarUrl = trimmed,
-                posX = posX,
-                posY = posY,
-                zoom = zoom
+                avatarUrl = trimmedAvatar,
+                avatarPosX = avatarPosX,
+                avatarPosY = avatarPosY,
+                avatarZoom = avatarZoom,
+                backgroundUrl = trimmedBg,
+                backgroundPosX = backgroundPosX,
+                backgroundPosY = backgroundPosY,
+                backgroundZoom = backgroundZoom
             )
 
             if (res.isFailure) {
@@ -4344,14 +4399,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (refreshed.isSuccess) {
                         val newSession = refreshed.getOrThrow()
                         saveSupabaseSessionToPrefs(newSession, preserveAvatarIfBlank = true)
-                        res = com.example.network.SupabaseSyncService.updateUserProfileAvatar(
+                        res = com.example.network.SupabaseSyncService.updateUserProfileMedia(
                             projectUrl = state.projectUrl,
                             apiKey = state.publishableKey,
                             accessToken = newSession.accessToken,
-                            avatarUrl = trimmed,
-                            posX = posX,
-                            posY = posY,
-                            zoom = zoom
+                            avatarUrl = trimmedAvatar,
+                            avatarPosX = avatarPosX,
+                            avatarPosY = avatarPosY,
+                            avatarZoom = avatarZoom,
+                            backgroundUrl = trimmedBg,
+                            backgroundPosX = backgroundPosX,
+                            backgroundPosY = backgroundPosY,
+                            backgroundZoom = backgroundZoom
                         )
                     }
                 }
@@ -4360,10 +4419,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (res.isSuccess) {
                 val savedProfile = res.getOrDefault(
                     com.example.network.SupabaseUserProfile(
-                        avatarUrl = trimmed,
-                        avatarPosX = posX,
-                        avatarPosY = posY,
-                        avatarZoom = zoom
+                        avatarUrl = trimmedAvatar,
+                        avatarPosX = avatarPosX,
+                        avatarPosY = avatarPosY,
+                        avatarZoom = avatarZoom,
+                        backgroundUrl = trimmedBg,
+                        backgroundPosX = backgroundPosX,
+                        backgroundPosY = backgroundPosY,
+                        backgroundZoom = backgroundZoom
                     )
                 )
                 supabasePrefs().edit()
@@ -4371,6 +4434,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .putFloat("sb_avatar_pos_x", savedProfile.avatarPosX)
                     .putFloat("sb_avatar_pos_y", savedProfile.avatarPosY)
                     .putFloat("sb_avatar_zoom", savedProfile.avatarZoom)
+                    .putString("sb_background_url", savedProfile.backgroundUrl)
+                    .putFloat("sb_background_pos_x", savedProfile.backgroundPosX)
+                    .putFloat("sb_background_pos_y", savedProfile.backgroundPosY)
+                    .putFloat("sb_background_zoom", savedProfile.backgroundZoom)
                     .apply()
                 _supabaseSyncState.update {
                     it.copy(
@@ -4379,6 +4446,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         avatarPosX = savedProfile.avatarPosX,
                         avatarPosY = savedProfile.avatarPosY,
                         avatarZoom = savedProfile.avatarZoom,
+                        backgroundUrl = savedProfile.backgroundUrl,
+                        backgroundPosX = savedProfile.backgroundPosX,
+                        backgroundPosY = savedProfile.backgroundPosY,
+                        backgroundZoom = savedProfile.backgroundZoom,
                         statusMessage = null,
                         isError = false
                     )
@@ -4387,12 +4458,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _supabaseSyncState.update {
                     it.copy(
                         isUpdatingAvatar = false,
-                        statusMessage = res.exceptionOrNull()?.message ?: "Failed to update profile photo",
+                        statusMessage = res.exceptionOrNull()?.message ?: "Failed to update profile media",
                         isError = true
                     )
                 }
             }
         }
+    }
+
+    fun updateSupabaseAvatarProfile(
+        rawUrl: String,
+        posX: Float = 50f,
+        posY: Float = 50f,
+        zoom: Float = 1.0f
+    ) {
+        val current = _supabaseSyncState.value
+        updateSupabaseProfileMedia(
+            rawAvatarUrl = rawUrl,
+            avatarPosX = posX,
+            avatarPosY = posY,
+            avatarZoom = zoom,
+            rawBackgroundUrl = current.backgroundUrl,
+            backgroundPosX = current.backgroundPosX,
+            backgroundPosY = current.backgroundPosY,
+            backgroundZoom = current.backgroundZoom
+        )
     }
 
     suspend fun verifySupabaseAccountPassword(password: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -4500,6 +4590,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .remove("sb_avatar_pos_x")
             .remove("sb_avatar_pos_y")
             .remove("sb_avatar_zoom")
+            .remove("sb_background_url")
+            .remove("sb_background_pos_x")
+            .remove("sb_background_pos_y")
+            .remove("sb_background_zoom")
             .remove("sb_expires_at")
             .remove("sb_pending_pwd")
             .remove("sb_pending_email")
@@ -4527,6 +4621,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 avatarPosX = 50f,
                 avatarPosY = 50f,
                 avatarZoom = 1.0f,
+                backgroundUrl = "",
+                backgroundPosX = 50f,
+                backgroundPosY = 50f,
+                backgroundZoom = 1.0f,
                 isUpdatingAvatar = false,
                 isDeletingCloudData = false,
                 isDeletingAccount = false,
@@ -8579,12 +8677,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         NotificationSyncMetadata.openBatteryOptimizationSettings(getApplication())
     }
 
-    private fun actorBaselineKey(actorName: String): String =
-        NotificationSyncEngine.actorBaselineKey(actorName)
-
-    private fun studioBaselineKey(studioName: String): String =
-        NotificationSyncEngine.studioBaselineKey(studioName)
-
     fun toggleSaveActor(performer: StashPerformer) {
         if (com.example.network.SexMexScraper.isSexMexActorId(performer.id)) {
             toggleSaveSexMexActor(performer)
@@ -8600,7 +8692,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             if (existing != null) {
                 repository.deleteActorById(existing.id)
-                setOf(actorBaselineKey(existing.name), actorBaselineKey(cleanName)).forEach { key ->
+                setOf(
+                    NotificationSyncEngine.actorBaselineKey(existing),
+                    NotificationSyncEngine.actorBaselineKey(cleanName)
+                ).forEach { key ->
                     repository.deleteBaselineByKey(key)
                     repository.deletePendingUpcomingBySourceKey(key)
                 }
@@ -8680,7 +8775,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (existing != null) {
                 repository.deleteStudioById(existing.id)
-                setOf(studioBaselineKey(existing.name), studioBaselineKey(cleanName)).forEach { key ->
+                setOf(
+                    NotificationSyncEngine.studioBaselineKey(existing.name),
+                    NotificationSyncEngine.studioBaselineKey(cleanName)
+                ).forEach { key ->
                     repository.deleteBaselineByKey(key)
                     repository.deletePendingUpcomingBySourceKey(key)
                 }
@@ -8961,14 +9059,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val actors = repository.allActors.first()
             val studios = repository.allStudios.first()
-            actors.forEach { actor ->
-                if (forceCheckAll || !_savedActorCatalogs.value.containsKey(actor.name)) {
-                    loadScenesForSavedActor(actor)
-                }
+            if (actors.isNotEmpty() || studios.isNotEmpty()) {
+                NotificationSyncEngine.markRecentSyncActivity()
             }
-            studios.forEach { studio ->
-                if (forceCheckAll || !_savedStudioCatalogs.value.containsKey(studio.name)) {
-                    loadScenesForSavedStudio(studio)
+            val syncJobs = buildList {
+                actors.forEach { actor ->
+                    if (forceCheckAll || !_savedActorCatalogs.value.containsKey(actor.name)) {
+                        add(launch { fetchAndSyncSavedActorInternal(actor) })
+                    }
+                }
+                studios.forEach { studio ->
+                    if (forceCheckAll || !_savedStudioCatalogs.value.containsKey(studio.name)) {
+                        add(launch { fetchAndSyncSavedStudioInternal(studio) })
+                    }
                 }
             }
             _customPornhubCatalogues.value.forEach { phCat ->
@@ -8981,9 +9084,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     loadScenesForCustomXhamsterCatalogue(xhCat, forceRefresh = forceCheckAll)
                 }
             }
+            syncJobs.forEach { it.join() }
             _hasStartedInitialSavedCatalogsSync.value = true
             if (actors.isNotEmpty() || studios.isNotEmpty()) {
-                NotificationSyncEngine.markRecentSyncActivity()
+                val now = System.currentTimeMillis()
+                NotificationSyncEngine.markRecentSyncActivity(now)
+                NotificationSyncMetadata.recordSyncCompleted(
+                    context = getApplication(),
+                    source = "STARTUP",
+                    newCount = 0,
+                    success = true,
+                    timestampMs = now
+                )
             }
         }
     }
@@ -9038,8 +9150,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(Dispatchers.IO) {
             com.example.data.util.SceneNotificationHelper.ensureChannelCreated(getApplication())
-            // Initial check shortly after startup while app is active in foreground
-            // (automatic trigger honors cooldown so it won't double-sync right after startup catalog load)
+            // Await initial startup catalog sync completion so the foreground monitor never races
+            // against in-flight startup actor/studio queries.
+            _hasStartedInitialSavedCatalogsSync.first { it }
             kotlinx.coroutines.delay(8_000L)
             _isAppInForeground.first { it }
             val initialBlockReason = NotificationSyncMetadata.getPowerOrDataSaverBlockReason(getApplication())
@@ -10370,6 +10483,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.example.data.util.SceneSavePolicy.doesCatalogSceneMatchTarget(it, filteredScene)
         }).distinctBy { it.id.lowercase() }.take(MAX_WATCH_HISTORY_SCENES)
 
+        _historyScenes.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            persistHistoryScenes(updated)
+            scheduleAutoCloudSync()
+        }
+    }
+
+    fun removeSceneFromHistory(sceneId: String) {
+        val cleanId = sceneId.trim()
+        if (cleanId.isEmpty()) return
+        val current = _historyScenes.value
+        val updated = current.filterNot { it.id.equals(cleanId, ignoreCase = true) }
+        if (updated.size == current.size) return
         _historyScenes.value = updated
         viewModelScope.launch(Dispatchers.IO) {
             persistHistoryScenes(updated)

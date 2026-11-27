@@ -857,10 +857,12 @@ private fun KanimeEpisodeSection(
                     ) { currentPosterUrl ->
                         var isImageLoaded by remember(currentPosterUrl) { mutableStateOf(false) }
                         var isImageError by remember(currentPosterUrl) { mutableStateOf(false) }
+                        var wasMemoryCacheHit by remember(currentPosterUrl) { mutableStateOf(false) }
 
-                        val imageAlpha by animateFloatAsState(
-                            targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                        val imageAlpha = com.example.ui.components.rememberSceneCoverRevealAlpha(
+                            isImageLoaded = isImageLoaded,
+                            isImageError = isImageError,
+                            wasMemoryCacheHit = wasMemoryCacheHit,
                             label = "ep_poster_alpha_${episode.episodeNumber}"
                         )
 
@@ -868,11 +870,12 @@ private fun KanimeEpisodeSection(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (!isImageLoaded && !isImageError) {
+                            if (imageAlpha < 0.99f && !isImageError) {
                                 val shimmerBrush = ShimmerBrush(targetValue = 900f)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .graphicsLayer { alpha = 1f - imageAlpha }
                                         .background(palette.cardBg)
                                         .background(shimmerBrush)
                                 )
@@ -886,7 +889,10 @@ private fun KanimeEpisodeSection(
                                         .build(),
                                     contentDescription = displayTitle,
                                     contentScale = ContentScale.Crop,
-                                    onSuccess = {
+                                    onSuccess = { state ->
+                                        if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                            wasMemoryCacheHit = true
+                                        }
                                         isImageLoaded = true
                                         isImageError = false
                                     },
@@ -1417,6 +1423,14 @@ private fun KanimeEpisodeSection(
                                     val imgUrl = shots[pageIndex]
                                     var isImageLoaded by remember(imgUrl) { mutableStateOf(false) }
                                     var isImageError by remember(imgUrl) { mutableStateOf(false) }
+                                    var wasMemoryCacheHit by remember(imgUrl) { mutableStateOf(false) }
+
+                                    val imageAlpha = com.example.ui.components.rememberSceneCoverRevealAlpha(
+                                        isImageLoaded = isImageLoaded,
+                                        isImageError = isImageError,
+                                        wasMemoryCacheHit = wasMemoryCacheHit,
+                                        label = "kanime_gallery_alpha_${episode.episodeNumber}_$pageIndex"
+                                    )
 
                                     Box(
                                         modifier = Modifier
@@ -1424,11 +1438,12 @@ private fun KanimeEpisodeSection(
                                             .testTag("kanime_gallery_item_${episode.episodeNumber}_$pageIndex"),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (!isImageLoaded && !isImageError) {
+                                        if (imageAlpha < 0.99f && !isImageError) {
                                             val shimmerBrush = ShimmerBrush(targetValue = 900f)
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
+                                                    .graphicsLayer { alpha = 1f - imageAlpha }
                                                     .background(palette.cardBg)
                                                     .background(shimmerBrush)
                                             )
@@ -1438,11 +1453,14 @@ private fun KanimeEpisodeSection(
                                             AsyncImage(
                                                 model = ImageRequest.Builder(context)
                                                     .data(imgUrl)
-                                                    .crossfade(260)
+                                                    .crossfade(false)
                                                     .build(),
                                                 contentDescription = "Episode ${episode.episodeNumber} shot ${pageIndex + 1}",
                                                 contentScale = ContentScale.Crop,
-                                                onSuccess = {
+                                                onSuccess = { state ->
+                                                    if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                                        wasMemoryCacheHit = true
+                                                    }
                                                     isImageLoaded = true
                                                     isImageError = false
                                                 },
@@ -1452,6 +1470,7 @@ private fun KanimeEpisodeSection(
                                                 },
                                                 modifier = Modifier
                                                     .fillMaxSize()
+                                                    .graphicsLayer { alpha = imageAlpha }
                                                     .privacyImageBlur(isBetaTest)
                                             )
                                         } else {

@@ -118,7 +118,7 @@ object SettingsTokens {
 object SettingsMotion {
     val ExpandSpringIntSize: FiniteAnimationSpec<IntSize> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = 320f
     )
 
     val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset> = spring(
@@ -128,23 +128,32 @@ object SettingsMotion {
 
     val MicroSpringFloat: FiniteAnimationSpec<Float> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMedium
+        stiffness = 380f
     )
 
     val ExpandEnter: EnterTransition =
         expandVertically(
             animationSpec = ExpandSpringIntSize,
-            expandFrom = Alignment.Top
+            expandFrom = Alignment.Top,
+            clip = true
         ) + fadeIn(
-            animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing)
+            animationSpec = tween(
+                durationMillis = 220,
+                delayMillis = 35,
+                easing = LinearOutSlowInEasing
+            )
         )
 
     val CollapseExit: ExitTransition =
         shrinkVertically(
             animationSpec = ExpandSpringIntSize,
-            shrinkTowards = Alignment.Top
+            shrinkTowards = Alignment.Top,
+            clip = true
         ) + fadeOut(
-            animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
+            animationSpec = tween(
+                durationMillis = 120,
+                easing = FastOutLinearInEasing
+            )
         )
 }
 
@@ -305,14 +314,8 @@ fun SettingsTopBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(totalHeight + 12.dp)
-            .background(
-                Brush.verticalGradient(
-                    0.0f to colors.background,
-                    0.78f to colors.background,
-                    1.0f to Color.Transparent
-                )
-            )
+            .height(totalHeight)
+            .background(colors.background)
     ) {
         Box(
             modifier = Modifier
@@ -371,14 +374,15 @@ fun SettingsTopBar(
 }
 
 /**
- * Flat matte grouped card with 24dp continuous rounded corners and smooth NoBouncy size expansion.
- * Zero shadows, zero borders, zero glass/blur effects.
+ * Flat matte grouped card with 24dp continuous rounded corners.
+ * Leaves vertical expansion sizing to SettingsExpandableVisibility by default
+ * so parent/child springs never compete or jitter.
  */
 @Composable
 fun GroupedCard(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    animateSize: Boolean = true,
+    animateSize: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = rememberSettingsColors()
@@ -511,9 +515,9 @@ fun SettingsValueChevron(
 }
 
 /**
- * Circular radio-check indicator matching the reference Mode selector:
- * - Selected: solid primary circle with contrasting inner checkmark
- * - Unselected: crisp hollow outline circle
+ * Minimal checkmark selection indicator using the app's active icon library:
+ * - Selected: crisp bare checkmark icon in primary text color with smooth scale + alpha reveal
+ * - Unselected: clean empty slot (no circles)
  */
 @Composable
 fun SettingsRadioIndicator(
@@ -521,41 +525,28 @@ fun SettingsRadioIndicator(
     colors: SettingsColors = rememberSettingsColors(),
     modifier: Modifier = Modifier
 ) {
-    val fillColor by animateColorAsState(
-        targetValue = if (selected) colors.textPrimary else Color.Transparent,
-        animationSpec = tween(180, easing = LinearOutSlowInEasing),
-        label = "settings_radio_fill"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.textPrimary else colors.textPrimary.copy(alpha = if (colors.isLight) 0.38f else 0.82f),
-        animationSpec = tween(180, easing = LinearOutSlowInEasing),
-        label = "settings_radio_border"
-    )
-    val checkScale by animateFloatAsState(
+    val checkProgress by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
         animationSpec = SettingsMotion.MicroSpringFloat,
-        label = "settings_radio_check_scale"
+        label = "settings_check_progress"
     )
 
     Box(
-        modifier = modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .background(fillColor)
-            .border(width = 1.8.dp, color = borderColor, shape = CircleShape),
+        modifier = modifier.size(22.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (checkScale > 0.01f) {
+        if (checkProgress > 0.01f) {
             Icon(
-                imageVector = appIcon(AppIconRole.CHECK, isActive = true),
+                imageVector = appIcon(AppIconRole.CHECK),
                 contentDescription = if (selected) "Selected" else null,
-                tint = colors.cardContainer,
+                tint = colors.textPrimary,
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(20.dp)
                     .graphicsLayer {
-                        scaleX = checkScale
-                        scaleY = checkScale
-                        alpha = checkScale
+                        val scale = 0.72f + (0.28f * checkProgress)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = checkProgress
                     }
             )
         }
@@ -684,9 +675,16 @@ fun SettingsRow(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    val imageRequest = remember(cleanAvatarUrl, context) {
+                    val avatarModel = remember(cleanAvatarUrl, context) {
+                        com.example.util.ProfileImageOptimizer.resolveModel(
+                            context = context,
+                            rawUrl = cleanAvatarUrl,
+                            isBackground = false
+                        )
+                    }
+                    val imageRequest = remember(avatarModel, context) {
                         ImageRequest.Builder(context)
-                            .data(cleanAvatarUrl)
+                            .data(avatarModel)
                             .size(128, 128)
                             .crossfade(150)
                             .build()

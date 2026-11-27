@@ -16,6 +16,9 @@ import com.example.data.repository.GoonyRepository
 import com.example.data.util.PendingSystemNotification
 import com.example.data.util.SceneNotificationHelper
 import com.example.data.util.SceneReleasePolicy
+import com.example.network.BatchProbeSourceRequest
+import com.example.network.SceneProbeEntry
+import com.example.network.SceneProbeResult
 import com.example.network.StashDbApiService
 import com.example.network.StashScene
 import com.example.ui.screens.cleanPerformerName
@@ -100,6 +103,51 @@ object NotificationSyncEngine {
         return cleanProbe.any { it !in knownSet && it !in pendingUpcomingSceneIds }
     }
 
+    /**
+     * Date-aware probe evaluator:
+     * - Detects brand-new scene IDs not yet in [existingBaseline] or [existingPending].
+     * - Detects release date shifts or advancements on existing queued [PendingUpcomingReleaseEntity] items
+     *   (e.g. a pre-release scene moved forward to today or rescheduled to a different date).
+     * - Returns `0` when nothing changed, or the optimal Phase-2 delta `perPage` hydration count (`2..10`)
+     *   so we only fetch the new/changed window instead of a full 10-20 scene page.
+     */
+    internal fun evaluateProbeEntriesForDeltaHydration(
+        entries: List<SceneProbeEntry>,
+        existingBaseline: SavedCatalogBaselineEntity?,
+        existingPending: List<PendingUpcomingReleaseEntity> = emptyList(),
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+    ): Int {
+        if (existingBaseline == null || !existingBaseline.isBaselineInitialized) return 20
+        if (entries.isEmpty()) return 0
+        val knownSet = existingBaseline.knownSceneIds.asSequence().map { it.trim() }.toHashSet()
+        val pendingById = existingPending.associateBy { it.sceneId.trim() }
+
+        var highestChangedIndex = -1
+        entries.forEachIndexed { index, entry ->
+            val cleanId = entry.id.trim()
+            if (cleanId.isEmpty()) return@forEachIndexed
+            val existingPendingItem = pendingById[cleanId]
+            val isChangedOrUnseen = when {
+                existingPendingItem != null -> {
+                    val probedDateKey = SceneReleasePolicy.parseDateKey(entry.date)
+                    (probedDateKey != null && probedDateKey != existingPendingItem.releaseDateKey) ||
+                        (probedDateKey != null && probedDateKey <= todayDateKey) ||
+                        existingPendingItem.releaseDateKey <= todayDateKey
+                }
+                cleanId !in knownSet -> true
+                else -> false
+            }
+            if (isChangedOrUnseen) {
+                highestChangedIndex = index
+            }
+        }
+        return if (highestChangedIndex < 0) {
+            0
+        } else {
+            (highestChangedIndex + 2).coerceIn(2, 10)
+        }
+    }
+
     fun isStashUuidFormat(id: String?): Boolean {
         if (id.isNullOrBlank()) return false
         val clean = id.trim()
@@ -168,6 +216,66 @@ object NotificationSyncEngine {
 
         val pendingSystemNotifications = Collections.synchronizedList(mutableListOf<PendingSystemNotification>())
         val semaphore = Semaphore(4)
+        val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
+
+        // Phase 1 Pre-Pass: Batched Multi-Source GraphQL Alias Micro-Probe
+        // Collapses separate performer/studio probe requests per provider into 1-2 batched requests.
+        val stashBatchRequests = mutableListOf<BatchProbeSourceRequest>()
+        val javBatchRequests = mutableListOf<BatchProbeSourceRequest>()
+
+        for (actor in actors) {
+            if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) continue
+            val targetId = actor.stashDbId?.trim()?.takeIf { isStashUuidFormat(it) } ?: continue
+            val sourceKey = actorBaselineKey(actor)
+            val baseline = repository.getBaselineByKey(sourceKey)
+            if (baseline != null && baseline.isBaselineInitialized) {
+                val req = BatchProbeSourceRequest(
+                    sourceKey = sourceKey,
+                    targetId = targetId,
+                    isStudio = false
+                )
+                if (actor.isJavStash) javBatchRequests.add(req) else stashBatchRequests.add(req)
+            }
+        }
+        for (studio in studios) {
+            val targetId = studio.stashDbId?.trim()?.takeIf { isStashUuidFormat(it) } ?: continue
+            val sourceKey = studioBaselineKey(studio.name)
+            val baseline = repository.getBaselineByKey(sourceKey)
+            if (baseline != null && baseline.isBaselineInitialized) {
+                val req = BatchProbeSourceRequest(
+                    sourceKey = sourceKey,
+                    targetId = targetId,
+                    isStudio = true
+                )
+                if (studio.isJavStash) javBatchRequests.add(req) else stashBatchRequests.add(req)
+            }
+        }
+
+        val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
+        val javApiKey = settings.javstashApiKey.ifBlank { TestDefaults.JAVSTASH_KEY }
+        val preFetchedProbes = coroutineScope {
+            val stashDeferred = async(Dispatchers.IO) {
+                if (stashBatchRequests.isNotEmpty()) {
+                    StashDbApiService.probeSceneIdsBatch(
+                        requests = stashBatchRequests,
+                        apiKey = stashApiKey,
+                        perPage = 5,
+                        isJavStash = false
+                    )
+                } else emptyMap()
+            }
+            val javDeferred = async(Dispatchers.IO) {
+                if (javBatchRequests.isNotEmpty()) {
+                    StashDbApiService.probeSceneIdsBatch(
+                        requests = javBatchRequests,
+                        apiKey = javApiKey,
+                        perPage = 5,
+                        isJavStash = true
+                    )
+                } else emptyMap()
+            }
+            stashDeferred.await() + javDeferred.await()
+        }
 
         val (actorResults, studioResults) = coroutineScope {
             val actorJobs = actors.map { actor ->
@@ -175,12 +283,14 @@ object NotificationSyncEngine {
                     semaphore.withPermit {
                         onSourceStarted?.invoke(actor.name)
                         try {
+                            val sourceKey = actorBaselineKey(actor)
                             val res = syncSavedActorInternal(
                                 context = appContext,
                                 repository = repository,
                                 actor = actor,
                                 settings = settings,
                                 useMicroProbe = true,
+                                preFetchedProbe = preFetchedProbes[sourceKey],
                                 pendingAlertsOut = pendingSystemNotifications
                             )
                             actor.name to res
@@ -195,12 +305,14 @@ object NotificationSyncEngine {
                     semaphore.withPermit {
                         onSourceStarted?.invoke(studio.name)
                         try {
+                            val sourceKey = studioBaselineKey(studio.name)
                             val res = syncSavedStudioInternal(
                                 context = appContext,
                                 repository = repository,
                                 studio = studio,
                                 settings = settings,
                                 useMicroProbe = true,
+                                preFetchedProbe = preFetchedProbes[sourceKey],
                                 pendingAlertsOut = pendingSystemNotifications
                             )
                             studio.name to res
@@ -233,8 +345,6 @@ object NotificationSyncEngine {
                 studioCatalogUpdates[name] = fetchedScenes
             }
         }
-
-        val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
 
         val promotedUpcomingCount = promoteDueUpcomingReleases(
             context = appContext,
@@ -303,7 +413,7 @@ object NotificationSyncEngine {
             context = appContext,
             repository = repository,
             settings = settings,
-            sourceKeyFilter = actorBaselineKey(actor.name),
+            sourceKeyFilter = actorBaselineKey(actor),
             pendingAlertsOut = pendingAlerts
         )
         val totalInserted = maxOf(0, delta) + promoted
@@ -366,6 +476,7 @@ object NotificationSyncEngine {
         actor: ActorEntity,
         settings: SettingsEntity,
         useMicroProbe: Boolean = false,
+        preFetchedProbe: SceneProbeResult? = null,
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null
     ): Pair<Int, List<StashScene>> {
         if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
@@ -476,35 +587,40 @@ object NotificationSyncEngine {
             }
 
             if (targetId.isNotBlank()) {
-                val sourceKey = actorBaselineKey(actor.name)
+                val sourceKey = actorBaselineKey(actor)
                 val existingBaseline = repository.getBaselineByKey(sourceKey)
                 val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
                 val existingPending = repository.getPendingUpcomingBySourceKey(sourceKey)
-                val pendingIds = existingPending.map { it.sceneId.trim() }.filter { it.isNotEmpty() }.toHashSet()
                 val hasDuePending = existingPending.any { it.releaseDateKey <= todayDateKey }
 
-                // Phase 1: Ultra-lightweight ID micro-probe (~200 bytes) before fetching full scenes,
-                // bypassing short-circuit on release day so rescheduled dates are verified first.
+                // Phase 1: Ultra-lightweight ID & Date micro-probe (batched or single),
+                // detecting both unseen scene IDs and release-date changes on queued upcoming scenes.
+                var deltaHydratePerPage = if (existingBaseline?.isBaselineInitialized == true) 10 else 20
                 if (useMicroProbe && !hasDuePending && existingBaseline != null && existingBaseline.isBaselineInitialized) {
-                    val probeResult = StashDbApiService.probePerformerSceneIds(
+                    val probeData = preFetchedProbe ?: StashDbApiService.probePerformerSceneIds(
                         performerId = targetId,
                         apiKey = apiKey,
                         perPage = 5,
                         isJavStash = isJav
+                    ).getOrNull() ?: return -1 to emptyList()
+                    val requiredWindow = evaluateProbeEntriesForDeltaHydration(
+                        entries = probeData.entries,
+                        existingBaseline = existingBaseline,
+                        existingPending = existingPending,
+                        todayDateKey = todayDateKey
                     )
-                    val probeData = probeResult.getOrNull() ?: return -1 to emptyList()
-                    if (!hasUnseenProbeIds(probeData.sceneIds, existingBaseline, pendingIds)) {
+                    if (requiredWindow == 0) {
                         return 0 to emptyList()
                     }
+                    deltaHydratePerPage = requiredWindow
                 }
 
-                // Phase 2: Hydrate full metadata only when baseline is missing or unseen ID was probed
-                val perPageCount = if (useMicroProbe && existingBaseline?.isBaselineInitialized == true) 10 else 20
+                // Phase 2: Hydrate only the required delta window (or full initial baseline page)
                 val res = StashDbApiService.queryPerformerScenes(
                     performerId = targetId,
                     apiKey = apiKey,
                     page = 1,
-                    perPage = perPageCount,
+                    perPage = if (useMicroProbe) deltaHydratePerPage else 20,
                     blockMalePerformers = settings.blockMalePerformers,
                     isJavStash = isJav
                 ).getOrNull() ?: return -1 to emptyList()
@@ -570,6 +686,7 @@ object NotificationSyncEngine {
         studio: StudioEntity,
         settings: SettingsEntity,
         useMicroProbe: Boolean = false,
+        preFetchedProbe: SceneProbeResult? = null,
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null
     ): Pair<Int, List<StashScene>> {
         val isJav = studio.isJavStash
@@ -610,48 +727,41 @@ object NotificationSyncEngine {
                 val existingBaseline = repository.getBaselineByKey(sourceKey)
                 val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
                 val existingPending = repository.getPendingUpcomingBySourceKey(sourceKey)
-                val pendingIds = existingPending.map { it.sceneId.trim() }.filter { it.isNotEmpty() }.toHashSet()
                 val hasDuePending = existingPending.any { it.releaseDateKey <= todayDateKey }
 
-                // Phase 1: Ultra-lightweight ID micro-probe (~200 bytes) using persistent hierarchy cache,
-                // bypassing short-circuit on release day so rescheduled dates are verified first.
+                // Phase 1: Ultra-lightweight ID & Date micro-probe (batched or single),
+                // detecting both unseen scene IDs and release-date changes on queued upcoming scenes.
+                var deltaHydratePerPage = if (existingBaseline?.isBaselineInitialized == true) 10 else 20
                 if (useMicroProbe && !hasDuePending && existingBaseline != null && existingBaseline.isBaselineInitialized) {
-                    val probeResult = StashDbApiService.probeStudioSceneIds(
+                    val probeData = preFetchedProbe ?: StashDbApiService.probeStudioSceneIds(
                         studioId = targetId,
                         apiKey = apiKey,
                         perPage = 5,
                         providedChildIds = childIds,
                         isJavStash = isJav
+                    ).getOrNull() ?: return -1 to emptyList()
+                    val requiredWindow = evaluateProbeEntriesForDeltaHydration(
+                        entries = probeData.entries,
+                        existingBaseline = existingBaseline,
+                        existingPending = existingPending,
+                        todayDateKey = todayDateKey
                     )
-                    val probeData = probeResult.getOrNull() ?: return -1 to emptyList()
-                    if (!hasUnseenProbeIds(probeData.sceneIds, existingBaseline, pendingIds)) {
+                    if (requiredWindow == 0) {
                         return 0 to emptyList()
                     }
+                    deltaHydratePerPage = requiredWindow
                 }
 
-                // Phase 2: Hydrate full scenes only when needed
-                val perPageCount = if (useMicroProbe && existingBaseline?.isBaselineInitialized == true) 10 else 20
-                val res = if (!childIds.isNullOrEmpty()) {
-                    StashDbApiService.queryStudioScenesWithPerformerFilter(
-                        studioId = targetId,
-                        performerQuery = "",
-                        apiKey = apiKey,
-                        page = 1,
-                        perPage = perPageCount,
-                        providedChildIds = childIds,
-                        blockMalePerformers = settings.blockMalePerformers,
-                        isJavStash = isJav
-                    ).getOrNull()
-                } else {
-                    StashDbApiService.queryStudioScenes(
-                        studioId = targetId,
-                        apiKey = apiKey,
-                        page = 1,
-                        perPage = perPageCount,
-                        blockMalePerformers = settings.blockMalePerformers,
-                        isJavStash = isJav
-                    ).getOrNull()
-                } ?: return -1 to emptyList()
+                // Phase 2: Hydrate only the required delta window directly via queryStudioScenes
+                val res = StashDbApiService.queryStudioScenes(
+                    studioId = targetId,
+                    apiKey = apiKey,
+                    page = 1,
+                    perPage = if (useMicroProbe) deltaHydratePerPage else 20,
+                    providedChildIds = childIds,
+                    blockMalePerformers = settings.blockMalePerformers,
+                    isJavStash = isJav
+                ).getOrNull() ?: return -1 to emptyList()
 
                 val fetched = res.scenes.filterNot { scene ->
                     isStudioBlocked(scene.studioId, scene.studioName, settings) ||
@@ -812,9 +922,11 @@ object NotificationSyncEngine {
             .associateBy { it.sceneId.trim() }
 
         val knownSet = existingBaseline.knownSceneIds.map { it.trim() }.toHashSet()
-        val leadingNew = fetchedScenes.takeWhile { it.id.trim() !in knownSet }
-        val topFiveNew = fetchedScenes.take(5).filter { it.id.trim() !in knownSet }
-        val newlyDiscovered = (leadingNew + topFiveNew).distinctBy { it.id.trim() }
+        // Evaluate all unseen scenes in the fetched window so 5+ leading future pre-release scenes
+        // never obscure a newly released scene positioned after them.
+        val newlyDiscovered = fetchedScenes
+            .filter { it.id.trim() !in knownSet }
+            .distinctBy { it.id.trim() }
 
         // Keep any existing queued upcoming scene updated if its metadata or release date changed
         val pendingUpdates = mutableListOf<PendingUpcomingReleaseEntity>()
@@ -950,8 +1062,15 @@ object NotificationSyncEngine {
         }
         if (dueItems.isEmpty()) return 0
 
-        val activeActorsByKey = repository.allActors.first()
-            .associateBy { actorBaselineKey(it.name) }
+        val allSavedActors = repository.allActors.first()
+        val activeActorsByKey = buildMap<String, ActorEntity> {
+            for (savedActor in allSavedActors) {
+                put(actorBaselineKey(savedActor), savedActor)
+                if (!com.example.network.SexMexScraper.isSexMexActorId(savedActor.stashDbId)) {
+                    put(actorBaselineKey(savedActor.name), savedActor)
+                }
+            }
+        }
         val activeStudiosByKey = repository.allStudios.first()
             .associateBy { studioBaselineKey(it.name) }
 

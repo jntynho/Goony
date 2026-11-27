@@ -379,22 +379,19 @@ fun LazyGridItemScope.OnlyhavenMediaGridItem(
     val thumbRequest = remember(thumbUrl) {
         ImageRequest.Builder(context)
             .data(thumbUrl)
-            .crossfade(350)
+            .crossfade(false)
             .build()
     }
 
     var isLoaded by remember(thumbUrl) { mutableStateOf(false) }
     var isError by remember(thumbUrl) { mutableStateOf(false) }
+    var wasMemoryCacheHit by remember(thumbUrl) { mutableStateOf(false) }
 
-    val imageAlpha by animateFloatAsState(
-        targetValue = if (isLoaded && !isError) 1f else 0f,
-        animationSpec = tween(durationMillis = 350, easing = LinearOutSlowInEasing),
+    val imageAlpha = rememberSceneCoverRevealAlpha(
+        isImageLoaded = isLoaded,
+        isImageError = isError,
+        wasMemoryCacheHit = wasMemoryCacheHit,
         label = "media_cell_img_alpha"
-    )
-    val imageScale by animateFloatAsState(
-        targetValue = if (isLoaded && !isError) 1f else 0.93f,
-        animationSpec = tween(durationMillis = 350, easing = LinearOutSlowInEasing),
-        label = "media_cell_img_scale"
     )
 
     Box(
@@ -406,11 +403,12 @@ fun LazyGridItemScope.OnlyhavenMediaGridItem(
             .clip(RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
     ) {
-        if (!isLoaded && !isError) {
+        if (imageAlpha < 0.99f && !isError) {
             val shimmerBrush = ShimmerBrush(targetValue = 900f)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = 1f - imageAlpha }
                     .background(palette.cardBg)
                     .background(shimmerBrush),
                 contentAlignment = Alignment.Center
@@ -439,7 +437,10 @@ fun LazyGridItemScope.OnlyhavenMediaGridItem(
             model = thumbRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            onSuccess = {
+            onSuccess = { state ->
+                if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                    wasMemoryCacheHit = true
+                }
                 isLoaded = true
                 isError = false
             },
@@ -451,8 +452,6 @@ fun LazyGridItemScope.OnlyhavenMediaGridItem(
                 .fillMaxSize()
                 .graphicsLayer {
                     alpha = imageAlpha
-                    scaleX = imageScale
-                    scaleY = imageScale
                 }
         )
 

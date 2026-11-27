@@ -437,6 +437,7 @@ fun HomeScreen(
                 },
                 enableBackHandler = false,
                 navIconType = NavIconType.DRAWER,
+                navIconSize = 22.dp,
                 onNavClick = onOpenDrawer,
                 actions = {
                     IconButton(
@@ -486,7 +487,7 @@ fun HomeScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = appIcon(
-                                    AppIconRole.DOWNLOAD,
+                                    AppIconRole.DOWNLOAD_ARROW,
                                     isActive = activeDownloadsCount > 0
                                 ),
                                 contentDescription = "Downloads",
@@ -529,7 +530,7 @@ fun HomeScreen(
                             imageVector = appIcon(AppIconRole.HISTORY),
                             contentDescription = "Watch History",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(23.5.dp)
                         )
                     }
 
@@ -541,7 +542,7 @@ fun HomeScreen(
                             imageVector = appIcon(AppIconRole.BOOKMARK),
                             contentDescription = "Saved Scenes",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.5.dp)
                         )
                     }
 
@@ -553,7 +554,7 @@ fun HomeScreen(
                             imageVector = appIcon(AppIconRole.SEARCH),
                             contentDescription = "Search",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.5.dp)
                         )
                     }
                 }
@@ -2263,30 +2264,11 @@ fun CompactCatalogLinkCard(
         label = "compact_link_card_zoom"
     )
 
-    val coverImageAlpha by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = if (wasMemoryCacheHit) {
-            androidx.compose.animation.core.snap()
-        } else {
-            tween(
-                durationMillis = 420,
-                easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f)
-            )
-        },
+    val coverImageAlpha = com.example.ui.components.rememberSceneCoverRevealAlpha(
+        isImageLoaded = isImageLoaded,
+        isImageError = isImageError,
+        wasMemoryCacheHit = wasMemoryCacheHit,
         label = "compact_link_card_alpha"
-    )
-
-    val coverRevealScale by animateFloatAsState(
-        targetValue = if (isImageLoaded && !isImageError) 1f else 0.978f,
-        animationSpec = if (wasMemoryCacheHit) {
-            androidx.compose.animation.core.snap()
-        } else {
-            tween(
-                durationMillis = 460,
-                easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f)
-            )
-        },
-        label = "compact_link_card_reveal"
     )
 
     val edgeEffectEnabled = LocalCardEdgeEffectEnabled.current
@@ -2574,8 +2556,6 @@ fun CompactCatalogLinkCard(
                                     .fillMaxSize()
                                     .graphicsLayer {
                                         alpha = coverImageAlpha
-                                        scaleX = coverRevealScale
-                                        scaleY = coverRevealScale
                                     }
                                     .privacyImageBlur(isBetaTest)
                                     .then(

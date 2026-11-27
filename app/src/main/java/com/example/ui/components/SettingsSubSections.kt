@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -39,8 +41,7 @@ fun SettingsMainMenu(
     modifier: Modifier = Modifier,
     currentSettings: SettingsEntity,
     supabaseSyncState: com.example.ui.SupabaseSyncUiState = com.example.ui.SupabaseSyncUiState(),
-    onNavigateTo: (SettingsSection) -> Unit,
-    onSignOutClick: () -> Unit = {}
+    onNavigateTo: (SettingsSection) -> Unit
 ) {
     val settingsColors = rememberSettingsColors()
 
@@ -173,18 +174,6 @@ fun SettingsMainMenu(
                 modifier = Modifier.testTag("settings_sample_data_row")
             )
         }
-
-        // Standalone Log out card when signed in
-        SettingsExpandableVisibility(visible = supabaseSyncState.isAuthenticated) {
-            GroupedCard {
-                SettingsRow(
-                    title = "Log out",
-                    danger = true,
-                    onClick = onSignOutClick,
-                    modifier = Modifier.testTag("settings_logout_row")
-                )
-            }
-        }
     }
 }
 
@@ -227,16 +216,16 @@ fun SettingsDisplaySection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
     ) {
-        // 1. Colour accent (horizontal circular swatch bar matching reference Chat theme)
-        ColorPalettePicker(
-            selectedId = accentHex,
-            onSelectPalette = onAccentChange
-        )
-
-        // 2. Mode (grouped radio-check card matching reference Mode selector)
+        // 1. Mode (grouped checkmark list above Colour accent)
         NativeThemeSelector(
             selectedTheme = themeName,
             onSelectTheme = onThemeChange
+        )
+
+        // 2. Colour accent (horizontal circular swatch bar below Mode)
+        ColorPalettePicker(
+            selectedId = accentHex,
+            onSelectPalette = onAccentChange
         )
 
         // 3. Style Group
@@ -351,24 +340,46 @@ fun SettingsDisplaySection(
             }
         }
 
-        // 4. Navigation Bar Controls Group (expandable for clean visual density)
+        // 4. Navigation Bar Controls Group (silky single-driver expandable card)
         var navBarExpanded by remember { mutableStateOf(false) }
+        val navBarChevronRotation by animateFloatAsState(
+            targetValue = if (navBarExpanded) 180f else 0f,
+            animationSpec = SettingsMotion.MicroSpringFloat,
+            label = "navbar_expand_chevron"
+        )
         Column {
             SettingsSectionHeader(text = "Navigation Bar")
             GroupedCard {
                 SettingsRow(
                     title = "Appearance & Blur",
                     trailing = {
-                        SettingsValueChevron(
-                            value = if (navBarExpanded) "Hide" else "${(navBarTransparency * 100).toInt()}%",
-                            colors = settingsColors
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${(navBarTransparency * 100).toInt()}%",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = settingsColors.textSecondary
+                            )
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CHEVRON_DOWN),
+                                contentDescription = if (navBarExpanded) "Collapse" else "Expand",
+                                tint = settingsColors.chevron,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { rotationZ = navBarChevronRotation }
+                            )
+                        }
                     },
                     onClick = { navBarExpanded = !navBarExpanded },
                     modifier = Modifier.testTag("navbar_controls_toggle_row")
                 )
 
-                SettingsExpandableVisibility(visible = navBarExpanded) {
+                SettingsExpandableVisibility(visible = navBarExpanded, label = "navbar_controls_expand") {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsDivider()
                         Column(
@@ -688,44 +699,32 @@ fun SettingsSampleDataSection(
 /**
  * Clean, streamlined Notifications settings matching the flat reference style:
  * 1. Allow notifications toggle card + helper caption underneath
- * 2. Background sync check card + helper caption underneath
- * 3. Battery protection card (Smart Power Guard + Battery Optimization) + helper caption underneath
+ * 2. Send Test Notification card + inline feedback + helper caption
+ * 3. Battery protection card (Smart Power Guard + direct Battery Optimization) + helper caption
  */
 @Composable
 fun SettingsNotificationsSection(
     modifier: Modifier = Modifier,
     hasPermission: Boolean,
+    isSendingTest: Boolean = false,
     statusMessage: String,
     monitoredActorsCount: Int,
     monitoredStudiosCount: Int,
-    isBackgroundSyncScheduled: Boolean = true,
-    isCheckingBackground: Boolean = false,
-    lastSyncAtMs: Long = 0L,
-    lastSyncSource: String = "",
-    lastPauseReason: String = "",
     smartPowerGuardEnabled: Boolean = true,
     isBatteryOptimizationIgnored: Boolean = false,
     onRequestPermission: () -> Unit,
     onOpenSystemSettings: () -> Unit,
-    onRunBackgroundCheckNow: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
     onSmartPowerGuardChange: (Boolean) -> Unit = {},
     onOpenBatteryOptimizationSettings: () -> Unit = {}
 ) {
     val settingsColors = rememberSettingsColors()
-    val lastSyncFormatted = remember(lastSyncAtMs) {
-        if (lastSyncAtMs <= 0L) {
-            ""
-        } else {
-            val fmt = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.ENGLISH)
-            fmt.format(java.util.Date(lastSyncAtMs))
-        }
-    }
 
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
     ) {
-        // 1. Allow Notifications (matches reference Notifications screenshot)
+        // 1. Allow Notifications
         Column {
             GroupedCard {
                 SettingsRow(
@@ -753,64 +752,33 @@ fun SettingsNotificationsSection(
             )
         }
 
-        // 2. Background Sync
+        // 2. Send Test Notification
         Column {
-            SettingsSectionHeader(text = "Background sync")
+            SettingsSectionHeader(text = "Testing")
             GroupedCard {
-                val scheduleLabel = if (isBackgroundSyncScheduled) "Every 15 min" else "Paused"
-                val syncSubtitle = when {
-                    isCheckingBackground -> "Checking for new scenes..."
-                    lastPauseReason.isNotBlank() -> {
-                        if (lastSyncFormatted.isNotBlank()) {
-                            "Paused • $lastPauseReason • Last: $lastSyncFormatted"
-                        } else {
-                            "Paused • $lastPauseReason"
-                        }
-                    }
-                    lastSyncFormatted.isNotBlank() -> {
-                        val originLabel = when (lastSyncSource.uppercase()) {
-                            "BACKGROUND" -> "Background"
-                            "MANUAL" -> "Manual"
-                            "FOREGROUND" -> "Active"
-                            else -> "Checked"
-                        }
-                        "$scheduleLabel • $originLabel: $lastSyncFormatted"
-                    }
-                    else -> "$scheduleLabel • Smart ID check"
-                }
-
                 SettingsRow(
-                    title = "Check for new scenes",
-                    subtitle = syncSubtitle,
+                    title = if (isSendingTest) "Sending Test Notification..." else "Send Test Notification",
+                    subtitle = "Preview a real scene notification on this device",
+                    iconRole = AppIconRole.NOTIFICATION,
                     trailing = {
-                        if (isCheckingBackground) {
+                        if (isSendingTest) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                                 color = settingsColors.textPrimary
                             )
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(settingsColors.buttonContainer)
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Check now",
-                                    color = settingsColors.textPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                            SettingsNavigationChevron()
                         }
                     },
-                    onClick = if (isCheckingBackground) null else onRunBackgroundCheckNow,
-                    modifier = Modifier.testTag("settings_background_sync_button")
+                    onClick = if (isSendingTest) null else onSendTestNotification,
+                    modifier = Modifier.testTag("settings_send_test_notification_button")
                 )
 
-                SettingsExpandableVisibility(visible = statusMessage.isNotBlank()) {
+                SettingsExpandableVisibility(
+                    visible = statusMessage.isNotBlank(),
+                    label = "notification_status_feedback"
+                ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsDivider()
                         Text(
@@ -826,7 +794,7 @@ fun SettingsNotificationsSection(
                 }
             }
             SettingsFooterCaption(
-                text = "Runs a lightweight background check even when the app is closed."
+                text = "Sends a sample alert immediately so you can confirm sound and notification delivery."
             )
         }
 

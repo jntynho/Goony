@@ -8,6 +8,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,10 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -43,16 +44,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.R
+import com.example.data.local.entity.defaultStudioLogoConfigFor
+import com.example.data.local.entity.normalizeStudioConfigKey
+import com.example.network.PornhubScraper
 import com.example.network.StashDbApiService
-import com.example.network.SubtitleCatScraper
+import com.example.network.StashScene
+import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.NavIconType
+import com.example.ui.components.ShimmerBrush
+import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.rememberSceneCoverRevealAlpha
 import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import com.example.ui.theme.privacyImageBlur
 
 private val HistoryModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
@@ -72,7 +85,7 @@ enum class HistorySceneSortOption(
 
 /**
  * Dedicated Watch History screen navigated from the History icon in the Home top bar or Navigation Drawer.
- * Automatically records scenes only when video playback starts, across StashDB, JAVStash, SexMex, custom catalogues, and manual links.
+ * Displays watched scenes in a frameless Downloads-style vertical list with quick per-item removal.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,26 +98,16 @@ fun HistoryScreen(
     val accent = LocalAccentColor.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
+    val isBetaTest = LocalBetaTestPrivacy.current
 
     val historyScenes by viewModel.historyScenes.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(
-            links = allLinks,
-            savedCatalogScenes = savedCatalogScenes
-        )
-    }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var currentSort by rememberSaveable { mutableStateOf(HistorySceneSortOption.RECENTLY_WATCHED) }
     var showSortSheet by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
     val searchFilteredScenes = remember(historyScenes, searchQuery, settings.blockMalePerformers) {
         val q = searchQuery.trim().lowercase()
@@ -126,18 +129,12 @@ fun HistoryScreen(
         }
     }
 
-    fun isSceneJav(scene: com.example.network.StashScene): Boolean {
+    fun isSceneJav(scene: StashScene): Boolean {
         return SavedSceneSortEngine.isStrictJavScene(scene)
     }
 
-    fun isScenePornhub(scene: com.example.network.StashScene): Boolean {
-        return scene.id.startsWith("ph_", ignoreCase = true) ||
-            scene.studioName.equals("PornHub", ignoreCase = true) ||
-            scene.studioId.equals("pornhub", ignoreCase = true)
-    }
-
-    val scrollKey = "history_scenes_grid"
-    val gridState = com.example.ui.components.rememberRestorableLazyGridState(
+    val scrollKey = "history_scenes_list"
+    val listState = rememberRestorableLazyListState(
         scrollKey = scrollKey,
         viewModel = viewModel,
         itemCount = searchFilteredScenes.size,
@@ -149,7 +146,6 @@ fun HistoryScreen(
         when {
             showSortSheet -> showSortSheet = false
             showClearConfirmDialog -> showClearConfirmDialog = false
-            activeOverlayCardId != null -> activeOverlayCardId = null
             isSearchExpanded -> {
                 if (searchQuery.isNotEmpty()) {
                     searchQuery = ""
@@ -161,14 +157,10 @@ fun HistoryScreen(
         }
     }
 
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress) {
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
             focusManager.clearFocus()
         }
-    }
-
-    LaunchedEffect(currentSort) {
-        activeOverlayCardId = null
     }
 
     if (showClearConfirmDialog) {
@@ -404,24 +396,15 @@ fun HistoryScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(2),
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .testTag("history_scenes_grid"),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .testTag("history_scenes_list"),
+                    contentPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(modeScenes, key = { it.id }) { scene ->
-                        val cardKey = "history_feed_${scene.id}"
-                        val isSaved = com.example.data.util.SceneSavePolicy.isSceneKeySaved(
-                            savedSceneKeys = savedSceneKeys,
-                            scene = scene
-                        )
-                        val isSaving = savingSceneIds.contains(scene.id)
-
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -431,41 +414,20 @@ fun HistoryScreen(
                                         dampingRatio = Spring.DampingRatioNoBouncy,
                                         stiffness = Spring.StiffnessMediumLow
                                     ),
-                                    fadeOutSpec = tween(durationMillis = 150)
+                                    fadeOutSpec = tween(durationMillis = 160)
                                 )
                         ) {
-                            CompactCatalogLinkCard(
+                            HistorySceneListRow(
                                 scene = scene,
-                                isDirectVideoSource = isScenePornhub(scene),
-                                isActiveCard = activeOverlayCardId == cardKey,
-                                isSaved = isSaved,
-                                isSaving = isSaving,
-                                onActivate = { activeOverlayCardId = cardKey },
-                                onDismissActive = {
-                                    if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                },
-                                onPlay = {
-                                    activeOverlayCardId = null
-                                    viewModel.playHomeCatalogScene(scene)
-                                },
-                                onSave = {
-                                    activeOverlayCardId = null
-                                    viewModel.quickSaveHomeCatalogScene(scene)
-                                },
-                                onActorClick = { perf ->
-                                    activeOverlayCardId = null
-                                    if (perf != null) {
-                                        viewModel.openHomeCatalogActor(scene, perf)
-                                    }
-                                },
-                                onStudioClick = {
-                                    activeOverlayCardId = null
-                                    viewModel.openHomeCatalogStudio(scene)
-                                },
-                                onCardClick = {
+                                isJav = isSceneJav(scene),
+                                blockMalePerformers = settings.blockMalePerformers,
+                                isBetaTest = isBetaTest,
+                                onClick = {
                                     viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                onRemoveClick = {
+                                    viewModel.removeSceneFromHistory(scene.id)
+                                }
                             )
                         }
                     }
@@ -590,6 +552,391 @@ fun HistoryScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HistorySceneListRow(
+    scene: StashScene,
+    isJav: Boolean,
+    blockMalePerformers: Boolean,
+    isBetaTest: Boolean,
+    onClick: () -> Unit,
+    onRemoveClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val palette = LocalVaultPalette.current
+    val landscapeLogoState = LocalLandscapeLogoState.current
+
+    val coverAspectRatio = if (isJav) {
+        StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO
+    } else {
+        16f / 9f
+    }
+    // Matches Downloads row geometry so JAVStash (545:366) and standard 16:9 covers align along the left column.
+    val thumbnailWidth = 138.dp
+    val thumbnailHeight = if (isJav) {
+        thumbnailWidth * (366f / 545f)
+    } else {
+        thumbnailWidth * (9f / 16f)
+    }
+
+    val displayTitle = remember(scene.id, isJav, scene.code, scene.title) {
+        if (isJav) {
+            StashDbApiService.extractJavCode(scene.code, scene.title)
+                ?.takeIf { it.isNotBlank() }
+                ?: scene.title
+        } else {
+            scene.title
+        }
+    }
+
+    val performersList = remember(scene.id, scene.femalePerformers, scene.allPerformers, blockMalePerformers) {
+        val raw = if (blockMalePerformers) {
+            scene.femalePerformers
+        } else {
+            scene.allPerformers.ifEmpty { scene.femalePerformers }
+        }
+        raw.map { cleanPerformerName(it.name).trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+    val primaryPerformer = performersList.firstOrNull().orEmpty()
+    val remainingPerformersCount = (performersList.size - 1).coerceAtLeast(0)
+
+    val rawStudioName = remember(scene.studioName, scene.parentStudioName, scene.studioId, scene.id) {
+        scene.studioName?.trim().orEmpty()
+            .ifEmpty { scene.parentStudioName?.trim().orEmpty() }
+            .ifEmpty {
+                if (scene.studioId.equals("sexmex", ignoreCase = true) ||
+                    scene.id.contains("sexmex", ignoreCase = true)
+                ) {
+                    "SexMex"
+                } else {
+                    ""
+                }
+            }
+    }
+    val parentStudioName = scene.parentStudioName?.trim().orEmpty()
+    val studioId = scene.studioId?.trim().orEmpty()
+    val studioKey = remember(rawStudioName) { normalizeStudioConfigKey(rawStudioName) }
+    val parentKey = remember(parentStudioName) { normalizeStudioConfigKey(parentStudioName) }
+    val isParentCustomized = remember(landscapeLogoState.configs, studioKey, parentKey) {
+        !landscapeLogoState.configs.containsKey(studioKey) &&
+            parentKey.isNotEmpty() &&
+            landscapeLogoState.configs.containsKey(parentKey)
+    }
+    val logoConfig = remember(landscapeLogoState.configs, studioKey, parentKey) {
+        landscapeLogoState.configs[studioKey]
+            ?: landscapeLogoState.configs[parentKey]
+            ?: defaultStudioLogoConfigFor(studioKey)
+    }
+    val immediateLogoUrl = remember(
+        scene.studioLogo,
+        studioId,
+        landscapeLogoState.studioLogosByName,
+        studioKey,
+        parentKey,
+        rawStudioName,
+        parentStudioName,
+        isParentCustomized
+    ) {
+        val isPornhubCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+            studioId.equals("pornhub", ignoreCase = true)
+        val isXhamsterCard = rawStudioName.equals("xHamster", ignoreCase = true) ||
+            studioId.equals("xhamster", ignoreCase = true)
+        val directFallbackLogo = when {
+            isPornhubCard -> PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+            isXhamsterCard -> XhamsterCatalogScraper.XHAMSTER_LOGO_URL
+            else -> null
+        }
+        val sceneStudioLogo = scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
+        if (isParentCustomized) {
+            landscapeLogoState.studioLogosByName[parentKey]
+                ?: StashDbApiService.getCachedStudioLogo(parentStudioName)
+                ?: sceneStudioLogo
+                ?: landscapeLogoState.studioLogosByName[studioKey]
+                ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
+                ?: directFallbackLogo
+        } else {
+            sceneStudioLogo
+                ?: landscapeLogoState.studioLogosByName[studioKey]
+                ?: landscapeLogoState.studioLogosByName[parentKey]
+                ?: StashDbApiService.getCachedStudioLogo(rawStudioName)
+                ?: directFallbackLogo
+        }
+    }
+    var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
+        mutableStateOf<String?>(null)
+    }
+
+    val metadataText = remember(rawStudioName, scene.durationSeconds, scene.date) {
+        val parts = mutableListOf<String>()
+        if (rawStudioName.isNotEmpty()) {
+            parts.add(rawStudioName)
+        }
+        val durationSec = scene.durationSeconds ?: 0
+        if (durationSec > 0) {
+            val h = durationSec / 3600
+            val m = (durationSec % 3600) / 60
+            val s = durationSec % 60
+            val formattedDuration = if (h > 0) {
+                String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+            } else {
+                String.format(java.util.Locale.US, "%d:%02d", m, s)
+            }
+            parts.add(formattedDuration)
+        } else {
+            val cleanDate = scene.date?.trim().orEmpty()
+            if (cleanDate.isNotEmpty()) {
+                parts.add(cleanDate)
+            }
+        }
+        parts.joinToString(" • ")
+    }
+
+    val primaryCoverUrl = remember(scene.coverUrl, scene.fallbackCoverUrl) {
+        val rawPrimary = scene.coverUrl?.trim()?.replace("http://", "https://").orEmpty()
+        rawPrimary.ifEmpty {
+            scene.fallbackCoverUrl?.trim()?.replace("http://", "https://").orEmpty()
+        }
+    }
+    val fallbackCoverUrl = remember(scene.fallbackCoverUrl) {
+        scene.fallbackCoverUrl?.trim()?.replace("http://", "https://").orEmpty()
+    }
+
+    // Frameless scene row matching Downloads list aesthetic
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(thumbnailHeight)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag("history_item_row_${scene.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // LEFT: Scene Cover Card with exact aspect ratio & unified zero-scale skeleton reveal
+        Box(
+            modifier = Modifier
+                .width(thumbnailWidth)
+                .height(thumbnailHeight)
+                .aspectRatio(coverAspectRatio)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.surface)
+                .border(
+                    width = 0.8.dp,
+                    color = palette.border.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp)
+                )
+        ) {
+            var useFallback by remember(scene.id, primaryCoverUrl, fallbackCoverUrl) { mutableStateOf(false) }
+            val effectiveUrl = if (useFallback && fallbackCoverUrl.isNotEmpty()) {
+                fallbackCoverUrl
+            } else {
+                primaryCoverUrl
+            }
+            var isCoverLoaded by remember(effectiveUrl) { mutableStateOf(effectiveUrl.isEmpty()) }
+            var isCoverError by remember(effectiveUrl) { mutableStateOf(false) }
+            var wasMemoryCacheHit by remember(effectiveUrl) { mutableStateOf(false) }
+
+            val coverImageAlpha = rememberSceneCoverRevealAlpha(
+                isImageLoaded = isCoverLoaded,
+                isImageError = isCoverError,
+                wasMemoryCacheHit = wasMemoryCacheHit,
+                label = "history_cover_alpha"
+            )
+
+            if (coverImageAlpha < 0.99f && effectiveUrl.isNotEmpty() && !isCoverError) {
+                val shimmerBrush = ShimmerBrush(targetValue = 900f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 1f - coverImageAlpha }
+                        .background(palette.cardBg)
+                        .background(shimmerBrush)
+                )
+            }
+
+            if (effectiveUrl.isNotEmpty() && !isCoverError) {
+                val imgRequest = remember(effectiveUrl, context, isJav) {
+                    ImageRequest.Builder(context)
+                        .data(effectiveUrl)
+                        .size(if (isJav) 552 else 520, if (isJav) 372 else 292)
+                        .crossfade(false)
+                        .allowHardware(true)
+                        .memoryCacheKey(effectiveUrl)
+                        .diskCacheKey(effectiveUrl)
+                        .build()
+                }
+                AsyncImage(
+                    model = imgRequest,
+                    contentDescription = displayTitle,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                            wasMemoryCacheHit = true
+                        }
+                        isCoverLoaded = true
+                        isCoverError = false
+                    },
+                    onError = {
+                        if (!useFallback && fallbackCoverUrl.isNotEmpty() && fallbackCoverUrl != effectiveUrl) {
+                            useFallback = true
+                            isCoverLoaded = false
+                            isCoverError = false
+                        } else {
+                            isCoverLoaded = true
+                            isCoverError = true
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = coverImageAlpha }
+                        .privacyImageBlur(isBetaTest)
+                )
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.MOVIE),
+                        contentDescription = null,
+                        tint = palette.textSecondary.copy(alpha = 0.5f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            // Studio Logo on Landscape Card (reuses exact per-studio config)
+            if (landscapeLogoState.enabled && logoConfig.enabled && rawStudioName.isNotBlank()) {
+                LaunchedEffect(rawStudioName, studioId, immediateLogoUrl, isParentCustomized) {
+                    val isDirectPlatformCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
+                        studioId.equals("pornhub", ignoreCase = true) ||
+                        rawStudioName.equals("xHamster", ignoreCase = true) ||
+                        studioId.equals("xhamster", ignoreCase = true)
+                    if (!isDirectPlatformCard && immediateLogoUrl.isNullOrBlank()) {
+                        val lookupName = if (isParentCustomized && parentStudioName.isNotBlank()) {
+                            parentStudioName
+                        } else {
+                            rawStudioName
+                        }
+                        fetchedStudioLogoUrl = StashDbApiService.resolveStudioLogoFromStashDb(
+                            studioName = lookupName,
+                            apiKey = if (isJav) landscapeLogoState.javstashApiKey else landscapeLogoState.stashDbApiKey,
+                            isJavStash = isJav
+                        )
+                    }
+                }
+
+                val effectiveLogoUrl = immediateLogoUrl ?: fetchedStudioLogoUrl
+                val fallbackRes = if (effectiveLogoUrl.isNullOrBlank() && rawStudioName.equals("SexMex", ignoreCase = true)) {
+                    R.drawable.ic_sexmex
+                } else {
+                    null
+                }
+                val logoAlpha by animateFloatAsState(
+                    targetValue = if (isCoverLoaded) 1f else 0f,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "history_card_studio_logo_alpha"
+                )
+
+                LandscapeCardStudioLogoBadge(
+                    studioLogoUrl = effectiveLogoUrl,
+                    fallbackDrawableRes = fallbackRes,
+                    studioName = rawStudioName,
+                    config = logoConfig,
+                    alphaMultiplier = logoAlpha,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        // MIDDLE: Title + Primary Performer (+N) + Studio • Duration/Date
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .height(thumbnailHeight)
+                .padding(vertical = if (isJav) 4.dp else 1.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = displayTitle,
+                color = palette.textPrimary,
+                fontSize = if (isJav) 14.5.sp else 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = if (isJav) 18.5.sp else 16.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("history_item_title_${scene.id}")
+            )
+
+            if (primaryPerformer.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = primaryPerformer,
+                        color = palette.textSecondary.copy(alpha = 0.92f),
+                        fontSize = if (isJav) 12.5.sp else 11.5.sp,
+                        lineHeight = if (isJav) 15.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("history_item_performer_${scene.id}")
+                    )
+
+                    if (remainingPerformersCount > 0) {
+                        Text(
+                            text = "+$remainingPerformersCount",
+                            color = palette.textSecondary.copy(alpha = 0.85f),
+                            fontSize = if (isJav) 12.sp else 11.sp,
+                            lineHeight = if (isJav) 14.sp else 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            if (metadataText.isNotEmpty()) {
+                Text(
+                    text = metadataText,
+                    color = palette.textSecondary.copy(alpha = 0.82f),
+                    fontSize = if (isJav) 12.sp else 11.sp,
+                    lineHeight = if (isJav) 15.sp else 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("history_item_meta_${scene.id}")
+                )
+            }
+        }
+
+        // FAR RIGHT: Quick single-item delete button (48.dp minimum touch target)
+        IconButton(
+            onClick = onRemoveClick,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("history_remove_item_${scene.id}")
+        ) {
+            Icon(
+                imageVector = appIcon(AppIconRole.DELETE),
+                contentDescription = "Remove from Watch History",
+                tint = palette.textSecondary.copy(alpha = 0.82f),
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

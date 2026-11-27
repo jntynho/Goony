@@ -21,7 +21,11 @@ data class SupabaseUserProfile(
     val avatarUrl: String = "",
     val avatarPosX: Float = 50f,
     val avatarPosY: Float = 50f,
-    val avatarZoom: Float = 1.0f
+    val avatarZoom: Float = 1.0f,
+    val backgroundUrl: String = "",
+    val backgroundPosX: Float = 50f,
+    val backgroundPosY: Float = 50f,
+    val backgroundZoom: Float = 1.0f
 )
 
 data class SupabaseSession(
@@ -35,7 +39,11 @@ data class SupabaseSession(
     val avatarUrl: String = "",
     val avatarPosX: Float = 50f,
     val avatarPosY: Float = 50f,
-    val avatarZoom: Float = 1.0f
+    val avatarZoom: Float = 1.0f,
+    val backgroundUrl: String = "",
+    val backgroundPosX: Float = 50f,
+    val backgroundPosY: Float = 50f,
+    val backgroundZoom: Float = 1.0f
 )
 
 sealed class SupabaseAuthResult {
@@ -309,12 +317,20 @@ create trigger trg_archive_user_vault_before_update
         val posX = (meta?.optDouble("avatar_pos_x", 50.0) ?: 50.0).toFloat().let { if (it.isNaN()) 50f else it.coerceIn(0f, 100f) }
         val posY = (meta?.optDouble("avatar_pos_y", 50.0) ?: 50.0).toFloat().let { if (it.isNaN()) 50f else it.coerceIn(0f, 100f) }
         val zoom = (meta?.optDouble("avatar_zoom", 1.0) ?: 1.0).toFloat().let { if (it.isNaN()) 1.0f else it.coerceIn(1.0f, 3.0f) }
+        val bgUrl = sanitizeAvatarUrl(meta?.optString("background_url")).orEmpty()
+        val bgPosX = (meta?.optDouble("background_pos_x", 50.0) ?: 50.0).toFloat().let { if (it.isNaN()) 50f else it.coerceIn(0f, 100f) }
+        val bgPosY = (meta?.optDouble("background_pos_y", 50.0) ?: 50.0).toFloat().let { if (it.isNaN()) 50f else it.coerceIn(0f, 100f) }
+        val bgZoom = (meta?.optDouble("background_zoom", 1.0) ?: 1.0).toFloat().let { if (it.isNaN()) 1.0f else it.coerceIn(1.0f, 3.0f) }
         return SupabaseUserProfile(
             username = cleanUsername,
             avatarUrl = url,
             avatarPosX = posX,
             avatarPosY = posY,
-            avatarZoom = zoom
+            avatarZoom = zoom,
+            backgroundUrl = bgUrl,
+            backgroundPosX = bgPosX,
+            backgroundPosY = bgPosY,
+            backgroundZoom = bgZoom
         )
     }
 
@@ -503,7 +519,11 @@ create trigger trg_archive_user_vault_before_update
                                 avatarUrl = profile.avatarUrl,
                                 avatarPosX = profile.avatarPosX,
                                 avatarPosY = profile.avatarPosY,
-                                avatarZoom = profile.avatarZoom
+                                avatarZoom = profile.avatarZoom,
+                                backgroundUrl = profile.backgroundUrl,
+                                backgroundPosX = profile.backgroundPosX,
+                                backgroundPosY = profile.backgroundPosY,
+                                backgroundZoom = profile.backgroundZoom
                             )
                         )
                     )
@@ -668,7 +688,11 @@ create trigger trg_archive_user_vault_before_update
                             avatarUrl = profile.avatarUrl,
                             avatarPosX = profile.avatarPosX,
                             avatarPosY = profile.avatarPosY,
-                            avatarZoom = profile.avatarZoom
+                            avatarZoom = profile.avatarZoom,
+                            backgroundUrl = profile.backgroundUrl,
+                            backgroundPosX = profile.backgroundPosX,
+                            backgroundPosY = profile.backgroundPosY,
+                            backgroundZoom = profile.backgroundZoom
                         )
                     )
                 )
@@ -745,7 +769,11 @@ create trigger trg_archive_user_vault_before_update
                         avatarUrl = profile.avatarUrl,
                         avatarPosX = profile.avatarPosX,
                         avatarPosY = profile.avatarPosY,
-                        avatarZoom = profile.avatarZoom
+                        avatarZoom = profile.avatarZoom,
+                        backgroundUrl = profile.backgroundUrl,
+                        backgroundPosX = profile.backgroundPosX,
+                        backgroundPosY = profile.backgroundPosY,
+                        backgroundZoom = profile.backgroundZoom
                     )
                 )
             }
@@ -855,7 +883,11 @@ create trigger trg_archive_user_vault_before_update
                         avatarUrl = profile.avatarUrl,
                         avatarPosX = profile.avatarPosX,
                         avatarPosY = profile.avatarPosY,
-                        avatarZoom = profile.avatarZoom
+                        avatarZoom = profile.avatarZoom,
+                        backgroundUrl = profile.backgroundUrl,
+                        backgroundPosX = profile.backgroundPosX,
+                        backgroundPosY = profile.backgroundPosY,
+                        backgroundZoom = profile.backgroundZoom
                     )
                 )
             }
@@ -939,9 +971,99 @@ create trigger trg_archive_user_vault_before_update
     }
 
     /**
-     * Saves or clears `user_metadata.avatar_url` and crop framing (`avatar_pos_x`, `avatar_pos_y`, `avatar_zoom`)
-     * using an external HTTP/HTTPS URL only. Full image file uploads and base64/data URIs are rejected.
+     * Saves or clears profile avatar and/or background URLs and crop framing in `user_metadata`
+     * using external HTTP/HTTPS URLs only. Full image file uploads and base64/data URIs are rejected.
      */
+    suspend fun updateUserProfileMedia(
+        projectUrl: String = DEFAULT_PROJECT_URL,
+        apiKey: String = DEFAULT_PUBLISHABLE_KEY,
+        accessToken: String,
+        avatarUrl: String,
+        avatarPosX: Float = 50f,
+        avatarPosY: Float = 50f,
+        avatarZoom: Float = 1.0f,
+        backgroundUrl: String,
+        backgroundPosX: Float = 50f,
+        backgroundPosY: Float = 50f,
+        backgroundZoom: Float = 1.0f
+    ): Result<SupabaseUserProfile> = withContext(Dispatchers.IO) {
+        try {
+            val trimmedAvatar = avatarUrl.trim()
+            val validatedAvatarUrl = if (trimmedAvatar.isEmpty()) {
+                ""
+            } else {
+                sanitizeAvatarUrl(trimmedAvatar)
+                    ?: return@withContext Result.failure(
+                        IllegalArgumentException("Profile URL must be a valid HTTP/HTTPS image link.")
+                    )
+            }
+            val trimmedBg = backgroundUrl.trim()
+            val validatedBgUrl = if (trimmedBg.isEmpty()) {
+                ""
+            } else {
+                sanitizeAvatarUrl(trimmedBg)
+                    ?: return@withContext Result.failure(
+                        IllegalArgumentException("Background URL must be a valid HTTP/HTTPS image link.")
+                    )
+            }
+
+            val safeAvatarX = if (validatedAvatarUrl.isEmpty()) 50f else avatarPosX.coerceIn(0f, 100f)
+            val safeAvatarY = if (validatedAvatarUrl.isEmpty()) 50f else avatarPosY.coerceIn(0f, 100f)
+            val safeAvatarZoom = if (validatedAvatarUrl.isEmpty()) 1.0f else avatarZoom.coerceIn(1.0f, 3.0f)
+
+            val safeBgX = if (validatedBgUrl.isEmpty()) 50f else backgroundPosX.coerceIn(0f, 100f)
+            val safeBgY = if (validatedBgUrl.isEmpty()) 50f else backgroundPosY.coerceIn(0f, 100f)
+            val safeBgZoom = if (validatedBgUrl.isEmpty()) 1.0f else backgroundZoom.coerceIn(1.0f, 3.0f)
+
+            val baseUrl = normalizeBaseUrl(projectUrl)
+            val key = normalizeApiKey(apiKey)
+            val bodyJson = JSONObject().apply {
+                put(
+                    "data",
+                    JSONObject().apply {
+                        put("avatar_url", validatedAvatarUrl)
+                        put("avatar_pos_x", safeAvatarX.toDouble())
+                        put("avatar_pos_y", safeAvatarY.toDouble())
+                        put("avatar_zoom", safeAvatarZoom.toDouble())
+                        put("background_url", validatedBgUrl)
+                        put("background_pos_x", safeBgX.toDouble())
+                        put("background_pos_y", safeBgY.toDouble())
+                        put("background_zoom", safeBgZoom.toDouble())
+                    }
+                )
+            }.toString()
+
+            val req = Request.Builder()
+                .url("$baseUrl/auth/v1/user")
+                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
+                .put(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, resp.code)))
+                }
+                val parsed = runCatching { extractUserProfile(JSONObject(body)) }.getOrNull()
+                Result.success(
+                    parsed ?: SupabaseUserProfile(
+                        avatarUrl = validatedAvatarUrl,
+                        avatarPosX = safeAvatarX,
+                        avatarPosY = safeAvatarY,
+                        avatarZoom = safeAvatarZoom,
+                        backgroundUrl = validatedBgUrl,
+                        backgroundPosX = safeBgX,
+                        backgroundPosY = safeBgY,
+                        backgroundZoom = safeBgZoom
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateUserProfileAvatar(
         projectUrl: String = DEFAULT_PROJECT_URL,
         apiKey: String = DEFAULT_PUBLISHABLE_KEY,

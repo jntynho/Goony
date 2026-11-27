@@ -72,11 +72,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class DestructiveActionMode {
-    CLOUD_DATA,
-    ACCOUNT
-}
-
 /**
  * Account & Local Backup section built in the flat matte monochrome Settings design system:
  * - Zero glows, zero gradients, zero accent tints on Sign In / Sign Up cards
@@ -97,8 +92,10 @@ fun DataBackupSection(
     onClearSupabaseStatus: () -> Unit = {},
     onSupabaseSignOut: () -> Unit = {},
     onUpdateSupabaseAvatarProfile: (String, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onUpdateSupabaseProfileMedia: (String, Float, Float, Float, String, Float, Float, Float) -> Unit = { avatarUrl, ax, ay, az, _, _, _, _ ->
+        onUpdateSupabaseAvatarProfile(avatarUrl, ax, ay, az)
+    },
     onVerifySupabasePassword: suspend (String) -> Result<Unit> = { Result.success(Unit) },
-    onDeleteAllSupabaseCloudData: (String) -> Unit = {},
     onDeleteSupabaseAccount: (String) -> Unit = {},
     onSupabaseSyncNow: () -> Unit = {},
     onSupabaseRestoreNow: () -> Unit = {},
@@ -139,7 +136,6 @@ fun DataBackupSection(
     var passwordInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var otpCodeInput by remember { mutableStateOf("") }
-    var showManualVerifyBox by remember { mutableStateOf(false) }
 
     // Dialog states
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
@@ -151,24 +147,11 @@ fun DataBackupSection(
     var isCheckingUsernameAvailability by remember { mutableStateOf(false) }
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
 
-    // Profile Photo URL + Adjust Photo Dialog State
-    var showAvatarUrlDialog by remember { mutableStateOf(false) }
-    var isAvatarAdjustMode by remember { mutableStateOf(false) }
-    var avatarUrlDraft by remember { mutableStateOf("") }
-    var draftAvatarPosX by remember { mutableStateOf(50f) }
-    var draftAvatarPosY by remember { mutableStateOf(50f) }
-    var draftAvatarZoom by remember { mutableStateOf(1.0f) }
-    var isValidatingAvatarUrl by remember { mutableStateOf(false) }
-    var avatarLoadError by remember { mutableStateOf<String?>(null) }
-    var avatarResetRotationTarget by remember { mutableStateOf(0f) }
-    val avatarResetRotation by animateFloatAsState(
-        targetValue = avatarResetRotationTarget,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "avatar_reset_spin"
-    )
+    // Profile & Background Editor BottomSheet State
+    var showProfileEditorSheet by remember { mutableStateOf(false) }
 
-    // 2-Step Destructive Action Dialog State
-    var activeDeleteMode by remember { mutableStateOf<DestructiveActionMode?>(null) }
+    // 2-Step Account Deletion Dialog State
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var deleteDialogStep by remember { mutableIntStateOf(1) }
     var deletePasswordInput by remember { mutableStateOf("") }
     var showDeletePassword by remember { mutableStateOf(false) }
@@ -221,11 +204,10 @@ fun DataBackupSection(
             signupUsernameInput = ""
             isUsernameAvailable = null
             showPassword = false
-            showManualVerifyBox = false
         } else {
             showSignOutConfirmDialog = false
-            showAvatarUrlDialog = false
-            activeDeleteMode = null
+            showProfileEditorSheet = false
+            showDeleteAccountDialog = false
         }
     }
 
@@ -253,8 +235,8 @@ fun DataBackupSection(
         isUsernameAvailable = res.getOrNull()
     }
 
-    LaunchedEffect(activeDeleteMode, deleteDialogStep) {
-        if (activeDeleteMode != null && deleteDialogStep == 2) {
+    LaunchedEffect(showDeleteAccountDialog, deleteDialogStep) {
+        if (showDeleteAccountDialog && deleteDialogStep == 2) {
             deleteCountdownSeconds = 5
             while (deleteCountdownSeconds > 0) {
                 delay(1000L)
@@ -357,7 +339,7 @@ fun DataBackupSection(
             containerColor = colors.cardContainer,
             title = {
                 Text(
-                    text = "Sign Out?",
+                    text = "Log out?",
                     fontWeight = FontWeight.Bold,
                     color = colors.textPrimary
                 )
@@ -365,7 +347,7 @@ fun DataBackupSection(
             text = {
                 val accountLabel = supabaseSyncState.username.trim().ifBlank { "your account" }
                 Text(
-                    text = "You will be signed out of $accountLabel. Your local library stays on this device, and auto sync will pause until you sign in again.",
+                    text = "You will be logged out of $accountLabel. Your local library stays on this device, and auto sync will pause until you sign in again.",
                     color = colors.textSecondary,
                     lineHeight = 19.sp
                 )
@@ -384,7 +366,7 @@ fun DataBackupSection(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                     modifier = Modifier.testTag("supabase_confirm_signout_button")
                 ) {
-                    Text("Sign Out", fontWeight = FontWeight.SemiBold)
+                    Text("Log out", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -971,17 +953,15 @@ fun DataBackupSection(
     }
 
     // =========================================================================
-    // DIALOG 5: 2-STEP DESTRUCTIVE ACTION (CLOUD DATA OR ACCOUNT DELETION)
+    // DIALOG 5: 2-STEP DELETE MY DATA (ACCOUNT & CLOUD DATA DELETION)
     // =========================================================================
-    val currentDeleteMode = activeDeleteMode
-    if (currentDeleteMode != null) {
-        val isAccountDelete = currentDeleteMode == DestructiveActionMode.ACCOUNT
-        val isActionInFlight = supabaseSyncState.isDeletingCloudData || supabaseSyncState.isDeletingAccount
+    if (showDeleteAccountDialog) {
+        val isActionInFlight = supabaseSyncState.isDeletingAccount
         val accountHandle = supabaseSyncState.username.trim().ifBlank { "your account" }
         AlertDialog(
             onDismissRequest = {
                 if (!isVerifyingDeletePassword && !isActionInFlight) {
-                    activeDeleteMode = null
+                    showDeleteAccountDialog = false
                 }
             },
             shape = dialogShape,
@@ -996,11 +976,7 @@ fun DataBackupSection(
                     label = "delete_dialog_title"
                 ) { step ->
                     Text(
-                        text = when {
-                            step == 1 -> "Verify Password"
-                            isAccountDelete -> "Delete My Data?"
-                            else -> "Confirm Cloud Deletion"
-                        },
+                        text = if (step == 1) "Verify Password" else "Delete My Data?",
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary
                     )
@@ -1022,11 +998,7 @@ fun DataBackupSection(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = if (isAccountDelete) {
-                                    "Enter your password for $accountHandle to continue deleting your account and cloud data."
-                                } else {
-                                    "Enter your password for $accountHandle to proceed with erasing all uploaded cloud backup data."
-                                },
+                                text = "Enter your password for $accountHandle to continue deleting your account and cloud data.",
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
                                 color = colors.textSecondary
@@ -1131,11 +1103,7 @@ fun DataBackupSection(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = if (isAccountDelete) {
-                                        "Your account, username, and all cloud backups will be permanently erased and cannot be undone. Your local device library will remain safe."
-                                    } else {
-                                        "All uploaded cloud backup data will be permanently erased. Your local library on this device will not be affected."
-                                    },
+                                    text = "Your account, username, and all cloud backups will be permanently erased and cannot be undone. Your local device library will remain safe.",
                                     fontSize = 12.5.sp,
                                     lineHeight = 18.sp,
                                     color = colors.textPrimary
@@ -1145,10 +1113,8 @@ fun DataBackupSection(
                             Text(
                                 text = if (deleteCountdownSeconds > 0) {
                                     "Please wait ${deleteCountdownSeconds}s before confirming deletion..."
-                                } else if (isAccountDelete) {
-                                    "Verification complete. You may now delete your data."
                                 } else {
-                                    "Verification complete. You may now confirm permanent deletion."
+                                    "Verification complete. You may now delete your data."
                                 },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1205,14 +1171,9 @@ fun DataBackupSection(
                     Button(
                         onClick = {
                             val verifiedPwd = deletePasswordInput
-                            val mode = currentDeleteMode
-                            activeDeleteMode = null
+                            showDeleteAccountDialog = false
                             deletePasswordInput = ""
-                            if (mode == DestructiveActionMode.ACCOUNT) {
-                                onDeleteSupabaseAccount(verifiedPwd)
-                            } else {
-                                onDeleteAllSupabaseCloudData(verifiedPwd)
-                            }
+                            onDeleteSupabaseAccount(verifiedPwd)
                         },
                         enabled = deleteCountdownSeconds == 0 && !isActionInFlight,
                         colors = ButtonDefaults.buttonColors(
@@ -1226,11 +1187,10 @@ fun DataBackupSection(
                         modifier = Modifier.testTag("supabase_delete_confirm_button")
                     ) {
                         Text(
-                            text = when {
-                                deleteCountdownSeconds > 0 && isAccountDelete -> "Delete My Data (${deleteCountdownSeconds}s)"
-                                deleteCountdownSeconds > 0 -> "Delete All (${deleteCountdownSeconds}s)"
-                                isAccountDelete -> "Delete My Data"
-                                else -> "Confirm Delete"
+                            text = if (deleteCountdownSeconds > 0) {
+                                "Delete My Data (${deleteCountdownSeconds}s)"
+                            } else {
+                                "Delete My Data"
                             },
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1241,7 +1201,7 @@ fun DataBackupSection(
                 TextButton(
                     onClick = {
                         if (!isVerifyingDeletePassword) {
-                            activeDeleteMode = null
+                            showDeleteAccountDialog = false
                             deletePasswordInput = ""
                             deletePasswordError = null
                         }
@@ -1257,604 +1217,26 @@ fun DataBackupSection(
     }
 
     // =========================================================================
-    // DIALOG 6: PROFILE PHOTO URL & ADJUST PHOTO
+    // BOTTOM SHEET: PROFILE & BACKGROUND EDITOR
     // =========================================================================
-    if (showAvatarUrlDialog) {
-        val trimmedDraft = avatarUrlDraft.trim()
-        val sanitizedPreviewUrl = remember(trimmedDraft) {
-            SupabaseSyncService.sanitizeAvatarUrl(trimmedDraft).orEmpty()
-        }
-        val isUrlInvalid = trimmedDraft.isNotEmpty() && sanitizedPreviewUrl.isEmpty()
-        val avatarInitial = supabaseSyncState.username.trim().take(1).uppercase()
-            .ifBlank { supabaseSyncState.email.trim().take(1).uppercase() }
-            .ifBlank { "?" }
-
-        fun verifyAndProceedToAdjust(targetUrl: String) {
-            val validUrl = SupabaseSyncService.sanitizeAvatarUrl(targetUrl)
-            if (validUrl == null) {
-                avatarLoadError = "URL must start with https:// or http:// (local files and base64 are disabled)."
-                return
-            }
-            isValidatingAvatarUrl = true
-            avatarLoadError = null
-            coroutineScope.launch {
-                val request = ImageRequest.Builder(context)
-                    .data(validUrl)
-                    .size(512, 512)
-                    .allowHardware(false)
-                    .build()
-                val result = try {
-                    context.imageLoader.execute(request)
-                } catch (_: Exception) {
-                    null
-                }
-                isValidatingAvatarUrl = false
-                if (result is SuccessResult) {
-                    if (!validUrl.equals(cleanSavedAvatarUrl, ignoreCase = true)) {
-                        draftAvatarPosX = 50f
-                        draftAvatarPosY = 50f
-                        draftAvatarZoom = 1.0f
-                    }
-                    isAvatarAdjustMode = true
-                } else {
-                    avatarLoadError = "Could not load an image from this URL. Check the link and try again."
-                }
-            }
-        }
-
-        Dialog(
-            onDismissRequest = {
-                if (!isValidatingAvatarUrl) {
-                    if (isAvatarAdjustMode) {
-                        isAvatarAdjustMode = false
-                    } else {
-                        showAvatarUrlDialog = false
-                    }
-                }
+    if (showProfileEditorSheet) {
+        AccountProfileEditorBottomSheet(
+            username = supabaseSyncState.username.trim().ifBlank { "Account" },
+            initialAvatarUrl = supabaseSyncState.avatarUrl,
+            initialAvatarPosX = supabaseSyncState.avatarPosX,
+            initialAvatarPosY = supabaseSyncState.avatarPosY,
+            initialAvatarZoom = supabaseSyncState.avatarZoom,
+            initialBackgroundUrl = supabaseSyncState.backgroundUrl,
+            initialBackgroundPosX = supabaseSyncState.backgroundPosX,
+            initialBackgroundPosY = supabaseSyncState.backgroundPosY,
+            initialBackgroundZoom = supabaseSyncState.backgroundZoom,
+            isSaving = supabaseSyncState.isUpdatingAvatar,
+            onDismiss = { showProfileEditorSheet = false },
+            onSaveProfileMedia = { avatarUrl, ax, ay, az, bgUrl, bx, by, bz ->
+                onUpdateSupabaseProfileMedia(avatarUrl, ax, ay, az, bgUrl, bx, by, bz)
             },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth(),
-                shape = dialogShape,
-                color = colors.cardContainer
-            ) {
-                AnimatedContent(
-                    targetState = isAvatarAdjustMode,
-                    transitionSpec = {
-                        (fadeIn(tween(200, easing = LinearOutSlowInEasing)) togetherWith
-                            fadeOut(tween(130, easing = FastOutLinearInEasing)))
-                            .using(SizeTransform(clip = false) { _, _ -> SettingsMotion.ExpandSpringIntSize })
-                    },
-                    label = "profile_photo_dialog_step"
-                ) { adjustMode ->
-                    if (!adjustMode) {
-                        val isRemoval = trimmedDraft.isEmpty() && supabaseSyncState.avatarUrl.isNotBlank()
-                        val canProceed = !isUrlInvalid &&
-                            (trimmedDraft.isNotEmpty() || isRemoval) &&
-                            !isValidatingAvatarUrl &&
-                            !supabaseSyncState.isUpdatingAvatar
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 22.dp, vertical = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 42.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Profile Photo URL",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary
-                                )
-                                if (sanitizedPreviewUrl.isNotEmpty() &&
-                                    sanitizedPreviewUrl.equals(cleanSavedAvatarUrl, ignoreCase = true)
-                                ) {
-                                    IconButton(
-                                        onClick = { verifyAndProceedToAdjust(sanitizedPreviewUrl) },
-                                        enabled = !isValidatingAvatarUrl,
-                                        modifier = Modifier.testTag("supabase_avatar_quick_adjust")
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.BRUSH_ADJUST),
-                                            contentDescription = "Adjust Photo Position & Zoom",
-                                            tint = colors.textPrimary
-                                        )
-                                    }
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(84.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.buttonContainer)
-                                        .border(1.dp, colors.divider, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = avatarInitial,
-                                        fontSize = 28.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
-                                    )
-                                    if (sanitizedPreviewUrl.isNotEmpty()) {
-                                        val previewReq = remember(sanitizedPreviewUrl, context) {
-                                            ImageRequest.Builder(context)
-                                                .data(sanitizedPreviewUrl)
-                                                .size(512, 512)
-                                                .crossfade(160)
-                                                .build()
-                                        }
-                                        val previewPainter = rememberAsyncImagePainter(model = previewReq)
-                                        if (previewPainter.state !is AsyncImagePainter.State.Error) {
-                                            val z = draftAvatarZoom.coerceIn(1f, 3f)
-                                            val bx = (draftAvatarPosX.coerceIn(0f, 100f) - 50f) / 50f
-                                            val by = (draftAvatarPosY.coerceIn(0f, 100f) - 50f) / 50f
-                                            Image(
-                                                painter = previewPainter,
-                                                contentDescription = "Profile photo preview",
-                                                contentScale = ContentScale.Crop,
-                                                alignment = BiasAlignment(bx, by),
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .then(
-                                                        if (z > 1.02f) {
-                                                            Modifier.graphicsLayer {
-                                                                val maxX = size.width * (z - 1f) / 2f
-                                                                val maxY = size.height * (z - 1f) / 2f
-                                                                scaleX = z
-                                                                scaleY = z
-                                                                translationX = -bx * maxX
-                                                                translationY = -by * maxY
-                                                            }
-                                                        } else Modifier
-                                                    )
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = "Paste an external image link (https://...). Full image file uploads are not supported — URL only.",
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    color = colors.textSecondary,
-                                    textAlign = TextAlign.Center
-                                )
-
-                                OutlinedTextField(
-                                    value = avatarUrlDraft,
-                                    onValueChange = {
-                                        avatarUrlDraft = it
-                                        if (avatarLoadError != null) avatarLoadError = null
-                                    },
-                                    placeholder = {
-                                        Text("https://example.com/avatar.jpg", fontSize = 13.5.sp, color = colors.textSecondary)
-                                    },
-                                    singleLine = true,
-                                    isError = isUrlInvalid || avatarLoadError != null,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.URL_LINK),
-                                            contentDescription = null,
-                                            tint = if (isUrlInvalid || avatarLoadError != null) {
-                                                colors.danger
-                                            } else {
-                                                colors.textSecondary
-                                            },
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (avatarUrlDraft.isNotEmpty() && !isValidatingAvatarUrl) {
-                                            IconButton(
-                                                onClick = {
-                                                    avatarUrlDraft = ""
-                                                    avatarLoadError = null
-                                                },
-                                                modifier = Modifier.testTag("supabase_avatar_url_clear")
-                                            ) {
-                                                Icon(
-                                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                                    contentDescription = "Clear URL",
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Uri,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = {
-                                            focusManager.clearFocus()
-                                            if (trimmedDraft.isEmpty() && supabaseSyncState.avatarUrl.isNotBlank()) {
-                                                showAvatarUrlDialog = false
-                                                onUpdateSupabaseAvatarProfile("", 50f, 50f, 1.0f)
-                                            } else if (!isUrlInvalid && trimmedDraft.isNotEmpty() && !isValidatingAvatarUrl) {
-                                                verifyAndProceedToAdjust(trimmedDraft)
-                                            }
-                                        }
-                                    ),
-                                    colors = monochromeInputColors,
-                                    shape = fieldShape,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("supabase_avatar_url_input")
-                                )
-
-                                if (isUrlInvalid) {
-                                    Text(
-                                        text = "URL must start with https:// or http:// (local files and base64 are disabled).",
-                                        fontSize = 11.5.sp,
-                                        color = colors.danger,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else if (!avatarLoadError.isNullOrBlank()) {
-                                    Text(
-                                        text = avatarLoadError.orEmpty(),
-                                        fontSize = 11.5.sp,
-                                        color = colors.danger,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else if (supabaseSyncState.avatarUrl.isNotBlank() && trimmedDraft.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = {
-                                            showAvatarUrlDialog = false
-                                            onUpdateSupabaseAvatarProfile("", 50f, 50f, 1.0f)
-                                        },
-                                        enabled = !isValidatingAvatarUrl,
-                                        modifier = Modifier.testTag("supabase_avatar_url_remove")
-                                    ) {
-                                        Text(
-                                            text = "Remove current photo URL",
-                                            fontSize = 12.5.sp,
-                                            color = colors.danger,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        if (!isValidatingAvatarUrl) {
-                                            showAvatarUrlDialog = false
-                                        }
-                                    },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("supabase_avatar_url_cancel")
-                                ) {
-                                    Text(
-                                        text = "Cancel",
-                                        color = colors.textSecondary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        if (isRemoval) {
-                                            showAvatarUrlDialog = false
-                                            onUpdateSupabaseAvatarProfile("", 50f, 50f, 1.0f)
-                                        } else {
-                                            verifyAndProceedToAdjust(trimmedDraft)
-                                        }
-                                    },
-                                    enabled = canProceed,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isRemoval) colors.danger else colors.primaryButtonBg,
-                                        contentColor = if (isRemoval) Color.White else colors.primaryButtonText,
-                                        disabledContainerColor = colors.buttonContainer,
-                                        disabledContentColor = colors.textSecondary
-                                    ),
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("supabase_avatar_url_save")
-                                ) {
-                                    if (isValidatingAvatarUrl) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(15.dp),
-                                            strokeWidth = 2.dp,
-                                            color = colors.primaryButtonText
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Loading...", fontWeight = FontWeight.SemiBold)
-                                    } else {
-                                        Text(
-                                            text = if (isRemoval) "Remove" else "Next",
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // Adjust Photo Step (Pan X/Y & Zoom)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 520.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 22.dp, vertical = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 42.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.buttonContainer)
-                                            .testTag("supabase_avatar_adjust_back")
-                                            .clickable { isAvatarAdjustMode = false }
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.BACK),
-                                            contentDescription = "Back",
-                                            tint = colors.textPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = "Adjust Photo",
-                                        color = colors.textPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 18.sp
-                                    )
-                                }
-                                val isModified = draftAvatarPosX != 50f || draftAvatarPosY != 50f || draftAvatarZoom != 1.0f
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        avatarResetRotationTarget -= 360f
-                                        draftAvatarPosX = 50f
-                                        draftAvatarPosY = 50f
-                                        draftAvatarZoom = 1.0f
-                                    },
-                                    modifier = Modifier.testTag("supabase_avatar_adjust_reset")
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.RESET),
-                                        contentDescription = "Reset",
-                                        tint = if (isModified) colors.textPrimary else colors.textSecondary,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .graphicsLayer { rotationZ = avatarResetRotation }
-                                    )
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(156.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.fieldContainer)
-                                        .border(2.dp, colors.textPrimary.copy(alpha = 0.7f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val adjustUrl = sanitizedPreviewUrl.ifBlank { cleanSavedAvatarUrl }
-                                    if (adjustUrl.isNotBlank()) {
-                                        val z = draftAvatarZoom.coerceIn(1f, 3f)
-                                        val biasX = (draftAvatarPosX.coerceIn(0f, 100f) - 50f) / 50f
-                                        val biasY = (draftAvatarPosY.coerceIn(0f, 100f) - 50f) / 50f
-                                        val adjustReq = remember(adjustUrl, context) {
-                                            ImageRequest.Builder(context)
-                                                .data(adjustUrl)
-                                                .size(512, 512)
-                                                .crossfade(160)
-                                                .build()
-                                        }
-                                        val adjustPainter = rememberAsyncImagePainter(model = adjustReq)
-                                        Image(
-                                            painter = adjustPainter,
-                                            contentDescription = "Adjust profile photo preview",
-                                            contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(biasX, biasY),
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .then(
-                                                    if (z > 1.02f) {
-                                                        Modifier.graphicsLayer {
-                                                            val maxX = size.width * (z - 1f) / 2f
-                                                            val maxY = size.height * (z - 1f) / 2f
-                                                            scaleX = z
-                                                            scaleY = z
-                                                            translationX = -biasX * maxX
-                                                            translationY = -biasY * maxY
-                                                        }
-                                                    } else Modifier
-                                                )
-                                        )
-                                    } else {
-                                        Text(
-                                            text = avatarInitial,
-                                            fontSize = 42.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textPrimary
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "X",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textSecondary,
-                                            modifier = Modifier.width(16.dp)
-                                        )
-                                        SleekSlimSlider(
-                                            value = draftAvatarPosX,
-                                            onValueChange = { draftAvatarPosX = it },
-                                            valueRange = 0f..100f,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "${draftAvatarPosX.toInt()}%",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textPrimary,
-                                            textAlign = TextAlign.End,
-                                            modifier = Modifier.width(38.dp)
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Y",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textSecondary,
-                                            modifier = Modifier.width(16.dp)
-                                        )
-                                        SleekSlimSlider(
-                                            value = draftAvatarPosY,
-                                            onValueChange = { draftAvatarPosY = it },
-                                            valueRange = 0f..100f,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "${draftAvatarPosY.toInt()}%",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textPrimary,
-                                            textAlign = TextAlign.End,
-                                            modifier = Modifier.width(38.dp)
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Z",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textSecondary,
-                                            modifier = Modifier.width(16.dp)
-                                        )
-                                        SleekSlimSlider(
-                                            value = draftAvatarZoom,
-                                            onValueChange = { draftAvatarZoom = it },
-                                            valueRange = 1.0f..3.0f,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = String.format(Locale.US, "%.1fx", draftAvatarZoom),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textPrimary,
-                                            textAlign = TextAlign.End,
-                                            modifier = Modifier.width(38.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        if (!isValidatingAvatarUrl) {
-                                            isAvatarAdjustMode = false
-                                        }
-                                    },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("supabase_avatar_url_cancel")
-                                ) {
-                                    Text(
-                                        text = "Back",
-                                        color = colors.textSecondary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        showAvatarUrlDialog = false
-                                        val finalUrl = sanitizedPreviewUrl.ifBlank { trimmedDraft }
-                                        onUpdateSupabaseAvatarProfile(
-                                            finalUrl,
-                                            draftAvatarPosX,
-                                            draftAvatarPosY,
-                                            draftAvatarZoom
-                                        )
-                                    },
-                                    enabled = !supabaseSyncState.isUpdatingAvatar,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primaryButtonBg,
-                                        contentColor = colors.primaryButtonText
-                                    ),
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("supabase_avatar_adjust_save")
-                                ) {
-                                    Text(text = "Save", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            colors = colors
+        )
     }
 
     // =========================================================================
@@ -1867,227 +1249,66 @@ fun DataBackupSection(
         // ---------------------------------------------------------------------
         // SECTION 1: ACCOUNT & CLOUD VAULT
         // ---------------------------------------------------------------------
-        Column {
-            SettingsSectionHeader(text = "Account")
+        if (supabaseSyncState.isAuthenticated) {
+            val isBusy = supabaseSyncState.isSyncing ||
+                supabaseSyncState.isRestoring ||
+                supabaseSyncState.isDeletingAccount
+            val displayUsername = supabaseSyncState.username.trim().ifBlank { "Account" }
+            val avatarInitial = displayUsername.take(1).uppercase().ifBlank { "?" }
+            val cleanAvatarUrl = supabaseSyncState.avatarUrl.trim()
+            val cloudBytes = supabaseSyncState.uploadedCompressedBytes
+            val cloudSizeLabel = if (cloudBytes > 0) {
+                CloudBackupCodec.formatByteSize(cloudBytes)
+            } else {
+                "0 B"
+            }
+            val cloudSubtitleLabel = if (supabaseSyncState.cloudItemsCount > 0) {
+                "${supabaseSyncState.cloudItemsCount} items"
+            } else {
+                "No backup yet"
+            }
+            val lastSyncLabel = if (supabaseSyncState.lastSyncAt > 0L) {
+                SimpleDateFormat("MMM d, HH:mm", Locale.US)
+                    .format(Date(supabaseSyncState.lastSyncAt))
+            } else {
+                "Never"
+            }
+            val lastSyncSubtitleLabel = if (supabaseSyncState.autoSyncEnabled) {
+                "Auto sync on"
+            } else {
+                "Manual sync"
+            }
 
-            GroupedCard {
-                if (supabaseSyncState.isAuthenticated) {
-                    val isBusy = supabaseSyncState.isSyncing ||
-                        supabaseSyncState.isRestoring ||
-                        supabaseSyncState.isDeletingCloudData ||
-                        supabaseSyncState.isDeletingAccount
-                    val displayUsername = supabaseSyncState.username.trim().ifBlank { "Account" }
-                    val avatarInitial = displayUsername.take(1).uppercase().ifBlank { "?" }
-                    val cleanAvatarUrl = supabaseSyncState.avatarUrl.trim()
-                    val cloudBytes = supabaseSyncState.uploadedCompressedBytes
-                    val cloudSizeLabel = if (cloudBytes > 0) {
-                        CloudBackupCodec.formatByteSize(cloudBytes)
-                    } else {
-                        "0 B"
-                    }
-                    val lastSyncLabel = if (supabaseSyncState.lastSyncAt > 0L) {
-                        SimpleDateFormat("MMM d, HH:mm", Locale.US)
-                            .format(Date(supabaseSyncState.lastSyncAt))
-                    } else {
-                        "Never"
-                    }
+            // 1A. Profile Card (Background + Soft Gradient Mask + Left Avatar + Right Username)
+            Column {
+                SettingsSectionHeader(text = "Account")
 
-                    fun openAvatarDialog() {
-                        avatarUrlDraft = cleanAvatarUrl
-                        draftAvatarPosX = supabaseSyncState.avatarPosX
-                        draftAvatarPosY = supabaseSyncState.avatarPosY
-                        draftAvatarZoom = supabaseSyncState.avatarZoom
-                        isAvatarAdjustMode = false
-                        isValidatingAvatarUrl = false
-                        avatarLoadError = null
-                        showAvatarUrlDialog = true
-                    }
+                GroupedCard {
+                    AccountProfileBannerCard(
+                        username = displayUsername,
+                        avatarUrl = cleanAvatarUrl,
+                        avatarPosX = supabaseSyncState.avatarPosX,
+                        avatarPosY = supabaseSyncState.avatarPosY,
+                        avatarZoom = supabaseSyncState.avatarZoom,
+                        backgroundUrl = supabaseSyncState.backgroundUrl,
+                        backgroundPosX = supabaseSyncState.backgroundPosX,
+                        backgroundPosY = supabaseSyncState.backgroundPosY,
+                        backgroundZoom = supabaseSyncState.backgroundZoom,
+                        showEditButton = true,
+                        isUpdating = supabaseSyncState.isUpdatingAvatar,
+                        enabled = !isBusy,
+                        onEditClick = { showProfileEditorSheet = true },
+                        colors = colors
+                    )
 
-                    // Flat Monochrome Profile Header
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        IconButton(
-                            onClick = { openAvatarDialog() },
-                            enabled = !isBusy && !supabaseSyncState.isUpdatingAvatar,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp)
-                                .testTag("supabase_avatar_edit_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.buttonContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (supabaseSyncState.isUpdatingAvatar) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 1.8.dp,
-                                        color = colors.textPrimary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.EDIT),
-                                        contentDescription = "Edit profile photo URL",
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-
+                    SettingsExpandableVisibility(
+                        visible = supabaseSyncState.isSyncBlockedByProtection,
+                        label = "protection_paused_banner"
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(88.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.buttonContainer)
-                                    .border(1.dp, colors.divider, CircleShape)
-                                    .clickable(enabled = !isBusy && !supabaseSyncState.isUpdatingAvatar) {
-                                        openAvatarDialog()
-                                    }
-                                    .testTag("supabase_avatar_circle"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = avatarInitial,
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary
-                                )
-
-                                if (cleanAvatarUrl.isNotEmpty()) {
-                                    val avatarRequest = remember(cleanAvatarUrl, context) {
-                                        ImageRequest.Builder(context)
-                                            .data(cleanAvatarUrl)
-                                            .size(384, 384)
-                                            .crossfade(180)
-                                            .build()
-                                    }
-                                    val avatarPainter = rememberAsyncImagePainter(model = avatarRequest)
-                                    if (avatarPainter.state !is AsyncImagePainter.State.Error) {
-                                        val z = supabaseSyncState.avatarZoom.coerceIn(1f, 3f)
-                                        val bx = (supabaseSyncState.avatarPosX.coerceIn(0f, 100f) - 50f) / 50f
-                                        val by = (supabaseSyncState.avatarPosY.coerceIn(0f, 100f) - 50f) / 50f
-                                        Image(
-                                            painter = avatarPainter,
-                                            contentDescription = "Profile avatar",
-                                            contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(bx, by),
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .then(
-                                                    if (z > 1.02f) {
-                                                        Modifier.graphicsLayer {
-                                                            val maxX = size.width * (z - 1f) / 2f
-                                                            val maxY = size.height * (z - 1f) / 2f
-                                                            scaleX = z
-                                                            scaleY = z
-                                                            translationX = -bx * maxX
-                                                            translationY = -by * maxY
-                                                        }
-                                                    } else Modifier
-                                                )
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Text(
-                                text = displayUsername,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("supabase_profile_username")
-                            )
-                        }
-                    }
-
-                    // Cloud Data & Last Sync Strip + Dual Monochrome Pill Actions
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(colors.fieldContainer)
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("supabase_cloud_size_card"),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = "Cloud Data",
-                                    fontSize = 12.sp,
-                                    color = colors.textSecondary,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = if (supabaseSyncState.cloudItemsCount > 0) {
-                                        "$cloudSizeLabel • ${supabaseSyncState.cloudItemsCount}"
-                                    } else {
-                                        cloudSizeLabel
-                                    },
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .width(0.8.dp)
-                                    .height(28.dp)
-                                    .background(colors.divider)
-                            )
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = "Last Sync",
-                                    fontSize = 12.sp,
-                                    color = colors.textSecondary,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = lastSyncLabel,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        SettingsExpandableVisibility(
-                            visible = supabaseSyncState.isSyncBlockedByProtection,
-                            label = "protection_paused_banner"
+                                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -2138,325 +1359,259 @@ fun DataBackupSection(
                                 }
                             }
                         }
-
-                        if (!supabaseSyncState.isSyncBlockedByProtection && supabaseSyncState.isCloudHydrated) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.VERIFIED),
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Anti-Wipe Protection active • Auto snapshots enabled",
-                                    fontSize = 12.sp,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = onSupabaseSyncNow,
-                                enabled = !isBusy,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.primaryButtonBg,
-                                    contentColor = colors.primaryButtonText,
-                                    disabledContainerColor = colors.buttonContainer,
-                                    disabledContentColor = colors.textSecondary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("supabase_upload_backup_button")
-                            ) {
-                                if (supabaseSyncState.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.primaryButtonText
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Syncing", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                } else {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CLOUD_UPLOAD),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Upload", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-
-                            Button(
-                                onClick = onSupabaseRestoreNow,
-                                enabled = !isBusy,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.buttonContainer,
-                                    contentColor = colors.textPrimary,
-                                    disabledContainerColor = colors.buttonContainer.copy(alpha = 0.5f),
-                                    disabledContentColor = colors.textSecondary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("supabase_restore_backup_button")
-                            ) {
-                                if (supabaseSyncState.isRestoring) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.textPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Restoring", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                } else {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CLOUD_DOWNLOAD),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Restore", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-
-                        SettingsExpandableVisibility(
-                            visible = !supabaseSyncState.statusMessage.isNullOrBlank(),
-                            label = "signed_in_status_banner"
-                        ) {
-                            val isErr = supabaseSyncState.isError
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(fieldShape)
-                                    .background(colors.fieldContainer)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(
-                                        if (isErr) AppIconRole.ERROR else AppIconRole.CHECK_CIRCLE
-                                    ),
-                                    contentDescription = null,
-                                    tint = if (isErr) colors.danger else colors.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = supabaseSyncState.statusMessage.orEmpty(),
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                    color = if (isErr) colors.danger else colors.textPrimary
-                                )
-                            }
-                        }
                     }
+                }
+            }
 
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title = "Auto Sync",
-                        subtitle = if (supabaseSyncState.isSyncing && supabaseSyncState.autoSyncEnabled) {
-                            "Syncing in the background..."
-                        } else {
-                            "Sync changes automatically"
-                        },
-                        iconRole = AppIconRole.CLOUD_SYNC,
-                        trailing = {
-                            Switch(
-                                checked = supabaseSyncState.autoSyncEnabled,
-                                onCheckedChange = onToggleSupabaseAutoSync,
-                                colors = museSwitchColors(),
-                                modifier = Modifier.testTag("supabase_auto_sync_switch")
+            // 1B. Side-by-Side Cloud Data & Last Sync Cards (each with title above its rounded card)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    SettingsSectionHeader(text = "Cloud Data")
+                    GroupedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("supabase_cloud_size_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = cloudSizeLabel,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        onClick = { onToggleSupabaseAutoSync(!supabaseSyncState.autoSyncEnabled) }
-                    )
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title = "Restore History",
-                        subtitle = "${supabaseSyncState.availableSnapshots.size} saved restore points",
-                        iconRole = AppIconRole.HISTORY,
-                        trailing = { SettingsNavigationChevron() },
-                        onClick = if (!isBusy) {
-                            { showSnapshotsDialog = true }
-                        } else null,
-                        modifier = Modifier.testTag("supabase_snapshots_button")
-                    )
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title = if (supabaseSyncState.isDeletingCloudData) {
-                            "Deleting Cloud Data..."
-                        } else {
-                            "Delete Uploaded Cloud Data"
-                        },
-                        subtitle = "Erase cloud backups (local stays safe)",
-                        iconRole = AppIconRole.DELETE,
-                        danger = true,
-                        onClick = if (!isBusy) {
-                            {
-                                deleteDialogStep = 1
-                                deletePasswordInput = ""
-                                showDeletePassword = false
-                                isVerifyingDeletePassword = false
-                                deletePasswordError = null
-                                deleteCountdownSeconds = 5
-                                activeDeleteMode = DestructiveActionMode.CLOUD_DATA
-                            }
-                        } else null,
-                        modifier = Modifier.testTag("supabase_delete_cloud_data_button")
-                    )
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title = if (supabaseSyncState.isDeletingAccount) {
-                            "Deleting My Data..."
-                        } else {
-                            "Delete My Data"
-                        },
-                        subtitle = "Permanently remove account & cloud data",
-                        iconRole = AppIconRole.WARNING,
-                        danger = true,
-                        onClick = if (!isBusy) {
-                            {
-                                deleteDialogStep = 1
-                                deletePasswordInput = ""
-                                showDeletePassword = false
-                                isVerifyingDeletePassword = false
-                                deletePasswordError = null
-                                deleteCountdownSeconds = 5
-                                activeDeleteMode = DestructiveActionMode.ACCOUNT
-                            }
-                        } else null,
-                        modifier = Modifier.testTag("supabase_delete_account_button")
-                    )
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title = "Sign Out",
-                        iconRole = AppIconRole.EXTERNAL_PLAYER,
-                        danger = true,
-                        onClick = if (!isBusy) {
-                            { showSignOutConfirmDialog = true }
-                        } else null,
-                        modifier = Modifier.testTag("supabase_signout_button")
-                    )
-                } else {
-                    // =========================================================
-                    // FLAT MONOCHROME SIGN IN / SIGN UP CARD (ZERO COLORS, ZERO GLOW)
-                    // =========================================================
-                    val cleanSignUpUsername = SupabaseSyncService.sanitizeUsername(signupUsernameInput)
-                    val isSignUpUsernameValid = cleanSignUpUsername != null && isUsernameAvailable != false
-                    val canSubmitAuth = if (isSignUpMode) {
-                        !supabaseSyncState.isLoadingAuth &&
-                            isSignUpUsernameValid &&
-                            !isCheckingUsernameAvailability &&
-                            emailInput.isNotBlank() &&
-                            passwordInput.isNotBlank()
-                    } else {
-                        !supabaseSyncState.isLoadingAuth &&
-                            identifierInput.isNotBlank() &&
-                            passwordInput.isNotBlank()
+                            Text(
+                                text = cloudSubtitleLabel,
+                                fontSize = 12.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    val isConfirmCardVisible = supabaseSyncState.awaitingEmailConfirmation || showManualVerifyBox
+                }
 
+                Column(modifier = Modifier.weight(1f)) {
+                    SettingsSectionHeader(text = "Last Sync")
+                    GroupedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = lastSyncLabel,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = lastSyncSubtitleLabel,
+                                fontSize = 12.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1C. Unified Sync & Account Actions Card
+            GroupedCard {
+                SettingsRow(
+                    title = if (supabaseSyncState.isSyncing) "Syncing..." else "Upload",
+                    subtitle = "Upload local library to cloud",
+                    iconRole = AppIconRole.UPLOAD,
+                    trailing = {
+                        if (supabaseSyncState.isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.textPrimary
+                            )
+                        } else {
+                            SettingsNavigationChevron()
+                        }
+                    },
+                    onClick = if (!isBusy) onSupabaseSyncNow else null,
+                    modifier = Modifier.testTag("supabase_upload_backup_button")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = if (supabaseSyncState.isRestoring) "Restoring..." else "Restore",
+                    subtitle = "Download latest cloud backup",
+                    iconRole = AppIconRole.DOWNLOAD,
+                    trailing = {
+                        if (supabaseSyncState.isRestoring) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.textPrimary
+                            )
+                        } else {
+                            SettingsNavigationChevron()
+                        }
+                    },
+                    onClick = if (!isBusy) onSupabaseRestoreNow else null,
+                    modifier = Modifier.testTag("supabase_restore_backup_button")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Auto Sync",
+                    subtitle = if (supabaseSyncState.isSyncing && supabaseSyncState.autoSyncEnabled) {
+                        "Syncing in the background..."
+                    } else {
+                        "Sync changes automatically"
+                    },
+                    iconRole = AppIconRole.REFRESH,
+                    trailing = {
+                        Switch(
+                            checked = supabaseSyncState.autoSyncEnabled,
+                            onCheckedChange = onToggleSupabaseAutoSync,
+                            colors = museSwitchColors(),
+                            modifier = Modifier.testTag("supabase_auto_sync_switch")
+                        )
+                    },
+                    onClick = { onToggleSupabaseAutoSync(!supabaseSyncState.autoSyncEnabled) }
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Restore History",
+                    subtitle = "${supabaseSyncState.availableSnapshots.size} saved restore points",
+                    iconRole = AppIconRole.HISTORY,
+                    trailing = { SettingsNavigationChevron() },
+                    onClick = if (!isBusy) {
+                        { showSnapshotsDialog = true }
+                    } else null,
+                    modifier = Modifier.testTag("supabase_snapshots_button")
+                )
+
+                SettingsExpandableVisibility(
+                    visible = supabaseSyncState.isError && !supabaseSyncState.statusMessage.isNullOrBlank(),
+                    label = "signed_in_status_banner"
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.ERROR),
+                                contentDescription = null,
+                                tint = colors.danger,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = supabaseSyncState.statusMessage.orEmpty(),
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                color = colors.danger
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = if (supabaseSyncState.isDeletingAccount) {
+                        "Deleting My Data..."
+                    } else {
+                        "Delete My Data"
+                    },
+                    subtitle = "Permanently remove account & cloud data",
+                    iconRole = AppIconRole.DELETE,
+                    danger = true,
+                    onClick = if (!isBusy) {
+                        {
+                            deleteDialogStep = 1
+                            deletePasswordInput = ""
+                            showDeletePassword = false
+                            isVerifyingDeletePassword = false
+                            deletePasswordError = null
+                            deleteCountdownSeconds = 5
+                            showDeleteAccountDialog = true
+                        }
+                    } else null,
+                    modifier = Modifier.testTag("supabase_delete_account_button")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Log out",
+                    iconRole = AppIconRole.EXTERNAL_PLAYER,
+                    danger = true,
+                    onClick = if (!isBusy) {
+                        { showSignOutConfirmDialog = true }
+                    } else null,
+                    modifier = Modifier.testTag("supabase_signout_button")
+                )
+            }
+        } else {
+            // =================================================================
+            // FLAT MONOCHROME SIGN IN / SIGN UP CARD (DEFAULTS TO SIGN IN)
+            // =================================================================
+            val cleanSignUpUsername = SupabaseSyncService.sanitizeUsername(signupUsernameInput)
+            val isSignUpUsernameValid = cleanSignUpUsername != null && isUsernameAvailable != false
+            val canSubmitAuth = if (isSignUpMode) {
+                !supabaseSyncState.isLoadingAuth &&
+                    isSignUpUsernameValid &&
+                    !isCheckingUsernameAvailability &&
+                    emailInput.isNotBlank() &&
+                    passwordInput.isNotBlank()
+            } else {
+                !supabaseSyncState.isLoadingAuth &&
+                    identifierInput.isNotBlank() &&
+                    passwordInput.isNotBlank()
+            }
+            val isConfirmCardVisible = supabaseSyncState.awaitingEmailConfirmation
+
+            Column {
+                SettingsSectionHeader(text = "Account")
+
+                GroupedCard {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .padding(20.dp)
                     ) {
-                        // Flat Monochrome Segmented Mode Switcher (Sign In | Sign Up)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.fieldContainer)
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (!isSignUpMode) colors.buttonContainer else Color.Transparent)
-                                    .clickable(role = Role.Tab) {
-                                        if (isSignUpMode) {
-                                            isSignUpMode = false
-                                            onClearSupabaseStatus()
-                                        }
-                                    }
-                                    .testTag("supabase_tab_signin"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Sign In",
-                                    fontSize = 14.sp,
-                                    fontWeight = if (!isSignUpMode) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (!isSignUpMode) colors.textPrimary else colors.textSecondary
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSignUpMode) colors.buttonContainer else Color.Transparent)
-                                    .clickable(role = Role.Tab) {
-                                        if (!isSignUpMode) {
-                                            isSignUpMode = true
-                                            onClearSupabaseStatus()
-                                        }
-                                    }
-                                    .testTag("supabase_tab_signup"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Sign Up",
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSignUpMode) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSignUpMode) colors.textPrimary else colors.textSecondary
-                                )
-                            }
-                        }
-
                         // Clean Monochrome Header Copy
                         AnimatedContent(
                             targetState = isSignUpMode,
                             transitionSpec = {
-                                fadeIn(tween(180, easing = LinearOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(120, easing = FastOutLinearInEasing))
+                                fadeIn(tween(200, delayMillis = 30, easing = LinearOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(110, easing = FastOutLinearInEasing))
                             },
                             label = "auth_header_copy"
                         ) { signUp ->
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = if (signUp) "Create Account" else "Sign In",
-                                    fontSize = 18.sp,
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
                                 )
@@ -2472,233 +1627,244 @@ fun DataBackupSection(
                             }
                         }
 
-                        // Auth Inputs (Flat Monochrome)
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SettingsExpandableVisibility(
-                                visible = isSignUpMode,
-                                label = "signup_username_field"
-                            ) {
-                                val trimmedU = signupUsernameInput.trim()
-                                val hasFormatIssue = trimmedU.isNotEmpty() && cleanSignUpUsername == null
-                                val isTaken = isUsernameAvailable == false
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedTextField(
-                                        value = signupUsernameInput,
-                                        onValueChange = { signupUsernameInput = it.replace(" ", "") },
-                                        placeholder = {
-                                            Text("Username", fontSize = 14.sp, color = colors.textSecondary)
-                                        },
-                                        singleLine = true,
-                                        isError = hasFormatIssue || isTaken,
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.ACTOR),
-                                                contentDescription = null,
-                                                tint = if (hasFormatIssue || isTaken) colors.danger else colors.textSecondary,
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            when {
-                                                isCheckingUsernameAvailability -> {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(16.dp),
-                                                        strokeWidth = 2.dp,
-                                                        color = colors.textSecondary
-                                                    )
-                                                }
-                                                isUsernameAvailable == true -> {
-                                                    Icon(
-                                                        imageVector = appIcon(AppIconRole.CHECK_CIRCLE),
-                                                        contentDescription = "Username available",
-                                                        tint = colors.textPrimary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                isTaken || hasFormatIssue -> {
-                                                    Icon(
-                                                        imageVector = appIcon(AppIconRole.ERROR),
-                                                        contentDescription = "Username unavailable",
-                                                        tint = colors.danger,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Ascii,
-                                            imeAction = ImeAction.Next
-                                        ),
-                                        colors = monochromeInputColors,
-                                        shape = fieldShape,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("supabase_username_input")
-                                    )
+                        Spacer(modifier = Modifier.height(16.dp))
 
-                                    if (trimmedU.isNotEmpty()) {
-                                        val hintText = when {
-                                            hasFormatIssue -> "3-24 chars: letters, numbers, '.', '_', '-' (no @)"
-                                            isCheckingUsernameAvailability -> "Checking availability..."
-                                            isUsernameAvailable == true -> "Username is available"
-                                            isTaken -> "Username is already taken"
-                                            else -> null
-                                        }
-                                        if (hintText != null) {
-                                            Text(
-                                                text = hintText,
-                                                fontSize = 12.sp,
-                                                color = when {
-                                                    hasFormatIssue || isTaken -> colors.danger
-                                                    isUsernameAvailable == true -> colors.textPrimary
-                                                    else -> colors.textSecondary
-                                                },
-                                                modifier = Modifier.padding(horizontal = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (isSignUpMode) {
+                        // Expandable Sign Up Username Field (spacing inside wrapper so collapse reaches exact 0dp smoothly)
+                        SettingsExpandableVisibility(
+                            visible = isSignUpMode,
+                            label = "signup_username_field"
+                        ) {
+                            val trimmedU = signupUsernameInput.trim()
+                            val hasFormatIssue = trimmedU.isNotEmpty() && cleanSignUpUsername == null
+                            val isTaken = isUsernameAvailable == false
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
-                                    value = emailInput,
-                                    onValueChange = { emailInput = it },
+                                    value = signupUsernameInput,
+                                    onValueChange = { signupUsernameInput = it.replace(" ", "") },
                                     placeholder = {
-                                        Text("Email address", fontSize = 14.sp, color = colors.textSecondary)
+                                        Text("Username", fontSize = 14.sp, color = colors.textSecondary)
                                     },
                                     singleLine = true,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.URL_LINK),
-                                            contentDescription = null,
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Email,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    colors = monochromeInputColors,
-                                    shape = fieldShape,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("supabase_email_input")
-                                )
-                            } else {
-                                OutlinedTextField(
-                                    value = identifierInput,
-                                    onValueChange = { identifierInput = it },
-                                    placeholder = {
-                                        Text("Username or email", fontSize = 14.sp, color = colors.textSecondary)
-                                    },
-                                    singleLine = true,
+                                    isError = hasFormatIssue || isTaken,
                                     leadingIcon = {
                                         Icon(
                                             imageVector = appIcon(AppIconRole.ACTOR),
                                             contentDescription = null,
-                                            tint = colors.textSecondary,
+                                            tint = if (hasFormatIssue || isTaken) colors.danger else colors.textSecondary,
                                             modifier = Modifier.size(19.dp)
                                         )
                                     },
+                                    trailingIcon = {
+                                        when {
+                                            isCheckingUsernameAvailability -> {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = colors.textSecondary
+                                                )
+                                            }
+                                            isUsernameAvailable == true -> {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.CHECK_CIRCLE),
+                                                    contentDescription = "Username available",
+                                                    tint = colors.textPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            isTaken || hasFormatIssue -> {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.ERROR),
+                                                    contentDescription = "Username unavailable",
+                                                    tint = colors.danger,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    },
                                     keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Email,
+                                        keyboardType = KeyboardType.Ascii,
                                         imeAction = ImeAction.Next
                                     ),
                                     colors = monochromeInputColors,
                                     shape = fieldShape,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .autofill(
-                                            autofillTypes = listOf(
-                                                AutofillType.Username,
-                                                AutofillType.EmailAddress
-                                            ),
-                                            value = identifierInput,
-                                            onFill = { identifierInput = it }
-                                        )
-                                        .testTag("supabase_email_input")
+                                        .testTag("supabase_username_input")
                                 )
-                            }
 
-                            key(isSignUpMode) {
-                                OutlinedTextField(
-                                    value = passwordInput,
-                                    onValueChange = { passwordInput = it },
-                                    placeholder = {
+                                if (trimmedU.isNotEmpty()) {
+                                    val hintText = when {
+                                        hasFormatIssue -> "3-24 chars: letters, numbers, '.', '_', '-' (no @)"
+                                        isCheckingUsernameAvailability -> "Checking availability..."
+                                        isUsernameAvailable == true -> "Username is available"
+                                        isTaken -> "Username is already taken"
+                                        else -> null
+                                    }
+                                    if (hintText != null) {
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
-                                            if (isSignUpMode) "Password (at least 6 characters)" else "Password",
-                                            fontSize = 14.sp,
-                                            color = colors.textSecondary
+                                            text = hintText,
+                                            fontSize = 12.sp,
+                                            color = when {
+                                                hasFormatIssue || isTaken -> colors.danger
+                                                isUsernameAvailable == true -> colors.textPrimary
+                                                else -> colors.textSecondary
+                                            },
+                                            modifier = Modifier.padding(horizontal = 4.dp)
                                         )
-                                    },
-                                    singleLine = true,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.KEY),
-                                            contentDescription = null,
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    },
-                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = {
-                                            focusManager.clearFocus()
-                                            if (canSubmitAuth) {
-                                                if (isSignUpMode) {
-                                                    pendingAutofillCommit = false
-                                                    onSupabaseSignUp(signupUsernameInput, emailInput, passwordInput)
-                                                } else {
-                                                    pendingAutofillCommit = true
-                                                    onSupabaseSignIn(identifierInput, passwordInput)
-                                                }
-                                            }
-                                        }
-                                    ),
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = { showPassword = !showPassword },
-                                            modifier = Modifier.testTag("supabase_toggle_password_visibility")
-                                        ) {
-                                            Icon(
-                                                imageVector = appIcon(
-                                                    if (showPassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY
-                                                ),
-                                                contentDescription = if (showPassword) "Hide password" else "Show password",
-                                                tint = colors.textSecondary
-                                            )
-                                        }
-                                    },
-                                    colors = monochromeInputColors,
-                                    shape = fieldShape,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .let { baseModifier ->
-                                            if (!isSignUpMode) {
-                                                baseModifier.autofill(
-                                                    autofillTypes = listOf(AutofillType.Password),
-                                                    value = passwordInput,
-                                                    onFill = { passwordInput = it }
-                                                )
-                                            } else {
-                                                baseModifier
-                                            }
-                                        }
-                                        .testTag("supabase_password_input")
-                                )
-                            }
+                                    }
+                                }
 
-                            SettingsExpandableVisibility(
-                                visible = isSignUpMode,
-                                label = "signup_password_hint"
-                            ) {
-                                val meetsMinLen = passwordInput.length >= 6
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
+                        }
+
+                        // Email (Sign Up) / Username or Email (Sign In)
+                        if (isSignUpMode) {
+                            OutlinedTextField(
+                                value = emailInput,
+                                onValueChange = { emailInput = it },
+                                placeholder = {
+                                    Text("Email address", fontSize = 14.sp, color = colors.textSecondary)
+                                },
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.URL_LINK),
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next
+                                ),
+                                colors = monochromeInputColors,
+                                shape = fieldShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("supabase_email_input")
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = identifierInput,
+                                onValueChange = { identifierInput = it },
+                                placeholder = {
+                                    Text("Username or email", fontSize = 14.sp, color = colors.textSecondary)
+                                },
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.ACTOR),
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next
+                                ),
+                                colors = monochromeInputColors,
+                                shape = fieldShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .autofill(
+                                        autofillTypes = listOf(
+                                            AutofillType.Username,
+                                            AutofillType.EmailAddress
+                                        ),
+                                        value = identifierInput,
+                                        onFill = { identifierInput = it }
+                                    )
+                                    .testTag("supabase_email_input")
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Password Field
+                        key(isSignUpMode) {
+                            OutlinedTextField(
+                                value = passwordInput,
+                                onValueChange = { passwordInput = it },
+                                placeholder = {
+                                    Text(
+                                        if (isSignUpMode) "Password (at least 6 characters)" else "Password",
+                                        fontSize = 14.sp,
+                                        color = colors.textSecondary
+                                    )
+                                },
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.KEY),
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                },
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        if (canSubmitAuth) {
+                                            if (isSignUpMode) {
+                                                pendingAutofillCommit = false
+                                                onSupabaseSignUp(signupUsernameInput, emailInput, passwordInput)
+                                            } else {
+                                                pendingAutofillCommit = true
+                                                onSupabaseSignIn(identifierInput, passwordInput)
+                                            }
+                                        }
+                                    }
+                                ),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { showPassword = !showPassword },
+                                        modifier = Modifier.testTag("supabase_toggle_password_visibility")
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(
+                                                if (showPassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY
+                                            ),
+                                            contentDescription = if (showPassword) "Hide password" else "Show password",
+                                            tint = colors.textSecondary
+                                        )
+                                    }
+                                },
+                                colors = monochromeInputColors,
+                                shape = fieldShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { baseModifier ->
+                                        if (!isSignUpMode) {
+                                            baseModifier.autofill(
+                                                autofillTypes = listOf(AutofillType.Password),
+                                                value = passwordInput,
+                                                onFill = { passwordInput = it }
+                                            )
+                                        } else {
+                                            baseModifier
+                                        }
+                                    }
+                                    .testTag("supabase_password_input")
+                            )
+                        }
+
+                        // Expandable Sign Up Password Length Hint
+                        SettingsExpandableVisibility(
+                            visible = isSignUpMode,
+                            label = "signup_password_hint"
+                        ) {
+                            val meetsMinLen = passwordInput.length >= 6
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2718,6 +1884,8 @@ fun DataBackupSection(
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         // Primary Monochrome Pill Submit Button
                         Button(
@@ -2757,37 +1925,58 @@ fun DataBackupSection(
                                     fontSize = 14.5.sp
                                 )
                             } else {
-                                Text(
-                                    text = if (isSignUpMode) "Create Account" else "Sign In",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.5.sp
-                                )
+                                AnimatedContent(
+                                    targetState = isSignUpMode,
+                                    transitionSpec = {
+                                        fadeIn(tween(180, easing = LinearOutSlowInEasing)) togetherWith
+                                            fadeOut(tween(100, easing = FastOutLinearInEasing))
+                                    },
+                                    label = "auth_submit_label"
+                                ) { signUp ->
+                                    Text(
+                                        text = if (signUp) "Create Account" else "Sign In",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.5.sp
+                                    )
+                                }
                             }
                         }
 
-                        // Subtle Verification Link (Monochrome)
-                        SettingsExpandableVisibility(
-                            visible = !isConfirmCardVisible,
-                            label = "show_verify_email_link"
-                        ) {
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Classic English Sign In / Sign Up Mode Toggle
+                        AnimatedContent(
+                            targetState = isSignUpMode,
+                            transitionSpec = {
+                                fadeIn(tween(200, delayMillis = 30, easing = LinearOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(100, easing = FastOutLinearInEasing))
+                            },
+                            label = "auth_mode_toggle_prompt"
+                        ) { signUp ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Have a verification code?",
-                                    fontSize = 12.5.sp,
+                                    text = if (signUp) "Already have an account?" else "Don't have an account?",
+                                    fontSize = 13.sp,
                                     color = colors.textSecondary
                                 )
                                 TextButton(
-                                    onClick = { showManualVerifyBox = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("supabase_show_verify_box_button")
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        isSignUpMode = !signUp
+                                        onClearSupabaseStatus()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(if (signUp) "supabase_tab_signin" else "supabase_tab_signup")
                                 ) {
                                     Text(
-                                        text = "Verify email",
-                                        fontSize = 12.5.sp,
+                                        text = if (signUp) "Sign in" else "Sign up",
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.textPrimary
                                     )
@@ -2795,7 +1984,7 @@ fun DataBackupSection(
                             }
                         }
 
-                        // Email Confirmation & 6-Digit OTP Card (Flat Monochrome)
+                        // Automatic Email Confirmation & 6-Digit OTP Card (shown only when awaiting confirmation)
                         SettingsExpandableVisibility(
                             visible = isConfirmCardVisible,
                             label = "email_confirmation_box"
@@ -2814,141 +2003,73 @@ fun DataBackupSection(
                                 targetEmail.isNotBlank() &&
                                 (passwordInput.isNotBlank() || supabaseSyncState.hasPendingConfirmationPassword)
 
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(colors.fieldContainer)
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Email Confirmation",
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.textPrimary
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            showManualVerifyBox = false
-                                            onSupabaseDismissConfirmation()
-                                        },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                            contentDescription = "Dismiss confirmation card",
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = if (targetEmail.isNotBlank()) {
-                                        "Confirm your email ($targetEmail) via the link sent to your inbox, then tap below — or enter the 6-digit code."
-                                    } else {
-                                        "Enter your email above, click the confirmation link in your inbox, or enter your 6-digit code below."
-                                    },
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                    color = colors.textSecondary
-                                )
-
-                                if (passwordInput.isBlank() && !supabaseSyncState.hasPendingConfirmationPassword) {
-                                    Text(
-                                        text = "Enter your password above to use 'I Confirmed My Email'.",
-                                        fontSize = 12.sp,
-                                        color = colors.textPrimary
-                                    )
-                                }
-
-                                Button(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        if (!isSignUpMode) {
-                                            pendingAutofillCommit = true
-                                        }
-                                        onSupabaseSignIn(targetEmail, passwordInput)
-                                    },
-                                    enabled = canConfirmSignIn,
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(46.dp)
-                                        .testTag("supabase_confirmed_signin_button"),
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primaryButtonBg,
-                                        contentColor = colors.primaryButtonText,
-                                        disabledContainerColor = colors.buttonContainer,
-                                        disabledContentColor = colors.textSecondary
-                                    )
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(colors.fieldContainer)
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(
-                                        text = "I Confirmed My Email",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
-                                }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Email Confirmation",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textPrimary
+                                        )
+                                        IconButton(
+                                            onClick = { onSupabaseDismissConfirmation() },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                                contentDescription = "Dismiss confirmation card",
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = otpCodeInput,
-                                        onValueChange = { otpCodeInput = it.filter { ch -> ch.isDigit() }.take(8) },
-                                        placeholder = {
-                                            Text("6-digit code", fontSize = 13.5.sp, color = colors.textSecondary)
+                                    Text(
+                                        text = if (targetEmail.isNotBlank()) {
+                                            "Confirm your email ($targetEmail) via the link sent to your inbox, then tap below — or enter the 6-digit code."
+                                        } else {
+                                            "Enter your email above, click the confirmation link in your inbox, or enter your 6-digit code below."
                                         },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Number,
-                                            imeAction = ImeAction.Done
-                                        ),
-                                        keyboardActions = KeyboardActions(
-                                            onDone = {
-                                                focusManager.clearFocus()
-                                                if (!supabaseSyncState.isLoadingAuth &&
-                                                    targetEmail.isNotBlank() &&
-                                                    otpCodeInput.length >= 6
-                                                ) {
-                                                    onSupabaseVerifyOtp(targetEmail, otpCodeInput)
-                                                }
-                                            }
-                                        ),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = colors.cardContainer,
-                                            unfocusedContainerColor = colors.cardContainer,
-                                            focusedBorderColor = colors.textPrimary.copy(alpha = 0.42f),
-                                            unfocusedBorderColor = Color.Transparent,
-                                            focusedTextColor = colors.textPrimary,
-                                            unfocusedTextColor = colors.textPrimary,
-                                            cursorColor = colors.textPrimary
-                                        ),
-                                        shape = fieldShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("supabase_otp_input")
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.sp,
+                                        color = colors.textSecondary
                                     )
+
+                                    if (passwordInput.isBlank() && !supabaseSyncState.hasPendingConfirmationPassword) {
+                                        Text(
+                                            text = "Enter your password above to use 'I Confirmed My Email'.",
+                                            fontSize = 12.sp,
+                                            color = colors.textPrimary
+                                        )
+                                    }
+
                                     Button(
                                         onClick = {
                                             focusManager.clearFocus()
-                                            onSupabaseVerifyOtp(targetEmail, otpCodeInput)
+                                            if (!isSignUpMode) {
+                                                pendingAutofillCommit = true
+                                            }
+                                            onSupabaseSignIn(targetEmail, passwordInput)
                                         },
-                                        enabled = !supabaseSyncState.isLoadingAuth &&
-                                            targetEmail.isNotBlank() &&
-                                            otpCodeInput.length >= 6,
+                                        enabled = canConfirmSignIn,
                                         modifier = Modifier
-                                            .height(54.dp)
-                                            .testTag("supabase_verify_otp_button"),
-                                        shape = fieldShape,
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("supabase_confirmed_signin_button"),
+                                        shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = colors.primaryButtonBg,
                                             contentColor = colors.primaryButtonText,
@@ -2957,28 +2078,96 @@ fun DataBackupSection(
                                         )
                                     ) {
                                         Text(
-                                            text = "Verify",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            text = "I Confirmed My Email",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.5.sp
                                         )
                                     }
-                                }
 
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    TextButton(
-                                        onClick = { onSupabaseResendConfirmation(targetEmail) },
-                                        enabled = !supabaseSyncState.isLoadingAuth && targetEmail.isNotBlank(),
-                                        modifier = Modifier.testTag("supabase_resend_confirmation_button")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "Resend confirmation email",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = colors.textPrimary
+                                        OutlinedTextField(
+                                            value = otpCodeInput,
+                                            onValueChange = { otpCodeInput = it.filter { ch -> ch.isDigit() }.take(8) },
+                                            placeholder = {
+                                                Text("6-digit code", fontSize = 13.5.sp, color = colors.textSecondary)
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Number,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            keyboardActions = KeyboardActions(
+                                                onDone = {
+                                                    focusManager.clearFocus()
+                                                    if (!supabaseSyncState.isLoadingAuth &&
+                                                        targetEmail.isNotBlank() &&
+                                                        otpCodeInput.length >= 6
+                                                    ) {
+                                                        onSupabaseVerifyOtp(targetEmail, otpCodeInput)
+                                                    }
+                                                }
+                                            ),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedContainerColor = colors.cardContainer,
+                                                unfocusedContainerColor = colors.cardContainer,
+                                                focusedBorderColor = colors.textPrimary.copy(alpha = 0.42f),
+                                                unfocusedBorderColor = Color.Transparent,
+                                                focusedTextColor = colors.textPrimary,
+                                                unfocusedTextColor = colors.textPrimary,
+                                                cursorColor = colors.textPrimary
+                                            ),
+                                            shape = fieldShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("supabase_otp_input")
                                         )
+                                        Button(
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                onSupabaseVerifyOtp(targetEmail, otpCodeInput)
+                                            },
+                                            enabled = !supabaseSyncState.isLoadingAuth &&
+                                                targetEmail.isNotBlank() &&
+                                                otpCodeInput.length >= 6,
+                                            modifier = Modifier
+                                                .height(54.dp)
+                                                .testTag("supabase_verify_otp_button"),
+                                            shape = fieldShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colors.primaryButtonBg,
+                                                contentColor = colors.primaryButtonText,
+                                                disabledContainerColor = colors.buttonContainer,
+                                                disabledContentColor = colors.textSecondary
+                                            )
+                                        ) {
+                                            Text(
+                                                text = "Verify",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        TextButton(
+                                            onClick = { onSupabaseResendConfirmation(targetEmail) },
+                                            enabled = !supabaseSyncState.isLoadingAuth && targetEmail.isNotBlank(),
+                                            modifier = Modifier.testTag("supabase_resend_confirmation_button")
+                                        ) {
+                                            Text(
+                                                text = "Resend confirmation email",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colors.textPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2993,29 +2182,32 @@ fun DataBackupSection(
                             label = "auth_status_banner"
                         ) {
                             val isErr = supabaseSyncState.isError
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(fieldShape)
-                                    .background(colors.fieldContainer)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(
-                                        if (isErr) AppIconRole.ERROR else AppIconRole.CHECK_CIRCLE
-                                    ),
-                                    contentDescription = null,
-                                    tint = if (isErr) colors.danger else colors.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = supabaseSyncState.statusMessage.orEmpty(),
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                    color = if (isErr) colors.danger else colors.textPrimary
-                                )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(fieldShape)
+                                        .background(colors.fieldContainer)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(
+                                            if (isErr) AppIconRole.ERROR else AppIconRole.CHECK_CIRCLE
+                                        ),
+                                        contentDescription = null,
+                                        tint = if (isErr) colors.danger else colors.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = supabaseSyncState.statusMessage.orEmpty(),
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.sp,
+                                        color = if (isErr) colors.danger else colors.textPrimary
+                                    )
+                                }
                             }
                         }
                     }

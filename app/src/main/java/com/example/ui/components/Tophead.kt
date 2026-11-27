@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -114,6 +115,7 @@ fun AppTophead(
     onNavClick: (() -> Unit)? = null,
     navContentDescription: String? = null,
     navTestTag: String = "back_button",
+    navIconSize: androidx.compose.ui.unit.Dp = 24.dp,
     customNavigationIcon: (@Composable () -> Unit)? = null,
     // Search capability
     searchQuery: String? = null,
@@ -370,7 +372,8 @@ fun AppTophead(
                             Icon(
                                 imageVector = appIcon(AppIconRole.BACK),
                                 contentDescription = "Close Search",
-                                tint = palette.textPrimary
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(navIconSize)
                             )
                         }
                     }
@@ -385,7 +388,8 @@ fun AppTophead(
                             Icon(
                                 imageVector = appIcon(AppIconRole.BACK),
                                 contentDescription = navContentDescription ?: "Back",
-                                tint = primaryColor
+                                tint = primaryColor,
+                                modifier = Modifier.size(navIconSize)
                             )
                         }
                     }
@@ -400,7 +404,8 @@ fun AppTophead(
                             Icon(
                                 imageVector = appIcon(AppIconRole.MENU),
                                 contentDescription = navContentDescription ?: "Open Drawer",
-                                tint = primaryColor
+                                tint = primaryColor,
+                                modifier = Modifier.size(navIconSize)
                             )
                         }
                     }
@@ -415,7 +420,8 @@ fun AppTophead(
                             Icon(
                                 imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                                 contentDescription = navContentDescription ?: "Close",
-                                tint = primaryColor
+                                tint = primaryColor,
+                                modifier = Modifier.size(navIconSize)
                             )
                         }
                     }

@@ -322,40 +322,50 @@ data class PendingUpcomingReleaseEntity(
 
 fun serializeStashSceneForNotification(scene: com.example.network.StashScene): String {
     return try {
+        fun org.json.JSONObject.putIfNotBlank(key: String, value: String?) {
+            val clean = value?.trim()
+            if (!clean.isNullOrEmpty()) {
+                put(key, clean)
+            }
+        }
         val obj = org.json.JSONObject().apply {
-            put("id", scene.id)
-            put("title", scene.title)
-            put("code", scene.code.orEmpty())
-            put("details", scene.details.orEmpty())
-            put("date", scene.date.orEmpty())
-            put("studioId", scene.studioId.orEmpty())
-            put("studioName", scene.studioName.orEmpty())
-            put("studioLogo", scene.studioLogo.orEmpty())
-            put("parentStudioId", scene.parentStudioId.orEmpty())
-            put("parentStudioName", scene.parentStudioName.orEmpty())
-            put("coverUrl", scene.coverUrl.orEmpty())
-            put("durationSeconds", scene.durationSeconds ?: -1)
-            put("director", scene.director.orEmpty())
-            put("studioUrl", scene.studioUrl.orEmpty())
-            put("isJavStash", scene.isJavStash)
-            put("rawTitle", scene.rawTitle.orEmpty())
+            put("id", scene.id.trim())
+            put("title", scene.title.trim())
+            putIfNotBlank("code", scene.code)
+            putIfNotBlank("details", scene.details)
+            putIfNotBlank("date", scene.date)
+            putIfNotBlank("studioId", scene.studioId)
+            putIfNotBlank("studioName", scene.studioName)
+            putIfNotBlank("studioLogo", scene.studioLogo)
+            putIfNotBlank("parentStudioId", scene.parentStudioId)
+            putIfNotBlank("parentStudioName", scene.parentStudioName)
+            putIfNotBlank("coverUrl", scene.coverUrl)
+            scene.durationSeconds?.takeIf { it > 0 }?.let { put("durationSeconds", it) }
+            putIfNotBlank("director", scene.director)
+            putIfNotBlank("studioUrl", scene.studioUrl)
+            if (scene.isJavStash) put("isJavStash", true)
+            if (!scene.rawTitle.isNullOrBlank() && scene.rawTitle.trim() != scene.title.trim()) {
+                put("rawTitle", scene.rawTitle.trim())
+            }
             val perfArray = org.json.JSONArray()
             (scene.femalePerformers + scene.allPerformers)
                 .distinctBy { it.id.ifBlank { it.name.trim().lowercase() } }
                 .forEach { perf ->
                     perfArray.put(
                         org.json.JSONObject().apply {
-                            put("id", perf.id)
-                            put("name", perf.name)
-                            put("disambiguation", perf.disambiguation.orEmpty())
-                            put("gender", perf.gender.orEmpty())
-                            put("country", perf.country.orEmpty())
-                            put("imageUrl", perf.imageUrl.orEmpty())
-                            put("isJavStash", perf.isJavStash)
+                            putIfNotBlank("id", perf.id)
+                            put("name", perf.name.trim())
+                            putIfNotBlank("disambiguation", perf.disambiguation)
+                            putIfNotBlank("gender", perf.gender)
+                            putIfNotBlank("country", perf.country)
+                            putIfNotBlank("imageUrl", perf.imageUrl)
+                            if (perf.isJavStash) put("isJavStash", true)
                         }
                     )
                 }
-            put("performers", perfArray)
+            if (perfArray.length() > 0) {
+                put("performers", perfArray)
+            }
         }
         obj.toString()
     } catch (_: Exception) {

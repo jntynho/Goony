@@ -198,9 +198,7 @@ fun AppLockScreen(
 
                 Spacer(modifier = Modifier.height(48.dp))
 
-                // Button background: #353638 in Dark theme mode, otherwise palette.cardBg
-                val isDarkTheme = palette.name != "Light"
-                val keypadButtonBg = if (isDarkTheme) Color(0xFF353638) else palette.cardBg
+                val keypadButtonBg = palette.cardBg
 
                 // Numeric Keypad Grid (1-9, empty, 0, Backspace)
                 val keypadRows = listOf(
