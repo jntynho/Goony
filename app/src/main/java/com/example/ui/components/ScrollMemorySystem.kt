@@ -50,12 +50,9 @@ class ScrollPositionStore(
             key.startsWith("actor_management_") ||
             key.startsWith("studio_management_") ||
             key.startsWith("downloads_") ||
-            key.startsWith("onlyhaven_home_") ||
             key.startsWith("onlyhaven_creators_") ||
-            key.startsWith("onlyhaven_popular_") ||
             key.startsWith("onlyhaven_saved_") ||
             key.startsWith("kanime_main_") ||
-            key.startsWith("chaturbate_") ||
             key.startsWith("notifications_") ||
             key.startsWith("settings_")
     }

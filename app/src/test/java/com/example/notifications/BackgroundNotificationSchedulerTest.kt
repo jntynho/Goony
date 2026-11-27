@@ -131,18 +131,14 @@ class BackgroundNotificationSchedulerTest {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
 
         val sceneChannel = manager.getNotificationChannel(com.example.data.util.SceneNotificationHelper.CHANNEL_ID)
-        val liveChannel = manager.getNotificationChannel(com.example.data.util.SceneNotificationHelper.LIVE_CHANNEL_ID)
 
         assertTrue(sceneChannel != null)
-        assertTrue(liveChannel != null)
-        assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, liveChannel!!.importance)
         assertEquals(android.app.Notification.VISIBILITY_PRIVATE, sceneChannel!!.lockscreenVisibility)
-        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, liveChannel.lockscreenVisibility)
     }
 
     @Test
     fun notificationIdFor_isDeterministicPositiveAndNeverCollidesWithSummaryId() {
-        val sampleIds = listOf("ACTOR_a_1", "STUDIO_b_2", "LIVE_MODEL_c_s1", "", "TEST_123")
+        val sampleIds = listOf("ACTOR_a_1", "STUDIO_b_2", "", "TEST_123")
         sampleIds.forEach { raw ->
             val id = com.example.data.util.SceneNotificationHelper.notificationIdFor(raw)
             assertTrue("ID must be positive for $raw", id > 0)

@@ -789,7 +789,6 @@ fun SettingsNotificationsSection(
     testStatusMessage: String,
     monitoredActorsCount: Int,
     monitoredStudiosCount: Int,
-    monitoredLiveModelsCount: Int = 0,
     unreadCount: Int,
     isBackgroundSyncScheduled: Boolean = true,
     isCheckingBackground: Boolean = false,
@@ -816,12 +815,8 @@ fun SettingsNotificationsSection(
             fmt.format(java.util.Date(lastSyncAtMs))
         }
     }
-    val monitoringSummary = remember(monitoredActorsCount, monitoredStudiosCount, monitoredLiveModelsCount) {
-        if (monitoredLiveModelsCount > 0) {
-            "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios • $monitoredLiveModelsCount live"
-        } else {
-            "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios"
-        }
+    val monitoringSummary = remember(monitoredActorsCount, monitoredStudiosCount) {
+        "Monitoring $monitoredActorsCount actors • $monitoredStudiosCount studios"
     }
 
     Column(

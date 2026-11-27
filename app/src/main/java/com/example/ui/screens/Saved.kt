@@ -53,6 +53,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.DownloadQualityPickerSheet
+import com.example.ui.components.StreamLinksSheetContent
 import com.example.ui.components.NavIconType
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -1185,7 +1186,49 @@ fun SavedScreen(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
-            }
+            },
+            inlineStreamLinksContent = if (matchedManualLinkId.isNullOrBlank()) {
+                { onClose ->
+                    val currentStreams = remember(targetScene, allLinks) {
+                        viewModel.getEmbeddedStreamsForScene(targetScene)
+                    }
+                    var draftMagnetHD by remember(targetScene.id) { mutableStateOf(currentStreams.magnetHD) }
+                    var draftMagnet4K by remember(targetScene.id) { mutableStateOf(currentStreams.magnet4K) }
+                    var draftUrlHD by remember(targetScene.id) { mutableStateOf(currentStreams.urlHD) }
+                    var draftUrl4K by remember(targetScene.id) { mutableStateOf(currentStreams.url4K) }
+                    var draftMagnetVR by remember(targetScene.id) { mutableStateOf(currentStreams.magnetVR) }
+                    var draftUrlVR by remember(targetScene.id) { mutableStateOf(currentStreams.urlVR) }
+
+                    StreamLinksSheetContent(
+                        magnetHD = draftMagnetHD,
+                        onMagnetHDChange = { draftMagnetHD = it },
+                        magnet4K = draftMagnet4K,
+                        onMagnet4KChange = { draftMagnet4K = it },
+                        urlHD = draftUrlHD,
+                        onUrlHDChange = { draftUrlHD = it },
+                        url4K = draftUrl4K,
+                        onUrl4KChange = { draftUrl4K = it },
+                        magnetVR = draftMagnetVR,
+                        onMagnetVRChange = { draftMagnetVR = it },
+                        urlVR = draftUrlVR,
+                        onUrlVRChange = { draftUrlVR = it },
+                        onCancel = onClose,
+                        onSave = {
+                            val updated = com.example.ui.EmbeddedSceneStreams(
+                                magnetHD = draftMagnetHD.trim(),
+                                magnet4K = draftMagnet4K.trim(),
+                                urlHD = draftUrlHD.trim(),
+                                url4K = draftUrl4K.trim(),
+                                magnetVR = draftMagnetVR.trim(),
+                                urlVR = draftUrlVR.trim()
+                            )
+                            viewModel.saveSceneWithEmbeddedStreams(targetScene, updated)
+                            onClose()
+                            Toast.makeText(context, "Stream links saved", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            } else null
         )
     }
 

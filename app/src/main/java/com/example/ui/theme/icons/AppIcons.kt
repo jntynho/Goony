@@ -31,7 +31,6 @@ enum class AppIconRole {
     HOME,
     ACTOR,
     STUDIO,
-    LIVE,
     SETTINGS,
     BOOKMARK,
     NOTIFICATION,
@@ -122,6 +121,7 @@ enum class AppIconRole {
     CLOUD_UPLOAD,
     CLOUD_DOWNLOAD,
     CLOUD_SYNC,
+    CLOUD_CROSS,
     UPLOAD,
     DOWNLOAD,
     FILE_DOWNLOAD,
@@ -167,11 +167,6 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.Video
                 AppIconStyle.BROKEN -> Iconsax.Broken.Video
                 AppIconStyle.SOLID -> Iconsax.Bold.Video
-            }
-            AppIconRole.LIVE -> when (effectiveStyle) {
-                AppIconStyle.OUTLINE -> Iconsax.Outline.RadarTwo
-                AppIconStyle.BROKEN -> Iconsax.Broken.RadarTwo
-                AppIconStyle.SOLID -> Iconsax.Bold.RadarTwo
             }
             AppIconRole.SETTINGS -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.SettingTwo
@@ -622,6 +617,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.CloudChange
                 AppIconStyle.BROKEN -> Iconsax.Broken.CloudChange
                 AppIconStyle.SOLID -> Iconsax.Bold.CloudChange
+            }
+            AppIconRole.CLOUD_CROSS -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.CloudCross
+                AppIconStyle.BROKEN -> Iconsax.Broken.CloudCross
+                AppIconStyle.SOLID -> Iconsax.Bold.CloudCross
             }
             AppIconRole.UPLOAD -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.ExportCurve

@@ -1,12 +1,20 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -35,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -65,10 +74,37 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import java.util.Locale
 
 private val CachedGreen = Color(0xFF10B981)
-private val UncachedAmber = Color(0xFFF59E0B)
 private val OfflineRed = Color(0xFFEF4444)
+
+private val QUALITY_ROW_HEIGHT = 54.dp
+private val FIXED_QUALITY_BODY_HEIGHT = 109.dp // 2 * 54.dp rows + 1.dp hairline divider
+private val SheetSmoothEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+
+private enum class DownloadSheetMode {
+    PICKER,
+    ALBUM_CLIPS,
+    STREAM_LINKS
+}
+
+private enum class PickerBodyState {
+    LOADING,
+    READY,
+    EMPTY
+}
+
+private data class DeduplicatedQualityEntry(
+    val dedupKey: String,
+    val numericLabel: String,
+    val sortRank: Int,
+    val isCached: Boolean,
+    val option: MainViewModel.DownloadQualityOption
+)
+
+private val EXPLICIT_RES_REGEX = Regex("""(?i)\b(5400|4320|4096|3840|3630|3600|3200|3000|2880|2700|2160|1920|1440|1080|720|540|480|360)\s*p\b""")
+private val EXPLICIT_DIM_HEIGHT_REGEX = Regex("""(?i)\b\d{3,5}\s*x\s*(5400|4320|4096|3840|3630|3600|3200|3000|2880|2700|2160|1920|1440|1080|720|480)\b""")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,49 +122,51 @@ fun DownloadQualityPickerSheet(
     onConfirmAlbumClips: (
         parentOption: MainViewModel.DownloadQualityOption,
         selectedClips: List<MainViewModel.DownloadAlbumClip>
-    ) -> Unit = { _, _ -> }
+    ) -> Unit = { _, _ -> },
+    inlineStreamLinksContent: (@Composable (onClose: () -> Unit) -> Unit)? = null
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedOptionId by remember { mutableStateOf<String?>(null) }
-    var userManuallySelected by remember { mutableStateOf(false) }
-
-    // Active album option when user enters multi-clip album selection mode
+    var sheetMode by remember { mutableStateOf(DownloadSheetMode.PICKER) }
     var activeAlbumOptionId by remember { mutableStateOf<String?>(null) }
     var autoOpenedSingleAlbum by remember { mutableStateOf(false) }
     var selectedClipIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var initializedClipsForAlbumId by remember { mutableStateOf<String?>(null) }
 
+    val readyState = preparationState as? MainViewModel.DownloadPreparationState.Ready
+    val deduplicatedEntries = remember(readyState?.options) {
+        deduplicateQualityOptions(readyState?.options.orEmpty())
+    }
+
     LaunchedEffect(preparationState) {
         if (preparationState is MainViewModel.DownloadPreparationState.Ready) {
             val opts = preparationState.options
-            val currentExists = selectedOptionId != null && opts.any { it.id == selectedOptionId }
-            if (!userManuallySelected || !currentExists) {
-                val recommended = pickRecommendedOption(opts)
-                selectedOptionId = recommended?.id
-            }
-            // If there is only a single source and it resolves to a multi-clip album, open the clip picker directly!
             if (!autoOpenedSingleAlbum && opts.size == 1 && opts.first().isAlbum) {
                 activeAlbumOptionId = opts.first().id
                 autoOpenedSingleAlbum = true
+                sheetMode = DownloadSheetMode.ALBUM_CLIPS
             }
         } else if (preparationState is MainViewModel.DownloadPreparationState.ExtractingSources) {
-            userManuallySelected = false
-            selectedOptionId = null
             activeAlbumOptionId = null
             autoOpenedSingleAlbum = false
             selectedClipIds = emptySet()
             initializedClipsForAlbumId = null
+            if (sheetMode != DownloadSheetMode.STREAM_LINKS) {
+                sheetMode = DownloadSheetMode.PICKER
+            }
         }
     }
 
-    val readyState = preparationState as? MainViewModel.DownloadPreparationState.Ready
     val activeAlbumOption = readyState?.options?.firstOrNull { it.id == activeAlbumOptionId && it.isAlbum }
+    val effectiveMode = when {
+        sheetMode == DownloadSheetMode.STREAM_LINKS && inlineStreamLinksContent != null -> DownloadSheetMode.STREAM_LINKS
+        sheetMode == DownloadSheetMode.ALBUM_CLIPS && activeAlbumOption != null && readyState != null -> DownloadSheetMode.ALBUM_CLIPS
+        else -> DownloadSheetMode.PICKER
+    }
 
-    // Pre-select all downloadable clips (not already completed/queued) when opening an album
     LaunchedEffect(activeAlbumOption?.id, activeAlbumOption?.albumClips?.size) {
         val album = activeAlbumOption ?: return@LaunchedEffect
         if (initializedClipsForAlbumId != album.id) {
@@ -142,6 +180,16 @@ fun DownloadQualityPickerSheet(
         }
     }
 
+    val pickerBodyState = when (preparationState) {
+        is MainViewModel.DownloadPreparationState.Idle,
+        is MainViewModel.DownloadPreparationState.ExtractingSources -> PickerBodyState.LOADING
+        is MainViewModel.DownloadPreparationState.Error -> PickerBodyState.EMPTY
+        is MainViewModel.DownloadPreparationState.Ready -> {
+            if (deduplicatedEntries.isEmpty()) PickerBodyState.EMPTY else PickerBodyState.READY
+        }
+    }
+    val hasExpiredPlanWarning = !readyState?.accountWarning.isNullOrBlank()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -150,465 +198,271 @@ fun DownloadQualityPickerSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.testTag("download_quality_picker_sheet")
     ) {
-        AnimatedContent(
-            targetState = activeAlbumOption != null,
-            transitionSpec = {
-                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-            },
-            label = "download_sheet_mode_transition"
-        ) { isAlbumMode ->
-            if (isAlbumMode && activeAlbumOption != null && readyState != null) {
-                AlbumClipPickerContent(
-                    albumOption = activeAlbumOption,
-                    canNavigateBack = readyState.options.size > 1,
-                    selectedClipIds = selectedClipIds,
-                    accent = accent,
-                    onBack = {
-                        activeAlbumOptionId = null
-                    },
-                    onToggleClip = { clipId ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedClipIds = if (clipId in selectedClipIds) {
-                            selectedClipIds - clipId
-                        } else {
-                            selectedClipIds + clipId
-                        }
-                    },
-                    onToggleSelectAll = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val allIds = activeAlbumOption.albumClips.map { it.clipId }
-                        val allSelected = allIds.isNotEmpty() && allIds.all { it in selectedClipIds }
-                        selectedClipIds = if (allSelected) emptySet() else allIds.toCollection(LinkedHashSet())
-                    },
-                    onConfirmQueue = {
-                        val chosen = activeAlbumOption.albumClips.filter { it.clipId in selectedClipIds }
-                        if (chosen.isNotEmpty()) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onConfirmAlbumClips(activeAlbumOption, chosen)
-                        }
-                    }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                 )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 24.dp)
-                        .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing)),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Header
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(accent.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.DOWNLOAD, isActive = true),
-                                    contentDescription = "Download Source",
-                                    tint = accent,
-                                    modifier = Modifier.size(18.dp)
+        ) {
+            AnimatedContent(
+                targetState = effectiveMode,
+                transitionSpec = {
+                    if (targetState == DownloadSheetMode.STREAM_LINKS) {
+                        (
+                            fadeIn(tween(240, delayMillis = 40, easing = SheetSmoothEaseOut)) +
+                                slideInVertically(tween(260, easing = SheetSmoothEaseOut)) { it / 10 }
+                            ) togetherWith fadeOut(tween(150, easing = FastOutSlowInEasing))
+                    } else {
+                        fadeIn(tween(210, easing = SheetSmoothEaseOut)) togetherWith
+                            fadeOut(tween(140, easing = FastOutSlowInEasing))
+                    }.using(
+                        SizeTransform(
+                            clip = true,
+                            sizeAnimationSpec = { _, _ ->
+                                spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Select Download Source",
-                                    color = palette.textPrimary,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (sceneTitle.isNotBlank()) {
-                                    Text(
-                                        text = sceneTitle,
-                                        color = palette.textSecondary,
-                                        fontSize = 12.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = "Download links are extracted fresh only when each item reaches the front of your sequential queue.",
-                            color = palette.textSecondary.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                            lineHeight = 16.5.sp,
-                            modifier = Modifier.padding(top = 4.dp)
                         )
+                    )
+                },
+                label = "download_sheet_mode_transition"
+            ) { mode ->
+                when (mode) {
+                    DownloadSheetMode.STREAM_LINKS -> {
+                        inlineStreamLinksContent?.invoke(onDismiss)
                     }
 
-                    when (preparationState) {
-                        is MainViewModel.DownloadPreparationState.Idle,
-                        is MainViewModel.DownloadPreparationState.ExtractingSources -> {
-                            val statusText = (preparationState as? MainViewModel.DownloadPreparationState.ExtractingSources)
-                                ?.statusText ?: "Inspecting stream sources & magnets..."
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.cardBg)
-                                    .border(1.dp, palette.border, RoundedCornerShape(18.dp))
-                                    .padding(vertical = 28.dp, horizontal = 20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(34.dp),
-                                    color = accent,
-                                    trackColor = palette.border,
-                                    strokeWidth = 3.dp
-                                )
-                                Text(
-                                    text = statusText,
-                                    color = palette.textPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Checking attached hosters and available qualities...",
-                                    color = palette.textSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-
-                        is MainViewModel.DownloadPreparationState.Error -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.cardBg)
-                                    .border(1.dp, palette.border, RoundedCornerShape(18.dp))
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.WARNING),
-                                    contentDescription = "No Sources Found",
-                                    tint = UncachedAmber,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Text(
-                                    text = "No Sources Extracted",
-                                    color = palette.textPrimary,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = preparationState.message,
-                                    color = palette.textSecondary,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.5.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = onRetry,
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, palette.border),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .testTag("download_quality_retry_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.REFRESH),
-                                            contentDescription = "Retry",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Retry", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    }
-                                    Button(
-                                        onClick = onOpenStreamLinks,
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = accent,
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .testTag("download_quality_add_link_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.ADD),
-                                            contentDescription = "Add Stream Links",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Add Links", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    }
-                                }
-                            }
-                        }
-
-                        is MainViewModel.DownloadPreparationState.Ready -> {
-                            val options = preparationState.options
-                            val activeSelection = options.firstOrNull { it.id == selectedOptionId } ?: options.firstOrNull()
-                            val isStillProbing = preparationState.isCheckingCache || preparationState.isCheckingHosters
-
-                            // Live status summary strip
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.cardBg.copy(alpha = 0.7f))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (isStillProbing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        color = accent,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Text(
-                                        text = when {
-                                            preparationState.isCheckingHosters && preparationState.isCheckingCache ->
-                                                "Inspecting stream hosters & Debrid cache..."
-                                            preparationState.isCheckingHosters ->
-                                                "Running lightweight hoster source check..."
-                                            else ->
-                                                "Checking Debrid instant cache availability..."
-                                        },
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                } else if (!preparationState.hasDebridConfigured && options.all { it.isMagnet }) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.INFO),
-                                        contentDescription = "Debrid Key Info",
-                                        tint = UncachedAmber,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Configure TorBox or Real-Debrid in Settings to check cache & download magnets.",
-                                        color = palette.textSecondary,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.sp
-                                    )
-                                } else {
-                                    val cachedCount = options.count { it.cacheStatus == MainViewModel.DownloadCacheStatus.CACHED }
-                                    val readyHosters = options.count {
-                                        it.cacheStatus == MainViewModel.DownloadCacheStatus.HOSTER_READY ||
-                                            it.cacheStatus == MainViewModel.DownloadCacheStatus.HOSTER_ALBUM ||
-                                            it.cacheStatus == MainViewModel.DownloadCacheStatus.DIRECT
-                                    }
-                                    val hasGoodSource = cachedCount > 0 || readyHosters > 0
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.VERIFIED, isActive = hasGoodSource),
-                                        contentDescription = "Ready",
-                                        tint = if (hasGoodSource) CachedGreen else UncachedAmber,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = when {
-                                            readyHosters > 0 && cachedCount > 0 ->
-                                                "$readyHosters hoster source(s) & $cachedCount cached Debrid option(s)"
-                                            readyHosters > 0 ->
-                                                "$readyHosters stream source(s) verified • Fresh link extracted on turn"
-                                            cachedCount > 0 ->
-                                                "${options.size} option(s) found • $cachedCount cached on Debrid"
-                                            else ->
-                                                "${options.size} option(s) found • Ready to queue sequentially"
-                                        },
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-
-                            // Debrid Account / Permission Warning Banner
-                            if (!preparationState.accountWarning.isNullOrBlank()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(OfflineRed.copy(alpha = 0.12f))
-                                        .border(1.dp, OfflineRed.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.WARNING),
-                                            contentDescription = "Debrid Account Warning",
-                                            tint = OfflineRed,
-                                            modifier = Modifier
-                                                .padding(top = 1.dp)
-                                                .size(16.dp)
-                                        )
-                                        Text(
-                                            text = preparationState.accountWarning,
-                                            color = palette.textPrimary,
-                                            fontSize = 12.sp,
-                                            lineHeight = 16.5.sp,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = onOpenSettings,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, OfflineRed.copy(alpha = 0.45f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OfflineRed),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 40.dp)
-                                            .testTag("download_quality_open_settings_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.SETTINGS),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Open Debrid Settings", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                                    }
-                                }
-                            }
-
-                            // Source / Quality Option Cards
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                options.forEach { option ->
-                                    val isSelected = activeSelection?.id == option.id
-                                    DownloadQualityOptionCard(
-                                        option = option,
-                                        isSelected = isSelected,
-                                        accent = accent,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            userManuallySelected = true
-                                            selectedOptionId = option.id
-                                            if (option.isAlbum) {
-                                                activeAlbumOptionId = option.id
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-
-                            // Contextual Info Note
-                            if (activeSelection?.cacheStatus == MainViewModel.DownloadCacheStatus.UNCACHED) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(UncachedAmber.copy(alpha = 0.11f))
-                                        .border(1.dp, UncachedAmber.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.INFO),
-                                        contentDescription = "Uncached Notice",
-                                        tint = UncachedAmber,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Uncached on Debrid: when its turn arrives, Debrid will download it to the cloud first and then transfer it automatically.",
-                                        color = palette.textPrimary.copy(alpha = 0.9f),
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                            } else if (activeSelection?.cacheStatus == MainViewModel.DownloadCacheStatus.HOSTER_OFFLINE) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(OfflineRed.copy(alpha = 0.10f))
-                                        .border(1.dp, OfflineRed.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.WARNING),
-                                        contentDescription = "Source Offline Notice",
-                                        tint = OfflineRed,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Lightweight probe could not verify this link right now. You can still queue it to retry extraction when its turn arrives.",
-                                        color = palette.textPrimary.copy(alpha = 0.9f),
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            // Primary CTA Button
-                            Button(
-                                onClick = {
-                                    if (activeSelection != null) {
-                                        if (activeSelection.isAlbum) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            activeAlbumOptionId = activeSelection.id
-                                        } else {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onConfirmDownload(activeSelection, options)
-                                        }
+                    DownloadSheetMode.ALBUM_CLIPS -> {
+                        if (activeAlbumOption != null && readyState != null) {
+                            AlbumClipPickerContent(
+                                albumOption = activeAlbumOption,
+                                canNavigateBack = readyState.options.size > 1,
+                                selectedClipIds = selectedClipIds,
+                                accent = accent,
+                                onBack = {
+                                    activeAlbumOptionId = null
+                                    sheetMode = DownloadSheetMode.PICKER
+                                },
+                                onToggleClip = { clipId ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedClipIds = if (clipId in selectedClipIds) {
+                                        selectedClipIds - clipId
+                                    } else {
+                                        selectedClipIds + clipId
                                     }
                                 },
-                                enabled = activeSelection != null,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accent,
-                                    contentColor = Color.White,
-                                    disabledContainerColor = palette.border,
-                                    disabledContentColor = palette.textSecondary
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 52.dp)
-                                    .testTag("download_quality_confirm_button")
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(
-                                        if (activeSelection?.isAlbum == true) AppIconRole.VIDEO_LIBRARY else AppIconRole.DOWNLOAD,
-                                        isActive = true
-                                    ),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                onToggleSelectAll = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val allIds = activeAlbumOption.albumClips.map { it.clipId }
+                                    val allSelected = allIds.isNotEmpty() && allIds.all { it in selectedClipIds }
+                                    selectedClipIds = if (allSelected) emptySet() else allIds.toCollection(LinkedHashSet())
+                                },
+                                onConfirmQueue = {
+                                    val chosen = activeAlbumOption.albumClips.filter { it.clipId in selectedClipIds }
+                                    if (chosen.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onConfirmAlbumClips(activeAlbumOption, chosen)
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    DownloadSheetMode.PICKER -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 22.dp)
+                        ) {
+                            // Minimal header: Scene Title only
+                            if (sceneTitle.isNotBlank()) {
                                 Text(
-                                    text = when {
-                                        activeSelection == null -> "Start Download"
-                                        activeSelection.isAlbum -> "Choose Clips (${activeSelection.albumClips.size} Videos)"
-                                        !activeSelection.isMagnet && !activeSelection.hosterName.isNullOrBlank() ->
-                                            "Download via ${activeSelection.hosterName}"
-                                        else -> "Download ${activeSelection.qualityKey}"
-                                    },
+                                    text = sceneTitle,
+                                    color = palette.textPrimary,
+                                    fontSize = 16.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
+                                    lineHeight = 22.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("download_sheet_scene_title")
                                 )
+                            }
+
+                            // Plain, unboxed Debrid subscription expiry notice (no background layer)
+                            AnimatedVisibility(
+                                visible = hasExpiredPlanWarning,
+                                enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)) + expandVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ),
+                                exit = fadeOut(tween(140)) + shrinkVertically()
+                            ) {
+                                Text(
+                                    text = "Your plan is expired !",
+                                    color = OfflineRed.copy(alpha = 0.92f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .testTag("download_debrid_expired_text")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Stable fixed-height body for Loading & 1-2 Qualities; smooth shrink for Add Links
+                            AnimatedContent(
+                                targetState = pickerBodyState,
+                                transitionSpec = {
+                                    fadeIn(tween(220, easing = SheetSmoothEaseOut)) togetherWith
+                                        fadeOut(tween(150, easing = FastOutSlowInEasing)) using SizeTransform(
+                                        clip = true,
+                                        sizeAnimationSpec = { _, _ ->
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        }
+                                    )
+                                },
+                                label = "download_picker_body_transition"
+                            ) { bodyState ->
+                                when (bodyState) {
+                                    PickerBodyState.LOADING -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(FIXED_QUALITY_BODY_HEIGHT),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(24.dp),
+                                                color = palette.textSecondary.copy(alpha = 0.72f),
+                                                trackColor = palette.border.copy(alpha = 0.30f),
+                                                strokeWidth = 2.2.dp
+                                            )
+                                        }
+                                    }
+
+                                    PickerBodyState.EMPTY -> {
+                                        Button(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (inlineStreamLinksContent != null) {
+                                                    sheetMode = DownloadSheetMode.STREAM_LINKS
+                                                } else {
+                                                    onOpenStreamLinks()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = accent,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("download_quality_add_link_button")
+                                        ) {
+                                            Text(
+                                                text = "Add Links",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.5.sp
+                                            )
+                                        }
+                                    }
+
+                                    PickerBodyState.READY -> {
+                                        val allRawOptions = readyState?.options.orEmpty()
+                                        if (deduplicatedEntries.size <= 2) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(FIXED_QUALITY_BODY_HEIGHT)
+                                            ) {
+                                                val firstEntry = deduplicatedEntries[0]
+                                                MinimalQualityOptionRow(
+                                                    entry = firstEntry,
+                                                    onClick = {
+                                                        if (firstEntry.option.isAlbum) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            activeAlbumOptionId = firstEntry.option.id
+                                                            sheetMode = DownloadSheetMode.ALBUM_CLIPS
+                                                        } else {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            onConfirmDownload(firstEntry.option, allRawOptions)
+                                                        }
+                                                    }
+                                                )
+
+                                                HorizontalDivider(
+                                                    color = palette.border.copy(alpha = 0.35f),
+                                                    thickness = 1.dp
+                                                )
+
+                                                if (deduplicatedEntries.size == 2) {
+                                                    val secondEntry = deduplicatedEntries[1]
+                                                    MinimalQualityOptionRow(
+                                                        entry = secondEntry,
+                                                        onClick = {
+                                                            if (secondEntry.option.isAlbum) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                activeAlbumOptionId = secondEntry.option.id
+                                                                sheetMode = DownloadSheetMode.ALBUM_CLIPS
+                                                            } else {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                onConfirmDownload(secondEntry.option, allRawOptions)
+                                                            }
+                                                        }
+                                                    )
+                                                } else {
+                                                    NoOtherQualityFoundRow()
+                                                }
+                                            }
+                                        } else {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = FIXED_QUALITY_BODY_HEIGHT, max = 270.dp)
+                                                    .verticalScroll(rememberScrollState())
+                                            ) {
+                                                deduplicatedEntries.forEachIndexed { index, entry ->
+                                                    if (index > 0) {
+                                                        HorizontalDivider(
+                                                            color = palette.border.copy(alpha = 0.35f),
+                                                            thickness = 1.dp
+                                                        )
+                                                    }
+                                                    MinimalQualityOptionRow(
+                                                        entry = entry,
+                                                        onClick = {
+                                                            if (entry.option.isAlbum) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                activeAlbumOptionId = entry.option.id
+                                                                sheetMode = DownloadSheetMode.ALBUM_CLIPS
+                                                            } else {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                onConfirmDownload(entry.option, allRawOptions)
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -616,6 +470,334 @@ fun DownloadQualityPickerSheet(
             }
         }
     }
+}
+
+@Composable
+private fun MinimalQualityOptionRow(
+    entry: DeduplicatedQualityEntry,
+    onClick: () -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(QUALITY_ROW_HEIGHT)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp)
+            .testTag("download_quality_option_${entry.dedupKey}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = entry.numericLabel,
+            color = palette.textPrimary,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        AnimatedVisibility(
+            visible = entry.isCached,
+            enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)),
+            exit = fadeOut(tween(140))
+        ) {
+            Text(
+                text = "Cached",
+                color = CachedGreen,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoOtherQualityFoundRow() {
+    val palette = LocalVaultPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(QUALITY_ROW_HEIGHT)
+            .padding(horizontal = 4.dp)
+            .testTag("download_quality_no_other_found"),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            text = "No other quality found",
+            color = palette.textSecondary.copy(alpha = 0.62f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Shared Stream Links editor content used both inside the standalone Stream Links sheet
+ * and smoothly expanded in-place inside DownloadQualityPickerSheet when tapping "Add Links".
+ */
+@Composable
+fun StreamLinksSheetContent(
+    magnetHD: String,
+    onMagnetHDChange: (String) -> Unit,
+    magnet4K: String,
+    onMagnet4KChange: (String) -> Unit,
+    urlHD: String,
+    onUrlHDChange: (String) -> Unit,
+    url4K: String,
+    onUrl4KChange: (String) -> Unit,
+    magnetVR: String,
+    onMagnetVRChange: (String) -> Unit,
+    urlVR: String,
+    onUrlVRChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Stream Links",
+            color = palette.textPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "Embed custom magnet or stream URLs when no automatic magnet is found.",
+            color = palette.textSecondary,
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SceneInputField(
+                value = magnetHD,
+                onValueChange = onMagnetHDChange,
+                placeholder = "HD Magnet",
+                trailingIcon = {
+                    PasteTrailingIcon(onPaste = onMagnetHDChange)
+                },
+                modifier = Modifier.weight(1f),
+                testTag = "scene_details_hd_magnet_input"
+            )
+            SceneInputField(
+                value = magnet4K,
+                onValueChange = onMagnet4KChange,
+                placeholder = "4K Magnet",
+                trailingIcon = {
+                    PasteTrailingIcon(onPaste = onMagnet4KChange)
+                },
+                modifier = Modifier.weight(1f),
+                testTag = "scene_details_4k_magnet_input"
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SceneInputField(
+                value = urlHD,
+                onValueChange = onUrlHDChange,
+                placeholder = "HD URL",
+                trailingIcon = {
+                    PasteTrailingIcon(onPaste = onUrlHDChange)
+                },
+                modifier = Modifier.weight(1f),
+                testTag = "scene_details_hd_url_input"
+            )
+            SceneInputField(
+                value = url4K,
+                onValueChange = onUrl4KChange,
+                placeholder = "4K URL",
+                trailingIcon = {
+                    PasteTrailingIcon(onPaste = onUrl4KChange)
+                },
+                modifier = Modifier.weight(1f),
+                testTag = "scene_details_4k_url_input"
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SceneInputField(
+                value = magnetVR,
+                onValueChange = onMagnetVRChange,
+                placeholder = "VR Magnet",
+                trailingIcon = {
+                    PasteTrailingIcon(onPaste = onMagnetVRChange)
+                },
+                modifier = Modifier.weight(1f),
+                testTag = "scene_details_vr_magnet_input"
+            )
+            SceneInputField(
+                value = urlVR,
+                onValueChange = onUrlVRChange,
+                placeholder = "VR URL",
+                trailingIcon = {
+                    PasteTrailingIcon(onPaste = onUrlVRChange)
+                },
+                modifier = Modifier.weight(1f),
+                testTag = "scene_details_vr_url_input"
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onCancel,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, palette.border),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .testTag("scene_details_stream_sheet_cancel")
+            ) {
+                Text("Cancel", fontWeight = FontWeight.SemiBold)
+            }
+
+            Button(
+                onClick = onSave,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .testTag("scene_details_stream_sheet_save")
+            ) {
+                Text("Save Links", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private fun resolveNumericQualityLabel(option: MainViewModel.DownloadQualityOption): Pair<String, Int> {
+    if (option.isAlbum) {
+        return "${option.albumClips.size} Videos" to 900
+    }
+
+    val key = option.qualityKey.trim()
+    val combinedText = listOfNotNull(
+        key,
+        option.displayTitle,
+        option.filenameHint,
+        option.durableUri
+    ).joinToString(" ")
+
+    val isVr = key.equals("VR", ignoreCase = true) ||
+        combinedText.contains("vr180", ignoreCase = true) ||
+        combinedText.contains("vr360", ignoreCase = true)
+
+    val explicitRes = EXPLICIT_RES_REGEX.find(combinedText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        ?: EXPLICIT_DIM_HEIGHT_REGEX.find(combinedText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    if (isVr) {
+        val label = if (explicitRes != null && explicitRes >= 1080) "${explicitRes}p VR" else "VR"
+        return label to 700
+    }
+
+    if (explicitRes != null) {
+        val rank = when (explicitRes) {
+            1080 -> 10
+            2160 -> 20
+            1440 -> 30
+            720 -> 40
+            540 -> 50
+            480 -> 60
+            360 -> 70
+            else -> 100 - (explicitRes / 100)
+        }
+        return "${explicitRes}p" to rank
+    }
+
+    return when {
+        key.equals("4K", ignoreCase = true) ||
+            key.equals("UHD", ignoreCase = true) ||
+            option.displayTitle.contains("4K", ignoreCase = true) ||
+            option.displayTitle.contains("2160", ignoreCase = true) -> "2160p" to 20
+
+        key.equals("2K", ignoreCase = true) ||
+            key.equals("QHD", ignoreCase = true) -> "1440p" to 30
+
+        key.equals("HD", ignoreCase = true) ||
+            key.equals("FHD", ignoreCase = true) ||
+            option.displayTitle.contains("1080", ignoreCase = true) ||
+            option.displayTitle.contains("HD", ignoreCase = true) -> "1080p" to 10
+
+        key.equals("SD", ignoreCase = true) -> "480p" to 60
+
+        else -> "1080p" to 10
+    }
+}
+
+private fun optionPriorityScore(option: MainViewModel.DownloadQualityOption): Int {
+    return when (option.cacheStatus) {
+        MainViewModel.DownloadCacheStatus.CACHED -> 100
+        MainViewModel.DownloadCacheStatus.HOSTER_READY -> 90
+        MainViewModel.DownloadCacheStatus.HOSTER_ALBUM -> 85
+        MainViewModel.DownloadCacheStatus.DIRECT -> 80
+        MainViewModel.DownloadCacheStatus.CHECKING -> 70
+        MainViewModel.DownloadCacheStatus.UNCACHED -> 60
+        MainViewModel.DownloadCacheStatus.UNKNOWN -> 50
+        MainViewModel.DownloadCacheStatus.HOSTER_OFFLINE -> 10
+    }
+}
+
+private fun deduplicateQualityOptions(
+    options: List<MainViewModel.DownloadQualityOption>
+): List<DeduplicatedQualityEntry> {
+    if (options.isEmpty()) return emptyList()
+
+    val bestByKey = LinkedHashMap<String, DeduplicatedQualityEntry>()
+    options.forEach { option ->
+        val (numericLabel, sortRank) = resolveNumericQualityLabel(option)
+        val dedupKey = if (option.isAlbum) {
+            "album_${option.id}"
+        } else {
+            numericLabel.lowercase(Locale.US).replace(" ", "_")
+        }
+        val candidate = DeduplicatedQualityEntry(
+            dedupKey = dedupKey,
+            numericLabel = numericLabel,
+            sortRank = sortRank,
+            isCached = option.cacheStatus == MainViewModel.DownloadCacheStatus.CACHED,
+            option = option
+        )
+        val existing = bestByKey[dedupKey]
+        if (existing == null || optionPriorityScore(candidate.option) > optionPriorityScore(existing.option)) {
+            bestByKey[dedupKey] = candidate
+        }
+    }
+
+    return bestByKey.values.sortedWith(
+        compareBy<DeduplicatedQualityEntry> { it.sortRank }.thenBy { it.numericLabel }
+    )
 }
 
 @Composable
@@ -643,12 +825,10 @@ private fun AlbumClipPickerContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -668,37 +848,9 @@ private fun AlbumClipPickerContent(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.VIDEO_LIBRARY, isActive = true),
-                        contentDescription = "Album Clips",
-                        tint = accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HosterBadgePill(hosterName = hosterName, accent = accent)
-                    Text(
-                        text = "${clips.size} videos",
-                        color = palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = albumOption.albumTitle?.takeIf { it.isNotBlank() } ?: albumOption.displayTitle,
                     color = palette.textPrimary,
@@ -707,18 +859,15 @@ private fun AlbumClipPickerContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = "$hosterName • ${clips.size} videos",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
 
-        // Info note explaining sequential just-in-time extraction
-        Text(
-            text = "Selected clips download strictly one by one. Fresh links are extracted only when each clip reaches the front of the queue.",
-            color = palette.textSecondary.copy(alpha = 0.85f),
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp
-        )
-
-        // Selection summary & Select All toggle bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -738,7 +887,7 @@ private fun AlbumClipPickerContent(
                 )
                 if (selectedTotalBytes > 0L) {
                     Text(
-                        text = "Est. total: ${DownloadStorage.formatBytes(selectedTotalBytes)}",
+                        text = DownloadStorage.formatBytes(selectedTotalBytes),
                         color = palette.textSecondary,
                         fontSize = 11.sp
                     )
@@ -776,7 +925,6 @@ private fun AlbumClipPickerContent(
             }
         }
 
-        // Scrollable Clip Checklist
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -795,7 +943,6 @@ private fun AlbumClipPickerContent(
             }
         }
 
-        // Confirm Sequential Queue CTA
         Button(
             onClick = onConfirmQueue,
             enabled = selectedClips.isNotEmpty(),
@@ -808,20 +955,14 @@ private fun AlbumClipPickerContent(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 52.dp)
+                .defaultMinSize(minHeight = 50.dp)
                 .testTag("album_picker_confirm_button")
         ) {
-            Icon(
-                imageVector = appIcon(AppIconRole.DOWNLOAD, isActive = true),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = when (selectedClips.size) {
-                    0 -> "Select Clips to Download"
-                    1 -> "Queue 1 Clip"
-                    else -> "Queue ${selectedClips.size} Clips Sequentially"
+                    0 -> "Select Clips"
+                    1 -> "Download 1 Clip"
+                    else -> "Download ${selectedClips.size} Clips"
                 },
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp
@@ -862,7 +1003,6 @@ private fun AlbumClipRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Checkbox
         if (isChecked) {
             Icon(
                 imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
@@ -883,7 +1023,6 @@ private fun AlbumClipRow(
             )
         }
 
-        // Index badge
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
@@ -899,7 +1038,6 @@ private fun AlbumClipRow(
             )
         }
 
-        // Clip title + size + existing status
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -942,400 +1080,4 @@ private fun AlbumClipRow(
             }
         }
     }
-}
-
-@Composable
-private fun DownloadQualityOptionCard(
-    option: MainViewModel.DownloadQualityOption,
-    isSelected: Boolean,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    val palette = LocalVaultPalette.current
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) accent else palette.border,
-        animationSpec = tween(160),
-        label = "qualityCardBorder"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (isSelected) accent.copy(alpha = 0.11f) else palette.cardBg,
-        animationSpec = tween(160),
-        label = "qualityCardBg"
-    )
-
-    val qualityIconRole = when {
-        option.isAlbum -> AppIconRole.VIDEO_LIBRARY
-        option.qualityKey.equals("4K", ignoreCase = true) || option.qualityKey.equals("2160P", ignoreCase = true) ->
-            AppIconRole.QUALITY_4K
-        option.qualityKey.equals("VR", ignoreCase = true) -> AppIconRole.VR
-        option.isMagnet -> AppIconRole.MAGNET
-        else -> AppIconRole.QUALITY_HD
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
-            .border(width = if (isSelected) 1.6.dp else 1.dp, color = borderColor, shape = RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = 68.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag("download_quality_option_${option.qualityKey.lowercase()}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Icon Badge
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isSelected) accent.copy(alpha = 0.18f) else palette.bg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = appIcon(qualityIconRole, isActive = isSelected),
-                contentDescription = option.displayTitle,
-                tint = if (isSelected) accent else palette.textPrimary,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-
-        // Title + Hoster Badge + Status Pill + Filename/Size
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Text(
-                    text = option.displayTitle,
-                    color = palette.textPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (!option.isMagnet && !option.hosterName.isNullOrBlank()) {
-                    HosterBadgePill(hosterName = option.hosterName, accent = accent)
-                }
-                option.estimatedSizeBytes?.takeIf { it > 0L }?.let { bytes ->
-                    Text(
-                        text = DownloadStorage.formatBytes(bytes),
-                        color = palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (!option.filenameHint.isNullOrBlank() &&
-                !option.filenameHint.equals(option.displayTitle, ignoreCase = true)
-            ) {
-                Text(
-                    text = option.filenameHint,
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CacheStatusPill(
-                    status = option.cacheStatus,
-                    providerName = option.cachedProviderName,
-                    albumCount = option.albumClips.size,
-                    accent = accent
-                )
-                Text(
-                    text = option.sourceLabel,
-                    color = palette.textSecondary,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Trailing indicator: Chevron for multi-clip albums, Radio check for single items
-        if (option.isAlbum) {
-            Icon(
-                imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
-                contentDescription = "Open Album Clips",
-                tint = if (isSelected) accent else palette.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-        } else if (isSelected) {
-            Icon(
-                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                contentDescription = "Selected",
-                tint = accent,
-                modifier = Modifier.size(22.dp)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .border(
-                        width = 1.6.dp,
-                        color = palette.textSecondary.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(6.dp)
-                    )
-            )
-        }
-    }
-}
-
-@Composable
-private fun HosterBadgePill(
-    hosterName: String,
-    accent: Color
-) {
-    val badgeColor = when (hosterName.lowercase()) {
-        "pixeldrain" -> Color(0xFF38BDF8)
-        "bunkr" -> Color(0xFFA855F7)
-        "gofile" -> Color(0xFF22C55E)
-        "filester" -> Color(0xFFFB923C)
-        "cyberfile" -> Color(0xFF06B6D4)
-        "pornhub" -> Color(0xFFF59E0B)
-        "xhamster" -> Color(0xFFF43F5E)
-        else -> accent
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(badgeColor.copy(alpha = 0.16f))
-            .border(0.8.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = hosterName,
-            color = badgeColor,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun CacheStatusPill(
-    status: MainViewModel.DownloadCacheStatus,
-    providerName: String?,
-    albumCount: Int,
-    accent: Color
-) {
-    val palette = LocalVaultPalette.current
-    when (status) {
-        MainViewModel.DownloadCacheStatus.CHECKING -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.bg)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    color = accent,
-                    strokeWidth = 1.6.dp
-                )
-                Text(
-                    text = "Checking...",
-                    color = palette.textSecondary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.CACHED -> {
-            val label = if (!providerName.isNullOrBlank()) "Cached • $providerName" else "Cached"
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CachedGreen.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(CachedGreen)
-                )
-                Text(
-                    text = label,
-                    color = CachedGreen,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.UNCACHED -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(UncachedAmber.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(UncachedAmber)
-                )
-                Text(
-                    text = "Uncached • Cloud",
-                    color = UncachedAmber,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.HOSTER_READY -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CachedGreen.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(CachedGreen)
-                )
-                Text(
-                    text = "Ready • On Turn",
-                    color = CachedGreen,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.HOSTER_ALBUM -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-                Text(
-                    text = "Album • $albumCount Videos",
-                    color = accent,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.HOSTER_OFFLINE -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(OfflineRed.copy(alpha = 0.14f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(OfflineRed)
-                )
-                Text(
-                    text = "Unavailable",
-                    color = OfflineRed,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.DIRECT -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.15f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "Direct",
-                    color = accent,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        MainViewModel.DownloadCacheStatus.UNKNOWN -> {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.bg)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Debrid Magnet",
-                    color = palette.textSecondary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-    }
-}
-
-private fun pickRecommendedOption(
-    options: List<MainViewModel.DownloadQualityOption>
-): MainViewModel.DownloadQualityOption? {
-    if (options.isEmpty()) return null
-    return options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.HOSTER_READY && it.qualityKey == "1080p"
-    } ?: options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.HOSTER_READY
-    } ?: options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.HOSTER_ALBUM
-    } ?: options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.CACHED && it.qualityKey == "1080p"
-    } ?: options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.CACHED && it.qualityKey == "4K"
-    } ?: options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.CACHED
-    } ?: options.firstOrNull {
-        it.cacheStatus == MainViewModel.DownloadCacheStatus.DIRECT
-    } ?: options.firstOrNull {
-        it.qualityKey == "1080p"
-    } ?: options.first()
 }

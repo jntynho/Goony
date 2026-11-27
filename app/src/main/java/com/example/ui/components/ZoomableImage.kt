@@ -22,6 +22,9 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ fun ZoomableImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     thumbnailModel: Any? = null,
+    useSimpleWhiteSpinner: Boolean = false,
     resetKey: Any? = null,
     onZoomChanged: ((Boolean) -> Unit)? = null,
     onTap: (() -> Unit)? = null,
@@ -459,11 +463,23 @@ fun ZoomableImage(
         }
 
         if (!isImageLoaded && !isImageError) {
-            AppLottieLoadingAnimation(
-                modifier = Modifier
-                    .size(56.dp)
-                    .align(Alignment.Center)
-            )
+            if (useSimpleWhiteSpinner) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.16f),
+                    strokeWidth = 2.5.dp,
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .align(Alignment.Center)
+                )
+            } else {
+                AppLottieLoadingAnimation(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .align(Alignment.Center)
+                )
+            }
         }
     }
 }

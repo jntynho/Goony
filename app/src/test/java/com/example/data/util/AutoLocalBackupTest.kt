@@ -130,7 +130,6 @@ class AutoLocalBackupTest {
             ),
             bookmarkedIds = setOf("user-scene-${sceneTitle.hashCode()}"),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             compress = true
         )
     }
@@ -276,7 +275,6 @@ class AutoLocalBackupTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             compress = true
         )
 

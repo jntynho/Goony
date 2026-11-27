@@ -16,9 +16,6 @@ import com.example.data.repository.GoonyRepository
 import com.example.data.util.PendingSystemNotification
 import com.example.data.util.SceneNotificationHelper
 import com.example.data.util.SceneReleasePolicy
-import com.example.network.ChaturbateGenderFilter
-import com.example.network.ChaturbateRoomItem
-import com.example.network.ChaturbateScraper
 import com.example.network.StashDbApiService
 import com.example.network.StashScene
 import com.example.ui.screens.cleanPerformerName
@@ -42,7 +39,6 @@ data class FullNotificationSyncResult(
     val newNotificationsCount: Int,
     val actorCatalogUpdates: Map<String, List<StashScene>>,
     val studioCatalogUpdates: Map<String, List<StashScene>>,
-    val updatedLiveModels: List<ChaturbateRoomItem>?,
     val timestampMs: Long,
     val success: Boolean
 )
@@ -54,18 +50,13 @@ data class FullNotificationSyncResult(
  */
 object NotificationSyncEngine {
     private const val TAG = "NotificationSyncEngine"
-    private const val SAVED_MODELS_PREFS = "chaturbate_saved_models_prefs"
-    private const val KEY_SAVED_MODELS_JSON = "saved_models_json"
-    private const val LIVE_NOTIF_PREFS = "cb_live_notif_prefs"
     private const val MIN_SYNC_COOLDOWN_MS = 20_000L
     internal const val MAX_STORED_NOTIFICATIONS = 250
 
     private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val WHITESPACE_REGEX = Regex("\\s+")
-    private val SAFE_FILENAME_REGEX = Regex("[^a-zA-Z0-9_-]")
 
     private val fullSyncMutex = Mutex()
-    private val liveModelCheckMutex = Mutex()
     private val sourceMutexes = ConcurrentHashMap<String, Mutex>()
 
     private fun sourceMutexFor(sourceKey: String): Mutex =
@@ -139,223 +130,17 @@ object NotificationSyncEngine {
         return false
     }
 
-    private fun liveModelNotifPrefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(LIVE_NOTIF_PREFS, Context.MODE_PRIVATE)
-
-    fun seedLiveNotificationBaselineIfMissing(context: Context, models: List<ChaturbateRoomItem>) {
-        if (models.isEmpty()) return
-        val prefs = liveModelNotifPrefs(context)
-        val editor = prefs.edit()
-        var dirty = false
-        for (model in models) {
-            val key = model.username.trim().lowercase()
-            if (key.isBlank()) continue
-            if (!prefs.contains("seeded:$key")) {
-                editor.putBoolean("seeded:$key", true)
-                editor.putBoolean("known_online:$key", model.isOnline)
-                dirty = true
-            }
-        }
-        if (dirty) editor.apply()
-    }
-
-    fun markLiveNotificationSeeded(context: Context, username: String, isOnline: Boolean) {
-        val key = username.trim().lowercase()
-        if (key.isBlank()) return
-        liveModelNotifPrefs(context).edit()
-            .putBoolean("seeded:$key", true)
-            .putBoolean("known_online:$key", isOnline)
-            .apply()
-    }
-
-    fun clearLiveNotificationPrefsFor(context: Context, username: String) {
-        val key = username.trim().lowercase()
-        if (key.isBlank()) return
-        liveModelNotifPrefs(context).edit()
-            .remove("seeded:$key")
-            .remove("known_online:$key")
-            .remove("last_notified_at:$key")
-            .remove("session_seq:$key")
-            .apply()
-    }
-
-    fun loadSavedChaturbateModelsFromPrefs(context: Context): List<ChaturbateRoomItem> {
-        return try {
-            val prefs = context.applicationContext.getSharedPreferences(SAVED_MODELS_PREFS, Context.MODE_PRIVATE)
-            val jsonStr = prefs.getString(KEY_SAVED_MODELS_JSON, null) ?: return emptyList()
-            if (jsonStr.isBlank()) return emptyList()
-            val arr = JSONArray(jsonStr)
-            val parsed = mutableListOf<ChaturbateRoomItem>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val username = obj.optString("username", "").trim()
-                if (username.isEmpty()) continue
-                val tagsArr = obj.optJSONArray("tags")
-                val tags = mutableListOf<String>()
-                if (tagsArr != null) {
-                    for (t in 0 until tagsArr.length()) {
-                        val tag = tagsArr.optString(t, "").trim()
-                        if (tag.isNotEmpty()) tags.add(tag)
-                    }
-                }
-                parsed.add(
-                    ChaturbateRoomItem(
-                        username = username,
-                        displayAge = obj.optInt("displayAge", -1).takeIf { it in 18..98 },
-                        gender = obj.optString("gender", "f"),
-                        location = obj.optString("location", ""),
-                        country = obj.optString("country", ""),
-                        currentShow = obj.optString("currentShow", "public"),
-                        roomSubject = obj.optString("roomSubject", ""),
-                        tags = tags,
-                        isNew = obj.optBoolean("isNew", false),
-                        isAgeVerified = true,
-                        isHd = obj.optBoolean("isHd", true),
-                        numUsers = obj.optInt("numUsers", 0),
-                        numFollowers = obj.optInt("numFollowers", 0),
-                        thumbnailUrl = obj.optString("thumbnailUrl", "https://thumb.live.mmcdn.com/riw/$username.jpg"),
-                        startTimestamp = obj.optLong("startTimestamp", 0L),
-                        secondsOnline = obj.optInt("secondsOnline", 0),
-                        isOnline = obj.optBoolean("isOnline", false),
-                        savedAt = obj.optLong("savedAt", System.currentTimeMillis() - i * 1000L),
-                        avatarUrl = obj.optString("avatarUrl", ""),
-                        realName = obj.optString("realName", "")
-                    )
-                )
-            }
-            seedLiveNotificationBaselineIfMissing(context, parsed)
-            parsed
-        } catch (e: Exception) {
-            Log.e(TAG, "Error loading saved Chaturbate models from prefs", e)
-            emptyList()
-        }
-    }
-
-    fun persistSavedChaturbateModels(context: Context, list: List<ChaturbateRoomItem>) {
-        try {
-            val prefs = context.applicationContext.getSharedPreferences(SAVED_MODELS_PREFS, Context.MODE_PRIVATE)
-            val arr = JSONArray()
-            for (item in list) {
-                val obj = JSONObject()
-                obj.put("username", item.username)
-                obj.put("displayAge", item.displayAge ?: -1)
-                obj.put("gender", item.gender)
-                obj.put("location", item.location)
-                obj.put("country", item.country)
-                obj.put("currentShow", item.currentShow)
-                obj.put("roomSubject", item.roomSubject)
-                val tagsArr = JSONArray()
-                item.tags.forEach { tagsArr.put(it) }
-                obj.put("tags", tagsArr)
-                obj.put("isNew", item.isNew)
-                obj.put("isHd", item.isHd)
-                obj.put("numUsers", item.numUsers)
-                obj.put("numFollowers", item.numFollowers)
-                obj.put("thumbnailUrl", item.thumbnailUrl)
-                obj.put("startTimestamp", item.startTimestamp)
-                obj.put("secondsOnline", item.secondsOnline)
-                obj.put("isOnline", item.isOnline)
-                obj.put("savedAt", item.savedAt)
-                obj.put("avatarUrl", item.avatarUrl)
-                obj.put("realName", item.realName)
-                arr.put(obj)
-            }
-            prefs.edit().putString(KEY_SAVED_MODELS_JSON, arr.toString()).apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error saving Chaturbate models", e)
-        }
-    }
-
-    fun serializeChaturbateRoomJson(room: ChaturbateRoomItem): String {
-        return JSONObject().apply {
-            put("username", room.username)
-            put("displayAge", room.displayAge ?: -1)
-            put("gender", room.gender)
-            put("location", room.location)
-            put("country", room.country)
-            put("currentShow", room.currentShow)
-            put("roomSubject", room.roomSubject)
-            put("isNew", room.isNew)
-            put("isHd", room.isHd)
-            put("numUsers", room.numUsers)
-            put("numFollowers", room.numFollowers)
-            put("thumbnailUrl", room.thumbnailUrl)
-            put("avatarUrl", room.avatarUrl)
-            put("realName", room.realName)
-            put("isOnline", room.isOnline)
-        }.toString()
-    }
-
-    fun deserializeChaturbateRoomFromNotification(notification: NotificationEntity): ChaturbateRoomItem {
-        val cleanUser = notification.sourceId.trim().removePrefix("@").ifBlank {
-            notification.sceneId.removePrefix("cb_live:").trim()
-        }
-        if (notification.sceneJson.isNotBlank()) {
-            try {
-                val obj = JSONObject(notification.sceneJson)
-                val parsedUser = obj.optString("username", cleanUser).ifBlank { cleanUser }
-                return ChaturbateRoomItem(
-                    username = parsedUser,
-                    displayAge = obj.optInt("displayAge", -1).takeIf { it in 18..98 },
-                    gender = obj.optString("gender", "f"),
-                    location = obj.optString("location", ""),
-                    country = obj.optString("country", ""),
-                    currentShow = obj.optString("currentShow", "public"),
-                    roomSubject = obj.optString("roomSubject", notification.sceneTitle),
-                    tags = emptyList(),
-                    isNew = obj.optBoolean("isNew", false),
-                    isAgeVerified = true,
-                    isHd = obj.optBoolean("isHd", true),
-                    numUsers = obj.optInt("numUsers", 0),
-                    numFollowers = obj.optInt("numFollowers", 0),
-                    thumbnailUrl = obj.optString(
-                        "thumbnailUrl",
-                        notification.sceneCoverUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/$parsedUser.jpg" }
-                    ),
-                    startTimestamp = 0L,
-                    secondsOnline = 0,
-                    isOnline = true,
-                    avatarUrl = obj.optString("avatarUrl", notification.sourceImageUrl),
-                    realName = obj.optString("realName", notification.sourceName)
-                )
-            } catch (_: Exception) {}
-        }
-        return ChaturbateRoomItem(
-            username = cleanUser,
-            displayAge = null,
-            gender = "f",
-            location = "",
-            country = "",
-            currentShow = "public",
-            roomSubject = notification.sceneTitle,
-            tags = emptyList(),
-            isNew = false,
-            isAgeVerified = true,
-            isHd = true,
-            numUsers = 0,
-            numFollowers = 0,
-            thumbnailUrl = notification.sceneCoverUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/$cleanUser.jpg" },
-            startTimestamp = 0L,
-            secondsOnline = 0,
-            isOnline = true,
-            avatarUrl = notification.sourceImageUrl,
-            realName = notification.sourceName
-        )
-    }
-
     suspend fun hasAnyMonitoredSources(context: Context): Boolean {
         val db = AppDatabase.getInstance(context.applicationContext)
         val repository = GoonyRepository(db)
         if (repository.allActors.first().isNotEmpty()) return true
-        if (repository.allStudios.first().isNotEmpty()) return true
-        return loadSavedChaturbateModelsFromPrefs(context).isNotEmpty()
+        return repository.allStudios.first().isNotEmpty()
     }
 
     suspend fun runFullSync(
         context: Context,
         triggerSource: String,
         force: Boolean = false,
-        activeLiveFeed: List<ChaturbateRoomItem> = emptyList(),
         onSourceStarted: ((String) -> Unit)? = null,
         onSourceFinished: ((String) -> Unit)? = null
     ): FullNotificationSyncResult = fullSyncMutex.withLock {
@@ -370,7 +155,6 @@ object NotificationSyncEngine {
                 newNotificationsCount = 0,
                 actorCatalogUpdates = emptyMap(),
                 studioCatalogUpdates = emptyMap(),
-                updatedLiveModels = null,
                 timestampMs = lastCompletedFullSyncMs,
                 success = true
             )
@@ -451,15 +235,6 @@ object NotificationSyncEngine {
         }
 
         val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
-        val (liveNew, updatedLiveModels, anyLiveDeterminate) = syncSavedLiveModels(
-            context = appContext,
-            repository = repository,
-            settings = settings,
-            activeLiveFeed = activeLiveFeed,
-            pendingAlertsOut = pendingSystemNotifications
-        )
-        totalNew += liveNew
-        if (anyLiveDeterminate) anyStepSucceeded = true
 
         val promotedUpcomingCount = promoteDueUpcomingReleases(
             context = appContext,
@@ -485,7 +260,7 @@ object NotificationSyncEngine {
         }
 
         val completedAt = System.currentTimeMillis()
-        val hasAnySources = actors.isNotEmpty() || studios.isNotEmpty() || updatedLiveModels != null
+        val hasAnySources = actors.isNotEmpty() || studios.isNotEmpty()
         val overallSuccess = anyStepSucceeded || !hasAnySources
         if (overallSuccess) {
             lastCompletedFullSyncMs = completedAt
@@ -502,7 +277,6 @@ object NotificationSyncEngine {
             newNotificationsCount = totalNew,
             actorCatalogUpdates = actorCatalogUpdates,
             studioCatalogUpdates = studioCatalogUpdates,
-            updatedLiveModels = updatedLiveModels,
             timestampMs = completedAt,
             success = overallSuccess
         )
@@ -584,49 +358,6 @@ object NotificationSyncEngine {
             )
         }
         return totalInserted to scenes
-    }
-
-    suspend fun syncSavedLiveModelsOnly(
-        context: Context,
-        inMemorySaved: List<ChaturbateRoomItem>? = null,
-        activeLiveFeed: List<ChaturbateRoomItem> = emptyList()
-    ): Pair<Int, List<ChaturbateRoomItem>?> {
-        val appContext = context.applicationContext
-        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
-        val settings = repository.getSettingsOnce()
-        val (newCount, updated, _) = syncSavedLiveModels(
-            context = appContext,
-            repository = repository,
-            settings = settings,
-            inMemorySaved = inMemorySaved,
-            activeLiveFeed = activeLiveFeed
-        )
-        return newCount to updated
-    }
-
-    suspend fun handleSingleModelOnlineTransition(
-        context: Context,
-        model: ChaturbateRoomItem,
-        wasOnline: Boolean,
-        isNowOnline: Boolean,
-        emitIfTransitioned: Boolean = true
-    ): Int = liveModelCheckMutex.withLock {
-        val appContext = context.applicationContext
-        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
-        val settings = repository.getSettingsOnce()
-        val inserted = handleSavedModelOnlineTransition(
-            context = appContext,
-            repository = repository,
-            settings = settings,
-            model = model,
-            wasOnline = wasOnline,
-            isNowOnline = isNowOnline,
-            emitIfTransitioned = emitIfTransitioned
-        )
-        if (inserted > 0) {
-            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
-        }
-        inserted
     }
 
     private suspend fun syncSavedActorInternal(
@@ -1341,251 +1072,5 @@ object NotificationSyncEngine {
         }
 
         return promotedCount
-    }
-
-    private suspend fun syncSavedLiveModels(
-        context: Context,
-        repository: GoonyRepository,
-        settings: SettingsEntity,
-        inMemorySaved: List<ChaturbateRoomItem>? = null,
-        activeLiveFeed: List<ChaturbateRoomItem> = emptyList(),
-        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
-    ): Triple<Int, List<ChaturbateRoomItem>?, Boolean> = liveModelCheckMutex.withLock {
-        val saved = if (!inMemorySaved.isNullOrEmpty()) {
-            inMemorySaved
-        } else {
-            loadSavedChaturbateModelsFromPrefs(context)
-        }
-        if (saved.isEmpty()) return@withLock Triple(0, null, false)
-
-        val activeMap = activeLiveFeed.associateBy { it.username.lowercase() }
-        val semaphore = Semaphore(4)
-        val localBatchAlerts = if (pendingAlertsOut == null) {
-            Collections.synchronizedList(mutableListOf<PendingSystemNotification>())
-        } else {
-            pendingAlertsOut
-        }
-
-        val updatedList = coroutineScope {
-            saved.map { model ->
-                async(Dispatchers.IO) {
-                    val key = model.username.lowercase()
-                    val feedMatch = activeMap[key]
-                    var isDeterminateState = true
-                    val freshModel = if (feedMatch != null) {
-                        feedMatch.copy(
-                            savedAt = model.savedAt,
-                            isOnline = true,
-                            avatarUrl = model.avatarUrl.ifBlank { feedMatch.avatarUrl },
-                            realName = model.realName.ifBlank { feedMatch.realName },
-                            numFollowers = maxOf(feedMatch.numFollowers, model.numFollowers)
-                        )
-                    } else {
-                        val liveStatus = semaphore.withPermit {
-                            ChaturbateScraper.checkRoomLiveStatus(model.username)
-                        }
-                        when (liveStatus) {
-                            ChaturbateScraper.RoomLiveStatus.ONLINE_PUBLIC -> {
-                                val needsMetadataRefresh = !model.isOnline ||
-                                    model.avatarUrl.isBlank() ||
-                                    model.roomSubject.isBlank()
-                                if (!needsMetadataRefresh) {
-                                    model.copy(isOnline = true)
-                                } else {
-                                    val queried = runCatching {
-                                        ChaturbateScraper.getRooms(
-                                            offset = 0,
-                                            limit = 10,
-                                            gender = ChaturbateGenderFilter.ALL,
-                                            query = model.username
-                                        ).rooms.firstOrNull { it.username.equals(model.username, ignoreCase = true) }
-                                    }.getOrNull()
-                                    if (queried != null) {
-                                        queried.copy(
-                                            savedAt = model.savedAt,
-                                            isOnline = true,
-                                            avatarUrl = model.avatarUrl.ifBlank { queried.avatarUrl },
-                                            realName = model.realName.ifBlank { queried.realName },
-                                            numFollowers = maxOf(queried.numFollowers, model.numFollowers)
-                                        )
-                                    } else {
-                                        val bio = runCatching {
-                                            ChaturbateScraper.getModelBio(
-                                                model.username,
-                                                includeMediaAndSocial = model.avatarUrl.isBlank()
-                                            )
-                                        }.getOrNull()
-                                        model.copy(
-                                            isOnline = true,
-                                            numUsers = maxOf(model.numUsers, 1),
-                                            realName = model.realName.ifBlank { bio?.realName.orEmpty() },
-                                            avatarUrl = model.avatarUrl.ifBlank { bio?.avatarUrl.orEmpty() },
-                                            numFollowers = maxOf(model.numFollowers, bio?.followerCount ?: 0)
-                                        )
-                                    }
-                                }
-                            }
-                            ChaturbateScraper.RoomLiveStatus.OFFLINE_OR_PRIVATE -> {
-                                model.copy(isOnline = false, numUsers = 0)
-                            }
-                            ChaturbateScraper.RoomLiveStatus.INDETERMINATE -> {
-                                isDeterminateState = false
-                                model
-                            }
-                        }
-                    }
-
-                    val delta = if (isDeterminateState) {
-                        handleSavedModelOnlineTransition(
-                            context = context,
-                            repository = repository,
-                            settings = settings,
-                            model = freshModel,
-                            wasOnline = model.isOnline,
-                            isNowOnline = freshModel.isOnline,
-                            emitIfTransitioned = true,
-                            pendingAlertsOut = localBatchAlerts
-                        )
-                    } else {
-                        0
-                    }
-                    Triple(freshModel, delta, isDeterminateState)
-                }
-            }.awaitAll()
-        }
-
-        val newNotifs = updatedList.sumOf { it.second }
-        val anyDeterminate = updatedList.any { it.third }
-        if (newNotifs > 0 && pendingAlertsOut == null) {
-            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
-        }
-        if (pendingAlertsOut == null && localBatchAlerts.isNotEmpty()) {
-            SceneNotificationHelper.postNotificationBatch(
-                context = context,
-                items = localBatchAlerts.toList(),
-                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
-                redactLockScreen = shouldRedactLockScreen(settings)
-            )
-        }
-
-        val sortedUpdated = updatedList.map { it.first }.sortedWith(
-            compareByDescending<ChaturbateRoomItem> { it.isOnline }
-                .thenByDescending { it.numUsers }
-                .thenByDescending { it.savedAt }
-        )
-        persistSavedChaturbateModels(context, sortedUpdated)
-        Triple(newNotifs, sortedUpdated, anyDeterminate)
-    }
-
-    private suspend fun handleSavedModelOnlineTransition(
-        context: Context,
-        repository: GoonyRepository,
-        settings: SettingsEntity,
-        model: ChaturbateRoomItem,
-        wasOnline: Boolean,
-        isNowOnline: Boolean,
-        emitIfTransitioned: Boolean = true,
-        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
-    ): Int {
-        val key = model.username.trim().lowercase()
-        if (key.isBlank()) return 0
-        val prefs = liveModelNotifPrefs(context)
-        val effectiveWasOnline = if (prefs.contains("seeded:$key")) {
-            prefs.getBoolean("known_online:$key", wasOnline)
-        } else {
-            wasOnline
-        }
-        prefs.edit()
-            .putBoolean("seeded:$key", true)
-            .putBoolean("known_online:$key", isNowOnline)
-            .apply()
-
-        if (!emitIfTransitioned || effectiveWasOnline || !isNowOnline) {
-            return 0
-        }
-
-        val now = System.currentTimeMillis()
-        val lastNotifiedAt = prefs.getLong("last_notified_at:$key", 0L)
-        if (now - lastNotifiedAt < 5 * 60_000L) {
-            return 0
-        }
-
-        val avatarsDir = File(context.applicationContext.filesDir, "chaturbate_avatars")
-        var avatarUrl = model.avatarUrl.trim()
-        val safeName = key.replace(SAFE_FILENAME_REGEX, "_")
-        val localAvatarFile = File(avatarsDir, "cb_avatar_$safeName.jpg")
-        var resolvedModel = model
-        if (localAvatarFile.exists() && localAvatarFile.length() > 1200L) {
-            avatarUrl = Uri.fromFile(localAvatarFile).toString()
-        } else if (avatarUrl.isBlank()) {
-            val (resolvedAvatar, bio) = runCatching {
-                ChaturbateScraper.resolveAndCacheModelAvatar(
-                    username = model.username,
-                    liveSnapshotUrl = model.thumbnailUrl,
-                    avatarsDir = avatarsDir
-                )
-            }.getOrDefault("" to null)
-            avatarUrl = resolvedAvatar.ifBlank {
-                model.thumbnailUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/${model.username}.jpg" }
-            }
-            if (bio != null) {
-                resolvedModel = model.copy(
-                    avatarUrl = avatarUrl,
-                    realName = model.realName.ifBlank { bio.realName },
-                    numFollowers = if (bio.followerCount > 0) bio.followerCount else model.numFollowers,
-                    location = model.location.ifBlank { bio.location }
-                )
-            }
-        }
-
-        val sessionSeq = prefs.getLong("session_seq:$key", 0L) + 1L
-        val notificationId = "LIVE_MODEL_${key}_s$sessionSeq"
-        val displayTitle = resolvedModel.roomSubject.trim().ifBlank { "@${resolvedModel.username} is live now" }
-        val displayName = resolvedModel.realName.trim().ifBlank { "@${resolvedModel.username}" }
-        val liveDateBadge = if (resolvedModel.numUsers > 0) "${resolvedModel.numUsers} viewers" else "Live now"
-
-        val entity = NotificationEntity(
-            id = notificationId,
-            sceneId = "cb_live:$key",
-            sceneTitle = displayTitle,
-            sceneCode = "@${resolvedModel.username}",
-            sceneCoverUrl = resolvedModel.thumbnailUrl.ifBlank { "https://thumb.live.mmcdn.com/riw/${resolvedModel.username}.jpg" },
-            sceneDate = liveDateBadge,
-            studioId = "chaturbate",
-            studioName = "Chaturbate",
-            studioLogo = null,
-            durationSeconds = null,
-            sourceType = "LIVE_MODEL",
-            sourceId = resolvedModel.username,
-            sourceName = displayName,
-            sourceImageUrl = avatarUrl,
-            isJavStash = false,
-            isRead = false,
-            createdAt = now,
-            sceneJson = serializeChaturbateRoomJson(resolvedModel.copy(isOnline = true, avatarUrl = avatarUrl))
-        )
-
-        val rowId = repository.insertNotification(entity)
-        return if (rowId != -1L) {
-            prefs.edit()
-                .putLong("last_notified_at:$key", now)
-                .putLong("session_seq:$key", sessionSeq)
-                .apply()
-            val pending = PendingSystemNotification(notification = entity)
-            if (pendingAlertsOut != null) {
-                pendingAlertsOut.add(pending)
-            } else {
-                val hidePreview = settings.blurCovers || settings.betaTestPrivacy
-                SceneNotificationHelper.postNotificationBatch(
-                    context = context,
-                    items = listOf(pending),
-                    hidePreviewImage = hidePreview,
-                    redactLockScreen = shouldRedactLockScreen(settings)
-                )
-            }
-            1
-        } else {
-            0
-        }
     }
 }

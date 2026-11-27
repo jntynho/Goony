@@ -73,6 +73,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.DownloadQualityPickerSheet
+import com.example.ui.components.StreamLinksSheetContent
 import com.example.ui.components.NavIconType
 import com.example.ui.components.PasteTrailingIcon
 import com.example.ui.components.PhotosetEditorialCard
@@ -365,146 +366,22 @@ fun StashSceneDetailsScreen(
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             modifier = Modifier.testTag("scene_details_stream_bottom_sheet")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "Stream Links",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Embed custom magnet or stream URLs when no automatic magnet is found.",
-                    color = palette.textSecondary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp
-                )
-
-                // Row 1: HD Magnet & 4K Magnet (matching Add Scene design)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SceneInputField(
-                        value = draftMagnetHD,
-                        onValueChange = { draftMagnetHD = it },
-                        placeholder = "HD Magnet",
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { draftMagnetHD = it })
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "scene_details_hd_magnet_input"
-                    )
-                    SceneInputField(
-                        value = draftMagnet4K,
-                        onValueChange = { draftMagnet4K = it },
-                        placeholder = "4K Magnet",
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { draftMagnet4K = it })
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "scene_details_4k_magnet_input"
-                    )
-                }
-
-                // Row 2: HD URL & 4K URL (matching Add Scene design)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SceneInputField(
-                        value = draftUrlHD,
-                        onValueChange = { draftUrlHD = it },
-                        placeholder = "HD URL",
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { draftUrlHD = it })
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "scene_details_hd_url_input"
-                    )
-                    SceneInputField(
-                        value = draftUrl4K,
-                        onValueChange = { draftUrl4K = it },
-                        placeholder = "4K URL",
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { draftUrl4K = it })
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "scene_details_4k_url_input"
-                    )
-                }
-
-                // Row 3: VR Magnet & VR URL (matching Add Scene design)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SceneInputField(
-                        value = draftMagnetVR,
-                        onValueChange = { draftMagnetVR = it },
-                        placeholder = "VR Magnet",
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { draftMagnetVR = it })
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "scene_details_vr_magnet_input"
-                    )
-                    SceneInputField(
-                        value = draftUrlVR,
-                        onValueChange = { draftUrlVR = it },
-                        placeholder = "VR URL",
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { draftUrlVR = it })
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "scene_details_vr_url_input"
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { showStreamLinksSheet = false },
-                        shape = CircleShape,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .testTag("scene_details_stream_sheet_cancel")
-                    ) {
-                        Text("Cancel", fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Button(
-                        onClick = {
-                            showStreamSaveModeDialog = true
-                        },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .testTag("scene_details_stream_sheet_save")
-                    ) {
-                        Text("Save Links", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+            StreamLinksSheetContent(
+                magnetHD = draftMagnetHD,
+                onMagnetHDChange = { draftMagnetHD = it },
+                magnet4K = draftMagnet4K,
+                onMagnet4KChange = { draftMagnet4K = it },
+                urlHD = draftUrlHD,
+                onUrlHDChange = { draftUrlHD = it },
+                url4K = draftUrl4K,
+                onUrl4KChange = { draftUrl4K = it },
+                magnetVR = draftMagnetVR,
+                onMagnetVRChange = { draftMagnetVR = it },
+                urlVR = draftUrlVR,
+                onUrlVRChange = { draftUrlVR = it },
+                onCancel = { showStreamLinksSheet = false },
+                onSave = { showStreamSaveModeDialog = true }
+            )
         }
     }
 
@@ -543,6 +420,8 @@ fun StashSceneDetailsScreen(
                         viewModel.saveSceneWithEmbeddedStreams(currentScene, pendingStreams)
                         showStreamSaveModeDialog = false
                         showStreamLinksSheet = false
+                        showDownloadQualitySheet = false
+                        viewModel.cancelDownloadPreparation()
                         Toast.makeText(
                             context,
                             "Scene & stream links saved to Saved",
@@ -565,6 +444,8 @@ fun StashSceneDetailsScreen(
                         viewModel.attachStreamsForWatchOnly(currentScene, pendingStreams)
                         showStreamSaveModeDialog = false
                         showStreamLinksSheet = false
+                        showDownloadQualitySheet = false
+                        viewModel.cancelDownloadPreparation()
                         Toast.makeText(
                             context,
                             "Stream links attached for watching only",
@@ -641,6 +522,32 @@ fun StashSceneDetailsScreen(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
+            },
+            inlineStreamLinksContent = { onClose ->
+                LaunchedEffect(Unit) {
+                    draftMagnetHD = embeddedStreams.magnetHD
+                    draftMagnet4K = embeddedStreams.magnet4K
+                    draftUrlHD = embeddedStreams.urlHD
+                    draftUrl4K = embeddedStreams.url4K
+                    draftMagnetVR = embeddedStreams.magnetVR
+                    draftUrlVR = embeddedStreams.urlVR
+                }
+                StreamLinksSheetContent(
+                    magnetHD = draftMagnetHD,
+                    onMagnetHDChange = { draftMagnetHD = it },
+                    magnet4K = draftMagnet4K,
+                    onMagnet4KChange = { draftMagnet4K = it },
+                    urlHD = draftUrlHD,
+                    onUrlHDChange = { draftUrlHD = it },
+                    url4K = draftUrl4K,
+                    onUrl4KChange = { draftUrl4K = it },
+                    magnetVR = draftMagnetVR,
+                    onMagnetVRChange = { draftMagnetVR = it },
+                    urlVR = draftUrlVR,
+                    onUrlVRChange = { draftUrlVR = it },
+                    onCancel = onClose,
+                    onSave = { showStreamSaveModeDialog = true }
+                )
             }
         )
     }

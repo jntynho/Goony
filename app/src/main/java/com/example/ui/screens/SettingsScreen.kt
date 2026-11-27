@@ -103,7 +103,6 @@ fun SettingsScreen(
     }
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val savedChaturbateModels by viewModel.savedChaturbateModels.collectAsStateWithLifecycle()
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val isSendingTestNotification by viewModel.isSendingTestNotification.collectAsStateWithLifecycle()
     val isCheckingNotifications by viewModel.isCheckingNotifications.collectAsStateWithLifecycle()
@@ -464,7 +463,6 @@ fun SettingsScreen(
                                     testStatusMessage = testNotificationStatus,
                                     monitoredActorsCount = allActors.size,
                                     monitoredStudiosCount = allStudios.size,
-                                    monitoredLiveModelsCount = savedChaturbateModels.size,
                                     unreadCount = unreadNotificationsCount,
                                     isBackgroundSyncScheduled = isPeriodicBackgroundSyncScheduled,
                                     isCheckingBackground = isCheckingNotifications,

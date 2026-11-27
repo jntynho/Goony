@@ -3,6 +3,9 @@ package com.example.network
 import android.util.Log
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 data class OnlyhavenCreator(
     val id: String,
@@ -32,6 +35,7 @@ data class OnlyhavenMediaItem(
     val originalUrl: String,
     val postCaption: String? = null,
     val postId: String = "",
+    val publishedAt: Long = 0L,
     val postAttachments: List<OnlyhavenMediaItem> = emptyList()
 ) {
     val isMultiMedia: Boolean get() = postAttachments.size > 1
@@ -47,24 +51,6 @@ data class OnlyhavenSavedPost(
     val creatorService: String = "",
     val creatorAvatarUrl: String = "",
     val savedAt: Long = System.currentTimeMillis()
-)
-
-data class OnlyhavenPopularPost(
-    val mediaItem: OnlyhavenMediaItem,
-    val creator: OnlyhavenCreator,
-    val score: Int = 0,
-    val bookmarked: Int = 0,
-    val publishedAt: Long = 0L
-)
-
-data class OnlyhavenPopularPostsPage(
-    val posts: List<OnlyhavenPopularPost>,
-    val total: Int = 0,
-    val uncapped: Int = 0,
-    val period: String = "day",
-    val date: String = "",
-    val minDate: String? = null,
-    val maxDate: String? = null
 )
 
 enum class OnlyhavenSortMode(val apiValue: String, val displayName: String) {
@@ -92,30 +78,10 @@ enum class OnlyhavenDisplayMode(val apiValue: String, val displayName: String) {
     SEPARATE("separate", "Separate")
 }
 
-enum class OnlyhavenPopularPeriod(val apiValue: String, val displayName: String) {
-    DAY("day", "Day (Today)"),
-    WEEK("week", "Week"),
-    MONTH("month", "Month")
-}
-
-enum class OnlyhavenServiceFilter(val apiValue: String, val displayName: String) {
-    ALL("", "All"),
-    ONLYFANS("onlyfans", "OnlyFans"),
-    FANSLY("fansly", "Fansly"),
-    PATREON("patreon", "Patreon")
-}
-
-enum class OnlyhavenPostTypeFilter(val apiValue: String, val displayName: String) {
-    ALL("all", "All"),
-    PHOTOS("photos", "Photos"),
-    VIDEOS("videos", "Videos")
-}
-
 object OnlyhavenScraper {
     private const val TAG = "OnlyhavenScraper"
     private const val API_BASE = "https://cum.st/api/v1/creators"
     private const val POSTS_API = "https://cum.st/api/v1/posts"
-    private const val POPULAR_POSTS_API = "https://cum.st/api/v1/posts/popular"
     private const val WEB_BASE = "https://cum.st"
     private const val IMG_BASE = "https://img.cum.st"
     private const val MEDIA_BASE = "https://cdn.cum.st/media"
@@ -158,38 +124,6 @@ object OnlyhavenScraper {
         val cleanId = creatorId.trim()
         val cleanSort = sort.trim().ifEmpty { OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue }
         return "$WEB_BASE/api/v1/$cleanService/user/$cleanId/posts?o=$offset&n=$limit&compact=1&sort=${URLEncoder.encode(cleanSort, "UTF-8")}"
-    }
-
-    internal fun buildPopularPostsUrl(
-        page: Int = 1,
-        limit: Int = 40,
-        period: OnlyhavenPopularPeriod = OnlyhavenPopularPeriod.DAY,
-        service: OnlyhavenServiceFilter = OnlyhavenServiceFilter.ALL,
-        type: OnlyhavenPostTypeFilter = OnlyhavenPostTypeFilter.ALL,
-        date: String = "",
-        gender: String = DEFAULT_GENDER
-    ): String {
-        val offset = (page - 1).coerceAtLeast(0) * limit
-        val urlBuilder = StringBuilder(POPULAR_POSTS_API)
-        urlBuilder.append("?o=").append(offset)
-        urlBuilder.append("&n=").append(limit)
-        urlBuilder.append("&compact=1")
-        urlBuilder.append("&period=").append(URLEncoder.encode(period.apiValue, "UTF-8"))
-        val cleanDate = date.trim()
-        if (cleanDate.isNotEmpty()) {
-            urlBuilder.append("&date=").append(URLEncoder.encode(cleanDate, "UTF-8"))
-        }
-        val cleanGender = gender.trim().lowercase()
-        if (cleanGender.isNotEmpty() && cleanGender != "all") {
-            urlBuilder.append("&gender=").append(URLEncoder.encode(cleanGender, "UTF-8"))
-        }
-        if (service != OnlyhavenServiceFilter.ALL && service.apiValue.isNotBlank()) {
-            urlBuilder.append("&service=").append(URLEncoder.encode(service.apiValue, "UTF-8"))
-        }
-        if (type != OnlyhavenPostTypeFilter.ALL && type.apiValue.isNotBlank()) {
-            urlBuilder.append("&type=").append(URLEncoder.encode(type.apiValue, "UTF-8"))
-        }
-        return urlBuilder.toString()
     }
 
     suspend fun getCreators(
@@ -346,103 +280,59 @@ object OnlyhavenScraper {
         return items
     }
 
-    suspend fun getPopularPosts(
-        page: Int = 1,
-        limit: Int = 40,
-        period: OnlyhavenPopularPeriod = OnlyhavenPopularPeriod.DAY,
-        service: OnlyhavenServiceFilter = OnlyhavenServiceFilter.ALL,
-        type: OnlyhavenPostTypeFilter = OnlyhavenPostTypeFilter.ALL,
-        date: String = "",
-        gender: String = DEFAULT_GENDER
-    ): OnlyhavenPopularPostsPage {
-        try {
-            val requestUrl = buildPopularPostsUrl(
-                page = page,
-                limit = limit,
-                period = period,
-                service = service,
-                type = type,
-                date = date,
-                gender = gender
-            )
-            Log.d(TAG, "Fetching Onlyhaven Popular Posts API: $requestUrl")
-
-            val headers = mapOf(
-                "Accept" to "application/json",
-                "Referer" to "$WEB_BASE/posts/popular"
-            )
-
-            val jsonStr = NetworkClient.getHtml(requestUrl, headers)
-            if (jsonStr.isEmpty()) {
-                return OnlyhavenPopularPostsPage(posts = emptyList(), period = period.apiValue, date = date)
+    internal fun parseTimestampMillis(post: JSONObject): Long {
+        val candidateKeys = listOf("published", "publishedAt", "added", "createdAt", "imported")
+        for (key in candidateKeys) {
+            if (!post.has(key) || post.isNull(key)) continue
+            val raw = post.opt(key)
+            when (raw) {
+                is Number -> {
+                    val value = raw.toLong()
+                    if (value > 0L) {
+                        // Unix epoch seconds (< 10^11) -> convert to millis
+                        return if (value < 100_000_000_000L) value * 1000L else value
+                    }
+                }
+                is String -> {
+                    val trimmed = raw.trim()
+                    if (trimmed.isEmpty()) continue
+                    trimmed.toLongOrNull()?.let { numeric ->
+                        if (numeric > 0L) {
+                            return if (numeric < 100_000_000_000L) numeric * 1000L else numeric
+                        }
+                    }
+                    parseIsoDateMillis(trimmed)?.let { if (it > 0L) return it }
+                }
             }
-
-            return parsePopularPostsResponse(jsonStr, period.apiValue, date)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e(TAG, "Error fetching Onlyhaven popular posts", e)
-            throw e
         }
+        return 0L
     }
 
-    internal fun parsePopularPostsResponse(
-        jsonStr: String,
-        fallbackPeriod: String = "day",
-        fallbackDate: String = ""
-    ): OnlyhavenPopularPostsPage {
-        val jsonObject = JSONObject(jsonStr)
-        val postsArray = jsonObject.optJSONArray("posts")
-        val parsedPosts = mutableListOf<OnlyhavenPopularPost>()
-
-        if (postsArray != null) {
-            for (i in 0 until postsArray.length()) {
-                val post = postsArray.getJSONObject(i)
-                val mediaItem = parsePostObject(post) ?: continue
-                val postService = post.optString("service", "onlyfans").ifBlank { "onlyfans" }
-                val postCreatorId = post.optString("creatorId", "")
-                val postCreatorName = post.optString("creatorName", "").ifBlank { postCreatorId }
-                val score = post.optInt("score", 0)
-                val bookmarked = post.optInt("bookmarked", 0)
-                val publishedAt = post.optLong("published", 0L)
-
-                val creator = OnlyhavenCreator(
-                    id = postCreatorId,
-                    name = postCreatorName,
-                    displayName = postCreatorName,
-                    service = postService,
-                    profileUrl = "$WEB_BASE/creators/$postService/$postCreatorId?display=collages",
-                    avatarUrl = if (postCreatorId.isNotEmpty()) "$IMG_BASE/creator/$postService/$postCreatorId/avatar.webp" else "",
-                    headerUrl = if (postCreatorId.isNotEmpty()) "$IMG_BASE/creator/$postService/$postCreatorId/header.webp" else "",
-                    gender = DEFAULT_GENDER
-                )
-
-                parsedPosts.add(
-                    OnlyhavenPopularPost(
-                        mediaItem = mediaItem,
-                        creator = creator,
-                        score = score,
-                        bookmarked = bookmarked,
-                        publishedAt = publishedAt
-                    )
-                )
+    private fun parseIsoDateMillis(value: String): Long? {
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd"
+        )
+        for (pattern in patterns) {
+            try {
+                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(value)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
             }
         }
-
-        val boundsObj = jsonObject.optJSONObject("bounds")
-        return OnlyhavenPopularPostsPage(
-            posts = parsedPosts,
-            total = jsonObject.optInt("total", parsedPosts.size),
-            uncapped = jsonObject.optInt("uncapped", parsedPosts.size),
-            period = jsonObject.optString("period", fallbackPeriod).ifBlank { fallbackPeriod },
-            date = jsonObject.optString("date", fallbackDate).ifBlank { fallbackDate },
-            minDate = boundsObj?.optString("min", "")?.takeIf { it.isNotBlank() },
-            maxDate = boundsObj?.optString("max", "")?.takeIf { it.isNotBlank() }
-        )
+        return null
     }
 
     internal fun parsePostObject(post: JSONObject): OnlyhavenMediaItem? {
         val postId = post.optString("id", "")
         val caption = post.optString("captionText", "").takeIf { it.isNotBlank() }
+        val publishedAtMillis = parseTimestampMillis(post)
         val attachments = post.optJSONArray("attachments") ?: return null
         val postMediaList = mutableListOf<OnlyhavenMediaItem>()
 
@@ -497,7 +387,8 @@ object OnlyhavenScraper {
                     thumbnailUrl = thumbUrl,
                     originalUrl = origUrl,
                     postCaption = caption,
-                    postId = postId
+                    postId = postId,
+                    publishedAt = publishedAtMillis
                 )
             )
         }

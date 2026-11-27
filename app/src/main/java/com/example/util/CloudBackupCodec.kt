@@ -5,7 +5,6 @@ import com.example.data.local.entity.ActorEntity
 import com.example.data.local.entity.LinkEntity
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
-import com.example.network.ChaturbateRoomItem
 import com.example.network.CustomPornhubCatalogue
 import com.example.network.CustomXhamsterCatalogue
 import com.example.network.OnlyhavenCreator
@@ -54,7 +53,6 @@ data class BackupEncodingResult(
     val studiosCount: Int,
     val bookmarksCount: Int,
     val savedScenesCount: Int,
-    val liveModelsCount: Int,
     val historyScenesCount: Int = 0,
     val savedOnlyhavenCreatorsCount: Int = 0,
     val savedOnlyhavenPostsCount: Int = 0,
@@ -67,7 +65,6 @@ data class BackupEncodingResult(
             actorsCount +
             studiosCount +
             savedScenesCount +
-            liveModelsCount +
             bookmarksCount +
             historyScenesCount +
             savedOnlyhavenCreatorsCount +
@@ -82,7 +79,6 @@ data class DecodedBackupData(
     val studios: List<StudioEntity>,
     val bookmarkedIds: Set<String>,
     val savedCatalogScenes: List<StashScene>,
-    val savedChaturbateModels: List<ChaturbateRoomItem>,
     val historyScenes: List<StashScene> = emptyList(),
     val savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
     val savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
@@ -95,7 +91,6 @@ data class DecodedBackupData(
             studios.size +
             bookmarkedIds.size +
             savedCatalogScenes.size +
-            savedChaturbateModels.size +
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
@@ -226,7 +221,6 @@ object CloudBackupCodec {
         studios: List<StudioEntity>,
         bookmarkedIds: Set<String>,
         savedCatalogScenes: List<StashScene>,
-        savedChaturbateModels: List<ChaturbateRoomItem>,
         settings: SettingsEntity? = null,
         compress: Boolean = true,
         historyScenes: List<StashScene> = emptyList(),
@@ -413,29 +407,7 @@ object CloudBackupCodec {
             compactRoot.put("hs", encodeStashSceneArray(historyScenes))
         }
 
-        // 6. Saved Chaturbate Models (compact URL-only metadata)
-        if (savedChaturbateModels.isNotEmpty()) {
-            val cbArr = JSONArray()
-            for (m in savedChaturbateModels) {
-                val obj = JSONObject()
-                obj.put("u", m.username)
-                m.displayAge?.takeIf { it in 18..98 }?.let { obj.put("age", it) }
-                if (m.gender != "f" && m.gender.isNotBlank()) obj.put("g", m.gender)
-                m.location.takeIf { it.isNotBlank() }?.let { obj.put("loc", it) }
-                m.country.takeIf { it.isNotBlank() }?.let { obj.put("co", it) }
-                if (m.roomSubject.isNotBlank()) obj.put("rs", m.roomSubject)
-                if (m.tags.isNotEmpty()) obj.put("tg", JSONArray(m.tags))
-                if (m.numFollowers > 0) obj.put("nf", m.numFollowers)
-                compressUrlToken(sanitizeExternalUrl(m.thumbnailUrl, onStrip), prefixes)?.let { obj.put("th", it) }
-                compressUrlToken(sanitizeExternalUrl(m.avatarUrl, onStrip), prefixes)?.let { obj.put("av", it) }
-                if (m.savedAt > 0L) obj.put("sa", m.savedAt)
-                if (m.realName.isNotBlank()) obj.put("rn", m.realName)
-                cbArr.put(obj)
-            }
-            compactRoot.put("cb", cbArr)
-        }
-
-        // 6b. Saved Onlyhaven Creators (compact URL-only metadata + prefix compression)
+        // 6. Saved Onlyhaven Creators (compact URL-only metadata + prefix compression)
         if (savedOnlyhavenCreators.isNotEmpty()) {
             val ocArr = JSONArray()
             for (c in savedOnlyhavenCreators) {
@@ -457,7 +429,7 @@ object CloudBackupCodec {
             compactRoot.put("oc", ocArr)
         }
 
-        // 6c. Saved Onlyhaven Posts (compact URL-only metadata + prefix compression)
+        // 6b. Saved Onlyhaven Posts (compact URL-only metadata + prefix compression)
         fun encodeOnlyhavenMediaItem(item: OnlyhavenMediaItem): JSONObject {
             val mObj = JSONObject()
             mObj.put("i", item.id)
@@ -472,6 +444,7 @@ object CloudBackupCodec {
             compressUrlToken(sanitizeExternalUrl(item.originalUrl, onStrip), prefixes)?.let { mObj.put("ou", it) }
             item.postCaption?.takeIf { it.isNotBlank() }?.let { mObj.put("cap", it) }
             if (item.postId.isNotBlank() && item.postId != item.id) mObj.put("pi", item.postId)
+            if (item.publishedAt > 0L) mObj.put("pa", item.publishedAt)
             if (item.postAttachments.isNotEmpty()) {
                 val attArr = JSONArray()
                 for (att in item.postAttachments) {
@@ -686,7 +659,6 @@ object CloudBackupCodec {
             studiosCount = studios.size,
             bookmarksCount = bookmarkedIds.size,
             savedScenesCount = savedCatalogScenes.size,
-            liveModelsCount = savedChaturbateModels.size,
             historyScenesCount = historyScenes.size,
             savedOnlyhavenCreatorsCount = savedOnlyhavenCreators.size,
             savedOnlyhavenPostsCount = savedOnlyhavenPosts.size,
@@ -938,42 +910,6 @@ object CloudBackupCodec {
         val savedScenes = parseStashSceneArray(root.optJSONArray("sc"))
         val historyScenes = parseStashSceneArray(root.optJSONArray("hs"))
 
-        val liveModels = mutableListOf<ChaturbateRoomItem>()
-        root.optJSONArray("cb")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val username = obj.optString("u").trim()
-                if (username.isEmpty()) continue
-                val ageVal = obj.optInt("age", -1).takeIf { it in 18..98 }
-                val thumb = readUrl(obj.optString("th", ""))
-                    ?: "https://thumb.live.mmcdn.com/riw/$username.jpg"
-                liveModels.add(
-                    ChaturbateRoomItem(
-                        username = username,
-                        displayAge = ageVal,
-                        gender = obj.optString("g", "f").ifBlank { "f" },
-                        location = obj.optString("loc", ""),
-                        country = obj.optString("co", ""),
-                        currentShow = "public",
-                        roomSubject = obj.optString("rs", ""),
-                        tags = readStringList(obj.optJSONArray("tg")),
-                        isNew = false,
-                        isAgeVerified = true,
-                        isHd = true,
-                        numUsers = 0,
-                        numFollowers = obj.optInt("nf", 0),
-                        thumbnailUrl = thumb,
-                        startTimestamp = 0L,
-                        secondsOnline = 0,
-                        isOnline = false,
-                        savedAt = obj.optLong("sa", fallbackBaseTime - i * 1000L),
-                        avatarUrl = readUrl(obj.optString("av", "")) ?: "",
-                        realName = obj.optString("rn", "")
-                    )
-                )
-            }
-        }
-
         val onlyhavenCreators = mutableListOf<OnlyhavenCreator>()
         root.optJSONArray("oc")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -1023,6 +959,7 @@ object CloudBackupCodec {
                 originalUrl = readUrl(mObj.optString("ou", "")) ?: "",
                 postCaption = mObj.optString("cap").takeIf { it.isNotBlank() },
                 postId = mObj.optString("pi", itemId).ifBlank { itemId },
+                publishedAt = mObj.optLong("pa", 0L),
                 postAttachments = attList
             )
         }
@@ -1173,7 +1110,6 @@ object CloudBackupCodec {
             studios = studios,
             bookmarkedIds = bookmarks,
             savedCatalogScenes = savedScenes,
-            savedChaturbateModels = liveModels,
             historyScenes = historyScenes,
             savedOnlyhavenCreators = onlyhavenCreators,
             savedOnlyhavenPosts = onlyhavenPosts,
@@ -1283,7 +1219,6 @@ object CloudBackupCodec {
             studios = studios,
             bookmarkedIds = bookmarks,
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             settings = null
         )
     }

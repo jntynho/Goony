@@ -684,7 +684,6 @@ object AutoLocalBackupEngine {
                 excludeSampleIds = false
             ).take(MAX_WATCH_HISTORY_SCENES)
 
-            val savedLiveModels = NotificationSyncEngine.loadSavedChaturbateModelsFromPrefs(appContext)
             val savedOnlyhavenCreators = parseStoredOnlyhavenCreators(appContext)
             val savedOnlyhavenPosts = parseStoredOnlyhavenPosts(appContext)
             val uiPrefs = readStoredUiPreferences(appContext)
@@ -695,7 +694,6 @@ object AutoLocalBackupEngine {
                 studios = studios,
                 bookmarkedIds = bookmarkedIds,
                 savedCatalogScenes = savedCatalogScenes,
-                savedChaturbateModels = savedLiveModels,
                 settings = currentSettings,
                 compress = true,
                 historyScenes = historyScenes,
@@ -710,7 +708,6 @@ object AutoLocalBackupEngine {
                 studios = studios,
                 bookmarkedIds = bookmarkedIds,
                 savedCatalogScenes = savedCatalogScenes,
-                savedChaturbateModels = savedLiveModels,
                 historyScenes = historyScenes,
                 savedOnlyhavenCreators = savedOnlyhavenCreators,
                 savedOnlyhavenPosts = savedOnlyhavenPosts,
@@ -973,7 +970,10 @@ object AutoLocalBackupEngine {
                         height = a.optInt("height", 0),
                         durationMs = if (a.has("durationMs") && !a.isNull("durationMs")) a.optLong("durationMs") else null,
                         thumbnailUrl = a.optString("thumbnailUrl"),
-                        originalUrl = a.optString("originalUrl").replace("e1.cum.st", "cdn.cum.st")
+                        originalUrl = a.optString("originalUrl").replace("e1.cum.st", "cdn.cum.st"),
+                        postCaption = if (a.has("postCaption") && !a.isNull("postCaption")) a.optString("postCaption") else null,
+                        postId = a.optString("postId"),
+                        publishedAt = a.optLong("publishedAt", 0L)
                     )
                 )
             }
@@ -991,6 +991,7 @@ object AutoLocalBackupEngine {
             originalUrl = obj.optString("originalUrl").replace("e1.cum.st", "cdn.cum.st"),
             postCaption = if (obj.has("postCaption") && !obj.isNull("postCaption")) obj.optString("postCaption") else null,
             postId = obj.optString("postId"),
+            publishedAt = obj.optLong("publishedAt", 0L),
             postAttachments = attachments
         )
     }

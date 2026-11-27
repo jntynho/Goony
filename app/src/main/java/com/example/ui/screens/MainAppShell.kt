@@ -90,8 +90,6 @@ fun MainAppShell(viewModel: MainViewModel) {
     val videoResolutionError by viewModel.videoResolutionError.collectAsStateWithLifecycle()
     val currentSettings by viewModel.settings.collectAsStateWithLifecycle()
     val activeInlineVideo by viewModel.activeInlineVideo.collectAsStateWithLifecycle()
-    val activeChaturbateLiveRoom by viewModel.activeChaturbateLiveRoom.collectAsStateWithLifecycle()
-    val isChaturbateShowingSavedOnly by viewModel.isChaturbateShowingSavedOnly.collectAsStateWithLifecycle()
     val activeSettingsSection by viewModel.activeSettingsSection.collectAsStateWithLifecycle()
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val savedActorIndex = remember(allActors) { com.example.data.util.ActorLookupIndex(allActors) }
@@ -394,8 +392,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 label = "Onlyhaven",
                                 brandIconRes = R.drawable.ic_onlyhaven,
                                 selected = currentScreen is ScreenState.Onlyhaven ||
-                                    currentScreen is ScreenState.OnlyhavenCreatorsFeed ||
-                                    currentScreen is ScreenState.OnlyhavenPopularPosts ||
                                     currentScreen is ScreenState.OnlyhavenCreatorDetails ||
                                     currentScreen is ScreenState.OnlyhavenSavedCreators,
                                 targetScreen = ScreenState.Onlyhaven
@@ -408,13 +404,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     currentScreen is ScreenState.KanimeCatalog ||
                                     currentScreen is ScreenState.KanimeEpisodes,
                                 targetScreen = ScreenState.Kanime
-                            )
-
-                            VaultDrawerItem(
-                                label = "Live",
-                                iconRole = AppIconRole.LIVE,
-                                selected = currentScreen is ScreenState.Chaturbate,
-                                targetScreen = ScreenState.Chaturbate
                             )
 
                             Spacer(modifier = Modifier.weight(1f))
@@ -488,23 +477,17 @@ fun MainAppShell(viewModel: MainViewModel) {
                             }
                         }
 
-                        val isChaturbateSubScreen = currentScreen is ScreenState.Chaturbate &&
-                            (activeChaturbateLiveRoom != null || isChaturbateShowingSavedOnly)
-
                         val isSettingsSubScreen = currentScreen is ScreenState.Settings &&
                             activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
 
                         val shouldShowBottomBar = activeVideo == null &&
                             currentScreen !is ScreenState.AddEditLink &&
                             currentScreen !is ScreenState.Photoset &&
-                            currentScreen !is ScreenState.OnlyhavenCreatorsFeed &&
-                            currentScreen !is ScreenState.OnlyhavenPopularPosts &&
                             currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
                             currentScreen !is ScreenState.OnlyhavenSavedCreators &&
                             currentScreen !is ScreenState.Kanime &&
                             currentScreen !is ScreenState.KanimeCatalog &&
                             currentScreen !is ScreenState.KanimeEpisodes &&
-                            !isChaturbateSubScreen &&
                             !isSettingsSubScreen
 
                         val isHazeEnabled = shouldShowBottomBar && currentSettings.navBarBlurDp > 0
@@ -583,12 +566,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                              viewModel = viewModel,
                                              onOpenDrawer = openDrawerLambda
                                          )
-                                        is ScreenState.OnlyhavenCreatorsFeed -> OnlyhavenCreatorsScreen(
-                                            viewModel = viewModel
-                                        )
-                                        is ScreenState.OnlyhavenPopularPosts -> OnlyhavenPopularPostsScreen(
-                                            viewModel = viewModel
-                                        )
                                         is ScreenState.OnlyhavenCreatorDetails -> CreatorDetailsScreen(
                                             viewModel = viewModel,
                                             creator = screen.creator
@@ -605,10 +582,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                          is ScreenState.KanimeEpisodes -> KanimeEpisodesScreen(
                                              viewModel = viewModel,
                                              item = screen.item
-                                         )
-                                         is ScreenState.Chaturbate -> ChaturbateScreen(
-                                             viewModel = viewModel,
-                                             onOpenDrawer = openDrawerLambda
                                          )
                                          is ScreenState.Settings -> SettingsScreen(viewModel)
                                          is ScreenState.CatalogFeed -> CatalogFeedScreen(
@@ -701,7 +674,9 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.Notifications -> "home"
                                 is ScreenState.Actors, is ScreenState.ActorScenes -> "actor"
                                 is ScreenState.Studios, is ScreenState.StudioScenes -> "studio"
-                                is ScreenState.Chaturbate -> "live"
+                                is ScreenState.Onlyhaven,
+                                is ScreenState.OnlyhavenCreatorDetails,
+                                is ScreenState.OnlyhavenSavedCreators -> "onlyhaven"
                                 is ScreenState.Settings -> "settings"
                                 else -> ""
                             }
@@ -755,11 +730,17 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 viewModel.navigateBack()
                                             }
                                         }
-                                        "live" -> {
-                                            if (viewModel.chaturbateSearchQuery.value.isNotEmpty()) {
-                                                viewModel.setChaturbateSearchQuery("")
+                                        "onlyhaven" -> {
+                                            if (currentScreen is ScreenState.OnlyhavenCreatorDetails ||
+                                                currentScreen is ScreenState.OnlyhavenSavedCreators
+                                            ) {
+                                                viewModel.navigateBack()
+                                            } else {
+                                                if (viewModel.onlyhavenSearchQuery.value.isNotEmpty()) {
+                                                    viewModel.setOnlyhavenSearchQuery("")
+                                                }
+                                                viewModel.triggerScrollToTop("onlyhaven")
                                             }
-                                            viewModel.triggerScrollToTop("live")
                                         }
                                     }
                                 },

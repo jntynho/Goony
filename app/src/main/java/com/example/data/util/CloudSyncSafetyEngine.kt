@@ -5,7 +5,6 @@ import com.example.data.local.entity.ActorEntity
 import com.example.data.local.entity.LinkEntity
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
-import com.example.network.ChaturbateRoomItem
 import com.example.network.CloudVaultProbeResult
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenSavedPost
@@ -129,7 +128,6 @@ object CloudSyncSafetyEngine {
         studios: List<StudioEntity>,
         bookmarkedIds: Set<String>,
         savedCatalogScenes: List<StashScene>,
-        savedChaturbateModels: List<ChaturbateRoomItem>,
         historyScenes: List<StashScene>,
         savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
         savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
@@ -145,7 +143,6 @@ object CloudSyncSafetyEngine {
             realStudios +
             bookmarkedIds.size +
             realSavedCatalogScenes +
-            savedChaturbateModels.size +
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
@@ -328,7 +325,6 @@ object CloudSyncSafetyEngine {
             studios = remote.studios,
             bookmarkedIds = remote.bookmarkedIds,
             savedCatalogScenes = remote.savedCatalogScenes,
-            savedChaturbateModels = remote.savedChaturbateModels,
             historyScenes = remote.historyScenes,
             savedOnlyhavenCreators = remote.savedOnlyhavenCreators,
             savedOnlyhavenPosts = remote.savedOnlyhavenPosts,
@@ -540,28 +536,7 @@ object CloudSyncSafetyEngine {
             }
         }
 
-        // 6. Merge Saved Chaturbate Models (union by lowercase username)
-        val cbByLowerName = LinkedHashMap<String, ChaturbateRoomItem>()
-        for (m in local.savedChaturbateModels) {
-            cbByLowerName[m.username.trim().lowercase()] = m
-        }
-        for (m in remote.savedChaturbateModels) {
-            val key = m.username.trim().lowercase()
-            val existing = cbByLowerName[key]
-            if (existing == null) {
-                cbByLowerName[key] = m
-                addedFromRemote++
-            } else {
-                cbByLowerName[key] = existing.copy(
-                    savedAt = maxOf(existing.savedAt, m.savedAt),
-                    avatarUrl = existing.avatarUrl.ifBlank { m.avatarUrl },
-                    thumbnailUrl = existing.thumbnailUrl.ifBlank { m.thumbnailUrl },
-                    realName = existing.realName.ifBlank { m.realName }
-                )
-            }
-        }
-
-        // 6b. Merge Saved Onlyhaven Creators
+        // 6. Merge Saved Onlyhaven Creators
         val creatorsByKey = LinkedHashMap<String, OnlyhavenCreator>()
         fun creatorKey(c: OnlyhavenCreator): String =
             "${c.service.trim().lowercase()}_${c.id.trim().lowercase()}"
@@ -652,7 +627,6 @@ object CloudSyncSafetyEngine {
                 studios = mergedStudios.values.toList(),
                 bookmarkedIds = mergedBookmarks,
                 savedCatalogScenes = savedByLowerId.values.toList(),
-                savedChaturbateModels = cbByLowerName.values.toList(),
                 historyScenes = mergedHistory,
                 savedOnlyhavenCreators = creatorsByKey.values.toList(),
                 savedOnlyhavenPosts = postsByKey.values.toList(),

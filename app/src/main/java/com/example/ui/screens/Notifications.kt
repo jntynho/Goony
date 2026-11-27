@@ -109,8 +109,7 @@ enum class NotificationFilterTab(val label: String) {
     ALL("All"),
     UNREAD("Unread"),
     ACTORS("Actors"),
-    STUDIOS("Studios"),
-    LIVE("Live")
+    STUDIOS("Studios")
 }
 
 private val failedNotificationBackfillKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -135,7 +134,6 @@ fun NotificationsScreen(
     val isChecking by viewModel.isCheckingNotifications.collectAsStateWithLifecycle()
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val savedModels by viewModel.savedChaturbateModels.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(NotificationFilterTab.ALL) }
@@ -198,9 +196,6 @@ fun NotificationsScreen(
     val studioCount = remember(notifications) {
         notifications.count { it.sourceType.equals("STUDIO", ignoreCase = true) }
     }
-    val liveCount = remember(notifications) {
-        notifications.count { it.sourceType.equals("LIVE_MODEL", ignoreCase = true) }
-    }
 
     val filteredNotifications = remember(notifications, selectedTab) {
         when (selectedTab) {
@@ -208,7 +203,6 @@ fun NotificationsScreen(
             NotificationFilterTab.UNREAD -> notifications.filter { !it.isRead }
             NotificationFilterTab.ACTORS -> notifications.filter { it.sourceType.equals("ACTOR", ignoreCase = true) }
             NotificationFilterTab.STUDIOS -> notifications.filter { it.sourceType.equals("STUDIO", ignoreCase = true) }
-            NotificationFilterTab.LIVE -> notifications.filter { it.sourceType.equals("LIVE_MODEL", ignoreCase = true) }
         }
     }
 
@@ -295,7 +289,6 @@ fun NotificationsScreen(
                     isChecking -> "Checking saved updates..."
                     unreadCount > 0 -> "$unreadCount unread"
                     notifications.isNotEmpty() -> "${notifications.size} total"
-                    savedModels.isNotEmpty() -> "${allActors.size} actors • ${allStudios.size} studios • ${savedModels.size} models"
                     else -> "${allActors.size} actors • ${allStudios.size} studios monitored"
                 },
                 navIconType = NavIconType.BACK,
@@ -479,7 +472,6 @@ fun NotificationsScreen(
                                 NotificationFilterTab.UNREAD -> "No Unread Notifications"
                                 NotificationFilterTab.ACTORS -> "No Actor Notifications Yet"
                                 NotificationFilterTab.STUDIOS -> "No Studio Notifications Yet"
-                                NotificationFilterTab.LIVE -> "No Live Model Notifications Yet"
                                 NotificationFilterTab.ALL -> "No Notifications Yet"
                             },
                             color = palette.textPrimary,
@@ -488,11 +480,7 @@ fun NotificationsScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = if (savedModels.isNotEmpty()) {
-                                "You are monitoring ${allActors.size} saved actor${if (allActors.size == 1) "" else "s"}, ${allStudios.size} saved studio${if (allStudios.size == 1) "" else "s"}, and ${savedModels.size} saved model${if (savedModels.size == 1) "" else "s"}. New scenes and live streams will appear here and on your phone."
-                            } else {
-                                "You are monitoring ${allActors.size} saved actor${if (allActors.size == 1) "" else "s"} and ${allStudios.size} saved studio${if (allStudios.size == 1) "" else "s"}. Whenever a new scene is released after saving, you'll be notified here and on your phone."
-                            },
+                            text = "You are monitoring ${allActors.size} saved actor${if (allActors.size == 1) "" else "s"} and ${allStudios.size} saved studio${if (allStudios.size == 1) "" else "s"}. Whenever a new scene is released after saving, you'll be notified here and on your phone.",
                             color = palette.textSecondary,
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
@@ -533,13 +521,12 @@ fun NotificationsScreen(
                 ) {
                     itemsIndexed(filteredNotifications, key = { _, item -> item.id }) { index, notification ->
                         val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
-                        val isLiveModel = notification.sourceType.equals("LIVE_MODEL", ignoreCase = true)
                         val srcIdKey = notification.sourceId.trim().lowercase()
                         val srcNameKey = notification.sourceName.trim().lowercase()
                         val matchedActor = if (isActor) {
                             savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
                         } else null
-                        val matchedStudio = if (!isActor && !isLiveModel) {
+                        val matchedStudio = if (!isActor) {
                             studiosByLookupKey["id:$srcIdKey"]
                                 ?: studiosByLookupKey["stash:$srcIdKey"]
                                 ?: studiosByLookupKey["name:$srcNameKey"]
@@ -657,7 +644,6 @@ fun NotificationsScreen(
                             NotificationFilterTab.UNREAD -> unreadCount
                             NotificationFilterTab.ACTORS -> actorCount
                             NotificationFilterTab.STUDIOS -> studioCount
-                            NotificationFilterTab.LIVE -> liveCount
                         }
                         val isSelected = selectedTab == tab
                         Row(
@@ -742,15 +728,13 @@ private fun NotificationFlatRow(
     val isBetaPrivacy = LocalBetaTestPrivacy.current
     val isUnread = !notification.isRead
     val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
-    val isLiveModelSource = notification.sourceType.equals("LIVE_MODEL", ignoreCase = true)
-    val isStudioSource = !isActorSource && !isLiveModelSource
-    val isPortraitAvatar = isActorSource || isLiveModelSource
+    val isStudioSource = !isActorSource
+    val isPortraitAvatar = isActorSource
 
-    val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isActorSource, isLiveModelSource, notification.sourceId, notification.sourceName) {
+    val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isActorSource, notification.sourceId, notification.sourceName) {
         extractFallbackImageFromSceneJson(
             sceneJson = notification.sceneJson,
             isActorSource = isActorSource,
-            isLiveModelSource = isLiveModelSource,
             sourceId = notification.sourceId,
             sourceName = notification.sourceName
         )
@@ -798,7 +782,7 @@ private fun NotificationFlatRow(
         )
 
     LaunchedEffect(notification.id, primaryImageUrl, isImageLoadError) {
-        if (!isLiveModelSource && (primaryImageUrl.isNullOrBlank() || isImageLoadError) && fetchedLiveImageUrl == null && !isSexMexStudio) {
+        if ((primaryImageUrl.isNullOrBlank() || isImageLoadError) && fetchedLiveImageUrl == null && !isSexMexStudio) {
             val isJav = notification.isJavStash || matchedActor?.isJavStash == true || matchedStudio?.isJavStash == true
             val lookupName = if (isActorSource) {
                 cleanPerformerName(notification.sourceName).ifBlank { notification.sourceName.trim() }
@@ -860,7 +844,7 @@ private fun NotificationFlatRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Circular Actor, Live Model, or Studio Avatar
+            // Circular Actor or Studio Avatar
             Box(
                 modifier = Modifier
                     .size(58.dp)
@@ -1007,11 +991,9 @@ private fun NotificationFlatRow(
                 val metaParts = remember(
                     notification.studioName,
                     notification.sceneDate,
-                    notification.sceneCode,
                     singleStudioPerformerName,
                     isActorSource,
-                    isStudioSource,
-                    isLiveModelSource
+                    isStudioSource
                 ) {
                     buildList {
                         when {
@@ -1026,14 +1008,6 @@ private fun NotificationFlatRow(
                             isStudioSource -> {
                                 if (!singleStudioPerformerName.isNullOrBlank()) {
                                     add(singleStudioPerformerName)
-                                }
-                                if (!notification.sceneDate.isNullOrBlank()) {
-                                    add(notification.sceneDate)
-                                }
-                            }
-                            isLiveModelSource -> {
-                                if (!notification.sceneCode.isNullOrBlank()) {
-                                    add(notification.sceneCode)
                                 }
                                 if (!notification.sceneDate.isNullOrBlank()) {
                                     add(notification.sceneDate)
@@ -1120,17 +1094,13 @@ private fun extractFirstPerformerNameFromSceneJson(sceneJson: String): String? {
 private fun extractFallbackImageFromSceneJson(
     sceneJson: String,
     isActorSource: Boolean,
-    isLiveModelSource: Boolean,
     sourceId: String,
     sourceName: String
 ): String? {
     if (sceneJson.isBlank()) return null
     return try {
         val obj = org.json.JSONObject(sceneJson)
-        if (isLiveModelSource) {
-            obj.optString("avatarUrl").trim().takeIf { it.isNotEmpty() }
-                ?: obj.optString("thumbnailUrl").trim().takeIf { it.isNotEmpty() }
-        } else if (!isActorSource) {
+        if (!isActorSource) {
             obj.optString("studioLogo").trim().takeIf { it.isNotEmpty() }
         } else {
             val cleanTarget = cleanPerformerName(sourceName).trim()

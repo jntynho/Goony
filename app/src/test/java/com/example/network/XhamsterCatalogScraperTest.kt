@@ -263,7 +263,6 @@ class XhamsterCatalogScraperTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             uiPrefs = VaultUiPreferences(customXhamsterCatalogues = sampleCatalogues)
         )
         assertEquals(2, encoded.customXhamsterCataloguesCount)

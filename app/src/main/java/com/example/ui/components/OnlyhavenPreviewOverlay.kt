@@ -14,7 +14,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,12 +27,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -41,11 +46,47 @@ import com.example.ui.MainViewModel
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import kotlinx.coroutines.launch
+import java.text.BreakIterator
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun formatOnlyhavenPostDate(publishedAtMillis: Long): String {
+    if (publishedAtMillis <= 0L) return ""
+    val normalizedMillis = if (publishedAtMillis < 100_000_000_000L) {
+        publishedAtMillis * 1000L
+    } else {
+        publishedAtMillis
+    }
+    return try {
+        val formatter = SimpleDateFormat("MMM d, yyyy", Locale.US)
+        formatter.format(Date(normalizedMillis))
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+/**
+ * Returns all valid grapheme cluster boundary indices in [text] (never splitting emojis / surrogate pairs).
+ */
+private fun collectGraphemeBoundaries(text: String): List<Int> {
+    val boundaries = ArrayList<Int>()
+    val iterator = BreakIterator.getCharacterInstance(Locale.US)
+    iterator.setText(text)
+    var index = iterator.first()
+    while (index != BreakIterator.DONE) {
+        boundaries.add(index)
+        index = iterator.next()
+    }
+    return boundaries
+}
 
 /**
  * Unified, gallery-grade edge-to-edge immersive preview overlay for Onlyhaven media items.
- * 100% reactive state management, soft smooth heart feedback, zIndex layer isolation,
- * and bulletproof carousel preservation on save.
+ * - Video playback hides post description and date cleanly.
+ * - Image opening skips low-res thumbnails and renders only a smooth white circular spinner.
+ * - Image caption preserves its exact layer-free shadowed style with grapheme-safe 2-line truncation
+ *   and displays the post date formatted as "Nov 24, 2026" underneath (even when caption is absent).
  */
 @Composable
 fun OnlyhavenPreviewOverlay(
@@ -81,7 +122,10 @@ fun OnlyhavenPreviewOverlay(
 
             var resetZoomTrigger by remember(post.id) { mutableIntStateOf(0) }
             var showControlsOverlay by remember(post.id) { mutableStateOf(true) }
-            var isCaptionExpanded by remember(post.id) { mutableStateOf(false) }
+            var isCaptionExpanded by remember(post.id, pagerState.currentPage) { mutableStateOf(false) }
+
+            val currentAttachment = postAttachments.getOrNull(pagerState.currentPage) ?: post
+            val isCurrentPageVideo = currentAttachment.kind.equals("video", ignoreCase = true)
 
             // Two-stage BackHandler: Reset zoom to 1x first, or dismiss if already 1x
             BackHandler(enabled = true) {
@@ -108,7 +152,7 @@ fun OnlyhavenPreviewOverlay(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (pageItem.kind == "video") {
+                        if (pageItem.kind.equals("video", ignoreCase = true)) {
                             val videoUrl = if (pageItem.originalUrl.contains("e1.cum.st")) {
                                 pageItem.originalUrl.replace("e1.cum.st", "cdn.cum.st")
                             } else {
@@ -131,7 +175,8 @@ fun OnlyhavenPreviewOverlay(
                             }
                             ZoomableImage(
                                 model = imgUrl,
-                                thumbnailModel = pageItem.thumbnailUrl,
+                                thumbnailModel = null,
+                                useSimpleWhiteSpinner = true,
                                 contentDescription = "Original Quality Image",
                                 resetKey = "${page}_${resetZoomTrigger}",
                                 onZoomChanged = { zoomed ->
@@ -242,7 +287,6 @@ fun OnlyhavenPreviewOverlay(
                         }
 
                         // Right Action Section: Heart Save Button + Carousel Page Counter
-                        val currentAttachment = postAttachments.getOrNull(pagerState.currentPage) ?: post
                         val isSaved = remember(savedPostKeys, post, currentAttachment, creator.service) {
                             val pid = post.postId.ifEmpty { post.id }
                             val curPid = currentAttachment.postId.ifEmpty { currentAttachment.id }
@@ -326,110 +370,191 @@ fun OnlyhavenPreviewOverlay(
                     }
                 }
 
-                // 3. Layer-free, Shadowed Description at Bottom (fades out smoothly on zoom)
-                val caption = post.postCaption?.trim()
-                if (!caption.isNullOrBlank()) {
-                    val textShadow = remember {
-                        Shadow(
-                            color = Color.Black.copy(alpha = 0.85f),
-                            offset = Offset(0f, 1.5f),
-                            blurRadius = 5f
-                        )
+                // 3. Layer-free, Shadowed Description & Date at Bottom (IMAGES ONLY; hidden on video playback)
+                if (!isCurrentPageVideo) {
+                    val caption = remember(currentAttachment.postCaption, post.postCaption) {
+                        (currentAttachment.postCaption?.takeIf { it.isNotBlank() } ?: post.postCaption)
+                            ?.replace("\r\n", "\n")
+                            ?.replace("\r", "\n")
+                            ?.trim()
+                            .orEmpty()
+                    }
+                    val formattedDate = remember(currentAttachment.publishedAt, post.publishedAt) {
+                        val ts = currentAttachment.publishedAt.takeIf { it > 0L } ?: post.publishedAt
+                        formatOnlyhavenPostDate(ts)
                     }
 
-                    var cutIndex by remember(caption) { mutableIntStateOf(-1) }
+                    if (caption.isNotEmpty() || formattedDate.isNotEmpty()) {
+                        val textShadow = remember {
+                            Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 5f
+                            )
+                        }
+                        val captionStyle = remember(textShadow) {
+                            TextStyle(
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                shadow = textShadow
+                            )
+                        }
+                        val dateStyle = remember(textShadow) {
+                            TextStyle(
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Normal,
+                                shadow = textShadow
+                            )
+                        }
+                        val textMeasurer = rememberTextMeasurer()
 
-                    AnimatedVisibility(
-                        visible = showControlsOverlay && !isCurrentPageZoomed,
-                        enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
-                        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .zIndex(10f)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 22.dp)
-                    ) {
-                        Box(
+                        AnimatedVisibility(
+                            visible = showControlsOverlay && !isCurrentPageZoomed,
+                            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .animateContentSize(
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = cutIndex > 0 || isCaptionExpanded
-                                ) {
-                                    isCaptionExpanded = !isCaptionExpanded
-                                }
-                                .testTag("preview_description_box")
+                                .align(Alignment.BottomStart)
+                                .zIndex(10f)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 22.dp)
                         ) {
-                            val displayAnnotatedText = remember(caption, isCaptionExpanded, cutIndex) {
-                                if (!isCaptionExpanded && cutIndex > 0 && cutIndex < caption.length) {
-                                    val visibleSubstring = caption.substring(0, cutIndex).trimEnd()
-                                    buildAnnotatedString {
-                                        withStyle(
-                                            SpanStyle(
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Medium,
-                                                shadow = textShadow
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateContentSize(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (caption.isNotEmpty()) {
+                                    BoxWithConstraints(
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        val maxWidthPx = constraints.maxWidth.coerceAtLeast(1)
+
+                                        val truncationState = remember(caption, maxWidthPx, captionStyle) {
+                                            fun buildCollapsed(prefix: String): AnnotatedString = buildAnnotatedString {
+                                                withStyle(
+                                                    SpanStyle(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Medium,
+                                                        shadow = textShadow
+                                                    )
+                                                ) {
+                                                    append(prefix)
+                                                    append("... ")
+                                                }
+                                                withStyle(
+                                                    SpanStyle(
+                                                        color = Color.White.copy(alpha = 0.78f),
+                                                        fontWeight = FontWeight.Bold,
+                                                        shadow = textShadow
+                                                    )
+                                                ) {
+                                                    append("See More...")
+                                                }
+                                            }
+
+                                            val fullLayout = textMeasurer.measure(
+                                                text = AnnotatedString(caption),
+                                                style = captionStyle,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Clip,
+                                                constraints = Constraints(maxWidth = maxWidthPx)
                                             )
-                                        ) {
-                                            append(visibleSubstring)
-                                            append("... ")
+
+                                            val overflows = fullLayout.hasVisualOverflow ||
+                                                (fullLayout.lineCount == 2 && fullLayout.getLineEnd(1, visibleEnd = true) < caption.length)
+
+                                            if (!overflows) {
+                                                Pair(false, AnnotatedString(caption))
+                                            } else {
+                                                // Flatten newlines only for the collapsed 2-line preview so blank lines never hide "See More..."
+                                                val compactCaption = caption.replace(Regex("\\s*\\n+\\s*"), " ").trim()
+                                                val boundaries = collectGraphemeBoundaries(compactCaption)
+
+                                                var low = 1
+                                                var high = (boundaries.size - 1).coerceAtLeast(1)
+                                                var bestEndIndex = boundaries.getOrElse(1) { 1 }.coerceAtMost(compactCaption.length)
+
+                                                while (low <= high) {
+                                                    val mid = (low + high) ushr 1
+                                                    val endIdx = boundaries[mid]
+                                                    val candidatePrefix = compactCaption.substring(0, endIdx).trimEnd()
+                                                    val candidate = buildCollapsed(candidatePrefix)
+                                                    val candidateLayout = textMeasurer.measure(
+                                                        text = candidate,
+                                                        style = captionStyle,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Clip,
+                                                        constraints = Constraints(maxWidth = maxWidthPx)
+                                                    )
+                                                    if (!candidateLayout.hasVisualOverflow && candidateLayout.lineCount <= 2) {
+                                                        bestEndIndex = endIdx
+                                                        low = mid + 1
+                                                    } else {
+                                                        high = mid - 1
+                                                    }
+                                                }
+
+                                                val finalPrefix = compactCaption.substring(0, bestEndIndex).trimEnd()
+                                                Pair(true, buildCollapsed(finalPrefix))
+                                            }
                                         }
-                                        withStyle(
-                                            SpanStyle(
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                fontWeight = FontWeight.Bold,
-                                                shadow = textShadow
-                                            )
+
+                                        val isTruncatable = truncationState.first
+                                        val collapsedText = truncationState.second
+                                        val expandedScrollState = rememberScrollState()
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (isCaptionExpanded) {
+                                                        Modifier
+                                                            .heightIn(max = 260.dp)
+                                                            .verticalScroll(expandedScrollState)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    enabled = isTruncatable || isCaptionExpanded
+                                                ) {
+                                                    isCaptionExpanded = !isCaptionExpanded
+                                                }
+                                                .testTag("preview_description_box")
                                         ) {
-                                            append("See More...")
+                                            Text(
+                                                text = if (isCaptionExpanded) AnnotatedString(caption) else collapsedText,
+                                                style = captionStyle,
+                                                maxLines = if (isCaptionExpanded) Int.MAX_VALUE else 2,
+                                                overflow = TextOverflow.Clip,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
                                     }
-                                } else {
-                                    buildAnnotatedString {
-                                        withStyle(
-                                            SpanStyle(
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Medium,
-                                                shadow = textShadow
-                                            )
-                                        ) {
-                                            append(caption)
-                                        }
-                                    }
+                                }
+
+                                if (formattedDate.isNotEmpty()) {
+                                    Text(
+                                        text = formattedDate,
+                                        style = dateStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("preview_post_date_text")
+                                    )
                                 }
                             }
-
-                            Text(
-                                text = displayAnnotatedText,
-                                style = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    shadow = textShadow
-                                ),
-                                maxLines = if (isCaptionExpanded) Int.MAX_VALUE else 2,
-                                overflow = if (isCaptionExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                onTextLayout = { layoutResult ->
-                                    if (!isCaptionExpanded && cutIndex == -1 && layoutResult.hasVisualOverflow && layoutResult.lineCount >= 2) {
-                                        val lineStart = layoutResult.getLineStart(1)
-                                        val lineEnd = layoutResult.getLineEnd(1, visibleEnd = true)
-                                        val suffixReserveChars = 15 // Room for "... See More..."
-                                        val safeCut = (lineEnd - suffixReserveChars).coerceAtLeast(lineStart + 1)
-                                        if (safeCut < caption.length) {
-                                            cutIndex = safeCut
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
                 }

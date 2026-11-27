@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -119,12 +120,23 @@ fun LiquidGlassNavigationItem(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.scale(pressScale * selectedScale)
         ) {
-            Icon(
-                imageVector = appIcon(item.iconRole, isActive = isSelected || proximity > 0.5f),
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(iconSize)
-            )
+            val brandRes = item.brandIconRes
+            val role = item.iconRole
+            if (brandRes != null) {
+                Icon(
+                    painter = painterResource(id = brandRes),
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(iconSize)
+                )
+            } else if (role != null) {
+                Icon(
+                    imageVector = appIcon(role, isActive = isSelected || proximity > 0.5f),
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
             if (!isHighFontScale) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(

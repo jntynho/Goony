@@ -42,8 +42,6 @@ data class PendingSystemNotification(
 object SceneNotificationHelper {
     const val CHANNEL_ID = "new_scenes_channel"
     const val CHANNEL_NAME = "New Actor & Studio Scenes"
-    const val LIVE_CHANNEL_ID = "live_models_channel"
-    const val LIVE_CHANNEL_NAME = "Live Model Alerts"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_NOTIFICATION_SCENE_ID = "extra_notification_scene_id"
     const val EXTRA_OPEN_NOTIFICATIONS_INBOX = "extra_open_notifications_inbox"
@@ -66,18 +64,6 @@ object SceneNotificationHelper {
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
                 manager.createNotificationChannel(sceneChannel)
-            }
-            if (manager.getNotificationChannel(LIVE_CHANNEL_ID) == null) {
-                val liveChannel = NotificationChannel(
-                    LIVE_CHANNEL_ID,
-                    LIVE_CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Time-sensitive alerts when saved Models go live"
-                    enableVibration(true)
-                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                }
-                manager.createNotificationChannel(liveChannel)
             }
         }
     }
@@ -262,18 +248,16 @@ object SceneNotificationHelper {
         for (item in items) {
             val notification = item.notification
             val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
-            val isLiveModelSource = notification.sourceType.equals("LIVE_MODEL", ignoreCase = true)
-            val isPersonAvatar = isActorSource || isLiveModelSource
             val avatarUrl = notification.sourceImageUrl.ifBlank {
-                if (!isPersonAvatar) notification.studioLogo.orEmpty() else ""
+                if (!isActorSource) notification.studioLogo.orEmpty() else ""
             }
 
-            // Load only the lightweight Actor/Model/Studio thumbnail (never the full 16:9 scene cover)
+            // Load only the lightweight Actor/Studio thumbnail (never the full 16:9 scene cover)
             val avatarBitmap = if (!hidePreviewImage && avatarUrl.isNotBlank()) {
                 loadStyledSourceAvatarBitmap(
                     context = context,
                     url = avatarUrl,
-                    isActor = isPersonAvatar,
+                    isActor = isActorSource,
                     actorPositionX = item.actorPositionX,
                     actorPositionY = item.actorPositionY,
                     actorZoom = item.actorZoom,
@@ -296,33 +280,24 @@ object SceneNotificationHelper {
                 pendingFlags
             )
 
-            val sourceLabel = when {
-                isLiveModelSource -> "Live Model"
-                isActorSource -> "Saved Actor"
-                else -> "Saved Studio"
-            }
-            val titleText = if (isLiveModelSource) {
-                "${notification.sourceName} is LIVE"
-            } else {
-                "New Scene • ${notification.sourceName}"
-            }
+            val sourceLabel = if (isActorSource) "Saved Actor" else "Saved Studio"
+            val titleText = "New Scene • ${notification.sourceName}"
             val bodyText = buildString {
                 append(notification.sceneTitle)
-                if (!isLiveModelSource && !notification.sceneDate.isNullOrBlank()) {
+                if (!notification.sceneDate.isNullOrBlank()) {
                     append(" (")
                     append(notification.sceneDate)
                     append(")")
                 }
             }
 
-            val targetChannelId = if (isLiveModelSource) LIVE_CHANNEL_ID else CHANNEL_ID
-            val builder = NotificationCompat.Builder(context, targetChannelId)
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_bell)
                 .setContentTitle(titleText)
                 .setContentText(bodyText)
                 .setSubText(sourceLabel)
-                .setPriority(if (isLiveModelSource) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-                .setCategory(if (isLiveModelSource) NotificationCompat.CATEGORY_SOCIAL else NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
@@ -337,7 +312,7 @@ object SceneNotificationHelper {
 
             if (redactLockScreen) {
                 builder.setPublicVersion(
-                    NotificationCompat.Builder(context, targetChannelId)
+                    NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_bell)
                         .setContentTitle("New Update")
                         .setContentText("Unlock to view notification details")
@@ -369,9 +344,6 @@ object SceneNotificationHelper {
                 pendingFlags
             )
 
-            val hasLiveAlerts = items.any { it.notification.sourceType.equals("LIVE_MODEL", ignoreCase = true) }
-            val summaryChannelId = if (hasLiveAlerts) LIVE_CHANNEL_ID else CHANNEL_ID
-
             val inboxStyle = NotificationCompat.InboxStyle()
                 .setBigContentTitle("${items.size} new alerts")
             items.takeLast(5).reversed().forEach { item ->
@@ -382,11 +354,11 @@ object SceneNotificationHelper {
                 inboxStyle.setSummaryText("+${items.size - 5} more alerts")
             }
 
-            val summaryBuilder = NotificationCompat.Builder(context, summaryChannelId)
+            val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_bell)
                 .setContentTitle("${items.size} new alerts")
                 .setContentText(items.joinToString(", ") { it.notification.sourceName })
-                .setPriority(if (hasLiveAlerts) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
@@ -398,7 +370,7 @@ object SceneNotificationHelper {
 
             if (redactLockScreen) {
                 summaryBuilder.setPublicVersion(
-                    NotificationCompat.Builder(context, summaryChannelId)
+                    NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_bell)
                         .setContentTitle("${items.size} new updates")
                         .setContentText("Unlock to view details")

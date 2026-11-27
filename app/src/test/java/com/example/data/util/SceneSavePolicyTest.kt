@@ -420,7 +420,6 @@ class SceneSavePolicyTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             historyScenes = history
         )
         assertEquals(3, encoded.historyScenesCount)

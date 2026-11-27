@@ -11,7 +11,6 @@ import com.example.data.local.entity.ActorEntity
 import com.example.data.local.entity.LinkEntity
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
-import com.example.network.ChaturbateRoomItem
 import com.example.network.StashPerformer
 import com.example.network.StashScene
 import com.example.network.StashSceneLink
@@ -63,7 +62,6 @@ class CloudSyncSafetyTest {
             studios = SampleTestDataset.sampleStudios,
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             historyScenes = emptyList()
         )
         assertEquals(0, seedCount)
@@ -84,7 +82,6 @@ class CloudSyncSafetyTest {
             studios = SampleTestDataset.sampleStudios,
             bookmarkedIds = setOf("user-scene-1"),
             savedCatalogScenes = listOf(StashScene(id = "cat-1", title = "Catalog Scene")),
-            savedChaturbateModels = emptyList(),
             historyScenes = listOf(StashScene(id = "hist-1", title = "Watched Scene"))
         )
         assertEquals(5, countWithEdits)
@@ -282,24 +279,6 @@ class CloudSyncSafetyTest {
                     sceneUrls = listOf(StashSceneLink(url = "https://cdn.example/v1.mp4", type = "Video"))
                 )
             ),
-            savedChaturbateModels = listOf(
-                ChaturbateRoomItem(
-                    username = "live_a",
-                    displayAge = 22,
-                    gender = "f",
-                    location = "",
-                    country = "",
-                    currentShow = "public",
-                    roomSubject = "",
-                    tags = emptyList(),
-                    isNew = false,
-                    isAgeVerified = true,
-                    numUsers = 100,
-                    numFollowers = 500,
-                    thumbnailUrl = "https://cdn.example/live_a.jpg",
-                    startTimestamp = 1000L
-                )
-            ),
             historyScenes = listOf(StashScene(id = "hist-local", title = "Local Watched")),
             settings = SettingsEntity(
                 isPasscodeEnabled = true,
@@ -317,24 +296,6 @@ class CloudSyncSafetyTest {
             bookmarkedIds = setOf("link-2"),
             savedCatalogScenes = listOf(
                 StashScene(id = "cat-2", title = "Cloud Saved Scene 2")
-            ),
-            savedChaturbateModels = listOf(
-                ChaturbateRoomItem(
-                    username = "live_b",
-                    displayAge = 24,
-                    gender = "f",
-                    location = "",
-                    country = "",
-                    currentShow = "public",
-                    roomSubject = "",
-                    tags = emptyList(),
-                    isNew = false,
-                    isAgeVerified = true,
-                    numUsers = 200,
-                    numFollowers = 800,
-                    thumbnailUrl = "https://cdn.example/live_b.jpg",
-                    startTimestamp = 2000L
-                )
             ),
             historyScenes = listOf(StashScene(id = "hist-cloud", title = "Cloud Watched")),
             settings = SettingsEntity(
@@ -359,7 +320,6 @@ class CloudSyncSafetyTest {
         assertEquals(2, merged.studios.size)
         assertEquals(setOf("link-1", "link-2"), merged.bookmarkedIds)
         assertEquals(2, merged.savedCatalogScenes.size)
-        assertEquals(2, merged.savedChaturbateModels.size)
         assertEquals(2, merged.historyScenes.size)
 
         // Merged matching actor keeps custom Adjust Photo coordinates AND gains remote social link
@@ -393,7 +353,6 @@ class CloudSyncSafetyTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             compress = true
         )
 
@@ -530,7 +489,6 @@ class CloudSyncSafetyTest {
             studios = listOf(olderStudio, newerStudio),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             settings = SettingsEntity(hideUpcomingJavScenes = true),
             compress = true,
             historyScenes = emptyList(),
@@ -637,7 +595,6 @@ class CloudSyncSafetyTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             uiPrefs = com.example.util.VaultUiPreferences(
                 customPornhubCatalogues = listOf(localCat)
             )
@@ -648,7 +605,6 @@ class CloudSyncSafetyTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             uiPrefs = com.example.util.VaultUiPreferences(
                 customPornhubCatalogues = listOf(remoteSameLater, remoteOther)
             )
@@ -661,7 +617,6 @@ class CloudSyncSafetyTest {
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             uiPrefs = remoteBackup.uiPrefs
         )
         val decoded = CloudBackupCodec.decode(encoded.payload).getOrThrow()
@@ -870,7 +825,6 @@ class CloudSyncSafetyTest {
             studios = SampleTestDataset.sampleStudios,
             bookmarkedIds = emptySet(),
             savedCatalogScenes = leakedSampleCatalogScenes,
-            savedChaturbateModels = emptyList(),
             historyScenes = emptyList()
         )
         assertEquals(0, count)
@@ -954,7 +908,6 @@ class CloudSyncSafetyTest {
             studios = SampleTestDataset.sampleStudios,
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             settings = SettingsEntity(
                 catalogOrder = listOf("TRENDING", "LATEST"),
                 disabledCatalogIds = listOf("JAV"),
@@ -975,7 +928,6 @@ class CloudSyncSafetyTest {
             studios = listOf(StudioEntity(id = "real-studio-1", name = "Brazzers")),
             bookmarkedIds = setOf("real-cloud-scene"),
             savedCatalogScenes = emptyList(),
-            savedChaturbateModels = emptyList(),
             settings = SettingsEntity(
                 catalogOrder = listOf("SEXMEX", "TRENDING"),
                 disabledCatalogIds = listOf("PORNHUB"),
@@ -1027,7 +979,6 @@ class CloudSyncSafetyTest {
             studios = listOf(StudioEntity(id = "s1", name = "Studio 1")),
             bookmarkedIds = setOf("l1", "l2"),
             savedCatalogScenes = listOf(StashScene(id = "cat-1", title = "Cat 1")),
-            savedChaturbateModels = emptyList(),
             historyScenes = listOf(StashScene(id = "h1", title = "Hist 1")),
             uiPrefs = com.example.util.VaultUiPreferences(customPornhubCatalogues = listOf(customCat)),
             compress = true

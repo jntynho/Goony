@@ -8,8 +8,8 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -37,13 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -161,74 +161,70 @@ fun AppTophead(
     val titleContentComposable: @Composable () -> Unit = {
         AnimatedContent(
             targetState = isSearchActive,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds(),
             contentAlignment = Alignment.CenterStart,
             transitionSpec = {
                 if (targetState) {
+                    // Search opens: smoothly slide down from top while title gently slides down/fades out
                     (
-                        fadeIn(
+                        slideInVertically(
                             animationSpec = tween(
-                                durationMillis = 220,
-                                delayMillis = 40,
+                                durationMillis = 250,
                                 easing = HeaderSearchEaseOut
-                            )
-                        ) + scaleIn(
-                            initialScale = 0.965f,
-                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            ),
+                            initialOffsetY = { fullHeight -> -fullHeight }
+                        ) + fadeIn(
                             animationSpec = tween(
-                                durationMillis = 240,
-                                delayMillis = 20,
+                                durationMillis = 210,
                                 easing = HeaderSearchEaseOut
                             )
                         )
                     ) togetherWith (
-                        fadeOut(
+                        slideOutVertically(
                             animationSpec = tween(
-                                durationMillis = 140,
+                                durationMillis = 190,
                                 easing = FastOutLinearInEasing
-                            )
-                        ) + scaleOut(
-                            targetScale = 0.98f,
-                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            ),
+                            targetOffsetY = { fullHeight -> (fullHeight * 0.55f).toInt() }
+                        ) + fadeOut(
                             animationSpec = tween(
-                                durationMillis = 140,
+                                durationMillis = 150,
                                 easing = FastOutLinearInEasing
                             )
                         )
                     )
                 } else {
+                    // Search closes: exact reverse — search slides smoothly UP out while title glides back up
                     (
-                        fadeIn(
+                        slideInVertically(
                             animationSpec = tween(
-                                durationMillis = 220,
-                                delayMillis = 35,
+                                durationMillis = 240,
                                 easing = HeaderSearchEaseOut
-                            )
-                        ) + scaleIn(
-                            initialScale = 0.975f,
-                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            ),
+                            initialOffsetY = { fullHeight -> (fullHeight * 0.55f).toInt() }
+                        ) + fadeIn(
                             animationSpec = tween(
-                                durationMillis = 230,
-                                delayMillis = 20,
+                                durationMillis = 200,
                                 easing = HeaderSearchEaseOut
                             )
                         )
                     ) togetherWith (
-                        fadeOut(
+                        slideOutVertically(
                             animationSpec = tween(
-                                durationMillis = 140,
+                                durationMillis = 200,
                                 easing = FastOutLinearInEasing
-                            )
-                        ) + scaleOut(
-                            targetScale = 0.965f,
-                            transformOrigin = TransformOrigin(0f, 0.5f),
+                            ),
+                            targetOffsetY = { fullHeight -> -fullHeight }
+                        ) + fadeOut(
                             animationSpec = tween(
-                                durationMillis = 140,
+                                durationMillis = 150,
                                 easing = FastOutLinearInEasing
                             )
                         )
                     )
-                }.using(SizeTransform(clip = false))
+                }.using(SizeTransform(clip = true))
             },
             label = "tophead_title_search_anim"
         ) { searchMode ->
@@ -328,21 +324,35 @@ fun AppTophead(
             } else {
             AnimatedContent(
                 targetState = navModeKey,
+                modifier = Modifier.clipToBounds(),
                 contentAlignment = Alignment.Center,
                 transitionSpec = {
-                    (
-                        fadeIn(tween(200, easing = HeaderSearchEaseOut)) +
-                            scaleIn(
-                                initialScale = 0.88f,
-                                animationSpec = tween(210, easing = HeaderSearchEaseOut)
-                            )
+                    val enteringSearch = targetState == "SEARCH_BACK"
+                    if (enteringSearch) {
+                        (
+                            slideInVertically(
+                                animationSpec = tween(230, easing = HeaderSearchEaseOut),
+                                initialOffsetY = { -it }
+                            ) + fadeIn(tween(190, easing = HeaderSearchEaseOut))
                         ) togetherWith (
-                        fadeOut(tween(135, easing = FastOutLinearInEasing)) +
-                            scaleOut(
-                                targetScale = 0.88f,
-                                animationSpec = tween(135, easing = FastOutLinearInEasing)
-                            )
-                        ) using SizeTransform(clip = false)
+                            slideOutVertically(
+                                animationSpec = tween(170, easing = FastOutLinearInEasing),
+                                targetOffsetY = { (it * 0.5f).toInt() }
+                            ) + fadeOut(tween(140, easing = FastOutLinearInEasing))
+                        )
+                    } else {
+                        (
+                            slideInVertically(
+                                animationSpec = tween(220, easing = HeaderSearchEaseOut),
+                                initialOffsetY = { (it * 0.5f).toInt() }
+                            ) + fadeIn(tween(190, easing = HeaderSearchEaseOut))
+                        ) togetherWith (
+                            slideOutVertically(
+                                animationSpec = tween(180, easing = FastOutLinearInEasing),
+                                targetOffsetY = { -it }
+                            ) + fadeOut(tween(140, easing = FastOutLinearInEasing))
+                        )
+                    }.using(SizeTransform(clip = true))
                 },
                 label = "tophead_nav_anim"
             ) { mode ->
@@ -419,47 +429,49 @@ fun AppTophead(
     val actionsComposable: @Composable RowScope.() -> Unit = {
         CompositionLocalProvider(LocalContentColor provides palette.textPrimary) {
             AnimatedContent(
-            targetState = isSearchActive,
-            contentAlignment = Alignment.CenterEnd,
-            transitionSpec = {
-                (
-                    fadeIn(tween(210, delayMillis = 25, easing = HeaderSearchEaseOut)) +
-                        scaleIn(
-                            initialScale = 0.88f,
-                            animationSpec = tween(220, easing = HeaderSearchEaseOut)
-                        )
-                    ) togetherWith (
-                    fadeOut(tween(140, easing = FastOutLinearInEasing)) +
-                        scaleOut(
-                            targetScale = 0.88f,
-                            animationSpec = tween(140, easing = FastOutLinearInEasing)
-                        )
-                    ) using SizeTransform(clip = false)
-            },
-            label = "tophead_actions_anim"
-        ) { searchMode ->
-            if (searchMode && searchQuery != null && onSearchQueryChange != null) {
-                val hasQuery = searchQuery.isNotEmpty()
-                AnimatedContent(
-                    targetState = hasQuery,
-                    contentAlignment = Alignment.Center,
-                    transitionSpec = {
+                targetState = isSearchActive,
+                modifier = Modifier.clipToBounds(),
+                contentAlignment = Alignment.CenterEnd,
+                transitionSpec = {
+                    if (targetState) {
                         (
-                            fadeIn(tween(180, easing = HeaderSearchEaseOut)) +
-                                scaleIn(
-                                    initialScale = 0.86f,
-                                    animationSpec = tween(180, easing = HeaderSearchEaseOut)
-                                )
-                            ) togetherWith (
-                            fadeOut(tween(120, easing = FastOutLinearInEasing)) +
-                                scaleOut(
-                                    targetScale = 0.86f,
-                                    animationSpec = tween(120, easing = FastOutLinearInEasing)
-                                )
-                            ) using SizeTransform(clip = false)
-                    },
-                    label = "tophead_search_clear_close_anim"
-                ) { showClear ->
+                            slideInVertically(
+                                animationSpec = tween(240, easing = HeaderSearchEaseOut),
+                                initialOffsetY = { -it }
+                            ) + fadeIn(tween(200, easing = HeaderSearchEaseOut))
+                        ) togetherWith (
+                            slideOutVertically(
+                                animationSpec = tween(180, easing = FastOutLinearInEasing),
+                                targetOffsetY = { (it * 0.5f).toInt() }
+                            ) + fadeOut(tween(140, easing = FastOutLinearInEasing))
+                        )
+                    } else {
+                        (
+                            slideInVertically(
+                                animationSpec = tween(230, easing = HeaderSearchEaseOut),
+                                initialOffsetY = { (it * 0.5f).toInt() }
+                            ) + fadeIn(tween(190, easing = HeaderSearchEaseOut))
+                        ) togetherWith (
+                            slideOutVertically(
+                                animationSpec = tween(190, easing = FastOutLinearInEasing),
+                                targetOffsetY = { -it }
+                            ) + fadeOut(tween(140, easing = FastOutLinearInEasing))
+                        )
+                    }.using(SizeTransform(clip = true))
+                },
+                label = "tophead_actions_anim"
+            ) { searchMode ->
+                if (searchMode && searchQuery != null && onSearchQueryChange != null) {
+                    val hasQuery = searchQuery.isNotEmpty()
+                    AnimatedContent(
+                        targetState = hasQuery,
+                        contentAlignment = Alignment.Center,
+                        transitionSpec = {
+                            fadeIn(tween(160, easing = HeaderSearchEaseOut)) togetherWith
+                                fadeOut(tween(120, easing = FastOutLinearInEasing)) using SizeTransform(clip = false)
+                        },
+                        label = "tophead_search_clear_close_anim"
+                    ) { showClear ->
                     if (showClear) {
                         IconButton(
                             onClick = {

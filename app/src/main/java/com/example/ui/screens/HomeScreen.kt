@@ -440,39 +440,43 @@ fun HomeScreen(
                 onNavClick = onOpenDrawer,
                 actions = {
                     IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("search_action_button")
+                        onClick = { viewModel.navigateTo(ScreenState.Notifications) },
+                        modifier = Modifier.testTag("home_notifications_button")
                     ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { viewModel.navigateTo(ScreenState.Saved) },
-                        modifier = Modifier.testTag("home_saved_scenes_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.BOOKMARK),
-                            contentDescription = "Saved Scenes",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { viewModel.navigateTo(ScreenState.History) },
-                        modifier = Modifier.testTag("home_history_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.HISTORY),
-                            contentDescription = "Watch History",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.NOTIFICATION),
+                                contentDescription = "Notifications",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            if (unreadNotificationsCount > 0) {
+                                val badgeText = if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString()
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 6.dp, y = (-5).dp)
+                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFFEF4444))
+                                        .border(1.5.dp, palette.surface, RoundedCornerShape(50))
+                                        .padding(horizontal = if (unreadNotificationsCount > 9) 3.5.dp else 2.dp)
+                                        .testTag("home_notifications_badge"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        color = Color.White,
+                                        fontSize = if (unreadNotificationsCount > 9) 8.5.sp else 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        lineHeight = 10.sp,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        modifier = Modifier.testTag("home_notifications_badge_count")
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     IconButton(
@@ -518,43 +522,39 @@ fun HomeScreen(
                     }
 
                     IconButton(
-                        onClick = { viewModel.navigateTo(ScreenState.Notifications) },
-                        modifier = Modifier.testTag("home_notifications_button")
+                        onClick = { viewModel.navigateTo(ScreenState.History) },
+                        modifier = Modifier.testTag("home_history_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.NOTIFICATION),
-                                contentDescription = "Notifications",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            if (unreadNotificationsCount > 0) {
-                                val badgeText = if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString()
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 6.dp, y = (-5).dp)
-                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xFFEF4444))
-                                        .border(1.5.dp, palette.surface, RoundedCornerShape(50))
-                                        .padding(horizontal = if (unreadNotificationsCount > 9) 3.5.dp else 2.dp)
-                                        .testTag("home_notifications_badge"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = badgeText,
-                                        color = Color.White,
-                                        fontSize = if (unreadNotificationsCount > 9) 8.5.sp else 9.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        lineHeight = 10.sp,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        modifier = Modifier.testTag("home_notifications_badge_count")
-                                    )
-                                }
-                            }
-                        }
+                        Icon(
+                            imageVector = appIcon(AppIconRole.HISTORY),
+                            contentDescription = "Watch History",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.navigateTo(ScreenState.Saved) },
+                        modifier = Modifier.testTag("home_saved_scenes_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.BOOKMARK),
+                            contentDescription = "Saved Scenes",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { isSearchExpanded = true },
+                        modifier = Modifier.testTag("search_action_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH),
+                            contentDescription = "Search",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             )

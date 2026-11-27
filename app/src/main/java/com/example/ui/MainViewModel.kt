@@ -76,15 +76,12 @@ sealed class ScreenState {
     object Studios : ScreenState()
     data class StudioScenes(val studioId: String) : ScreenState()
     object Onlyhaven : ScreenState()
-    object OnlyhavenCreatorsFeed : ScreenState()
-    object OnlyhavenPopularPosts : ScreenState()
     data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
     object OnlyhavenSavedCreators : ScreenState()
     object Settings : ScreenState()
     object Kanime : ScreenState()
     data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState()
     data class KanimeEpisodes(val item: com.example.network.KstreamMediaItem) : ScreenState()
-    object Chaturbate : ScreenState()
     data class CatalogFeed(val type: CatalogFeedType) : ScreenState()
     data class StashSceneDetails(val scene: StashScene) : ScreenState()
     data class Photoset(
@@ -192,7 +189,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val MAX_ONLYHAVEN_CREATOR_CACHE = 20
         private const val MAX_PORNHUB_META_CACHE = 150
         private const val MAX_HOME_PORNHUB_ITEMS = 200
-        private const val MAX_ENRICHED_LIVE_AVATARS = 200
 
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val SEARCH_TOKEN_SPLIT_REGEX = Regex("[\\s\\-_]+")
@@ -260,7 +256,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val initialSeedReadySignal = CompletableDeferred<Unit>()
     private val savedCatalogHydratedSignal = CompletableDeferred<Unit>()
     private val historyHydratedSignal = CompletableDeferred<Unit>()
-    private val chaturbateHydratedSignal = CompletableDeferred<Unit>()
     private val onlyhavenCreatorsHydratedSignal = CompletableDeferred<Unit>()
     private val onlyhavenPostsHydratedSignal = CompletableDeferred<Unit>()
     private val bookmarksHydratedSignal = CompletableDeferred<Unit>()
@@ -1633,7 +1628,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scrollPositionRegistry.clear()
         sexmexCoverRefreshTimestamps.clear()
         perEntitySceneSortModes.clear()
-        enrichedLiveAvatarAttempts.clear()
         blockedStudioNameIdMap.clear()
         savingHomeSceneJobs.clear()
     }
@@ -3081,7 +3075,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialSeedReadySignal.await()
             savedCatalogHydratedSignal.await()
             historyHydratedSignal.await()
-            chaturbateHydratedSignal.await()
             onlyhavenCreatorsHydratedSignal.await()
             onlyhavenPostsHydratedSignal.await()
             bookmarksHydratedSignal.await()
@@ -3235,7 +3228,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val studios = repository.allStudios.first()
         val bookmarks = bookmarkedIds.value
         val savedScenes = _savedCatalogScenes.value
-        val savedLive = _savedChaturbateModels.value
         val watchedHistory = _historyScenes.value
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
@@ -3246,7 +3238,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             studios = studios,
             bookmarkedIds = bookmarks,
             savedCatalogScenes = savedScenes,
-            savedChaturbateModels = savedLive,
             historyScenes = watchedHistory,
             savedOnlyhavenCreators = savedCreators,
             savedOnlyhavenPosts = savedPosts,
@@ -3265,7 +3256,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             studios = studios,
             bookmarkedIds = bookmarkedIds.value,
             savedCatalogScenes = _savedCatalogScenes.value,
-            savedChaturbateModels = _savedChaturbateModels.value,
             historyScenes = _historyScenes.value,
             savedOnlyhavenCreators = _savedOnlyhavenCreators.value,
             savedOnlyhavenPosts = _savedOnlyhavenPosts.value,
@@ -3349,12 +3339,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val sortedDistinct = merged.savedCatalogScenes.distinctBy { it.id }
                 _savedCatalogScenes.value = sortedDistinct
                 persistSavedCatalogScenesSync(sortedDistinct)
-            }
-            if (merged.savedChaturbateModels.isNotEmpty() || replaceAll) {
-                val distinctLive = merged.savedChaturbateModels.distinctBy { it.username.lowercase() }
-                _savedChaturbateModels.value = distinctLive
-                _savedChaturbateUsernames.value = distinctLive.map { it.username.lowercase() }.toSet()
-                NotificationSyncEngine.persistSavedChaturbateModels(getApplication(), distinctLive)
             }
             if (merged.historyScenes.isNotEmpty() || replaceAll) {
                 val distinctHistory = merged.historyScenes
@@ -3846,7 +3830,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val studios = repository.allStudios.first()
         val bookmarks = bookmarkedIds.value
         val savedScenes = _savedCatalogScenes.value
-        val savedLive = _savedChaturbateModels.value
         val watchedHistory = _historyScenes.value
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
@@ -3858,7 +3841,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             studios = studios,
             bookmarkedIds = bookmarks,
             savedCatalogScenes = savedScenes,
-            savedChaturbateModels = savedLive,
             settings = currentSett,
             compress = true,
             historyScenes = watchedHistory,
@@ -5490,14 +5472,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _savedCatalogScenes.value = mergedScenes
                 persistSavedCatalogScenes(mergedScenes)
             }
-            if (data.savedChaturbateModels.isNotEmpty()) {
-                val existingNames = _savedChaturbateModels.value.map { it.username.lowercase() }.toSet()
-                val newModels = data.savedChaturbateModels.filter { it.username.lowercase() !in existingNames }
-                val mergedModels = _savedChaturbateModels.value + newModels
-                _savedChaturbateModels.value = mergedModels
-                _savedChaturbateUsernames.value = mergedModels.map { it.username.lowercase() }.toSet()
-                persistSavedChaturbateModels(mergedModels)
-            }
             if (data.historyScenes.isNotEmpty()) {
                 val existingIds = _historyScenes.value.map { it.id.lowercase() }.toSet()
                 val newHistory = data.historyScenes.filter { it.id.lowercase() !in existingIds }
@@ -5889,215 +5863,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Onlyhaven Popular Posts State & Pagination (Gender defaults to Women silently per site filter)
-    private val _onlyhavenPopularPosts = MutableStateFlow<List<OnlyhavenPopularPost>>(emptyList())
-    val onlyhavenPopularPosts: StateFlow<List<OnlyhavenPopularPost>> = _onlyhavenPopularPosts.asStateFlow()
-
-    private val _isOnlyhavenPopularLoading = MutableStateFlow(false)
-    val isOnlyhavenPopularLoading: StateFlow<Boolean> = _isOnlyhavenPopularLoading.asStateFlow()
-
-    private val _isOnlyhavenPopularLoadingMore = MutableStateFlow(false)
-    val isOnlyhavenPopularLoadingMore: StateFlow<Boolean> = _isOnlyhavenPopularLoadingMore.asStateFlow()
-
-    private val _onlyhavenPopularCanLoadMore = MutableStateFlow(true)
-    val onlyhavenPopularCanLoadMore: StateFlow<Boolean> = _onlyhavenPopularCanLoadMore.asStateFlow()
-
-    private val _onlyhavenPopularCurrentPage = MutableStateFlow(1)
-    val onlyhavenPopularCurrentPage: StateFlow<Int> = _onlyhavenPopularCurrentPage.asStateFlow()
-
-    private val _onlyhavenPopularErrorMessage = MutableStateFlow<String?>(null)
-    val onlyhavenPopularErrorMessage: StateFlow<String?> = _onlyhavenPopularErrorMessage.asStateFlow()
-
-    private val _onlyhavenPopularPeriod = MutableStateFlow(OnlyhavenPopularPeriod.DAY)
-    val onlyhavenPopularPeriod: StateFlow<OnlyhavenPopularPeriod> = _onlyhavenPopularPeriod.asStateFlow()
-
-    private val _onlyhavenPopularService = MutableStateFlow(OnlyhavenServiceFilter.ALL)
-    val onlyhavenPopularService: StateFlow<OnlyhavenServiceFilter> = _onlyhavenPopularService.asStateFlow()
-
-    private val _onlyhavenPopularType = MutableStateFlow(OnlyhavenPostTypeFilter.ALL)
-    val onlyhavenPopularType: StateFlow<OnlyhavenPostTypeFilter> = _onlyhavenPopularType.asStateFlow()
-
-    private val _onlyhavenPopularDate = MutableStateFlow("")
-    val onlyhavenPopularDate: StateFlow<String> = _onlyhavenPopularDate.asStateFlow()
-
-    private val _onlyhavenPopularMinDate = MutableStateFlow<String?>(null)
-    val onlyhavenPopularMinDate: StateFlow<String?> = _onlyhavenPopularMinDate.asStateFlow()
-
-    private val _onlyhavenPopularMaxDate = MutableStateFlow<String?>(null)
-    val onlyhavenPopularMaxDate: StateFlow<String?> = _onlyhavenPopularMaxDate.asStateFlow()
-
-
-    private var onlyhavenPopularJob: Job? = null
-
-    fun setOnlyhavenPopularPeriod(period: OnlyhavenPopularPeriod) {
-        if (_onlyhavenPopularPeriod.value != period) {
-            _onlyhavenPopularPeriod.value = period
-            _onlyhavenPopularDate.value = ""
-            _onlyhavenPopularPosts.value = emptyList()
-            loadOnlyhavenPopularPosts(page = 1, append = false)
-        }
-    }
-
-    fun setOnlyhavenPopularService(service: OnlyhavenServiceFilter) {
-        if (_onlyhavenPopularService.value != service) {
-            _onlyhavenPopularService.value = service
-            _onlyhavenPopularPosts.value = emptyList()
-            loadOnlyhavenPopularPosts(page = 1, append = false)
-        }
-    }
-
-    fun setOnlyhavenPopularType(type: OnlyhavenPostTypeFilter) {
-        if (_onlyhavenPopularType.value != type) {
-            _onlyhavenPopularType.value = type
-            _onlyhavenPopularPosts.value = emptyList()
-            loadOnlyhavenPopularPosts(page = 1, append = false)
-        }
-    }
-
-    fun resetOnlyhavenPopularFilters() {
-        val alreadyDefault = _onlyhavenPopularPeriod.value == OnlyhavenPopularPeriod.DAY &&
-            _onlyhavenPopularService.value == OnlyhavenServiceFilter.ALL &&
-            _onlyhavenPopularType.value == OnlyhavenPostTypeFilter.ALL &&
-            _onlyhavenPopularDate.value.isEmpty()
-        _onlyhavenPopularPeriod.value = OnlyhavenPopularPeriod.DAY
-        _onlyhavenPopularService.value = OnlyhavenServiceFilter.ALL
-        _onlyhavenPopularType.value = OnlyhavenPostTypeFilter.ALL
-        _onlyhavenPopularDate.value = ""
-        if (!alreadyDefault) {
-            _onlyhavenPopularPosts.value = emptyList()
-            loadOnlyhavenPopularPosts(page = 1, append = false)
-        }
-    }
-
-    fun stepOnlyhavenPopularDate(delta: Int) {
-        val currentRaw = _onlyhavenPopularDate.value.ifBlank {
-            _onlyhavenPopularMaxDate.value ?: currentUtcDateString()
-        }
-        val nextDate = computeSteppedPopularDate(
-            currentDateStr = currentRaw,
-            period = _onlyhavenPopularPeriod.value,
-            delta = delta
-        ) ?: return
-        val minBound = _onlyhavenPopularMinDate.value
-        val maxBound = _onlyhavenPopularMaxDate.value ?: currentUtcDateString()
-        if (delta < 0 && minBound != null && nextDate < minBound && !isPeriodInRangeForMin(nextDate, _onlyhavenPopularPeriod.value, minBound)) {
-            return
-        }
-        if (delta > 0 && nextDate > maxBound) {
-            return
-        }
-        _onlyhavenPopularDate.value = nextDate
-        _onlyhavenPopularPosts.value = emptyList()
-        loadOnlyhavenPopularPosts(page = 1, append = false)
-    }
-
-    private fun currentUtcDateString(): String {
-        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
-        return sdf.format(java.util.Date())
-    }
-
-    private fun isPeriodInRangeForMin(periodStartStr: String, period: OnlyhavenPopularPeriod, minStr: String): Boolean {
-        return try {
-            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-            sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
-            val start = sdf.parse(periodStartStr) ?: return false
-            val min = sdf.parse(minStr) ?: return false
-            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
-            cal.time = start
-            when (period) {
-                OnlyhavenPopularPeriod.DAY -> cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
-                OnlyhavenPopularPeriod.WEEK -> cal.add(java.util.Calendar.DAY_OF_MONTH, 7)
-                OnlyhavenPopularPeriod.MONTH -> cal.add(java.util.Calendar.MONTH, 1)
-            }
-            cal.time.after(min)
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun computeSteppedPopularDate(
-        currentDateStr: String,
-        period: OnlyhavenPopularPeriod,
-        delta: Int
-    ): String? {
-        return try {
-            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-            sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
-            val date = sdf.parse(currentDateStr) ?: return null
-            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
-            cal.time = date
-            when (period) {
-                OnlyhavenPopularPeriod.DAY -> cal.add(java.util.Calendar.DAY_OF_MONTH, delta)
-                OnlyhavenPopularPeriod.WEEK -> cal.add(java.util.Calendar.DAY_OF_MONTH, delta * 7)
-                OnlyhavenPopularPeriod.MONTH -> {
-                    cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
-                    cal.add(java.util.Calendar.MONTH, delta)
-                }
-            }
-            sdf.format(cal.time)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun loadOnlyhavenPopularPosts(
-        page: Int = 1,
-        append: Boolean = false
-    ) {
-        if (!append) {
-            onlyhavenPopularJob?.cancel()
-        }
-        onlyhavenPopularJob = viewModelScope.launch(Dispatchers.IO) {
-            if (append) {
-                _isOnlyhavenPopularLoadingMore.value = true
-            } else {
-                _isOnlyhavenPopularLoading.value = true
-                _onlyhavenPopularErrorMessage.value = null
-            }
-
-            try {
-                val result = OnlyhavenScraper.getPopularPosts(
-                    page = page,
-                    limit = 40,
-                    period = _onlyhavenPopularPeriod.value,
-                    service = _onlyhavenPopularService.value,
-                    type = _onlyhavenPopularType.value,
-                    date = _onlyhavenPopularDate.value,
-                    gender = OnlyhavenScraper.DEFAULT_GENDER
-                )
-                if (append) {
-                    val existingKeys = _onlyhavenPopularPosts.value.map { "${it.creator.service}_${it.mediaItem.postId}" }.toSet()
-                    val newUnique = result.posts.filter { "${it.creator.service}_${it.mediaItem.postId}" !in existingKeys }
-                    _onlyhavenPopularPosts.value = _onlyhavenPopularPosts.value + newUnique
-                } else {
-                    _onlyhavenPopularPosts.value = result.posts.distinctBy { "${it.creator.service}_${it.mediaItem.postId}" }
-                }
-                _onlyhavenPopularCurrentPage.value = page
-                if (result.date.isNotBlank()) {
-                    _onlyhavenPopularDate.value = result.date
-                }
-                if (result.minDate != null) {
-                    _onlyhavenPopularMinDate.value = result.minDate
-                }
-                if (result.maxDate != null) {
-                    _onlyhavenPopularMaxDate.value = result.maxDate
-                }
-                _onlyhavenPopularCanLoadMore.value = result.posts.isNotEmpty() && _onlyhavenPopularPosts.value.size < result.total
-                _onlyhavenPopularErrorMessage.value = null
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                android.util.Log.e("MainViewModel", "Error fetching Onlyhaven popular posts", e)
-                if (!append) {
-                    _onlyhavenPopularErrorMessage.value = e.message ?: "Failed to load popular posts"
-                }
-            } finally {
-                _isOnlyhavenPopularLoading.value = false
-                _isOnlyhavenPopularLoadingMore.value = false
-            }
-        }
-    }
-
     // In-memory cache for Onlyhaven Creator Details so rotating or navigating back/forth is instant
     private val onlyhavenCreatorMediaCache = ConcurrentHashMap<String, Pair<OnlyhavenCreator, List<OnlyhavenMediaItem>>>()
 
@@ -6349,6 +6114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         obj.put("originalUrl", item.originalUrl)
         if (item.postCaption != null) obj.put("postCaption", item.postCaption)
         obj.put("postId", item.postId)
+        if (item.publishedAt > 0L) obj.put("publishedAt", item.publishedAt)
         if (item.postAttachments.isNotEmpty()) {
             val arr = JSONArray()
             for (att in item.postAttachments) {
@@ -6363,6 +6129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (att.durationMs != null) attObj.put("durationMs", att.durationMs)
                 attObj.put("thumbnailUrl", att.thumbnailUrl)
                 attObj.put("originalUrl", att.originalUrl)
+                if (att.publishedAt > 0L) attObj.put("publishedAt", att.publishedAt)
                 arr.put(attObj)
             }
             obj.put("postAttachments", arr)
@@ -6371,6 +6138,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun jsonToMediaItem(obj: JSONObject): OnlyhavenMediaItem {
+        val parentPublishedAt = obj.optLong("publishedAt", 0L)
         val attList = mutableListOf<OnlyhavenMediaItem>()
         val arr = obj.optJSONArray("postAttachments")
         if (arr != null) {
@@ -6387,7 +6155,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         height = a.optInt("height", 0),
                         durationMs = if (a.has("durationMs") && !a.isNull("durationMs")) a.optLong("durationMs") else null,
                         thumbnailUrl = a.optString("thumbnailUrl"),
-                        originalUrl = a.optString("originalUrl").replace("e1.cum.st", "cdn.cum.st")
+                        originalUrl = a.optString("originalUrl").replace("e1.cum.st", "cdn.cum.st"),
+                        publishedAt = a.optLong("publishedAt", 0L).takeIf { it > 0L } ?: parentPublishedAt
                     )
                 )
             }
@@ -6405,7 +6174,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             originalUrl = obj.optString("originalUrl").replace("e1.cum.st", "cdn.cum.st"),
             postCaption = if (obj.has("postCaption") && !obj.isNull("postCaption")) obj.optString("postCaption") else null,
             postId = obj.optString("postId"),
-            postAttachments = attList
+            postAttachments = attList,
+            publishedAt = parentPublishedAt
         )
     }
 
@@ -6706,8 +6476,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resolveVideoJob = null
         kanimeStreamJob?.cancel()
         kanimeStreamJob = null
-        chaturbateStreamJob?.cancel()
-        chaturbateStreamJob = null
         _resolvingCardId.value = null
         _resolvingVideoStatus.value = null
         _videoResolutionError.value = null
@@ -6829,445 +6597,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .let { if (it != -1) it else 0 }
             deduplicated.mapIndexed { index, item ->
                 if (index == targetDefaultIdx) item.copy(isDefault = true) else item
-            }
-        }
-    }
-
-    // ==========================================
-    // CHATURBATE LIVE CAM PROXY STATE & ACTIONS
-    // ==========================================
-    private val _rawChaturbateRooms = MutableStateFlow<List<ChaturbateRoomItem>>(emptyList())
-
-    private val _chaturbateRooms = MutableStateFlow<List<ChaturbateRoomItem>>(emptyList())
-    val chaturbateRooms: StateFlow<List<ChaturbateRoomItem>> = _chaturbateRooms.asStateFlow()
-
-
-    private val _chaturbateGenderFilter = MutableStateFlow(ChaturbateGenderFilter.FEMALE)
-    val chaturbateGenderFilter: StateFlow<ChaturbateGenderFilter> = _chaturbateGenderFilter.asStateFlow()
-
-    private val _chaturbateSortMode = MutableStateFlow(ChaturbateSortMode.FEATURED)
-    val chaturbateSortMode: StateFlow<ChaturbateSortMode> = _chaturbateSortMode.asStateFlow()
-
-    private val _isChaturbateShowingSavedOnly = MutableStateFlow(false)
-    val isChaturbateShowingSavedOnly: StateFlow<Boolean> = _isChaturbateShowingSavedOnly.asStateFlow()
-
-    private val _activeChaturbateLiveRoom = MutableStateFlow<ChaturbateRoomItem?>(null)
-    val activeChaturbateLiveRoom: StateFlow<ChaturbateRoomItem?> = _activeChaturbateLiveRoom.asStateFlow()
-
-    fun setActiveChaturbateLiveRoom(room: ChaturbateRoomItem?) {
-        _activeChaturbateLiveRoom.value = room
-    }
-
-    private val _savedChaturbateModels = MutableStateFlow<List<ChaturbateRoomItem>>(emptyList())
-    val savedChaturbateModels: StateFlow<List<ChaturbateRoomItem>> = _savedChaturbateModels.asStateFlow()
-
-    private val _savedChaturbateUsernames = MutableStateFlow<Set<String>>(emptySet())
-    val savedChaturbateUsernames: StateFlow<Set<String>> = _savedChaturbateUsernames.asStateFlow()
-
-    private val _isCheckingSavedChaturbateStatus = MutableStateFlow(false)
-    val isCheckingSavedChaturbateStatus: StateFlow<Boolean> = _isCheckingSavedChaturbateStatus.asStateFlow()
-
-    private val _chaturbateSearchQuery = MutableStateFlow("")
-    val chaturbateSearchQuery: StateFlow<String> = _chaturbateSearchQuery.asStateFlow()
-
-    private val _isChaturbateInitialDataLoaded = MutableStateFlow(false)
-    val isChaturbateInitialDataLoaded: StateFlow<Boolean> = _isChaturbateInitialDataLoaded.asStateFlow()
-
-    private val _isChaturbateLoading = MutableStateFlow(true)
-    val isChaturbateLoading: StateFlow<Boolean> = _isChaturbateLoading.asStateFlow()
-
-    private val _isChaturbateLoadingMore = MutableStateFlow(false)
-    val isChaturbateLoadingMore: StateFlow<Boolean> = _isChaturbateLoadingMore.asStateFlow()
-
-    private val _chaturbateError = MutableStateFlow<String?>(null)
-    val chaturbateError: StateFlow<String?> = _chaturbateError.asStateFlow()
-
-    private val _chaturbateCurrentOffset = MutableStateFlow(0)
-
-    private val _chaturbateCanLoadMore = MutableStateFlow(true)
-    val chaturbateCanLoadMore: StateFlow<Boolean> = _chaturbateCanLoadMore.asStateFlow()
-
-    private var chaturbateJob: Job? = null
-    private var chaturbateLoadMoreJob: Job? = null
-    private var chaturbateStreamJob: Job? = null
-    private var chaturbateSavedStatusJob: Job? = null
-
-    private val chaturbatePageLimit = 60
-
-    private fun applyChaturbateSort(
-        list: List<ChaturbateRoomItem>,
-        sort: ChaturbateSortMode
-    ): List<ChaturbateRoomItem> {
-        return when (sort) {
-            ChaturbateSortMode.FEATURED -> list
-            ChaturbateSortMode.MOST_VIEWERS -> list.sortedByDescending { it.numUsers }
-            ChaturbateSortMode.NEWLY_ONLINE -> list.sortedWith(
-                compareBy<ChaturbateRoomItem> { if (it.secondsOnline > 0) it.secondsOnline else Int.MAX_VALUE }
-                    .thenByDescending { it.numUsers }
-            )
-            ChaturbateSortMode.NEW_MODELS -> list.sortedWith(
-                compareByDescending<ChaturbateRoomItem> { it.isNew }
-                    .thenByDescending { it.numUsers }
-            )
-            ChaturbateSortMode.HD_ONLY -> list.filter { it.isHd }
-        }
-    }
-
-    fun setChaturbateSortMode(mode: ChaturbateSortMode) {
-        if (_chaturbateSortMode.value == mode) return
-        _chaturbateSortMode.value = mode
-        _chaturbateRooms.value = applyChaturbateSort(_rawChaturbateRooms.value, mode)
-    }
-
-    fun setChaturbateShowingSavedOnly(showSaved: Boolean) {
-        if (_isChaturbateShowingSavedOnly.value == showSaved) return
-        _isChaturbateShowingSavedOnly.value = showSaved
-        if (showSaved) {
-            refreshSavedChaturbateModelsLiveStatus()
-        }
-    }
-
-    fun setChaturbateGenderFilter(filter: ChaturbateGenderFilter) {
-        if (_chaturbateGenderFilter.value == filter && !_isChaturbateShowingSavedOnly.value) return
-        _isChaturbateShowingSavedOnly.value = false
-        _chaturbateGenderFilter.value = filter
-        _rawChaturbateRooms.value = emptyList()
-        _chaturbateRooms.value = emptyList()
-        loadChaturbateRooms(forceRefresh = true)
-    }
-
-    fun setChaturbateSearchQuery(query: String) {
-        val clean = query.trim()
-        if (_chaturbateSearchQuery.value == clean) return
-        _chaturbateSearchQuery.value = clean
-        _rawChaturbateRooms.value = emptyList()
-        _chaturbateRooms.value = emptyList()
-        loadChaturbateRooms(forceRefresh = true)
-    }
-
-    private fun loadSavedChaturbateModels() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val list = NotificationSyncEngine.loadSavedChaturbateModelsFromPrefs(getApplication())
-                if (list.isNotEmpty()) {
-                    _savedChaturbateModels.value = list
-                    _savedChaturbateUsernames.value = list.map { it.username.lowercase() }.toSet()
-                }
-            } catch (_: Exception) {
-            } finally {
-                chaturbateHydratedSignal.complete(Unit)
-            }
-        }
-    }
-
-    @Volatile
-    private var lastSavedChaturbateRefreshMs: Long = 0L
-
-    private suspend fun handleSavedModelOnlineTransition(
-        model: ChaturbateRoomItem,
-        wasOnline: Boolean,
-        isNowOnline: Boolean,
-        emitIfTransitioned: Boolean = true
-    ): Int = NotificationSyncEngine.handleSingleModelOnlineTransition(
-        context = getApplication(),
-        model = model,
-        wasOnline = wasOnline,
-        isNowOnline = isNowOnline,
-        emitIfTransitioned = emitIfTransitioned
-    )
-
-    private val enrichedLiveAvatarAttempts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-
-    private fun tryMarkLiveAvatarAttempted(username: String): Boolean {
-        val key = username.lowercase()
-        synchronized(enrichedLiveAvatarAttempts) {
-            if (enrichedLiveAvatarAttempts.size >= MAX_ENRICHED_LIVE_AVATARS && key !in enrichedLiveAvatarAttempts) {
-                enrichedLiveAvatarAttempts.clear()
-            }
-            return enrichedLiveAvatarAttempts.add(key)
-        }
-    }
-
-    private suspend fun checkSavedLiveModelsForNotifications(): Int {
-        val (newNotifs, updated) = NotificationSyncEngine.syncSavedLiveModelsOnly(
-            context = getApplication(),
-            inMemorySaved = _savedChaturbateModels.value,
-            activeLiveFeed = _rawChaturbateRooms.value
-        )
-        if (updated != null) {
-            _savedChaturbateModels.value = updated
-            lastSavedChaturbateRefreshMs = System.currentTimeMillis()
-            updated.filter { it.avatarUrl.isBlank() && tryMarkLiveAvatarAttempted(it.username) }
-                .forEach { enrichSavedChaturbateModelAvatar(it) }
-        }
-        return newNotifs
-    }
-
-    private fun persistSavedChaturbateModels(list: List<ChaturbateRoomItem>) {
-        viewModelScope.launch(Dispatchers.IO) {
-            NotificationSyncEngine.persistSavedChaturbateModels(getApplication(), list)
-        }
-    }
-
-    private fun enrichSavedChaturbateModelAvatar(room: ChaturbateRoomItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val avatarsDir = java.io.File(getApplication<Application>().filesDir, "chaturbate_avatars")
-                val (resolvedAvatar, bio) = ChaturbateScraper.resolveAndCacheModelAvatar(
-                    username = room.username,
-                    liveSnapshotUrl = room.thumbnailUrl,
-                    avatarsDir = avatarsDir
-                )
-                if (resolvedAvatar.isBlank() && bio == null) return@launch
-
-                val current = _savedChaturbateModels.value
-                var changed = false
-                val updated = current.map { item ->
-                    if (item.username.equals(room.username, ignoreCase = true)) {
-                        changed = true
-                        item.copy(
-                            avatarUrl = resolvedAvatar.ifBlank { item.avatarUrl },
-                            realName = bio?.realName?.takeIf { it.isNotBlank() } ?: item.realName,
-                            numFollowers = if ((bio?.followerCount ?: 0) > 0) bio!!.followerCount else item.numFollowers,
-                            location = bio?.location?.takeIf { it.isNotBlank() } ?: item.location
-                        )
-                    } else {
-                        item
-                    }
-                }
-                if (changed) {
-                    _savedChaturbateModels.value = updated
-                    persistSavedChaturbateModels(updated)
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
-    fun toggleSaveChaturbateModel(room: ChaturbateRoomItem) {
-        val current = _savedChaturbateModels.value
-        val key = room.username.trim().lowercase()
-        val exists = current.any { it.username.equals(room.username, ignoreCase = true) }
-        var addedEntry: ChaturbateRoomItem? = null
-        val updated = if (exists) {
-            NotificationSyncEngine.clearLiveNotificationPrefsFor(getApplication(), room.username)
-            current.filterNot { it.username.equals(room.username, ignoreCase = true) }
-        } else {
-            val newEntry = room.copy(savedAt = System.currentTimeMillis(), isOnline = room.isOnline)
-            addedEntry = newEntry
-            NotificationSyncEngine.markLiveNotificationSeeded(getApplication(), room.username, room.isOnline)
-            listOf(newEntry) + current
-        }
-        _savedChaturbateModels.value = updated
-        _savedChaturbateUsernames.value = updated.map { it.username.lowercase() }.toSet()
-        persistSavedChaturbateModels(updated)
-        if (addedEntry != null) {
-            enrichSavedChaturbateModelAvatar(addedEntry)
-        }
-        scheduleAutoCloudSync()
-    }
-
-    fun refreshSavedChaturbateModelsLiveStatus(force: Boolean = true) {
-        val saved = _savedChaturbateModels.value
-        if (saved.isEmpty()) return
-        if (!force) {
-            if (chaturbateSavedStatusJob?.isActive == true) return
-            if (System.currentTimeMillis() - lastSavedChaturbateRefreshMs < 20_000L) return
-        }
-
-        chaturbateSavedStatusJob?.cancel()
-        _isCheckingSavedChaturbateStatus.value = true
-
-        chaturbateSavedStatusJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                checkSavedLiveModelsForNotifications()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-            } finally {
-                _isCheckingSavedChaturbateStatus.value = false
-            }
-        }
-    }
-
-    private fun syncSavedModelsWithLoadedRooms(loadedRooms: List<ChaturbateRoomItem>) {
-        val currentSaved = _savedChaturbateModels.value
-        if (currentSaved.isEmpty() || loadedRooms.isEmpty()) return
-        val loadedByUsername = loadedRooms.associateBy { it.username.lowercase() }
-        var changed = false
-        val newlyOnlinePairs = mutableListOf<Pair<ChaturbateRoomItem, Boolean>>()
-        val updated = currentSaved.map { saved ->
-            val fresh = loadedByUsername[saved.username.lowercase()]
-            if (fresh != null) {
-                changed = true
-                val merged = fresh.copy(
-                    savedAt = saved.savedAt,
-                    isOnline = true,
-                    avatarUrl = saved.avatarUrl,
-                    realName = saved.realName,
-                    numFollowers = maxOf(fresh.numFollowers, saved.numFollowers)
-                )
-                newlyOnlinePairs.add(merged to saved.isOnline)
-                merged
-            } else {
-                saved
-            }
-        }
-        if (changed) {
-            _savedChaturbateModels.value = updated.sortedWith(
-                compareByDescending<ChaturbateRoomItem> { it.isOnline }
-                    .thenByDescending { it.numUsers }
-                    .thenByDescending { it.savedAt }
-            )
-            persistSavedChaturbateModels(_savedChaturbateModels.value)
-            if (newlyOnlinePairs.isNotEmpty()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    for ((merged, prevOnline) in newlyOnlinePairs) {
-                        handleSavedModelOnlineTransition(
-                            model = merged,
-                            wasOnline = prevOnline,
-                            isNowOnline = true,
-                            emitIfTransitioned = true
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun loadChaturbateRooms(forceRefresh: Boolean = false) {
-        if (!forceRefresh && _rawChaturbateRooms.value.isNotEmpty()) return
-
-        chaturbateJob?.cancel()
-        chaturbateLoadMoreJob?.cancel()
-        _isChaturbateLoading.value = true
-        _isChaturbateLoadingMore.value = false
-        _chaturbateError.value = null
-        _chaturbateCurrentOffset.value = 0
-        _chaturbateCanLoadMore.value = true
-
-        val gender = _chaturbateGenderFilter.value
-        val query = _chaturbateSearchQuery.value
-
-        chaturbateJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val page = ChaturbateScraper.getRooms(
-                    offset = 0,
-                    limit = chaturbatePageLimit,
-                    gender = gender,
-                    query = query
-                )
-                _rawChaturbateRooms.value = page.rooms
-                _chaturbateRooms.value = applyChaturbateSort(page.rooms, _chaturbateSortMode.value)
-                _chaturbateCurrentOffset.value = page.rooms.size
-                _chaturbateCanLoadMore.value = page.rooms.isNotEmpty() && page.rooms.size < page.totalCount
-                syncSavedModelsWithLoadedRooms(page.rooms)
-                _isChaturbateInitialDataLoaded.value = true
-                _isChaturbateLoading.value = false
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _chaturbateError.value = e.message ?: "Failed to load Chaturbate live rooms"
-                _isChaturbateInitialDataLoaded.value = true
-                _isChaturbateLoading.value = false
-            }
-        }
-    }
-
-    fun loadMoreChaturbateRooms() {
-        if (_isChaturbateLoading.value || _isChaturbateLoadingMore.value || !_chaturbateCanLoadMore.value) return
-
-        val offset = _chaturbateCurrentOffset.value
-        val gender = _chaturbateGenderFilter.value
-        val query = _chaturbateSearchQuery.value
-        _isChaturbateLoadingMore.value = true
-
-        chaturbateLoadMoreJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val page = ChaturbateScraper.getRooms(
-                    offset = offset,
-                    limit = chaturbatePageLimit,
-                    gender = gender,
-                    query = query
-                )
-                if (page.rooms.isEmpty()) {
-                    _chaturbateCanLoadMore.value = false
-                } else {
-                    val existingUsers = _rawChaturbateRooms.value.map { it.username.lowercase() }.toSet()
-                    val uniqueNew = page.rooms.filter { it.username.lowercase() !in existingUsers }
-                    val combinedRaw = _rawChaturbateRooms.value + uniqueNew
-                    _rawChaturbateRooms.value = combinedRaw
-                    _chaturbateRooms.value = applyChaturbateSort(combinedRaw, _chaturbateSortMode.value)
-                    val nextOffset = offset + page.rooms.size
-                    _chaturbateCurrentOffset.value = nextOffset
-                    _chaturbateCanLoadMore.value = nextOffset < page.totalCount
-                    syncSavedModelsWithLoadedRooms(uniqueNew)
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                android.util.Log.e("MainViewModel", "Failed to load more Chaturbate rooms: ${e.message}", e)
-            } finally {
-                _isChaturbateLoadingMore.value = false
-            }
-        }
-    }
-
-    fun playChaturbateRoom(
-        room: ChaturbateRoomItem,
-        cardId: String? = null,
-        startInFullscreen: Boolean = false
-    ) {
-        resolveVideoJob?.cancel()
-        kanimeStreamJob?.cancel()
-        chaturbateStreamJob?.cancel()
-        _videoResolutionError.value = null
-        _resolvingCardId.value = if (startInFullscreen) null else cardId
-        _resolvingVideoStatus.value = "Connecting to ${room.username}'s live stream..."
-
-        chaturbateStreamJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val resolved = ChaturbateScraper.resolveRoomStream(
-                    username = room.username,
-                    cacheDir = getApplication<Application>().cacheDir,
-                    onProgressUpdate = { status ->
-                        _resolvingVideoStatus.value = status
-                    }
-                )
-                if (resolved.qualities.isNotEmpty()) {
-                    val streamTitle = "${room.username} • LIVE"
-                    withContext(Dispatchers.Main) {
-                        com.example.ui.components.PlayerSessionTracker.clearSession(sharedPlayerManager.getPlayer())
-                    }
-                    if (cardId != null && !startInFullscreen) {
-                        _activeInlineVideo.value = ActiveInlineVideoPlayback(
-                            cardId = cardId,
-                            title = streamTitle,
-                            qualities = resolved.qualities,
-                            subtitles = emptyList(),
-                            headers = resolved.headers,
-                            initialPositionMs = 0L
-                        )
-                    } else {
-                        _activeInlineVideo.value = null
-                        lastInlineCardId = null
-                        _activeVideo.value = ActiveVideoPlayback(
-                            title = streamTitle,
-                            qualities = resolved.qualities,
-                            subtitles = emptyList(),
-                            headers = resolved.headers,
-                            initialPositionMs = 0L,
-                            startInLandscape = true
-                        )
-                    }
-                    _resolvingCardId.value = null
-                } else {
-                    _videoResolutionError.value = "No live video qualities available for ${room.username}."
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) {
-                    _resolvingCardId.value = null
-                    throw e
-                }
-                _videoResolutionError.value = e.message ?: "Failed to connect to live stream."
-            } finally {
-                _resolvingVideoStatus.value = null
             }
         }
     }
@@ -9880,10 +9209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             _hasStartedInitialSavedCatalogsSync.value = true
-            if (_savedChaturbateModels.value.isNotEmpty()) {
-                checkSavedLiveModelsForNotifications()
-            }
-            if (actors.isNotEmpty() || studios.isNotEmpty() || _savedChaturbateModels.value.isNotEmpty()) {
+            if (actors.isNotEmpty() || studios.isNotEmpty()) {
                 NotificationSyncEngine.markRecentSyncActivity()
             }
         }
@@ -9900,7 +9226,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     context = getApplication(),
                     triggerSource = if (isManualTrigger) "MANUAL" else "FOREGROUND",
                     force = isManualTrigger,
-                    activeLiveFeed = _rawChaturbateRooms.value,
                     onSourceStarted = { name -> _loadingCatalogIds.update { it + name } },
                     onSourceFinished = { name -> _loadingCatalogIds.update { it - name } }
                 )
@@ -9920,12 +9245,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         applyHomeFeedFiltersAndOrder(list, latestSettings, isLatestSorted = true)
                     }
                     _savedStudioCatalogs.update { it + filteredStudios }
-                }
-                result.updatedLiveModels?.let { updated ->
-                    _savedChaturbateModels.value = updated
-                    lastSavedChaturbateRefreshMs = result.timestampMs
-                    updated.filter { it.avatarUrl.isBlank() && tryMarkLiveAvatarAttempted(it.username) }
-                        .forEach { enrichSavedChaturbateModelAvatar(it) }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -9966,18 +9285,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     NotificationSyncMetadata.recordSyncPaused(getApplication(), "FOREGROUND", blockReason)
                 }
-            }
-        }
-        // Fast live broadcast polling runs only while app is open in foreground (every 3 minutes)
-        viewModelScope.launch(Dispatchers.IO) {
-            kotlinx.coroutines.delay(3 * 60 * 1000L)
-            while (true) {
-                _isAppInForeground.first { it }
-                val powerBlocked = NotificationSyncMetadata.getPowerOrDataSaverBlockReason(getApplication()) != null
-                if (!powerBlocked && _savedChaturbateModels.value.isNotEmpty() && !_isCheckingNotifications.value) {
-                    runCatching { checkSavedLiveModelsForNotifications() }
-                }
-                kotlinx.coroutines.delay(3 * 60 * 1000L)
             }
         }
     }
@@ -10049,22 +9356,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun navigateForNotificationOnMain(notification: NotificationEntity) {
-        if (notification.sourceType.equals("LIVE_MODEL", ignoreCase = true) ||
-            notification.sceneId.startsWith("cb_live:", ignoreCase = true)
-        ) {
-            val targetUsername = notification.sourceId.trim().removePrefix("@").ifBlank {
-                notification.sceneId.removePrefix("cb_live:").trim()
-            }
-            val liveRoom = _rawChaturbateRooms.value.firstOrNull {
-                it.username.equals(targetUsername, ignoreCase = true)
-            } ?: _savedChaturbateModels.value.firstOrNull {
-                it.username.equals(targetUsername, ignoreCase = true)
-            } ?: NotificationSyncEngine.deserializeChaturbateRoomFromNotification(notification)
-            _isChaturbateShowingSavedOnly.value = false
-            _activeChaturbateLiveRoom.value = liveRoom
-            navigateTo(ScreenState.Chaturbate)
-            return
-        }
         val scene = deserializeStashSceneFromNotification(notification)
         navigateTo(ScreenState.StashSceneDetails(scene))
     }
@@ -11668,7 +10959,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadHistoryScenes()
         loadSavedOnlyhavenCreators()
         loadSavedOnlyhavenPosts()
-        loadSavedChaturbateModels()
         loadSupabaseSyncPrefs()
         loadAutoLocalBackupState()
         startPeriodicNotificationMonitor()

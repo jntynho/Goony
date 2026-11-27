@@ -13,10 +13,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,7 +43,7 @@ import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.NavIconType
 import com.example.ui.components.OnlyhavenMediaGridItem
-import com.example.ui.components.OnlyhavenModelCard
+import com.example.ui.components.OnlyhavenModelRow
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
 import com.example.ui.components.scrollToTopAndReset
@@ -108,8 +109,8 @@ fun SavedCreatorsScreen(
         }
     }
 
-    val modelsGridState = com.example.ui.components.rememberRestorableLazyGridState(
-        scrollKey = "onlyhaven_saved_models_grid",
+    val modelsListState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = "onlyhaven_saved_models_list",
         viewModel = viewModel,
         itemCount = savedCreators.size,
         resetKey = sortOption
@@ -126,16 +127,6 @@ fun SavedCreatorsScreen(
         itemCount = savedVideos.size,
         resetKey = sortOption
     )
-    val currentGridState = when (selectedTab) {
-        SavedTab.MODELS -> modelsGridState
-        SavedTab.IMAGES -> imagesGridState
-        SavedTab.VIDEOS -> videosGridState
-    }
-    val currentScrollKey = when (selectedTab) {
-        SavedTab.MODELS -> "onlyhaven_saved_models_grid"
-        SavedTab.IMAGES -> "onlyhaven_saved_images_grid"
-        SavedTab.VIDEOS -> "onlyhaven_saved_videos_grid"
-    }
 
     // Sort Models
     val sortedCreators = remember(savedCreators, sortOption) {
@@ -329,24 +320,26 @@ fun SavedCreatorsScreen(
                         if (sortedCreators.isEmpty()) {
                             EmptySavedState(itemType = "Model", palette = palette)
                         } else {
-                            LazyVerticalGrid(
-                                state = modelsGridState,
-                                columns = GridCells.Fixed(1),
-                                contentPadding = PaddingValues(top = 14.dp, bottom = 116.dp, start = 14.dp, end = 14.dp),
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            LazyColumn(
+                                state = modelsListState,
+                                contentPadding = PaddingValues(top = 6.dp, bottom = 116.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                items(sortedCreators, key = { "saved_${it.service}_${it.id}" }) { creator ->
+                                itemsIndexed(
+                                    items = sortedCreators,
+                                    key = { _, creator -> "saved_${creator.service}_${creator.id}" }
+                                ) { index, creator ->
                                     val isSaved = savedKeys.contains("${creator.service}_${creator.id}")
-                                    OnlyhavenModelCard(
+                                    OnlyhavenModelRow(
                                         creator = creator,
                                         palette = palette,
                                         accent = accent,
-                                        isLight = isLight,
                                         circleBorderColor = circleBorderColor,
                                         isSaved = isSaved,
                                         onToggleSave = { viewModel.toggleSaveOnlyhavenCreator(creator) },
-                                        onClick = { viewModel.navigateTo(ScreenState.OnlyhavenCreatorDetails(creator)) }
+                                        onClick = { viewModel.navigateTo(ScreenState.OnlyhavenCreatorDetails(creator)) },
+                                        showDivider = index < sortedCreators.lastIndex,
+                                        modifier = Modifier.animateItem()
                                     )
                                 }
                             }
@@ -407,9 +400,16 @@ fun SavedCreatorsScreen(
                 }
             }
 
-            val showScrollToTop by remember(currentGridState) {
+            val showScrollToTop by remember(selectedTab, modelsListState, imagesGridState, videosGridState) {
                 derivedStateOf {
-                    currentGridState.firstVisibleItemIndex > 2 || (currentGridState.firstVisibleItemIndex > 0 && currentGridState.firstVisibleItemScrollOffset > 80)
+                    when (selectedTab) {
+                        SavedTab.MODELS -> modelsListState.firstVisibleItemIndex > 2 ||
+                            (modelsListState.firstVisibleItemIndex > 0 && modelsListState.firstVisibleItemScrollOffset > 80)
+                        SavedTab.IMAGES -> imagesGridState.firstVisibleItemIndex > 2 ||
+                            (imagesGridState.firstVisibleItemIndex > 0 && imagesGridState.firstVisibleItemScrollOffset > 80)
+                        SavedTab.VIDEOS -> videosGridState.firstVisibleItemIndex > 2 ||
+                            (videosGridState.firstVisibleItemIndex > 0 && videosGridState.firstVisibleItemScrollOffset > 80)
+                    }
                 }
             }
 
@@ -417,7 +417,11 @@ fun SavedCreatorsScreen(
                 visible = showScrollToTop,
                 onClick = {
                     coroutineScope.launch {
-                        currentGridState.scrollToTopAndReset(currentScrollKey, viewModel)
+                        when (selectedTab) {
+                            SavedTab.MODELS -> modelsListState.scrollToTopAndReset("onlyhaven_saved_models_list", viewModel)
+                            SavedTab.IMAGES -> imagesGridState.scrollToTopAndReset("onlyhaven_saved_images_grid", viewModel)
+                            SavedTab.VIDEOS -> videosGridState.scrollToTopAndReset("onlyhaven_saved_videos_grid", viewModel)
+                        }
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomEnd),

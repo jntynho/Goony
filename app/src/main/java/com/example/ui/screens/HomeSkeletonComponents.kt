@@ -373,14 +373,8 @@ fun FailedCatalogPlaceholderCard(
     val staticFillColor = remember(palette.skeletonBg, isLight) {
         palette.skeletonBg.copy(alpha = if (isLight) 0.50f else 0.36f)
     }
-    val iconBadgeBg = remember(palette.textPrimary, isLight) {
-        palette.textPrimary.copy(alpha = if (isLight) 0.06f else 0.08f)
-    }
-    val iconBadgeBorder = remember(palette.border, isLight) {
-        palette.border.copy(alpha = if (isLight) 0.50f else 0.30f)
-    }
     val iconTint = remember(palette.textSecondary, isLight) {
-        palette.textSecondary.copy(alpha = if (isLight) 0.74f else 0.68f)
+        palette.textSecondary.copy(alpha = if (isLight) 0.70f else 0.64f)
     }
 
     Column(
@@ -398,21 +392,12 @@ fun FailedCatalogPlaceholderCard(
                 .border(width = 0.75.dp, color = borderColor, shape = cardShape),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(iconBadgeBg)
-                    .border(width = 0.75.dp, color = iconBadgeBorder, shape = CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = appIcon(AppIconRole.INFO),
-                    contentDescription = "Reload $catalogTitle",
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Icon(
+                imageVector = appIcon(AppIconRole.CLOUD_CROSS),
+                contentDescription = "Reload $catalogTitle",
+                tint = iconTint,
+                modifier = Modifier.size(28.dp)
+            )
         }
 
         Spacer(modifier = Modifier.height(7.dp))

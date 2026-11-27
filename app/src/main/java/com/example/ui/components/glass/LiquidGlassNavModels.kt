@@ -1,5 +1,6 @@
 package com.example.ui.components.glass
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.ui.ScreenState
@@ -12,7 +13,8 @@ data class LiquidGlassNavItem(
     val id: String,
     val title: String,
     @param:StringRes val titleRes: Int = 0,
-    val iconRole: AppIconRole,
+    val iconRole: AppIconRole? = null,
+    @param:DrawableRes val brandIconRes: Int? = null,
     val targetScreen: ScreenState
 ) {
     companion object {
@@ -21,7 +23,7 @@ data class LiquidGlassNavItem(
          * 1. Home
          * 2. Actors
          * 3. Studios
-         * 4. Live
+         * 4. Onlyhaven
          * 5. Settings
          */
         val defaultNavItems = listOf(
@@ -47,11 +49,11 @@ data class LiquidGlassNavItem(
                 targetScreen = ScreenState.Studios
             ),
             LiquidGlassNavItem(
-                id = "live",
-                title = "Live",
-                titleRes = R.string.nav_live,
-                iconRole = AppIconRole.LIVE,
-                targetScreen = ScreenState.Chaturbate
+                id = "onlyhaven",
+                title = "Onlyhaven",
+                titleRes = R.string.nav_onlyhaven,
+                brandIconRes = R.drawable.ic_onlyhaven,
+                targetScreen = ScreenState.Onlyhaven
             ),
             LiquidGlassNavItem(
                 id = "settings",
