@@ -93,7 +93,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private val ACCOUNT_BANNER_HEIGHT = 136.dp
+private val ACCOUNT_BANNER_HEIGHT = 164.dp
 private val ACCOUNT_AVATAR_SIZE = 72.dp
 private val BANNER_SCRIM_BASE = Color(0xFF0E1014)
 

@@ -45,10 +45,15 @@ import com.example.data.local.entity.normalizeStudioConfigKey
 import com.example.data.local.entity.parseStudioLogoConfigs
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.SearchableTophead
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberResolvedStudioCircleBackground
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -71,11 +76,12 @@ fun StudioManagementScreen(
     val isLight = isAppLightTheme()
     val circleBorderColor = if (isLight) Color.Black else Color.White
 
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val isStudiosScreenActive = currentScreen is ScreenState.Studios || currentScreen is ScreenState.StudioScenes
+
     val studios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val studioLogoConfigs = remember(settings.studioLogoConfigsJson) {
-        parseStudioLogoConfigs(settings.studioLogoConfigsJson)
-    }
+    val sortedStudios by viewModel.sortedStudiosForManagement.collectAsStateWithLifecycle()
+    val studioLogoConfigs by viewModel.studioLogoConfigsMap.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     val sortOption by viewModel.studioManagementSort.collectAsStateWithLifecycle()
@@ -86,20 +92,11 @@ fun StudioManagementScreen(
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
 
     // BackHandler: Gracefully collapse search bar first on system back gesture
-    BackHandler(enabled = isSearchExpanded) {
+    BackHandler(enabled = isStudiosScreenActive && isSearchExpanded) {
         if (searchQuery.isNotEmpty()) {
             searchQuery = ""
         } else {
             isSearchExpanded = false
-        }
-    }
-
-    val sortedStudios = remember(studios, sortOption) {
-        when (sortOption) {
-            ManagementSortOption.NAME_AZ -> studios.sortedBy { it.name.lowercase() }
-            ManagementSortOption.NAME_ZA -> studios.sortedByDescending { it.name.lowercase() }
-            ManagementSortOption.NEWEST -> studios.sortedByDescending { it.createdAt }
-            ManagementSortOption.OLDEST -> studios.sortedBy { it.createdAt }
         }
     }
 
@@ -280,17 +277,21 @@ fun StudioManagementScreen(
                 },
                 label = "studio_management_sort_transition"
             ) { renderedSort ->
-                val renderedStudios = remember(studios, renderedSort, searchQuery) {
-                    val sorted = when (renderedSort) {
-                        ManagementSortOption.NAME_AZ -> studios.sortedBy { it.name.lowercase() }
-                        ManagementSortOption.NAME_ZA -> studios.sortedByDescending { it.name.lowercase() }
-                        ManagementSortOption.NEWEST -> studios.sortedByDescending { it.createdAt }
-                        ManagementSortOption.OLDEST -> studios.sortedBy { it.createdAt }
-                    }
-                    if (searchQuery.isBlank()) sorted
-                    else {
-                        val q = searchQuery.trim().lowercase()
-                        sorted.filter { it.name.lowercase().contains(q) }
+                val renderedStudios = if (renderedSort == sortOption) {
+                    filteredStudios
+                } else {
+                    remember(studios, renderedSort, searchQuery) {
+                        val sorted = when (renderedSort) {
+                            ManagementSortOption.NAME_AZ -> studios.sortedBy { it.name.lowercase() }
+                            ManagementSortOption.NAME_ZA -> studios.sortedByDescending { it.name.lowercase() }
+                            ManagementSortOption.NEWEST -> studios.sortedByDescending { it.createdAt }
+                            ManagementSortOption.OLDEST -> studios.sortedBy { it.createdAt }
+                        }
+                        if (searchQuery.isBlank()) sorted
+                        else {
+                            val q = searchQuery.trim().lowercase()
+                            sorted.filter { it.name.lowercase().contains(q) }
+                        }
                     }
                 }
                 val renderedListState = if (renderedSort == sortOption) {
@@ -308,14 +309,19 @@ fun StudioManagementScreen(
                         .fillMaxSize()
                         .testTag("studio_management_list")
                 ) {
-                    items(renderedStudios, key = { it.id }) { studio ->
+                    items(
+                        items = renderedStudios,
+                        key = { it.id },
+                        contentType = { "studio_management_row" }
+                    ) { studio ->
                         val isBetaTest = LocalBetaTestPrivacy.current
                         val manualBgHex = remember(studio.logoBgColor, studio.name, studioLogoConfigs) {
                             studio.logoBgColor?.trim()?.takeIf { it.isNotEmpty() }
                                 ?: studioLogoConfigs[normalizeStudioConfigKey(studio.name)]?.circleBgColorHex?.trim()?.takeIf { it.isNotEmpty() }
                         }
-                        val effectiveLogoUrl = remember(studio.logoUrl, studio.name) {
+                        val effectiveLogoUrl = remember(studio.logoUrl, studio.imageUrl, studio.name) {
                             studio.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: studio.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
                                 ?: if (studio.name.trim().equals("SexMex", ignoreCase = true)) {
                                     com.example.network.SexMexScraper.SEXMEX_LOGO_URL
                                 } else {
@@ -355,7 +361,8 @@ fun StudioManagementScreen(
                                     ImageRequest.Builder(context)
                                         .data(effectiveLogoUrl)
                                         .size(200, 200)
-                                        .crossfade(150)
+                                        .memoryCacheKey("${effectiveLogoUrl}_200")
+                                        .crossfade(120)
                                         .build()
                                 }
 
@@ -449,118 +456,66 @@ fun StudioManagementScreen(
 
     if (showSortMenu) {
         val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        val studioSortOptions = listOf(
+            ManagementSortOption.NAME_AZ to "A - Z",
+            ManagementSortOption.NAME_ZA to "Z - A",
+            ManagementSortOption.NEWEST to "New",
+            ManagementSortOption.OLDEST to "Old"
+        )
+        SettingsModalBottomSheet(
+            title = "Sort Studios",
             onDismissRequest = { showSortMenu = false },
             sheetState = sortSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (sortOption != ManagementSortOption.NAME_AZ) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                viewModel.setStudioManagementSort(ManagementSortOption.NAME_AZ)
+                                showSortMenu = false
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("studios_management_reset_sort_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                    AnimatedVisibility(
-                        visible = sortOption != ManagementSortOption.NAME_AZ,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    viewModel.setStudioManagementSort(ManagementSortOption.NAME_AZ)
-                                    showSortMenu = false
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("studios_management_reset_sort_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
+                GroupedCard(colors = settingsColors) {
+                    studioSortOptions.forEachIndexed { index, (option, label) ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val studioSortOptions = listOf(
-                    ManagementSortOption.NAME_AZ to "A - Z",
-                    ManagementSortOption.NAME_ZA to "Z - A",
-                    ManagementSortOption.NEWEST to "New",
-                    ManagementSortOption.OLDEST to "Old"
-                )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    studioSortOptions.forEach { (option, label) ->
                         val isSelected = sortOption == option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
-                                    viewModel.setStudioManagementSort(option)
-                                    showSortMenu = false
-                                }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("studios_management_sort_${option.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                        SettingsBottomSheetOptionRow(
+                            title = label,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("studios_management_sort_${option.name.lowercase()}"),
+                            onClick = {
+                                viewModel.setStudioManagementSort(option)
+                                showSortMenu = false
                             }
-                        }
+                        )
                     }
                 }
             }

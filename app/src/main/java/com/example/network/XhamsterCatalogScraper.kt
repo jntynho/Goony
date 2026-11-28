@@ -1178,7 +1178,7 @@ object XhamsterCatalogScraper {
             emptyList()
         }
 
-        val items = if (itemsFromJson.isNotEmpty()) {
+        val rawItems = if (itemsFromJson.isNotEmpty()) {
             itemsFromJson
         } else {
             extractVideosFromHtmlDom(
@@ -1189,12 +1189,36 @@ object XhamsterCatalogScraper {
             )
         }
 
+        val videoCoverUrls = rawItems
+            .flatMap { listOfNotNull(it.coverUrl, it.fallbackCoverUrl) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val cleanDetails = if (details.avatarUrl.isNotBlank() && details.avatarUrl.trim() in videoCoverUrls) {
+            details.copy(avatarUrl = "")
+        } else {
+            details
+        }
+
+        val items = rawItems.map { video ->
+            val sanitizedPerformers = video.performers.map { chip ->
+                val chipAvatar = chip.avatarUrl?.trim().orEmpty()
+                if (chipAvatar.isNotEmpty() && chipAvatar in videoCoverUrls) {
+                    chip.copy(avatarUrl = null)
+                } else {
+                    chip
+                }
+            }
+            video.copy(performers = sanitizedPerformers)
+        }
+
         val hasNextPage = detectHasNextPage(initials, doc, currentPage, items.size)
         return XhamsterFeedPage(
             items = items,
             hasNextPage = hasNextPage,
-            pageTitle = details.name.ifBlank { fallbackName },
-            profileDetails = details
+            pageTitle = cleanDetails.name.ifBlank { fallbackName },
+            profileDetails = cleanDetails
         )
     }
 
@@ -1279,13 +1303,17 @@ object XhamsterCatalogScraper {
             }
         }
         if (avatar.isBlank()) {
-            val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim().orEmpty()
-            val headerImg = doc.selectFirst(
-                "img[class*='avatar'], img[class*='thumb'], .pornstar-page-header img, .channel-header img, .creator-header img"
-            )?.let { el ->
+            val headerImg = doc.select(
+                ".pornstar-page-header img, .channel-header img, .creator-header img, [class*='page-header'] img, [class*='profile-header'] img, img[class*='avatar']"
+            ).firstOrNull { el ->
+                el.closest("div.video-thumb, div[data-video-id], article[data-video-id]") == null
+            }?.let { el ->
                 el.attr("data-src").ifBlank { el.attr("src") }
             }.orEmpty()
-            avatar = decodeMediaUrl(headerImg.ifBlank { ogImage })
+            val candidateHeader = decodeMediaUrl(headerImg)
+            if (candidateHeader.isNotBlank() && !candidateHeader.contains("blank.", ignoreCase = true)) {
+                avatar = candidateHeader
+            }
         }
 
         val cleanName = Parser.unescapeEntities(name, false).replace(Regex("""\s+"""), " ").trim()

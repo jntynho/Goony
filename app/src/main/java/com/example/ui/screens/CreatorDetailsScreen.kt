@@ -53,10 +53,15 @@ import com.example.network.OnlyhavenScraper
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppLottieLoadingAnimation
 import com.example.ui.components.AppTophead
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
 import com.example.ui.components.OnlyhavenMediaGridItem
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.theme.LocalAccentColor
@@ -720,187 +725,123 @@ fun CreatorDetailsScreen(
     // 5. Sort & Display Mode (Collages / Separate) Bottom Sheet
     if (showSortSheet) {
         val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val settingsColors = rememberSettingsColors()
         val isCustomized = sortMode != OnlyhavenCreatorPostSortMode.MOST_RECENT ||
             displayMode != OnlyhavenDisplayMode.COLLAGES
 
-        ModalBottomSheet(
+        SettingsModalBottomSheet(
+            title = "Sort & Display",
             onDismissRequest = { showSortSheet = false },
             sheetState = sortSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (isCustomized) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                sortMode = OnlyhavenCreatorPostSortMode.MOST_RECENT
+                                displayMode = OnlyhavenDisplayMode.COLLAGES
+                                showSortSheet = false
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("creator_details_sort_reset_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Sort & Display",
-                        fontSize = 18.sp,
+                        text = "DISPLAY",
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
+                        letterSpacing = 0.7.sp,
+                        color = settingsColors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
-                    AnimatedVisibility(
-                        visible = isCustomized,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(settingsColors.cardContainer)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    sortMode = OnlyhavenCreatorPostSortMode.MOST_RECENT
-                                    displayMode = OnlyhavenDisplayMode.COLLAGES
-                                    showSortSheet = false
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("creator_details_sort_reset_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = "DISPLAY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color = palette.textMuted,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OnlyhavenDisplayMode.entries.forEach { mode ->
-                        val isSelected = displayMode == mode
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.14f) else palette.cardBg
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isSelected) accent else palette.border.copy(alpha = 0.6f),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable {
-                                    displayMode = mode
-                                    showSortSheet = false
-                                }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("creator_display_mode_${mode.apiValue}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.displayName,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
+                        OnlyhavenDisplayMode.entries.forEach { mode ->
+                            val isSelected = displayMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isSelected) settingsColors.primaryButtonBg else Color.Transparent
+                                    )
+                                    .clickable {
+                                        displayMode = mode
+                                        showSortSheet = false
+                                    }
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("creator_display_mode_${mode.apiValue}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = mode.displayName,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (isSelected) settingsColors.primaryButtonText else settingsColors.textSecondary
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = palette.border.copy(alpha = 0.45f)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "SORT BY",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        color = settingsColors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
 
-                Text(
-                    text = "SORT BY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color = palette.textMuted,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OnlyhavenCreatorPostSortMode.entries.forEach { mode ->
-                        val isSelected = sortMode == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
+                    GroupedCard(colors = settingsColors) {
+                        OnlyhavenCreatorPostSortMode.entries.forEachIndexed { index, mode ->
+                            if (index > 0) {
+                                SettingsDivider(colors = settingsColors)
+                            }
+                            val isSelected = sortMode == mode
+                            SettingsBottomSheetOptionRow(
+                                title = mode.displayName,
+                                selected = isSelected,
+                                colors = settingsColors,
+                                modifier = Modifier.testTag("creator_sort_option_${mode.apiValue}"),
+                                onClick = {
                                     sortMode = mode
                                     showSortSheet = false
                                 }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("creator_sort_option_${mode.apiValue}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.displayName,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
                             )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
                         }
                     }
                 }

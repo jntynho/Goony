@@ -3,12 +3,9 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,9 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,9 +27,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,11 +37,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -63,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,7 +63,6 @@ import com.example.data.local.entity.DownloadStatus
 import com.example.downloads.DownloadStorage
 import com.example.ui.MainViewModel
 import com.example.ui.theme.LocalAccentColor
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import java.util.Locale
@@ -79,8 +70,7 @@ import java.util.Locale
 private val CachedGreen = Color(0xFF10B981)
 private val OfflineRed = Color(0xFFEF4444)
 
-private val QUALITY_ROW_HEIGHT = 54.dp
-private val FIXED_QUALITY_BODY_HEIGHT = 109.dp // 2 * 54.dp rows + 1.dp hairline divider
+private val QUALITY_ROW_HEIGHT = 56.dp
 private val SheetSmoothEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
 private enum class DownloadSheetMode {
@@ -125,7 +115,7 @@ fun DownloadQualityPickerSheet(
     ) -> Unit = { _, _ -> },
     inlineStreamLinksContent: (@Composable (onClose: () -> Unit) -> Unit)? = null
 ) {
-    val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -193,42 +183,34 @@ fun DownloadQualityPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
+        containerColor = settingsColors.background,
+        contentColor = settingsColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = if (settingsColors.isLight) 0.40f else 0.65f),
+        dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
         modifier = Modifier.testTag("download_quality_picker_sheet")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
+                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
         ) {
             AnimatedContent(
                 targetState = effectiveMode,
                 transitionSpec = {
                     if (targetState == DownloadSheetMode.STREAM_LINKS) {
                         (
-                            fadeIn(tween(240, delayMillis = 40, easing = SheetSmoothEaseOut)) +
+                            fadeIn(tween(240, delayMillis = 35, easing = SheetSmoothEaseOut)) +
                                 slideInVertically(tween(260, easing = SheetSmoothEaseOut)) { it / 10 }
-                            ) togetherWith fadeOut(tween(150, easing = FastOutSlowInEasing))
+                            ) togetherWith fadeOut(tween(140, easing = FastOutSlowInEasing))
                     } else {
                         fadeIn(tween(210, easing = SheetSmoothEaseOut)) togetherWith
-                            fadeOut(tween(140, easing = FastOutSlowInEasing))
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
                     }.using(
                         SizeTransform(
-                            clip = true,
-                            sizeAnimationSpec = { _, _ ->
-                                spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                            }
+                            clip = false,
+                            sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
                         )
                     )
                 },
@@ -246,6 +228,8 @@ fun DownloadQualityPickerSheet(
                                 canNavigateBack = readyState.options.size > 1,
                                 selectedClipIds = selectedClipIds,
                                 accent = accent,
+                                colors = settingsColors,
+                                onDismiss = onDismiss,
                                 onBack = {
                                     activeAlbumOptionId = null
                                     sheetMode = DownloadSheetMode.PICKER
@@ -279,174 +263,147 @@ fun DownloadQualityPickerSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 22.dp)
+                                .padding(horizontal = SettingsTokens.PageGutter)
+                                .padding(top = 4.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // Minimal header: Scene Title only
-                            if (sceneTitle.isNotBlank()) {
-                                Text(
-                                    text = sceneTitle,
-                                    color = palette.textPrimary,
-                                    fontSize = 16.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    lineHeight = 22.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("download_sheet_scene_title")
-                                )
-                            }
+                            SettingsBottomSheetHeader(
+                                title = "Download Scene",
+                                subtitle = sceneTitle.takeIf { it.isNotBlank() },
+                                onClose = onDismiss,
+                                colors = settingsColors,
+                                modifier = Modifier.testTag("download_sheet_scene_title")
+                            )
 
-                            // Plain, unboxed Debrid subscription expiry notice (no background layer)
+                            // Debrid subscription expiry notice with smooth spring reveal
                             AnimatedVisibility(
                                 visible = hasExpiredPlanWarning,
                                 enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)) + expandVertically(
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
+                                    animationSpec = SettingsMotion.ExpandSpringIntSize
                                 ),
                                 exit = fadeOut(tween(140)) + shrinkVertically()
                             ) {
                                 Text(
                                     text = "Your plan is expired !",
                                     color = OfflineRed.copy(alpha = 0.92f),
-                                    fontSize = 12.5.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier
-                                        .padding(top = 6.dp)
+                                        .padding(horizontal = 4.dp)
                                         .testTag("download_debrid_expired_text")
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Stable fixed-height body for Loading & 1-2 Qualities; smooth shrink for Add Links
                             AnimatedContent(
                                 targetState = pickerBodyState,
                                 transitionSpec = {
                                     fadeIn(tween(220, easing = SheetSmoothEaseOut)) togetherWith
-                                        fadeOut(tween(150, easing = FastOutSlowInEasing)) using SizeTransform(
-                                        clip = true,
-                                        sizeAnimationSpec = { _, _ ->
-                                            spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
-                                        }
+                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) using SizeTransform(
+                                        clip = false,
+                                        sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
                                     )
                                 },
                                 label = "download_picker_body_transition"
                             ) { bodyState ->
                                 when (bodyState) {
                                     PickerBodyState.LOADING -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(FIXED_QUALITY_BODY_HEIGHT),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(24.dp),
-                                                color = palette.textSecondary.copy(alpha = 0.72f),
-                                                trackColor = palette.border.copy(alpha = 0.30f),
-                                                strokeWidth = 2.2.dp
-                                            )
+                                        GroupedCard(colors = settingsColors) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 20.dp, vertical = 26.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(22.dp),
+                                                    color = accent,
+                                                    trackColor = settingsColors.divider,
+                                                    strokeWidth = 2.2.dp
+                                                )
+                                                Spacer(modifier = Modifier.size(12.dp))
+                                                Text(
+                                                    text = "Checking available qualities...",
+                                                    color = settingsColors.textSecondary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
                                         }
                                     }
 
                                     PickerBodyState.EMPTY -> {
-                                        Button(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (inlineStreamLinksContent != null) {
-                                                    sheetMode = DownloadSheetMode.STREAM_LINKS
-                                                } else {
-                                                    onOpenStreamLinks()
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = accent,
-                                                contentColor = Color.White
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("download_quality_add_link_button")
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Text(
-                                                text = "Add Links",
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 14.5.sp
-                                            )
+                                            GroupedCard(colors = settingsColors) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "No download sources found",
+                                                        color = settingsColors.textPrimary,
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = "Add a direct magnet or stream link to start downloading.",
+                                                        color = settingsColors.textSecondary,
+                                                        fontSize = 13.sp,
+                                                        lineHeight = 18.sp
+                                                    )
+                                                }
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    if (inlineStreamLinksContent != null) {
+                                                        sheetMode = DownloadSheetMode.STREAM_LINKS
+                                                    } else {
+                                                        onOpenStreamLinks()
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = accent,
+                                                    contentColor = Color.White
+                                                ),
+                                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(50.dp)
+                                                    .testTag("download_quality_add_link_button")
+                                            ) {
+                                                Text(
+                                                    text = "Add Links",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.5.sp
+                                                )
+                                            }
                                         }
                                     }
 
                                     PickerBodyState.READY -> {
                                         val allRawOptions = readyState?.options.orEmpty()
-                                        if (deduplicatedEntries.size <= 2) {
+                                        GroupedCard(colors = settingsColors) {
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(FIXED_QUALITY_BODY_HEIGHT)
-                                            ) {
-                                                val firstEntry = deduplicatedEntries[0]
-                                                MinimalQualityOptionRow(
-                                                    entry = firstEntry,
-                                                    onClick = {
-                                                        if (firstEntry.option.isAlbum) {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            activeAlbumOptionId = firstEntry.option.id
-                                                            sheetMode = DownloadSheetMode.ALBUM_CLIPS
-                                                        } else {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            onConfirmDownload(firstEntry.option, allRawOptions)
-                                                        }
-                                                    }
-                                                )
-
-                                                HorizontalDivider(
-                                                    color = palette.border.copy(alpha = 0.35f),
-                                                    thickness = 1.dp
-                                                )
-
-                                                if (deduplicatedEntries.size == 2) {
-                                                    val secondEntry = deduplicatedEntries[1]
-                                                    MinimalQualityOptionRow(
-                                                        entry = secondEntry,
-                                                        onClick = {
-                                                            if (secondEntry.option.isAlbum) {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                activeAlbumOptionId = secondEntry.option.id
-                                                                sheetMode = DownloadSheetMode.ALBUM_CLIPS
-                                                            } else {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                onConfirmDownload(secondEntry.option, allRawOptions)
-                                                            }
-                                                        }
-                                                    )
-                                                } else {
-                                                    NoOtherQualityFoundRow()
-                                                }
-                                            }
-                                        } else {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = FIXED_QUALITY_BODY_HEIGHT, max = 270.dp)
+                                                    .heightIn(max = 320.dp)
                                                     .verticalScroll(rememberScrollState())
                                             ) {
                                                 deduplicatedEntries.forEachIndexed { index, entry ->
                                                     if (index > 0) {
-                                                        HorizontalDivider(
-                                                            color = palette.border.copy(alpha = 0.35f),
-                                                            thickness = 1.dp
-                                                        )
+                                                        SettingsDivider(colors = settingsColors)
                                                     }
                                                     MinimalQualityOptionRow(
                                                         entry = entry,
+                                                        colors = settingsColors,
                                                         onClick = {
                                                             if (entry.option.isAlbum) {
                                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -458,6 +415,11 @@ fun DownloadQualityPickerSheet(
                                                             }
                                                         }
                                                     )
+                                                }
+
+                                                if (deduplicatedEntries.size == 1) {
+                                                    SettingsDivider(colors = settingsColors)
+                                                    NoOtherQualityFoundRow(colors = settingsColors)
                                                 }
                                             }
                                         }
@@ -475,59 +437,74 @@ fun DownloadQualityPickerSheet(
 @Composable
 private fun MinimalQualityOptionRow(
     entry: DeduplicatedQualityEntry,
+    colors: SettingsColors,
     onClick: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(QUALITY_ROW_HEIGHT)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp)
+            .defaultMinSize(minHeight = QUALITY_ROW_HEIGHT)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 14.dp)
             .testTag("download_quality_option_${entry.dedupKey}"),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = entry.numericLabel,
-            color = palette.textPrimary,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+        Icon(
+            imageVector = appIcon(
+                if (entry.option.isAlbum) AppIconRole.VIDEO_LIBRARY else AppIconRole.DOWNLOAD_LIST
+            ),
+            contentDescription = null,
+            tint = colors.textPrimary,
+            modifier = Modifier.size(20.dp)
         )
-        AnimatedVisibility(
-            visible = entry.isCached,
-            enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)),
-            exit = fadeOut(tween(140))
+
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Cached",
-                color = CachedGreen,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
+                text = entry.numericLabel,
+                color = colors.textPrimary,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                modifier = Modifier.padding(start = 8.dp)
+                overflow = TextOverflow.Ellipsis
             )
+            AnimatedVisibility(
+                visible = entry.isCached,
+                enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)),
+                exit = fadeOut(tween(140))
+            ) {
+                Text(
+                    text = "Cached",
+                    color = CachedGreen,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 10.dp)
+                )
+            }
         }
+
+        SettingsNavigationChevron()
     }
 }
 
 @Composable
-private fun NoOtherQualityFoundRow() {
-    val palette = LocalVaultPalette.current
+private fun NoOtherQualityFoundRow(colors: SettingsColors) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(QUALITY_ROW_HEIGHT)
-            .padding(horizontal = 4.dp)
+            .defaultMinSize(minHeight = 50.dp)
+            .padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 12.dp)
             .testTag("download_quality_no_other_found"),
         contentAlignment = Alignment.CenterStart
     ) {
         Text(
             text = "No other quality found",
-            color = palette.textSecondary.copy(alpha = 0.62f),
-            fontSize = 14.sp,
+            color = colors.textSecondary,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -557,123 +534,127 @@ fun StreamLinksSheetContent(
     onSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp)
-            .padding(bottom = 28.dp),
+            .padding(horizontal = SettingsTokens.PageGutter)
+            .padding(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            text = "Stream Links",
-            color = palette.textPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Embed custom magnet or stream URLs when no automatic magnet is found.",
-            color = palette.textSecondary,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp
+        SettingsBottomSheetHeader(
+            title = "Stream Links",
+            subtitle = "Embed custom magnet or stream URLs",
+            onClose = onCancel,
+            colors = settingsColors
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SceneInputField(
-                value = magnetHD,
-                onValueChange = onMagnetHDChange,
-                placeholder = "HD Magnet",
-                trailingIcon = {
-                    PasteTrailingIcon(onPaste = onMagnetHDChange)
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "scene_details_hd_magnet_input"
-            )
-            SceneInputField(
-                value = magnet4K,
-                onValueChange = onMagnet4KChange,
-                placeholder = "4K Magnet",
-                trailingIcon = {
-                    PasteTrailingIcon(onPaste = onMagnet4KChange)
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "scene_details_4k_magnet_input"
-            )
-        }
+        GroupedCard(colors = settingsColors) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SceneInputField(
+                        value = magnetHD,
+                        onValueChange = onMagnetHDChange,
+                        placeholder = "HD Magnet",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = onMagnetHDChange)
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_hd_magnet_input"
+                    )
+                    SceneInputField(
+                        value = magnet4K,
+                        onValueChange = onMagnet4KChange,
+                        placeholder = "4K Magnet",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = onMagnet4KChange)
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_4k_magnet_input"
+                    )
+                }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SceneInputField(
-                value = urlHD,
-                onValueChange = onUrlHDChange,
-                placeholder = "HD URL",
-                trailingIcon = {
-                    PasteTrailingIcon(onPaste = onUrlHDChange)
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "scene_details_hd_url_input"
-            )
-            SceneInputField(
-                value = url4K,
-                onValueChange = onUrl4KChange,
-                placeholder = "4K URL",
-                trailingIcon = {
-                    PasteTrailingIcon(onPaste = onUrl4KChange)
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "scene_details_4k_url_input"
-            )
-        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SceneInputField(
+                        value = urlHD,
+                        onValueChange = onUrlHDChange,
+                        placeholder = "HD URL",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = onUrlHDChange)
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_hd_url_input"
+                    )
+                    SceneInputField(
+                        value = url4K,
+                        onValueChange = onUrl4KChange,
+                        placeholder = "4K URL",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = onUrl4KChange)
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_4k_url_input"
+                    )
+                }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SceneInputField(
-                value = magnetVR,
-                onValueChange = onMagnetVRChange,
-                placeholder = "VR Magnet",
-                trailingIcon = {
-                    PasteTrailingIcon(onPaste = onMagnetVRChange)
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "scene_details_vr_magnet_input"
-            )
-            SceneInputField(
-                value = urlVR,
-                onValueChange = onUrlVRChange,
-                placeholder = "VR URL",
-                trailingIcon = {
-                    PasteTrailingIcon(onPaste = onUrlVRChange)
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "scene_details_vr_url_input"
-            )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SceneInputField(
+                        value = magnetVR,
+                        onValueChange = onMagnetVRChange,
+                        placeholder = "VR Magnet",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = onMagnetVRChange)
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_vr_magnet_input"
+                    )
+                    SceneInputField(
+                        value = urlVR,
+                        onValueChange = onUrlVRChange,
+                        placeholder = "VR URL",
+                        trailingIcon = {
+                            PasteTrailingIcon(onPaste = onUrlVRChange)
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "scene_details_vr_url_input"
+                    )
+                }
+            }
         }
-
-        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(
+            Button(
                 onClick = onCancel,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, palette.border),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = settingsColors.buttonContainer,
+                    contentColor = settingsColors.textPrimary
+                ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .testTag("scene_details_stream_sheet_cancel")
             ) {
                 Text("Cancel", fontWeight = FontWeight.SemiBold)
@@ -686,9 +667,10 @@ fun StreamLinksSheetContent(
                     containerColor = accent,
                     contentColor = Color.White
                 ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .testTag("scene_details_stream_sheet_save")
             ) {
                 Text("Save Links", fontWeight = FontWeight.Bold)
@@ -806,12 +788,13 @@ private fun AlbumClipPickerContent(
     canNavigateBack: Boolean,
     selectedClipIds: Set<String>,
     accent: Color,
+    colors: SettingsColors,
+    onDismiss: () -> Unit,
     onBack: () -> Unit,
     onToggleClip: (String) -> Unit,
     onToggleSelectAll: () -> Unit,
     onConfirmQueue: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val clips = albumOption.albumClips
     val selectedClips = remember(clips, selectedClipIds) {
         clips.filter { it.clipId in selectedClipIds }
@@ -825,137 +808,118 @@ private fun AlbumClipPickerContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
+            .padding(horizontal = SettingsTokens.PageGutter)
+            .padding(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (canNavigateBack) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("album_picker_back_button")
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.BACK),
-                        contentDescription = "Back to Sources",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
+        SettingsBottomSheetHeader(
+            title = albumOption.albumTitle?.takeIf { it.isNotBlank() } ?: albumOption.displayTitle,
+            subtitle = "$hosterName • ${clips.size} videos",
+            leadingAction = if (canNavigateBack) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colors.buttonContainer)
+                            .clickable(role = Role.Button, onClick = onBack)
+                            .testTag("album_picker_back_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.BACK),
+                            contentDescription = "Back to Sources",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
-            }
+            } else null,
+            onClose = onDismiss,
+            colors = colors
+        )
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = albumOption.albumTitle?.takeIf { it.isNotBlank() } ?: albumOption.displayTitle,
-                    color = palette.textPrimary,
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$hosterName • ${clips.size} videos",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.cardBg)
-                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${selectedClips.size} of ${clips.size} selected",
-                    color = palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (selectedTotalBytes > 0L) {
-                    Text(
-                        text = DownloadStorage.formatBytes(selectedTotalBytes),
-                        color = palette.textSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
+        GroupedCard(colors = colors) {
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (allSelected) accent.copy(alpha = 0.16f) else palette.bg)
-                    .border(
-                        1.dp,
-                        if (allSelected) accent.copy(alpha = 0.45f) else palette.border,
-                        CircleShape
-                    )
-                    .clickable(onClick = onToggleSelectAll)
-                    .defaultMinSize(minHeight = 40.dp)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .testTag("album_picker_select_all_button"),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = appIcon(AppIconRole.CHECK_CIRCLE, isActive = allSelected),
-                    contentDescription = if (allSelected) "Clear Selection" else "Select All",
-                    tint = if (allSelected) accent else palette.textPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = if (allSelected) "Clear" else "Select All",
-                    color = if (allSelected) accent else palette.textPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${selectedClips.size} of ${clips.size} selected",
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (selectedTotalBytes > 0L) {
+                        Text(
+                            text = DownloadStorage.formatBytes(selectedTotalBytes),
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (allSelected) accent.copy(alpha = 0.16f) else colors.buttonContainer)
+                        .clickable(role = Role.Button, onClick = onToggleSelectAll)
+                        .defaultMinSize(minHeight = 36.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .testTag("album_picker_select_all_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (allSelected) "Clear" else "Select All",
+                        color = if (allSelected) accent else colors.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 350.dp)
-                .testTag("album_picker_clips_list"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(clips, key = { it.clipId }) { clip ->
-                val isChecked = clip.clipId in selectedClipIds
-                AlbumClipRow(
-                    clip = clip,
-                    isChecked = isChecked,
-                    accent = accent,
-                    onClick = { onToggleClip(clip.clipId) }
-                )
+        GroupedCard(colors = colors) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 330.dp)
+                    .testTag("album_picker_clips_list")
+            ) {
+                itemsIndexed(clips, key = { _, clip -> clip.clipId }) { idx, clip ->
+                    if (idx > 0) {
+                        SettingsDivider(colors = colors)
+                    }
+                    val isChecked = clip.clipId in selectedClipIds
+                    AlbumClipRow(
+                        clip = clip,
+                        isChecked = isChecked,
+                        accent = accent,
+                        colors = colors,
+                        onClick = { onToggleClip(clip.clipId) }
+                    )
+                }
             }
         }
 
         Button(
             onClick = onConfirmQueue,
             enabled = selectedClips.isNotEmpty(),
-            shape = RoundedCornerShape(16.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = accent,
                 contentColor = Color.White,
-                disabledContainerColor = palette.border,
-                disabledContentColor = palette.textSecondary
+                disabledContainerColor = colors.buttonContainer,
+                disabledContentColor = colors.textSecondary
             ),
+            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 50.dp)
+                .height(50.dp)
                 .testTag("album_picker_confirm_button")
         ) {
             Text(
@@ -976,64 +940,30 @@ private fun AlbumClipRow(
     clip: MainViewModel.DownloadAlbumClip,
     isChecked: Boolean,
     accent: Color,
+    colors: SettingsColors,
     onClick: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
-    val borderColor by animateColorAsState(
-        targetValue = if (isChecked) accent.copy(alpha = 0.8f) else palette.border,
-        animationSpec = tween(140),
-        label = "clipRowBorder"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (isChecked) accent.copy(alpha = 0.10f) else palette.cardBg,
-        animationSpec = tween(140),
-        label = "clipRowBg"
-    )
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
-            .border(if (isChecked) 1.4.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .defaultMinSize(minHeight = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 12.dp)
             .testTag("album_clip_row_${clip.index}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (isChecked) {
-            Icon(
-                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                contentDescription = "Selected",
-                tint = accent,
-                modifier = Modifier.size(22.dp)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .border(
-                        width = 1.6.dp,
-                        color = palette.textSecondary.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(6.dp)
-                    )
-            )
-        }
-
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(palette.bg)
-                .padding(horizontal = 7.dp, vertical = 4.dp),
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(colors.buttonContainer),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = clip.index.toString().padStart(2, '0'),
-                color = palette.textSecondary,
-                fontSize = 11.sp,
+                color = colors.textSecondary,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -1044,8 +974,8 @@ private fun AlbumClipRow(
         ) {
             Text(
                 text = clip.title,
-                color = palette.textPrimary,
-                fontSize = 13.5.sp,
+                color = colors.textPrimary,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1057,8 +987,8 @@ private fun AlbumClipRow(
                 clip.sizeBytes?.takeIf { it > 0L }?.let { bytes ->
                     Text(
                         text = DownloadStorage.formatBytes(bytes),
-                        color = palette.textSecondary,
-                        fontSize = 11.sp,
+                        color = colors.textSecondary,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1066,18 +996,27 @@ private fun AlbumClipRow(
                     Text(
                         text = "Downloaded",
                         color = CachedGreen,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                 } else if (clip.existingStatus != null) {
                     Text(
                         text = "In Queue",
                         color = accent,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
+        }
+
+        if (isChecked) {
+            Icon(
+                imageVector = appIcon(AppIconRole.CHECK),
+                contentDescription = "Selected",
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

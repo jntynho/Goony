@@ -271,6 +271,7 @@ fun SettingsCircleIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     colors: SettingsColors = rememberSettingsColors()
 ) {
     Box(
@@ -284,6 +285,7 @@ fun SettingsCircleIconButton(
                 .clip(CircleShape)
                 .background(colors.buttonContainer)
                 .clickable(
+                    enabled = enabled,
                     role = Role.Button,
                     onClick = onClick
                 )
@@ -291,7 +293,7 @@ fun SettingsCircleIconButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = colors.textPrimary,
+                tint = if (enabled) colors.textPrimary else colors.textSecondary.copy(alpha = 0.5f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -307,6 +309,8 @@ fun SettingsTopBar(
     statusBarTopPadding: Dp,
     onBack: () -> Unit,
     onAddCatalogue: (() -> Unit)? = null,
+    onRestoreHistory: (() -> Unit)? = null,
+    restoreHistoryEnabled: Boolean = true,
     colors: SettingsColors = rememberSettingsColors(),
     modifier: Modifier = Modifier
 ) {
@@ -368,6 +372,17 @@ fun SettingsTopBar(
                         .align(Alignment.CenterEnd)
                         .testTag("catalogues_management_add_button")
                 )
+            } else if (onRestoreHistory != null) {
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.HISTORY),
+                    contentDescription = "Restore History",
+                    onClick = onRestoreHistory,
+                    enabled = restoreHistoryEnabled,
+                    colors = colors,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .testTag("account_restore_history_topbar_button")
+                )
             }
         }
     }
@@ -383,9 +398,9 @@ fun GroupedCard(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     animateSize: Boolean = false,
+    colors: SettingsColors = rememberSettingsColors(),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val colors = rememberSettingsColors()
     val cardShape = RoundedCornerShape(SettingsTokens.CardRadius)
 
     Column(
@@ -403,9 +418,11 @@ fun GroupedCard(
  * Crisp inset hairline divider between rows inside a GroupedCard.
  */
 @Composable
-fun SettingsDivider(showHairline: Boolean = true) {
+fun SettingsDivider(
+    showHairline: Boolean = true,
+    colors: SettingsColors = rememberSettingsColors()
+) {
     if (showHairline) {
-        val colors = rememberSettingsColors()
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = SettingsTokens.RowHorizontalPadding),
             thickness = 0.8.dp,

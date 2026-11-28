@@ -40,8 +40,13 @@ import com.example.network.XhamsterQualityFilter
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.ShimmerBrush
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
@@ -751,173 +756,122 @@ private fun XhamsterPerformerSortQualitySheet(
     onSelectQuality: (XhamsterQualityFilter) -> Unit,
     onReset: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val hasNonDefaultState = currentSort != XhamsterProfileSort.NEWEST || currentQuality != XhamsterQualityFilter.ALL
 
-    ModalBottomSheet(
+    SettingsModalBottomSheet(
+        title = "Sort & Quality",
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.border.copy(alpha = 0.85f))
-            )
+        colors = settingsColors,
+        trailingAction = if (hasNonDefaultState) {
+            {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            onReset()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("xhamster_performer_reset_filters_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+            }
+        } else {
+            null
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 22.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Sort & Quality",
-                    fontSize = 18.sp,
+                    text = "QUALITY",
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary
+                    letterSpacing = 0.7.sp,
+                    color = settingsColors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 )
-                AnimatedVisibility(
-                    visible = hasNonDefaultState,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(150))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(settingsColors.cardContainer)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .height(48.dp)
-                            .defaultMinSize(minWidth = 48.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                onReset()
-                                onDismiss()
-                            }
-                            .padding(horizontal = 12.dp)
-                            .testTag("xhamster_performer_reset_filters_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Reset",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
+                    XhamsterQualityFilter.entries.forEach { quality ->
+                        val isSelected = currentQuality == quality
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) settingsColors.primaryButtonBg else Color.Transparent
+                                )
+                                .clickable {
+                                    onSelectQuality(quality)
+                                }
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .testTag("xhamster_quality_option_${quality.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = quality.displayName,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (isSelected) settingsColors.primaryButtonText else settingsColors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "SORT BY",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = settingsColors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
 
-            // Quality Section
-            Text(
-                text = "Quality",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                XhamsterQualityFilter.entries.forEach { quality ->
-                    val isSelected = currentQuality == quality
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isSelected) accent.copy(alpha = 0.16f) else palette.cardBg
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) accent else palette.border.copy(alpha = 0.65f),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable {
-                                onSelectQuality(quality)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 10.dp)
-                            .testTag("xhamster_quality_option_${quality.name.lowercase()}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = quality.displayName,
-                            fontSize = 13.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) accent else palette.textPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Sort Section
-            Text(
-                text = "Sort",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                XhamsterProfileSort.entries.forEach { mode ->
-                    val isSelected = currentSort == mode
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable {
+                GroupedCard(colors = settingsColors) {
+                    XhamsterProfileSort.entries.forEachIndexed { index, mode ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
+                        }
+                        val isSelected = currentSort == mode
+                        SettingsBottomSheetOptionRow(
+                            title = mode.displayName,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("xhamster_sort_option_${mode.name.lowercase()}"),
+                            onClick = {
                                 onSelectSort(mode)
                                 onDismiss()
                             }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("xhamster_sort_option_${mode.name.lowercase()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) accent else palette.textPrimary
                         )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                contentDescription = "Selected",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                     }
                 }
             }

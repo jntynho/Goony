@@ -67,10 +67,12 @@ fun OnlyhavenModelRow(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val avatarRequest = remember(creator.avatarUrl) {
+    val avatarRequest = remember(creator.avatarUrl, context) {
         ImageRequest.Builder(context)
             .data(creator.avatarUrl)
-            .crossfade(300)
+            .size(200, 200)
+            .memoryCacheKey("${creator.avatarUrl}_200")
+            .crossfade(false)
             .build()
     }
 
@@ -113,7 +115,7 @@ fun OnlyhavenModelRow(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Circular Avatar with fixed size & subtle shimmer while loading
+            // 1. Circular Avatar with fixed size & instant memory-cache reveal
             Box(
                 modifier = Modifier
                     .size(OnlyhavenAvatarSize)
@@ -123,28 +125,28 @@ fun OnlyhavenModelRow(
             ) {
                 if (creator.avatarUrl.isNotEmpty()) {
                     var isAvatarLoaded by remember(creator.avatarUrl) { mutableStateOf(false) }
+                    var wasMemoryCacheHit by remember(creator.avatarUrl) { mutableStateOf(false) }
                     val avatarAlpha by animateFloatAsState(
                         targetValue = if (isAvatarLoaded) 1f else 0f,
-                        animationSpec = tween(durationMillis = 300, easing = LinearOutSlowInEasing),
+                        animationSpec = tween(
+                            durationMillis = if (wasMemoryCacheHit) 0 else 180,
+                            easing = LinearOutSlowInEasing
+                        ),
                         label = "avatar_alpha"
                     )
-                    if (!isAvatarLoaded) {
-                        val shimmerBrush = ShimmerBrush(targetValue = 900f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(palette.surface)
-                                .background(shimmerBrush)
-                        )
-                    }
                     AsyncImage(
                         model = avatarRequest,
                         contentDescription = creator.name,
                         contentScale = ContentScale.Crop,
-                        onSuccess = { isAvatarLoaded = true },
+                        onSuccess = { state ->
+                            if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                wasMemoryCacheHit = true
+                            }
+                            isAvatarLoaded = true
+                        },
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = avatarAlpha }
+                            .graphicsLayer { alpha = if (wasMemoryCacheHit) 1f else avatarAlpha }
                     )
                 } else {
                     Box(
@@ -530,25 +532,40 @@ fun OnlyhavenSortBottomSheet(
     onSelectSort: (OnlyhavenSortMode) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
     val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
+    SettingsModalBottomSheet(
+        title = "Sort Creators",
         onDismissRequest = onDismiss,
         sheetState = sortSheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.border.copy(alpha = 0.85f))
-            )
+        colors = settingsColors,
+        trailingAction = if (currentSort != OnlyhavenSortMode.POPULARITY) {
+            {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            onSelectSort(OnlyhavenSortMode.POPULARITY)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("onlyhaven_sort_reset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+            }
+        } else {
+            null
         },
         modifier = Modifier.testTag("onlyhaven_sort_bottom_sheet")
     ) {
@@ -556,93 +573,25 @@ fun OnlyhavenSortBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 20.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Sort by",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary
-                )
-                AnimatedVisibility(
-                    visible = currentSort != OnlyhavenSortMode.POPULARITY,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(150))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .height(48.dp)
-                            .defaultMinSize(minWidth = 48.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                onSelectSort(OnlyhavenSortMode.POPULARITY)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 12.dp)
-                            .testTag("onlyhaven_sort_reset_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Reset",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenSortMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                OnlyhavenSortMode.entries.forEach { mode ->
                     val isSelected = currentSort == mode
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                            )
-                            .clickable {
-                                onDismiss()
-                                if (currentSort != mode) {
-                                    onSelectSort(mode)
-                                }
+                    SettingsBottomSheetOptionRow(
+                        title = mode.displayName,
+                        selected = isSelected,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_sort_option_${mode.name.lowercase()}"),
+                        onClick = {
+                            onDismiss()
+                            if (currentSort != mode) {
+                                onSelectSort(mode)
                             }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("onlyhaven_sort_option_${mode.name.lowercase()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) accent else palette.textPrimary
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                contentDescription = "Selected",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
-                    }
+                    )
                 }
             }
         }

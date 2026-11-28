@@ -84,10 +84,15 @@ import com.example.network.XhamsterPerformerSearchResult
 import com.example.network.StashDbApiService
 import com.example.ui.MainViewModel
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsBottomSheetDragHandle
+import com.example.ui.components.SettingsBottomSheetHeader
+import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsMotion
 import com.example.ui.components.SettingsNavigationChevron
 import com.example.ui.components.SettingsSectionHeader
+import com.example.ui.components.SettingsStudioCircleLogo
 import com.example.ui.components.SettingsTokens
 import com.example.ui.components.SmoothFluidSlider
 import com.example.ui.components.VaultDialogShape
@@ -146,9 +151,10 @@ fun CataloguesManagementSection(
     val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
     val customPornhubCatalogScenes by viewModel.customPornhubCatalogScenes.collectAsStateWithLifecycle()
     val customXhamsterCatalogScenes by viewModel.customXhamsterCatalogScenes.collectAsStateWithLifecycle()
+    val deletedCatalogIds by viewModel.deletedCatalogIds.collectAsStateWithLifecycle()
 
-    // 1. Gather all available catalogues
-    val availableCatalogs = remember(allActors, allStudios, customPornhubCatalogues, customXhamsterCatalogues, accent) {
+    // 1. Gather all available catalogues (excluding permanently deleted catalogues)
+    val availableCatalogs = remember(allActors, allStudios, customPornhubCatalogues, customXhamsterCatalogues, deletedCatalogIds, accent) {
         val list = mutableListOf<ManageableCatalogItem>()
 
         list.add(
@@ -234,7 +240,7 @@ fun CataloguesManagementSection(
             )
         }
 
-        list
+        list.filterNot { it.id in deletedCatalogIds }
     }
 
     // 2. Sort by current saved order
@@ -640,9 +646,7 @@ fun CataloguesManagementSection(
                                 } ?: return@awaitEachGesture
 
                                 val key = hitItem.key as? String ?: return@awaitEachGesture
-                                val isDeletableRow = key.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX) ||
-                                    key.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX)
-                                val excludedControlsWidthPx = if (isDeletableRow) deleteSwitchAndHandleZoneWidthPx else switchAndHandleZoneWidthPx
+                                val excludedControlsWidthPx = deleteSwitchAndHandleZoneWidthPx
                                 val isTouchOnDragHandle = down.position.x >= (size.width - handleZoneWidthPx)
                                 val isTouchOnRightControls = !isTouchOnDragHandle && down.position.x >= (size.width - excludedControlsWidthPx)
 
@@ -760,33 +764,29 @@ fun CataloguesManagementSection(
                                         )
                                     }
 
-                                    // Right Controls: Optional Delete Button + App Toggle Switch + 3-bar Drag Handle
+                                    // Right Controls: Delete Button (for all catalogues) + App Toggle Switch + 3-bar Drag Handle
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (item.id.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX) ||
-                                            item.id.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(settingsColors.buttonContainer)
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    pendingDeleteCatalogue = item
+                                                }
+                                                .testTag("delete_catalog_button_${item.id}"),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(CircleShape)
-                                                    .background(palette.surface.copy(alpha = 0.65f))
-                                                    .clickable {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        pendingDeleteCatalogue = item
-                                                    }
-                                                    .testTag("delete_catalog_button_${item.id}"),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = appIcon(AppIconRole.DELETE),
-                                                    contentDescription = "Delete ${item.title}",
-                                                    tint = Color(0xFFEF4444),
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.DELETE),
+                                                contentDescription = "Delete ${item.title}",
+                                                tint = settingsColors.danger,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
 
                                         Switch(
@@ -1185,11 +1185,7 @@ fun CataloguesManagementSection(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (targetCat.id.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX)) {
-                            viewModel.deleteCustomXhamsterCatalogue(targetCat.id)
-                        } else {
-                            viewModel.deleteCustomPornhubCatalogue(targetCat.id)
-                        }
+                        viewModel.deleteManagedCatalogue(targetCat.id)
                         Toast.makeText(context, "Catalogue removed", Toast.LENGTH_SHORT).show()
                         pendingDeleteCatalogue = null
                     },
@@ -1256,10 +1252,13 @@ fun CataloguesManagementSection(
 private fun StudioSmallLogoPreview(
     studioItem: CustomizableCatalogStudio,
     stashDbApiKey: String,
-    isEnabled: Boolean = true
+    isEnabled: Boolean = true,
+    asCircle: Boolean = false,
+    circleSize: androidx.compose.ui.unit.Dp = 44.dp
 ) {
     val context = LocalContext.current
     val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     var resolvedLogoUrl by remember(studioItem.key, studioItem.logoUrl) {
         mutableStateOf(
             studioItem.logoUrl?.takeIf { it.isNotBlank() }
@@ -1279,14 +1278,26 @@ private fun StudioSmallLogoPreview(
         }
     }
 
-    Box(
-        modifier = Modifier
+    val containerModifier = if (asCircle) {
+        Modifier
+            .size(circleSize)
+            .graphicsLayer { alpha = if (isEnabled) 1f else 0.45f }
+            .clip(CircleShape)
+            .background(if (settingsColors.isLight) Color(0xFF1F222A) else Color(0xFF181A20))
+            .border(1.dp, settingsColors.divider, CircleShape)
+            .padding(7.dp)
+    } else {
+        Modifier
             .width(50.dp)
             .height(28.dp)
             .graphicsLayer { alpha = if (isEnabled) 1f else 0.45f }
             .clip(RoundedCornerShape(8.dp))
             .background(Color.Black.copy(alpha = 0.35f))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp)
+    }
+
+    Box(
+        modifier = containerModifier,
         contentAlignment = Alignment.Center
     ) {
         val cleanUrl = resolvedLogoUrl?.trim().orEmpty()
@@ -1311,7 +1322,7 @@ private fun StudioSmallLogoPreview(
         } else {
             Text(
                 text = studioItem.name.take(3).uppercase(),
-                color = palette.textSecondary,
+                color = if (asCircle) Color.White else palette.textSecondary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1353,164 +1364,98 @@ fun SceneCardStudioActionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = sheetColors.cardContainer,
+        containerColor = sheetColors.background,
         contentColor = sheetColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.border.copy(alpha = 0.85f))
-            )
-        },
+        scrimColor = Color.Black.copy(alpha = if (sheetColors.isLight) 0.40f else 0.65f),
+        dragHandle = { SettingsBottomSheetDragHandle(colors = sheetColors) },
         modifier = Modifier.testTag("scene_card_actions_bottom_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 18.dp)
+                .padding(horizontal = SettingsTokens.PageGutter)
+                .padding(top = 4.dp, bottom = 22.dp)
         ) {
             AnimatedContent(
                 targetState = currentStep,
                 transitionSpec = {
                     val expanding = targetState != SceneCardActionsStep.MENU
-                    val enter = fadeIn(tween(240, delayMillis = 45, easing = LinearOutSlowInEasing)) +
-                        slideInVertically(tween(260, easing = FastOutSlowInEasing)) {
-                            if (expanding) it / 8 else -it / 8
+                    val enter = fadeIn(tween(220, delayMillis = 35, easing = LinearOutSlowInEasing)) +
+                        slideInVertically(tween(240, easing = FastOutSlowInEasing)) {
+                            if (expanding) it / 10 else -it / 10
                         }
-                    val exit = fadeOut(tween(130)) +
-                        slideOutVertically(tween(160)) {
-                            if (expanding) -it / 10 else it / 10
+                    val exit = fadeOut(tween(120)) +
+                        slideOutVertically(tween(140)) {
+                            if (expanding) -it / 12 else it / 12
                         }
                     (enter togetherWith exit) using SizeTransform(
                         clip = false,
-                        sizeAnimationSpec = { _, _ ->
-                            spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        }
+                        sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
                     )
                 },
                 label = "scene_card_actions_step_transition"
             ) { step ->
                 when (step) {
                     SceneCardActionsStep.MENU -> {
-                        val errorColor = MaterialTheme.colorScheme.error
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                StudioSmallLogoPreview(
-                                    studioItem = logoStudioItem,
-                                    stashDbApiKey = stashDbApiKey,
-                                    isEnabled = true
-                                )
-                                Text(
-                                    text = studioName,
-                                    color = palette.textPrimary,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(6.dp))
-                            HorizontalDivider(
-                                thickness = 0.75.dp,
-                                color = palette.border.copy(alpha = 0.28f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Option 1: Simple flat row — Logo On Landscape
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { currentStep = SceneCardActionsStep.LOGO_CUSTOMIZER }
-                                    .padding(horizontal = 6.dp, vertical = 12.dp)
-                                    .testTag("scene_actions_logo_on_landscape"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.IMAGE),
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(21.dp)
-                                )
-
-                                Text(
-                                    text = "Logo On Landscape",
-                                    color = palette.textPrimary,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                Text(
-                                    text = if (isLogoVisibleOnCard) "On" else "Off",
-                                    color = if (isLogoVisibleOnCard) accent else palette.textMuted,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-
-                                SettingsNavigationChevron()
-                            }
-
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = palette.border.copy(alpha = 0.18f),
-                                modifier = Modifier.padding(horizontal = 6.dp)
+                            SettingsBottomSheetHeader(
+                                title = "Studio Actions",
+                                subtitle = studioName,
+                                leadingAction = {
+                                    StudioSmallLogoPreview(
+                                        studioItem = logoStudioItem,
+                                        stashDbApiKey = stashDbApiKey,
+                                        isEnabled = true,
+                                        asCircle = true,
+                                        circleSize = 44.dp
+                                    )
+                                },
+                                onClose = onDismiss,
+                                colors = sheetColors
                             )
 
-                            // Option 2: Simple flat row — Block Studio
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { currentStep = SceneCardActionsStep.CONFIRM_BLOCK }
-                                    .padding(horizontal = 6.dp, vertical = 12.dp)
-                                    .testTag("scene_actions_block_studio"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.SETTINGS_FILTER),
-                                    contentDescription = null,
-                                    tint = errorColor,
-                                    modifier = Modifier.size(21.dp)
+                            GroupedCard(colors = sheetColors) {
+                                SettingsBottomSheetOptionRow(
+                                    title = "Logo On Landscape",
+                                    subtitle = if (isLogoVisibleOnCard) "Visible on cards" else "Hidden on cards",
+                                    iconRole = AppIconRole.IMAGE,
+                                    trailing = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isLogoVisibleOnCard) "On" else "Off",
+                                                color = if (isLogoVisibleOnCard) accent else sheetColors.textSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            SettingsNavigationChevron()
+                                        }
+                                    },
+                                    onClick = { currentStep = SceneCardActionsStep.LOGO_CUSTOMIZER },
+                                    colors = sheetColors,
+                                    modifier = Modifier.testTag("scene_actions_logo_on_landscape")
                                 )
 
-                                Text(
-                                    text = "Block Studio",
-                                    color = errorColor,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                SettingsDivider(colors = sheetColors)
 
-                                SettingsNavigationChevron()
+                                SettingsBottomSheetOptionRow(
+                                    title = "Block Studio",
+                                    subtitle = "Hide all scenes from this studio",
+                                    iconRole = AppIconRole.SETTINGS_FILTER,
+                                    danger = true,
+                                    showChevron = true,
+                                    onClick = { currentStep = SceneCardActionsStep.CONFIRM_BLOCK },
+                                    colors = sheetColors,
+                                    modifier = Modifier.testTag("scene_actions_block_studio")
+                                )
                             }
                         }
                     }
@@ -1529,87 +1474,69 @@ fun SceneCardStudioActionsBottomSheet(
                     }
 
                     SceneCardActionsStep.CONFIRM_BLOCK -> {
-                        // Expanded Block Studio Confirmation State inside the same Bottom Sheet
-                        val errorColor = MaterialTheme.colorScheme.error
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("scene_actions_block_confirm_panel"),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable { currentStep = SceneCardActionsStep.MENU }
-                                        .testTag("scene_actions_block_back_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.BACK),
-                                        contentDescription = "Back",
-                                        tint = palette.textPrimary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
+                            SettingsBottomSheetHeader(
+                                title = "Block Studio",
+                                subtitle = "Confirm hiding this studio from feeds",
+                                leadingAction = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(sheetColors.buttonContainer)
+                                            .clickable { currentStep = SceneCardActionsStep.MENU }
+                                            .testTag("scene_actions_block_back_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.BACK),
+                                            contentDescription = "Back",
+                                            tint = sheetColors.textPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                onClose = onDismiss,
+                                colors = sheetColors
+                            )
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Block Studio?",
-                                        color = palette.textPrimary,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Confirm hiding this studio from feeds",
-                                        color = palette.textSecondary,
-                                        fontSize = 12.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = errorColor.copy(alpha = 0.10f),
-                                border = BorderStroke(1.dp, errorColor.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            GroupedCard(colors = sheetColors) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(errorColor)
+                                        StudioSmallLogoPreview(
+                                            studioItem = logoStudioItem,
+                                            stashDbApiKey = stashDbApiKey,
+                                            isEnabled = true,
+                                            asCircle = true,
+                                            circleSize = 40.dp
                                         )
                                         Text(
                                             text = studioName,
-                                            color = errorColor,
-                                            fontSize = 15.sp,
+                                            color = sheetColors.danger,
+                                            fontSize = 15.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                     Text(
                                         text = "All scenes and future results from \"$studioName\" will be filtered out across your feeds. You can unblock it anytime in Settings.",
-                                        color = palette.textSecondary,
-                                        fontSize = 12.8.sp,
+                                        color = sheetColors.textSecondary,
+                                        fontSize = 13.sp,
                                         lineHeight = 18.sp
                                     )
                                 }
@@ -1619,11 +1546,14 @@ fun SceneCardStudioActionsBottomSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedButton(
+                                Button(
                                     onClick = { currentStep = SceneCardActionsStep.MENU },
                                     shape = CircleShape,
-                                    border = BorderStroke(1.dp, palette.border),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = sheetColors.buttonContainer,
+                                        contentColor = sheetColors.textPrimary
+                                    ),
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
@@ -1640,9 +1570,10 @@ fun SceneCardStudioActionsBottomSheet(
                                     onClick = onConfirmBlockStudio,
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = errorColor,
+                                        containerColor = sheetColors.danger,
                                         contentColor = Color.White
                                     ),
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
@@ -1673,26 +1604,17 @@ fun StudioLogoCustomizerBottomSheet(
     onDismiss: () -> Unit,
     onSave: (StudioLogoConfig) -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val sheetColors = rememberSettingsColors()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = sheetColors.cardContainer,
+        containerColor = sheetColors.background,
         contentColor = sheetColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.border.copy(alpha = 0.85f))
-            )
-        },
+        scrimColor = Color.Black.copy(alpha = if (sheetColors.isLight) 0.40f else 0.65f),
+        dragHandle = { SettingsBottomSheetDragHandle(colors = sheetColors) },
         modifier = Modifier.testTag("studio_logo_customizer_dialog")
     ) {
         StudioLogoCustomizerContent(
@@ -1703,9 +1625,10 @@ fun StudioLogoCustomizerBottomSheet(
             onDismiss = onDismiss,
             onSave = onSave,
             modifier = Modifier
+                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 16.dp)
+                .padding(horizontal = SettingsTokens.PageGutter)
+                .padding(top = 4.dp, bottom = 20.dp)
         )
     }
 }
@@ -2580,12 +2503,15 @@ private fun AddCatalogueBottomSheet(
         viewModel.resetXhamsterPerformerSearch()
     }
 
+    val settingsColors = rememberSettingsColors()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.surface,
-        contentColor = palette.textPrimary,
+        containerColor = settingsColors.background,
+        contentColor = settingsColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = if (settingsColors.isLight) 0.40f else 0.65f),
+        dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
         modifier = Modifier.testTag("add_catalogue_bottom_sheet")
     ) {
         Column(
@@ -2593,159 +2519,122 @@ private fun AddCatalogueBottomSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                .padding(horizontal = SettingsTokens.PageGutter)
+                .padding(top = 4.dp, bottom = 24.dp)
         ) {
             when (expandedSource) {
                 AddCatalogueSource.NONE -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                expandedSource = AddCatalogueSource.PORNHUB
-                            }
-                            .padding(horizontal = 4.dp, vertical = 14.dp)
-                            .testTag("add_catalogue_from_pornhub_option"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "Pornhub Logo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .height(26.dp)
-                                .width(46.dp)
-                        )
-
-                        Text(
-                            text = "Add From Pornhub",
-                            color = palette.textPrimary,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.45f),
-                        thickness = 0.75.dp,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                    SettingsBottomSheetHeader(
+                        title = "Add Catalogue",
+                        subtitle = "Choose a source to add to Home",
+                        onClose = onDismiss,
+                        colors = settingsColors
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    GroupedCard(colors = settingsColors) {
+                        SettingsBottomSheetOptionRow(
+                            title = "Add From Pornhub",
+                            subtitle = "Search models, pornstars & channels",
+                            leadingContent = {
+                                SettingsStudioCircleLogo(
+                                    logoUrl = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
+                                    studioName = "Pornhub",
+                                    size = 44.dp,
+                                    innerPadding = 7.dp,
+                                    colors = settingsColors
+                                )
+                            },
+                            showChevron = true,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                expandedSource = AddCatalogueSource.PORNHUB
+                            },
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("add_catalogue_from_pornhub_option")
+                        )
+
+                        SettingsDivider(colors = settingsColors)
+
+                        SettingsBottomSheetOptionRow(
+                            title = "Add From xHamster",
+                            subtitle = "Search pornstars, creators & channels",
+                            leadingContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.95f))
+                                        .border(1.dp, settingsColors.divider, CircleShape)
+                                        .padding(7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(XhamsterCatalogScraper.XHAMSTER_LOGO_URL)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "xHamster Logo",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            },
+                            showChevron = true,
+                            onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 expandedSource = AddCatalogueSource.XHAMSTER
-                            }
-                            .padding(horizontal = 4.dp, vertical = 14.dp)
-                            .testTag("add_catalogue_from_xhamster_option"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(26.dp)
-                                .width(46.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.94f))
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(XhamsterCatalogScraper.XHAMSTER_LOGO_URL)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "xHamster Logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        Text(
-                            text = "Add From xHamster",
-                            color = palette.textPrimary,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
+                            },
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("add_catalogue_from_xhamster_option")
                         )
                     }
                 }
 
                 AddCatalogueSource.PORNHUB -> {
                     // Expanded Pornhub Search Mode
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.cardBg)
-                                .clickable {
-                                    expandedSource = AddCatalogueSource.NONE
-                                    viewModel.resetPornhubPerformerSearch()
+                    SettingsBottomSheetHeader(
+                        title = "Add From Pornhub",
+                        subtitle = "Search models or paste a profile URL",
+                        leadingAction = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable {
+                                            expandedSource = AddCatalogueSource.NONE
+                                            viewModel.resetPornhubPerformerSearch()
+                                        }
+                                        .testTag("add_catalogue_back_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.BACK),
+                                        contentDescription = "Back",
+                                        tint = settingsColors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                .testTag("add_catalogue_back_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.BACK),
-                                contentDescription = "Back",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
 
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .width(56.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF141414))
-                                .padding(horizontal = 5.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Pornhub",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        Text(
-                            text = "Add From Pornhub",
-                            color = palette.textPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                                SettingsStudioCircleLogo(
+                                    logoUrl = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
+                                    studioName = "Pornhub",
+                                    size = 38.dp,
+                                    innerPadding = 6.dp,
+                                    colors = settingsColors
+                                )
+                            }
+                        },
+                        onClose = onDismiss,
+                        colors = settingsColors
+                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -2962,61 +2851,58 @@ private fun AddCatalogueBottomSheet(
 
                 AddCatalogueSource.XHAMSTER -> {
                     // Expanded xHamster Live Search Mode (Pornstars, Creators & Channels)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.cardBg)
-                                .clickable {
-                                    expandedSource = AddCatalogueSource.NONE
-                                    viewModel.resetXhamsterPerformerSearch()
+                    SettingsBottomSheetHeader(
+                        title = "Add From xHamster",
+                        subtitle = "Search pornstars, creators or channels",
+                        leadingAction = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable {
+                                            expandedSource = AddCatalogueSource.NONE
+                                            viewModel.resetXhamsterPerformerSearch()
+                                        }
+                                        .testTag("add_xhamster_catalogue_back_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.BACK),
+                                        contentDescription = "Back",
+                                        tint = settingsColors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                .testTag("add_xhamster_catalogue_back_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.BACK),
-                                contentDescription = "Back",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
 
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .width(56.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.95f))
-                                .padding(horizontal = 5.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(XhamsterCatalogScraper.XHAMSTER_LOGO_URL)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "xHamster",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        Text(
-                            text = "Add From xHamster",
-                            color = palette.textPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.95f))
+                                        .border(1.dp, settingsColors.divider, CircleShape)
+                                        .padding(6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(XhamsterCatalogScraper.XHAMSTER_LOGO_URL)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "xHamster",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        },
+                        onClose = onDismiss,
+                        colors = settingsColors
+                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 

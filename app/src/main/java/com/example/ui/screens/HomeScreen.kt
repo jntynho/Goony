@@ -380,7 +380,8 @@ fun HomeScreen(
         activeOverlayCardId = null
     }
 
-    BackHandler(enabled = activeOverlayCardId != null || isSearchExpanded) {
+    val isHomeScreenActive = currentScreenState is ScreenState.Home
+    BackHandler(enabled = isHomeScreenActive && (activeOverlayCardId != null || isSearchExpanded)) {
         when {
             activeOverlayCardId != null -> activeOverlayCardId = null
             searchQuery.isNotEmpty() -> {
@@ -487,7 +488,7 @@ fun HomeScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = appIcon(
-                                    AppIconRole.DOWNLOAD_ARROW,
+                                    AppIconRole.DOWNLOAD_LIST,
                                     isActive = activeDownloadsCount > 0
                                 ),
                                 contentDescription = "Downloads",
@@ -603,7 +604,8 @@ fun HomeScreen(
                     if (!isHomeCatalogMetadataHydrated) {
                         itemsIndexed(
                             items = homeSkeletonBlueprint,
-                            key = { _, slot -> slot.catalogId }
+                            key = { _, slot -> slot.catalogId },
+                            contentType = { _, _ -> "home_skeleton_row" }
                         ) { rowIndex, slot ->
                             HomeColdStartCatalogRowSkeleton(
                                 slot = slot,
@@ -615,7 +617,8 @@ fun HomeScreen(
                     } else {
                         itemsIndexed(
                             items = activeCatalogIds,
-                            key = { _, id -> id }
+                            key = { _, id -> id },
+                            contentType = { _, _ -> "home_catalog_carousel_row" }
                         ) { rowIndex, catalogId ->
                             val blueprintSlot = blueprintById[catalogId]
                             when {
@@ -1970,7 +1973,11 @@ private fun HomeCatalogCarouselSection(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(scenes, key = { it.id }) { scene ->
+                        items(
+                            items = scenes,
+                            key = { it.id },
+                            contentType = { "compact_catalog_link_card" }
+                        ) { scene ->
                             val cardKey = "${sectionTag}_${scene.id}"
                             val isSaved = remember(savedSceneKeys, scene.id) {
                                 com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
@@ -2001,7 +2008,10 @@ private fun HomeCatalogCarouselSection(
                         }
 
                         if (isLoadingMore) {
-                            item(key = "${sectionTag}_loading_more") {
+                            item(
+                                key = "${sectionTag}_loading_more",
+                                contentType = "compact_catalog_card_skeleton"
+                            ) {
                                 CompactCatalogLinkCardSkeleton(
                                     modifier = Modifier.width(CompactLinkCardWidth),
                                     isJavStash = effectiveIsJavStash,

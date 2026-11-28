@@ -127,6 +127,7 @@ enum class AppIconRole {
     UPLOAD,
     DOWNLOAD,
     DOWNLOAD_ARROW,
+    DOWNLOAD_LIST,
     FILE_DOWNLOAD,
     FILE_UPLOAD,
     COMPRESS,
@@ -650,6 +651,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.Receive
                 AppIconStyle.BROKEN -> Iconsax.Broken.Receive
                 AppIconStyle.SOLID -> Iconsax.Bold.Receive
+            }
+            AppIconRole.DOWNLOAD_LIST -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> DownloadListOutlineIcon
+                AppIconStyle.BROKEN -> DownloadListBrokenIcon
+                AppIconStyle.SOLID -> DownloadListSolidIcon
             }
             AppIconRole.FILE_DOWNLOAD -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.DocumentDownload
@@ -1293,5 +1299,107 @@ private val BareCheckSolidIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/**
+ * Clean Iconsax-proportioned download-list vector (3 list bars + download arrow on the right).
+ */
+private val DownloadListOutlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DownloadListOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.65f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Top list bar
+            moveTo(3.5f, 6.2f)
+            horizontalLineTo(18.5f)
+            // Middle list bar
+            moveTo(3.5f, 11.4f)
+            horizontalLineTo(12.2f)
+            // Bottom list bar
+            moveTo(3.5f, 16.6f)
+            horizontalLineTo(10.0f)
+            // Download arrow stem
+            moveTo(16.8f, 10.6f)
+            verticalLineTo(18.2f)
+            // Download arrow chevron
+            moveTo(14.1f, 15.6f)
+            lineTo(16.8f, 18.3f)
+            lineTo(19.5f, 15.6f)
+        }
+    }.build()
+}
+
+private val DownloadListBrokenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DownloadListBroken",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.65f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Broken top bar
+            moveTo(3.5f, 6.2f)
+            horizontalLineTo(13.2f)
+            moveTo(16.2f, 6.2f)
+            horizontalLineTo(18.5f)
+            // Middle bar
+            moveTo(3.5f, 11.4f)
+            horizontalLineTo(12.2f)
+            // Bottom bar
+            moveTo(3.5f, 16.6f)
+            horizontalLineTo(9.8f)
+            // Download arrow
+            moveTo(16.8f, 10.6f)
+            verticalLineTo(18.2f)
+            moveTo(14.1f, 15.6f)
+            lineTo(16.8f, 18.3f)
+            lineTo(19.5f, 15.6f)
+        }
+    }.build()
+}
+
+private val DownloadListSolidIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DownloadListSolid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.15f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(3.5f, 6.2f)
+            horizontalLineTo(18.5f)
+            moveTo(3.5f, 11.4f)
+            horizontalLineTo(11.8f)
+            moveTo(3.5f, 16.6f)
+            horizontalLineTo(9.8f)
+            moveTo(16.8f, 10.6f)
+            verticalLineTo(18.2f)
+            moveTo(14.1f, 15.6f)
+            lineTo(16.8f, 18.3f)
+            lineTo(19.5f, 15.6f)
+        }
+    }.build()
+}
+
 
 

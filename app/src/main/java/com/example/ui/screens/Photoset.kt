@@ -58,8 +58,14 @@ import com.example.network.Vipercrape
 import com.example.network.ViperPhotosetItem
 import com.example.ui.MainViewModel
 import com.example.ui.components.ActorDetailsDialog
+import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.ZoomableImage
 import com.example.ui.components.applyActorZoomAndPan
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -559,55 +565,48 @@ internal fun PhotosetPreviewOverlay(
 
         if (showOptionsSheet) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val settingsColors = rememberSettingsColors()
             val chevronRotation by animateFloatAsState(
                 targetValue = if (isActressListExpanded) 180f else 0f,
                 animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)),
                 label = "photoset_actress_expand_chevron"
             )
 
-            ModalBottomSheet(
+            SettingsModalBottomSheet(
+                title = "Photo Options",
                 onDismissRequest = {
                     showOptionsSheet = false
                     isActressListExpanded = false
                 },
                 sheetState = sheetState,
-                containerColor = palette.dialogBg,
-                contentColor = palette.textPrimary,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                dragHandle = {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 12.dp, bottom = 6.dp)
-                            .width(38.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(palette.textSecondary.copy(alpha = 0.35f))
-                    )
-                },
+                colors = settingsColors,
                 modifier = Modifier.testTag("photoset_options_bottom_sheet")
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .animateContentSize(
-                            animationSpec = tween(
-                                durationMillis = 260,
-                                easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-                            )
-                        )
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp)
-                        .padding(top = 4.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Clean flat option row (no card background underneath)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                    GroupedCard(colors = settingsColors) {
+                        SettingsBottomSheetOptionRow(
+                            title = "Set as Actor Profile Photo",
+                            iconRole = AppIconRole.ACTOR,
+                            selected = true,
+                            colors = settingsColors,
+                            trailing = {
+                                if (femalePerformers.size > 1) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CHEVRON_DOWN),
+                                        contentDescription = if (isActressListExpanded) "Collapse Actresses" else "Choose Actress",
+                                        tint = settingsColors.textSecondary,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = chevronRotation }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("photoset_set_actor_photo_option"),
+                            onClick = {
                                 when {
                                     currentPhotoHdUrl.isBlank() -> {
                                         showOptionsSheet = false
@@ -631,80 +630,75 @@ internal fun PhotosetPreviewOverlay(
                                     }
                                 }
                             }
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .testTag("photoset_set_actor_photo_option"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.ACTOR),
-                            contentDescription = "Set as Actor Profile Photo",
-                            tint = accent,
-                            modifier = Modifier.size(22.dp)
                         )
-                        Text(
-                            text = "Set as Actor Profile Photo",
-                            color = palette.textPrimary,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (femalePerformers.size > 1) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CHEVRON_DOWN),
-                                contentDescription = if (isActressListExpanded) "Collapse Actresses" else "Choose Actress",
-                                tint = palette.textSecondary,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .graphicsLayer { rotationZ = chevronRotation }
-                            )
-                        }
-                    }
 
-                    // Smoothly expandable actress suggestion list (clean flat rows, no cards)
-                    AnimatedVisibility(
-                        visible = isActressListExpanded && femalePerformers.size > 1,
-                        enter = expandVertically(
-                            animationSpec = tween(260, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f))
-                        ) + fadeIn(animationSpec = tween(220)),
-                        exit = shrinkVertically(
-                            animationSpec = tween(200, easing = CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f))
-                        ) + fadeOut(animationSpec = tween(160))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .testTag("photoset_actress_suggestions_list"),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        SettingsExpandableVisibility(
+                            visible = isActressListExpanded && femalePerformers.size > 1
                         ) {
-                            HorizontalDivider(
-                                color = palette.border.copy(alpha = 0.25f),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("photoset_actress_suggestions_list")
+                            ) {
+                                femalePerformers.forEach { performer ->
+                                    SettingsDivider(colors = settingsColors)
+                                    val savedActor = remember(performer.id, performer.name, allActors) {
+                                        ActorPhotoFraming.findMatchingSavedActor(
+                                            actors = allActors,
+                                            id = performer.id,
+                                            name = performer.name
+                                        )
+                                    }
+                                    val framing = remember(savedActor, performer.imageUrl) {
+                                        ActorPhotoFraming.resolveFraming(
+                                            savedActor = savedActor,
+                                            fallbackImageUrl = performer.imageUrl.orEmpty()
+                                        )
+                                    }
+                                    val displayName = savedActor?.name?.takeIf { it.isNotBlank() } ?: performer.name
 
-                            femalePerformers.forEach { performer ->
-                                val savedActor = remember(performer.id, performer.name, allActors) {
-                                    ActorPhotoFraming.findMatchingSavedActor(
-                                        actors = allActors,
-                                        id = performer.id,
-                                        name = performer.name
-                                    )
-                                }
-                                val framing = remember(savedActor, performer.imageUrl) {
-                                    ActorPhotoFraming.resolveFraming(
-                                        savedActor = savedActor,
-                                        fallbackImageUrl = performer.imageUrl.orEmpty()
-                                    )
-                                }
-                                val displayName = savedActor?.name?.takeIf { it.isNotBlank() } ?: performer.name
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
+                                    SettingsBottomSheetOptionRow(
+                                        title = displayName,
+                                        showChevron = true,
+                                        colors = settingsColors,
+                                        leadingContent = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(settingsColors.buttonContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (framing.imageUrl.isNotBlank()) {
+                                                    val avatarReq = remember(context, framing.imageUrl) {
+                                                        ImageRequest.Builder(context)
+                                                            .data(framing.imageUrl)
+                                                            .size(128, 128)
+                                                            .crossfade(true)
+                                                            .build()
+                                                    }
+                                                    AsyncImage(
+                                                        model = avatarReq,
+                                                        contentDescription = displayName,
+                                                        contentScale = ContentScale.Crop,
+                                                        alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .privacyImageBlur(isBetaTest)
+                                                            .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.ACTOR),
+                                                        contentDescription = displayName,
+                                                        tint = settingsColors.textSecondary.copy(alpha = 0.65f),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("photoset_actress_suggestion_${performer.id}"),
+                                        onClick = {
                                             showOptionsSheet = false
                                             isActressListExpanded = false
                                             adjustTarget = PhotosetAdjustActorTarget(
@@ -712,54 +706,6 @@ internal fun PhotosetPreviewOverlay(
                                                 photoUrl = currentPhotoHdUrl
                                             )
                                         }
-                                        .padding(horizontal = 20.dp, vertical = 10.dp)
-                                        .testTag("photoset_actress_suggestion_${performer.id}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.surface),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (framing.imageUrl.isNotBlank()) {
-                                            val avatarReq = remember(context, framing.imageUrl) {
-                                                ImageRequest.Builder(context)
-                                                    .data(framing.imageUrl)
-                                                    .size(128, 128)
-                                                    .crossfade(true)
-                                                    .build()
-                                            }
-                                            AsyncImage(
-                                                model = avatarReq,
-                                                contentDescription = displayName,
-                                                contentScale = ContentScale.Crop,
-                                                alignment = BiasAlignment(framing.biasX, framing.biasY),
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .privacyImageBlur(isBetaTest)
-                                                    .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.ACTOR),
-                                                contentDescription = displayName,
-                                                tint = palette.textSecondary.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Text(
-                                        text = displayName,
-                                        color = palette.textPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }

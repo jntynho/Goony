@@ -429,7 +429,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 3. Priority Bitmap Pre-Decoding into Coil Memory Cache (Reusing in-memory instances)
+            // 2.5. Proactive Onlyhaven Page 1 Data & Avatar Warmup during Startup
+            val onlyhavenWarmupJob = launch {
+                try {
+                    if (_onlyhavenCreators.value.isEmpty() && !_isOnlyhavenLoading.value) {
+                        loadOnlyhavenCreators(
+                            query = _onlyhavenSearchQuery.value,
+                            sort = _onlyhavenSortMode.value.apiValue,
+                            page = 1,
+                            append = false
+                        )
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
+
+            // 3. Priority Exact-Size Bitmap Pre-Decoding into Coil Memory Cache & Studio Contrast Color Warmup
             try {
                 val context = getApplication<Application>()
                 val imageLoader = coil.Coil.imageLoader(context)
@@ -437,26 +453,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val allActorsSample = repository.allActors.first()
                 val allStudiosSample = repository.allStudios.first()
 
-                val urlsToCache = mutableListOf<String>()
-                allLinksSample.take(20).forEach { link ->
-                    if (link.coverImage.isNotBlank()) urlsToCache.add(link.coverImage)
-                    if (link.galleryUrls.isNotEmpty()) urlsToCache.addAll(link.galleryUrls.take(2))
-                }
-                allActorsSample.take(15).forEach { actor ->
-                    if (actor.imageUrl.isNotBlank()) urlsToCache.add(actor.imageUrl)
-                }
-                allStudiosSample.take(15).forEach { studio ->
-                    studio.logoUrl?.takeIf { it.isNotBlank() }?.let { urlsToCache.add(it) }
-                    studio.imageUrl?.takeIf { it.isNotBlank() }?.let { urlsToCache.add(it) }
+                // Warm up Home / Saved scene covers at exact CompactCatalogLinkCard dimensions (960x540 / 960x645)
+                allLinksSample.take(16).forEach { link ->
+                    val cover = link.coverImage.trim()
+                    if (cover.isNotEmpty()) {
+                        val isJav = link.aspectRatio.equals("JAV", ignoreCase = true)
+                        val req = coil.request.ImageRequest.Builder(context)
+                            .data(cover)
+                            .size(960, if (isJav) 645 else 540)
+                            .precision(coil.size.Precision.INEXACT)
+                            .allowHardware(true)
+                            .memoryCacheKey(cover)
+                            .diskCacheKey(cover)
+                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .build()
+                        imageLoader.enqueue(req)
+                    }
                 }
 
-                urlsToCache.distinct().forEach { url ->
-                    val request = coil.request.ImageRequest.Builder(context)
-                        .data(url)
-                        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                        .build()
-                    imageLoader.enqueue(request)
+                // Warm up Actors Management circular avatars at exact 200x200 size
+                allActorsSample.take(24).forEach { actor ->
+                    val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                    if (framing.imageUrl.isNotEmpty()) {
+                        val req = coil.request.ImageRequest.Builder(context)
+                            .data(framing.imageUrl)
+                            .size(200, 200)
+                            .memoryCacheKey("${framing.imageUrl}_200")
+                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .build()
+                        imageLoader.enqueue(req)
+                    }
+                }
+
+                // Warm up Studios Management circular logos at exact 200x200 size + pre-calculate WCAG contrast circle background
+                allStudiosSample.take(24).forEach { studio ->
+                    val effectiveLogo = studio.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: studio.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: if (studio.name.trim().equals("SexMex", ignoreCase = true)) {
+                            com.example.network.SexMexScraper.SEXMEX_LOGO_URL
+                        } else null
+                    if (!effectiveLogo.isNullOrEmpty()) {
+                        val req = coil.request.ImageRequest.Builder(context)
+                            .data(effectiveLogo)
+                            .size(200, 200)
+                            .memoryCacheKey("${effectiveLogo}_200")
+                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .build()
+                        imageLoader.enqueue(req)
+                        if (studio.logoBgColor.isNullOrBlank()) {
+                            launch(Dispatchers.IO) {
+                                runCatching {
+                                    com.example.ui.components.StudioLogoContrastAnalyzer.resolveForUrl(context, effectiveLogo)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Also warm up Onlyhaven avatars as soon as page 1 arrives
+                launch(Dispatchers.IO) {
+                    runCatching {
+                        onlyhavenWarmupJob.join()
+                        val loadedCreators = _onlyhavenCreators.first { it.isNotEmpty() || !_isOnlyhavenLoading.value }
+                        loadedCreators.take(18).forEach { creator ->
+                            val avatar = creator.avatarUrl.trim()
+                            if (avatar.isNotEmpty()) {
+                                val req = coil.request.ImageRequest.Builder(context)
+                                    .data(avatar)
+                                    .size(200, 200)
+                                    .memoryCacheKey("${avatar}_200")
+                                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                    .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                    .build()
+                                imageLoader.enqueue(req)
+                            }
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -491,18 +566,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 6. Signal that backend & security gate are verified so MainActivity can pre-compose
-            // the target screen (MainAppShell or AppLockScreen) underneath the opaque LoadingScreen curtain.
+            // the target screen (MainAppShell with all 5 bottom navigation tabs) underneath the opaque LoadingScreen curtain.
             _isBackendWarmupReady.value = true
 
-            // 7. Wait for the 5-stage UI, JIT, & GPU Shader Warm-up Sandbox inside LoadingScreen to finish
-            // taking its full time, with a safe upper bound for headless test environments.
+            // 7. Wait for the UI, JIT, & 5-Tab Pre-Composition Warm-up inside LoadingScreen to finish
             kotlinx.coroutines.withTimeoutOrNull(3500L) {
                 _isUiEngineWarmupReady.first { it }
             }
 
-            // 8. Allow the pre-composed MainAppShell / HomeScreen underneath the curtain to settle its
-            // initial layout and GPU render passes before fading out the LoadingScreen.
-            delay(320L)
+            // 8. Allow the pre-composed MainAppShell (and all 5 persistent tabs) underneath the curtain to settle
+            // their initial layout and GPU render passes before fading out the LoadingScreen.
+            delay(280L)
             _isAppResourcesLoading.value = false
         }
     }
@@ -1042,23 +1116,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val catalogueNativeAvatarCache = ConcurrentHashMap<String, String>()
 
+    private fun isLikelyVideoCoverAvatar(candidateUrl: String?, scene: StashScene): Boolean {
+        val clean = candidateUrl?.trim().orEmpty()
+        if (clean.isEmpty()) return true
+        val sceneCover = scene.coverUrl?.trim().orEmpty()
+        if (sceneCover.isNotEmpty() && clean.equals(sceneCover, ignoreCase = true)) return true
+        val fallbackCover = scene.fallbackCoverUrl?.trim().orEmpty()
+        if (fallbackCover.isNotEmpty() && clean.equals(fallbackCover, ignoreCase = true)) return true
+        if (isXhamsterCatalogScene(scene)) {
+            val anySceneCover = _customXhamsterCatalogScenes.value.values.any { scenes ->
+                scenes.any { s ->
+                    val sCover = s.coverUrl?.trim().orEmpty()
+                    val sFallback = s.fallbackCoverUrl?.trim().orEmpty()
+                    (sCover.isNotEmpty() && sCover.equals(clean, ignoreCase = true)) ||
+                        (sFallback.isNotEmpty() && sFallback.equals(clean, ignoreCase = true))
+                }
+            }
+            if (anySceneCover) return true
+        }
+        return false
+    }
+
     fun peekCatalogueNativePerformerAvatar(
         scene: StashScene,
         performer: StashPerformer
     ): String? {
-        val raw = performer.imageUrl?.trim().orEmpty()
-        if (raw.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(raw)) {
-            return raw
-        }
         val isPh = isPornhubCatalogScene(scene)
         val isXh = isXhamsterCatalogScene(scene)
-        if (!isPh && !isXh) return null
+        if (!isPh && !isXh) {
+            val raw = performer.imageUrl?.trim().orEmpty()
+            return raw.takeIf { it.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(it) }
+        }
 
         val perfName = performer.name.trim()
         val cacheKey = "${if (isPh) "ph" else "xh"}:${performer.id.trim().lowercase()}:${perfName.lowercase()}"
-        catalogueNativeAvatarCache[cacheKey]?.takeIf { it.isNotBlank() }?.let { return it }
 
-        if (isPh) {
+        if (isXh) {
+            val xhProfileUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer.id)
+                ?: scene.studioUrl?.takeIf { XhamsterCatalogScraper.isAllowedProfileUrl(it) }
+            val matchedCat = _customXhamsterCatalogues.value.firstOrNull { cat ->
+                (xhProfileUrl != null && cat.profileUrl.equals(xhProfileUrl, ignoreCase = true)) ||
+                    cat.modelName.equals(perfName, ignoreCase = true)
+            }
+            matchedCat?.avatarUrl?.trim()?.takeIf {
+                it.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(it) && !isLikelyVideoCoverAvatar(it, scene)
+            }?.let {
+                catalogueNativeAvatarCache[cacheKey] = it
+                return it
+            }
+
+            // Check live XhamsterPerformerScreen profile cache so Scene Details matches Actor 1:1
+            val cachedProfileAvatar = xhamsterPerformerCache.values.firstNotNullOfOrNull { entry ->
+                val details = entry.profileDetails ?: return@firstNotNullOfOrNull null
+                val matchesUrl = xhProfileUrl != null && details.profileUrl.equals(xhProfileUrl, ignoreCase = true)
+                val matchesName = details.name.equals(perfName, ignoreCase = true)
+                if ((matchesUrl || matchesName) &&
+                    details.avatarUrl.isNotBlank() &&
+                    !isLikelyVideoCoverAvatar(details.avatarUrl, scene)
+                ) {
+                    details.avatarUrl.trim()
+                } else {
+                    null
+                }
+            }
+            if (!cachedProfileAvatar.isNullOrBlank()) {
+                catalogueNativeAvatarCache[cacheKey] = cachedProfileAvatar
+                return cachedProfileAvatar
+            }
+        } else if (isPh) {
             val phProfileUrl = PornhubScraper.extractActorProfileUrl(performer.id)
                 ?: scene.studioUrl?.takeIf { it.contains("pornhub.com", ignoreCase = true) }
             val matchedCat = _customPornhubCatalogues.value.firstOrNull { cat ->
@@ -1069,17 +1194,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 catalogueNativeAvatarCache[cacheKey] = it
                 return it
             }
-        } else if (isXh) {
-            val xhProfileUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer.id)
-                ?: scene.studioUrl?.takeIf { XhamsterScraper.isXhamsterUrl(it) }
-            val matchedCat = _customXhamsterCatalogues.value.firstOrNull { cat ->
-                (xhProfileUrl != null && cat.profileUrl.equals(xhProfileUrl, ignoreCase = true)) ||
-                    cat.modelName.equals(perfName, ignoreCase = true)
-            }
-            matchedCat?.avatarUrl?.trim()?.takeIf { it.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(it) }?.let {
-                catalogueNativeAvatarCache[cacheKey] = it
-                return it
-            }
+        }
+
+        catalogueNativeAvatarCache[cacheKey]?.takeIf {
+            it.isNotBlank() && !isLikelyVideoCoverAvatar(it, scene)
+        }?.let { return it }
+
+        val raw = performer.imageUrl?.trim().orEmpty()
+        if (raw.isNotEmpty() && !isStashDbOrJavStashAvatarUrl(raw) && !isLikelyVideoCoverAvatar(raw, scene)) {
+            return raw
         }
         return null
     }
@@ -1127,18 +1250,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val profileUrl = XhamsterCatalogScraper.extractActorProfileUrl(performer.id)
                         ?: scene.studioUrl?.takeIf { XhamsterCatalogScraper.isAllowedProfileUrl(it) }
-                    val feedAvatar = if (!profileUrl.isNullOrBlank()) {
+                    val feedPage = if (!profileUrl.isNullOrBlank()) {
                         XhamsterCatalogScraper.fetchProfileVideos(
                             profileName = perfName,
                             profileUrl = profileUrl,
                             page = 1
-                        ).profileDetails?.avatarUrl?.trim()?.takeIf { it.isNotBlank() }
+                        )
                     } else {
                         null
                     }
-                    feedAvatar ?: XhamsterCatalogScraper.searchPerformers(perfName)
-                        .firstOrNull { it.avatarUrl.isNotBlank() }
-                        ?.avatarUrl
+                    val pageVideoCovers = feedPage?.items.orEmpty()
+                        .flatMap { listOfNotNull(it.coverUrl, it.fallbackCoverUrl) }
+                        .map { it.trim() }
+                        .toSet()
+                    val feedAvatar = feedPage?.profileDetails?.avatarUrl?.trim()
+                        ?.takeIf { it.isNotBlank() && it !in pageVideoCovers && !isLikelyVideoCoverAvatar(it, scene) }
+                    val searchedAvatar = if (feedAvatar.isNullOrBlank()) {
+                        XhamsterCatalogScraper.searchPerformers(perfName)
+                            .firstOrNull { candidate ->
+                                val av = candidate.avatarUrl.trim()
+                                av.isNotBlank() && av !in pageVideoCovers && !isLikelyVideoCoverAvatar(av, scene)
+                            }
+                            ?.avatarUrl
+                    } else {
+                        null
+                    }
+                    feedAvatar ?: searchedAvatar
                 }
             }.getOrNull()?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
         }
@@ -2084,6 +2221,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val actorManagementJavOnly = MutableStateFlow(false)
     val studioManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)
 
+    val sortedActorsForManagement: StateFlow<List<ActorEntity>> = combine(
+        allActors,
+        actorManagementSort
+    ) { actors, sortOption ->
+        withContext(Dispatchers.Default) {
+            when (sortOption) {
+                com.example.ui.screens.ManagementSortOption.NAME_AZ -> actors.sortedBy { it.name.lowercase() }
+                com.example.ui.screens.ManagementSortOption.NAME_ZA -> actors.sortedByDescending { it.name.lowercase() }
+                com.example.ui.screens.ManagementSortOption.NEWEST -> actors.sortedByDescending { it.createdAt }
+                com.example.ui.screens.ManagementSortOption.OLDEST -> actors.sortedBy { it.createdAt }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val javFilteredActorsForManagement: StateFlow<List<ActorEntity>> = combine(
+        sortedActorsForManagement,
+        actorManagementJavOnly
+    ) { sorted, javOnly ->
+        withContext(Dispatchers.Default) {
+            if (javOnly) sorted.filter { it.isJavStash } else sorted
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val sortedStudiosForManagement: StateFlow<List<StudioEntity>> = combine(
+        allStudios,
+        studioManagementSort
+    ) { studios, sortOption ->
+        withContext(Dispatchers.Default) {
+            when (sortOption) {
+                com.example.ui.screens.ManagementSortOption.NAME_AZ -> studios.sortedBy { it.name.lowercase() }
+                com.example.ui.screens.ManagementSortOption.NAME_ZA -> studios.sortedByDescending { it.name.lowercase() }
+                com.example.ui.screens.ManagementSortOption.NEWEST -> studios.sortedByDescending { it.createdAt }
+                com.example.ui.screens.ManagementSortOption.OLDEST -> studios.sortedBy { it.createdAt }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val studioLogoConfigsMap: StateFlow<Map<String, com.example.data.local.entity.StudioLogoConfig>> = settings
+        .map { it.studioLogoConfigsJson }
+        .distinctUntilChanged()
+        .map { json ->
+            withContext(Dispatchers.Default) {
+                com.example.data.local.entity.parseStudioLogoConfigs(json)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    private val _studioLogosByName = MutableStateFlow(
+        mapOf("sexmex" to com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
+    )
+    val studioLogosByName: StateFlow<Map<String, String>> = _studioLogosByName.asStateFlow()
+
     fun setActorManagementSort(option: com.example.ui.screens.ManagementSortOption) {
         if (actorManagementSort.value == option) return
         actorManagementSort.value = option
@@ -2220,6 +2409,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _customXhamsterCatalogues.value = loadedList.distinctBy { it.id.lowercase() }
             }
+            prefs.getString("deleted_catalog_ids_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
+                val arr = JSONArray(jsonStr)
+                val deleted = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotBlank()) deleted.add(id)
+                }
+                _deletedCatalogIds.value = deleted
+            }
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error loading UI preferences", e)
         } finally {
@@ -2303,6 +2501,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     xhProfileQualitiesJson.put(k, v.name)
                 }
             }
+            val deletedCatalogIdsArr = JSONArray()
+            _deletedCatalogIds.value.forEach { id ->
+                if (id.isNotBlank()) deletedCatalogIdsArr.put(id)
+            }
             prefs.edit()
                 .putBoolean("jav_hide_compilations", snap.javHideCompilations)
                 .putBoolean("jav_hide_vr", snap.javHideVr)
@@ -2320,6 +2522,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putString("per_xhamster_profile_sorts_json", xhProfileSortsJson.toString())
                 .putString("per_xhamster_profile_qualities_json", xhProfileQualitiesJson.toString())
                 .putString("custom_xhamster_catalogues_json", xhCataloguesArr.toString())
+                .putString("deleted_catalog_ids_json", deletedCatalogIdsArr.toString())
                 .commit()
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error persisting UI preferences", e)
@@ -7444,6 +7647,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _deletedCatalogIds = MutableStateFlow<Set<String>>(emptySet())
+    val deletedCatalogIds: StateFlow<Set<String>> = _deletedCatalogIds.asStateFlow()
+
+    /**
+     * Permanently deletes ANY catalogue (custom Pornhub/xHamster, built-in, actor, or studio)
+     * from Catalogues Management and Home without auto-restoring it on app restart.
+     */
+    fun deleteManagedCatalogue(catalogId: String) {
+        val cleanId = catalogId.trim()
+        if (cleanId.isEmpty()) return
+        when {
+            cleanId.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
+                deleteCustomXhamsterCatalogue(cleanId)
+            }
+            cleanId.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX) -> {
+                deleteCustomPornhubCatalogue(cleanId)
+            }
+            else -> {
+                _deletedCatalogIds.update { it + cleanId }
+                _loadingCatalogIds.update { it - cleanId }
+                persistUiPreferencesToDisk()
+
+                viewModelScope.launch(Dispatchers.IO) {
+                    val currentSett = repository.settings.first() ?: settings.value
+                    val updatedDisabled = (currentSett.disabledCatalogIds + cleanId).distinct()
+                    val updatedOrder = currentSett.catalogOrder.filterNot { it.equals(cleanId, ignoreCase = true) }
+                    repository.updateSettings(
+                        currentSett.copy(
+                            catalogOrder = updatedOrder,
+                            disabledCatalogIds = updatedDisabled
+                        )
+                    )
+                    scheduleAutoCloudSync()
+                }
+            }
+        }
+    }
+
     fun findMatchingCustomXhamsterCatalogue(
         profileUrl: String?,
         profileName: String
@@ -7582,12 +7823,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal fun mapXhamsterItemToStashScene(item: XhamsterVideoItem): StashScene {
         val customXhCats = _customXhamsterCatalogues.value
         fun resolveXhAvatar(name: String, rawAvatar: String?, profileUrl: String?): String? {
-            val direct = rawAvatar?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
-            if (direct != null) return direct
-            return customXhCats.firstOrNull { cat ->
+            // Prioritize verified custom catalogue avatar (same source used by XhamsterPerformerScreen)
+            val fromCatalog = customXhCats.firstOrNull { cat ->
                 (!profileUrl.isNullOrBlank() && cat.profileUrl.equals(profileUrl, ignoreCase = true)) ||
                     cat.modelName.equals(name, ignoreCase = true)
-            }?.avatarUrl?.trim()?.takeIf { it.isNotBlank() && !isStashDbOrJavStashAvatarUrl(it) }
+            }?.avatarUrl?.trim()?.takeIf {
+                it.isNotBlank() &&
+                    !isStashDbOrJavStashAvatarUrl(it) &&
+                    !it.equals(item.coverUrl.trim(), ignoreCase = true) &&
+                    !it.equals(item.fallbackCoverUrl?.trim().orEmpty(), ignoreCase = true)
+            }
+            if (fromCatalog != null) return fromCatalog
+
+            val direct = rawAvatar?.trim()?.takeIf {
+                it.isNotBlank() &&
+                    !isStashDbOrJavStashAvatarUrl(it) &&
+                    !it.equals(item.coverUrl.trim(), ignoreCase = true) &&
+                    !it.equals(item.fallbackCoverUrl?.trim().orEmpty(), ignoreCase = true)
+            }
+            return direct
         }
         val chipPerformers = item.performers
             .filter { it.name.isNotBlank() && !it.name.equals("xHamster", ignoreCase = true) }
@@ -10905,6 +11159,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     lastFilterSettings = currentSettings
                     refreshHomeCatalogFilter(currentSettings)
                     refreshHomeSearchFilter(currentSettings)
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(
+                allStudios,
+                homeStashTrendingScenes,
+                homeJavStashTrendingScenes,
+                homeSexMexLatestScenes,
+                savedStudioCatalogs,
+                savedActorCatalogs
+            ) { arr ->
+                @Suppress("UNCHECKED_CAST")
+                val studios = arr[0] as List<StudioEntity>
+                @Suppress("UNCHECKED_CAST")
+                val stashScenes = arr[1] as List<StashScene>
+                @Suppress("UNCHECKED_CAST")
+                val javScenes = arr[2] as List<StashScene>
+                @Suppress("UNCHECKED_CAST")
+                val sexMexScenes = arr[3] as List<StashScene>
+                @Suppress("UNCHECKED_CAST")
+                val studioCatalogs = arr[4] as Map<String, List<StashScene>>
+                @Suppress("UNCHECKED_CAST")
+                val actorCatalogs = arr[5] as Map<String, List<StashScene>>
+
+                val currentMap = _studioLogosByName.value
+                var updatedMap: MutableMap<String, String>? = null
+                for (studio in studios) {
+                    val key = com.example.data.local.entity.normalizeStudioConfigKey(studio.name)
+                    val logo = (studio.logoUrl ?: studio.imageUrl)?.trim().orEmpty()
+                    if (key.isNotEmpty() && logo.isNotEmpty() && currentMap[key] != logo) {
+                        val target = updatedMap ?: currentMap.toMutableMap().also { updatedMap = it }
+                        target[key] = logo
+                    }
+                }
+                fun scanScenes(scenes: List<StashScene>) {
+                    for (scene in scenes) {
+                        val key = com.example.data.local.entity.normalizeStudioConfigKey(scene.studioName.orEmpty())
+                        val logo = scene.studioLogo?.trim().orEmpty()
+                        if (key.isNotEmpty() && logo.isNotEmpty()) {
+                            val active = updatedMap ?: currentMap
+                            if (!active.containsKey(key)) {
+                                val target = updatedMap ?: currentMap.toMutableMap().also { updatedMap = it }
+                                target[key] = logo
+                            }
+                        }
+                    }
+                }
+                scanScenes(stashScenes)
+                scanScenes(javScenes)
+                scanScenes(sexMexScenes)
+                studioCatalogs.values.forEach(::scanScenes)
+                actorCatalogs.values.forEach(::scanScenes)
+                updatedMap
+            }.collect { updatedMap ->
+                if (updatedMap != null) {
+                    _studioLogosByName.value = updatedMap
                 }
             }
         }

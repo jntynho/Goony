@@ -117,9 +117,11 @@ fun OnlyhavenScreen(
         }
     }
 
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val isOnlyhavenScreenActive = currentScreen is ScreenState.Onlyhaven
     val isSearchMode = searchQuery.trim().isNotEmpty()
 
-    BackHandler(enabled = isSearchExpanded || isSearchMode) {
+    BackHandler(enabled = isOnlyhavenScreenActive && (isSearchExpanded || isSearchMode)) {
         when {
             isSearchMode -> viewModel.setOnlyhavenSearchQuery("")
             else -> isSearchExpanded = false
@@ -227,7 +229,7 @@ fun OnlyhavenScreen(
                                 .fillMaxSize()
                                 .testTag("onlyhaven_creators_skeleton_list")
                         ) {
-                            items(10) { idx ->
+                            items(10, contentType = { "onlyhaven_skeleton_row" }) { idx ->
                                 OnlyhavenModelRowSkeleton(
                                     palette = palette,
                                     index = idx,
@@ -284,7 +286,8 @@ fun OnlyhavenScreen(
                         ) {
                             itemsIndexed(
                                 items = creators,
-                                key = { _, creator -> "creator_row_${creator.service}_${creator.id}" }
+                                key = { _, creator -> "creator_row_${creator.service}_${creator.id}" },
+                                contentType = { _, _ -> "onlyhaven_creator_row" }
                             ) { index, creator ->
                                 val isSaved = savedCreatorKeys.contains("${creator.service}_${creator.id}")
                                 OnlyhavenModelRow(
@@ -301,7 +304,11 @@ fun OnlyhavenScreen(
                             }
 
                             if (isCreatorsLoadingMore) {
-                                items(2, key = { "creator_loading_more_skeleton_$it" }) { idx ->
+                                items(
+                                    count = 2,
+                                    key = { "creator_loading_more_skeleton_$it" },
+                                    contentType = { "onlyhaven_skeleton_row" }
+                                ) { idx ->
                                     OnlyhavenModelRowSkeleton(
                                         palette = palette,
                                         index = creators.size + idx,

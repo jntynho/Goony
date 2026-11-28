@@ -646,7 +646,6 @@ fun PlayerControlsOverlay(
                     Surface(
                         shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
                         color = panelBgColor,
-                        border = BorderStroke(1.dp, panelBorderColor),
                         shadowElevation = 18.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {

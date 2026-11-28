@@ -38,8 +38,13 @@ import com.example.network.StashPerformer
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.ShimmerBrush
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
@@ -697,113 +702,64 @@ private fun PornhubPerformerSortSheet(
     onSelectSort: (PornhubProfileSort) -> Unit,
     onReset: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
     val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val hasNonDefaultState = currentSort != PornhubProfileSort.MOST_RECENT
 
-    ModalBottomSheet(
+    SettingsModalBottomSheet(
+        title = "Sort Videos",
         onDismissRequest = onDismiss,
         sheetState = sortSheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.border.copy(alpha = 0.85f))
-            )
+        colors = settingsColors,
+        trailingAction = if (hasNonDefaultState) {
+            {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            onReset()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("pornhub_performer_reset_sort_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+            }
+        } else {
+            null
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 20.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Sort",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary
-                )
-                AnimatedVisibility(
-                    visible = hasNonDefaultState,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(150))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .height(48.dp)
-                            .defaultMinSize(minWidth = 48.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                onReset()
-                                onDismiss()
-                            }
-                            .padding(horizontal = 12.dp)
-                            .testTag("pornhub_performer_reset_sort_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Reset",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
+            GroupedCard(colors = settingsColors) {
+                PornhubProfileSort.entries.forEachIndexed { index, mode ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PornhubProfileSort.entries.forEach { mode ->
                     val isSelected = currentSort == mode
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable {
-                                onSelectSort(mode)
-                                onDismiss()
-                            }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("pornhub_sort_option_${mode.name.lowercase()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) accent else palette.textPrimary
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                contentDescription = "Selected",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    SettingsBottomSheetOptionRow(
+                        title = mode.displayName,
+                        selected = isSelected,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("pornhub_sort_option_${mode.name.lowercase()}"),
+                        onClick = {
+                            onSelectSort(mode)
+                            onDismiss()
                         }
-                    }
+                    )
                 }
             }
         }

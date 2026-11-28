@@ -53,8 +53,13 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.DownloadQualityPickerSheet
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.StreamLinksSheetContent
 import com.example.ui.components.NavIconType
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
@@ -820,21 +825,36 @@ fun SavedScreen(
 
     if (showSortSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        SettingsModalBottomSheet(
+            title = "Sort Saved Scenes",
             onDismissRequest = { showSortSheet = false },
             sheetState = sheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (currentSort != SavedSceneSortOption.RECENTLY_SAVED) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                currentSort = SavedSceneSortOption.RECENTLY_SAVED
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("saved_sort_reset_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             },
             modifier = Modifier.testTag("saved_sort_bottom_sheet")
         ) {
@@ -842,95 +862,26 @@ fun SavedScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort by",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                    AnimatedVisibility(
-                        visible = currentSort != SavedSceneSortOption.RECENTLY_SAVED,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    currentSort = SavedSceneSortOption.RECENTLY_SAVED
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("saved_sort_reset_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
+                GroupedCard(colors = settingsColors) {
+                    SavedSceneSortOption.entries.forEachIndexed { index, mode ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    SavedSceneSortOption.entries.forEach { mode ->
                         val isSelected = currentSort == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
-                                    showSortSheet = false
-                                    if (currentSort != mode) {
-                                        currentSort = mode
-                                    }
+                        SettingsBottomSheetOptionRow(
+                            title = mode.displayName,
+                            iconRole = mode.iconRole,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("saved_sort_option_${mode.name.lowercase()}"),
+                            onClick = {
+                                showSortSheet = false
+                                if (currentSort != mode) {
+                                    currentSort = mode
                                 }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("saved_sort_option_${mode.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.displayName,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -939,177 +890,103 @@ fun SavedScreen(
 
     longPressedScene?.let { targetScene ->
         val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        val sceneDisplayTitle = remember(targetScene) {
+            SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { "Saved Scene" }
+        }
+        val matchedLink = remember(targetScene.id, allLinks) {
+            val targetKey = targetScene.id.trim().lowercase(Locale.US)
+            allLinks.firstOrNull { link ->
+                link.id.trim().lowercase(Locale.US) == targetKey ||
+                    link.stashDbId?.trim()?.lowercase(Locale.US) == targetKey
+            }
+        }
+        val attachedSourceHint = remember(matchedLink) {
+            val urls = listOfNotNull(
+                matchedLink?.urlHD?.takeIf { it.isNotBlank() },
+                matchedLink?.url4K?.takeIf { it.isNotBlank() },
+                matchedLink?.urlVR?.takeIf { it.isNotBlank() }
+            )
+            val firstHoster = urls.firstNotNullOfOrNull { HosterSourceInspector.detectHosterLabel(it) }
+            when {
+                !firstHoster.isNullOrBlank() -> firstHoster
+                !matchedLink?.magnet.isNullOrBlank() ||
+                    !matchedLink?.magnet4K.isNullOrBlank() ||
+                    !matchedLink?.magnetVR.isNullOrBlank() -> "Magnet"
+                else -> null
+            }
+        }
+        SettingsModalBottomSheet(
+            title = "Scene Actions",
+            subtitle = sceneDisplayTitle,
             onDismissRequest = { longPressedScene = null },
             sheetState = actionSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 6.dp)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.textSecondary.copy(alpha = 0.35f))
-                )
-            },
+            colors = settingsColors,
             modifier = Modifier.testTag("saved_scene_actions_bottom_sheet")
         ) {
-            val sceneDisplayTitle = remember(targetScene) {
-                SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { "Saved Scene" }
-            }
-            val matchedLink = remember(targetScene.id, allLinks) {
-                val targetKey = targetScene.id.trim().lowercase(Locale.US)
-                allLinks.firstOrNull { link ->
-                    link.id.trim().lowercase(Locale.US) == targetKey ||
-                        link.stashDbId?.trim()?.lowercase(Locale.US) == targetKey
-                }
-            }
-            val attachedSourceHint = remember(matchedLink) {
-                val urls = listOfNotNull(
-                    matchedLink?.urlHD?.takeIf { it.isNotBlank() },
-                    matchedLink?.url4K?.takeIf { it.isNotBlank() },
-                    matchedLink?.urlVR?.takeIf { it.isNotBlank() }
-                )
-                val firstHoster = urls.firstNotNullOfOrNull { HosterSourceInspector.detectHosterLabel(it) }
-                when {
-                    !firstHoster.isNullOrBlank() -> firstHoster
-                    !matchedLink?.magnet.isNullOrBlank() ||
-                        !matchedLink?.magnet4K.isNullOrBlank() ||
-                        !matchedLink?.magnetVR.isNullOrBlank() -> "Magnet"
-                    else -> null
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp)
-                    .padding(top = 2.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = sceneDisplayTitle,
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            val chosen = targetScene
-                            longPressedScene = null
-                            downloadTargetScene = chosen
-                            viewModel.prepareSceneDownloadOptions(chosen)
+            GroupedCard(colors = settingsColors) {
+                SettingsBottomSheetOptionRow(
+                    title = "Download Scene",
+                    iconRole = AppIconRole.DOWNLOAD,
+                    selected = true,
+                    colors = settingsColors,
+                    trailing = {
+                        if (!attachedSourceHint.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(settingsColors.buttonContainer)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = attachedSourceHint,
+                                    color = accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("saved_sheet_download_scene_option"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.DOWNLOAD, isActive = true),
-                        contentDescription = "Download Scene",
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Download Scene",
-                        color = palette.textPrimary,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!attachedSourceHint.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(accent.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = attachedSourceHint,
-                                color = accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
+                    },
+                    modifier = Modifier.testTag("saved_sheet_download_scene_option"),
+                    onClick = {
+                        val chosen = targetScene
+                        longPressedScene = null
+                        downloadTargetScene = chosen
+                        viewModel.prepareSceneDownloadOptions(chosen)
                     }
-                }
+                )
+                SettingsDivider(colors = settingsColors)
+                SettingsBottomSheetOptionRow(
+                    title = "Select Multiple",
+                    iconRole = AppIconRole.MULTI_SELECT,
+                    colors = settingsColors,
+                    modifier = Modifier.testTag("saved_sheet_multi_select_option"),
+                    onClick = {
+                        val chosenId = targetScene.id
+                        longPressedScene = null
+                        isSearchExpanded = false
+                        isSelectionMode = true
+                        selectedSceneIds = setOf(chosenId)
+                    }
+                )
+            }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            val chosen = targetScene
-                            longPressedScene = null
-                            pendingDeleteScenes = listOf(chosen)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("saved_sheet_delete_scene_option"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.DELETE),
-                        contentDescription = "Delete Scene",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Delete Scene",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+            Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            val chosenId = targetScene.id
-                            longPressedScene = null
-                            isSearchExpanded = false
-                            isSelectionMode = true
-                            selectedSceneIds = setOf(chosenId)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("saved_sheet_multi_select_option"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.MULTI_SELECT),
-                        contentDescription = "Select Multiple",
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Select Multiple",
-                        color = palette.textPrimary,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+            GroupedCard(colors = settingsColors) {
+                SettingsBottomSheetOptionRow(
+                    title = "Delete Scene",
+                    iconRole = AppIconRole.DELETE,
+                    danger = true,
+                    colors = settingsColors,
+                    modifier = Modifier.testTag("saved_sheet_delete_scene_option"),
+                    onClick = {
+                        val chosen = targetScene
+                        longPressedScene = null
+                        pendingDeleteScenes = listOf(chosen)
+                    }
+                )
             }
         }
     }

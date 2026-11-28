@@ -56,10 +56,15 @@ import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSceneCoverRevealAlpha
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -438,21 +443,36 @@ fun HistoryScreen(
 
     if (showSortSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        SettingsModalBottomSheet(
+            title = "Sort & Filter History",
             onDismissRequest = { showSortSheet = false },
             sheetState = sheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (currentSort != HistorySceneSortOption.RECENTLY_WATCHED) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                currentSort = HistorySceneSortOption.RECENTLY_WATCHED
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("history_sort_reset_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             },
             modifier = Modifier.testTag("history_sort_bottom_sheet")
         ) {
@@ -460,95 +480,26 @@ fun HistoryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort & Filter History",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                    AnimatedVisibility(
-                        visible = currentSort != HistorySceneSortOption.RECENTLY_WATCHED,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    currentSort = HistorySceneSortOption.RECENTLY_WATCHED
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("history_sort_reset_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
+                GroupedCard(colors = settingsColors) {
+                    HistorySceneSortOption.entries.forEachIndexed { index, mode ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    HistorySceneSortOption.entries.forEach { mode ->
                         val isSelected = currentSort == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
-                                    showSortSheet = false
-                                    if (currentSort != mode) {
-                                        currentSort = mode
-                                    }
+                        SettingsBottomSheetOptionRow(
+                            title = mode.displayName,
+                            iconRole = mode.iconRole,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("history_sort_option_${mode.name.lowercase()}"),
+                            onClick = {
+                                showSortSheet = false
+                                if (currentSort != mode) {
+                                    currentSort = mode
                                 }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("history_sort_option_${mode.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.displayName,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
-                        }
+                        )
                     }
                 }
             }

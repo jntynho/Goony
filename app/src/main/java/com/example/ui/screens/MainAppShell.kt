@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -154,61 +155,8 @@ fun MainAppShell(viewModel: MainViewModel) {
         mutableStateOf<CustomizableCatalogStudio?>(null)
     }
 
-    val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val homeStashScenes by viewModel.homeStashTrendingScenes.collectAsStateWithLifecycle()
-    val homeJavStashScenes by viewModel.homeJavStashTrendingScenes.collectAsStateWithLifecycle()
-    val homeSexMexScenes by viewModel.homeSexMexLatestScenes.collectAsStateWithLifecycle()
-    val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
-    val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
-
-    var studioLogosByName by remember {
-        mutableStateOf(mapOf("sexmex" to com.example.network.SexMexScraper.SEXMEX_LOGO_URL))
-    }
-
-    LaunchedEffect(
-        allStudios,
-        homeStashScenes,
-        homeJavStashScenes,
-        homeSexMexScenes,
-        savedStudioCatalogs,
-        savedActorCatalogs
-    ) {
-        val currentMap = studioLogosByName
-        var updatedMap: MutableMap<String, String>? = null
-        for (studio in allStudios) {
-            val key = com.example.data.local.entity.normalizeStudioConfigKey(studio.name)
-            val logo = (studio.logoUrl ?: studio.imageUrl)?.trim().orEmpty()
-            if (key.isNotEmpty() && logo.isNotEmpty() && currentMap[key] != logo) {
-                val target = updatedMap ?: currentMap.toMutableMap().also { updatedMap = it }
-                target[key] = logo
-            }
-        }
-        fun scanScenes(scenes: List<com.example.network.StashScene>) {
-            for (scene in scenes) {
-                val key = com.example.data.local.entity.normalizeStudioConfigKey(scene.studioName.orEmpty())
-                val logo = scene.studioLogo?.trim().orEmpty()
-                if (key.isNotEmpty() && logo.isNotEmpty()) {
-                    val active = updatedMap ?: currentMap
-                    if (!active.containsKey(key)) {
-                        val target = updatedMap ?: currentMap.toMutableMap().also { updatedMap = it }
-                        target[key] = logo
-                    }
-                }
-            }
-        }
-        scanScenes(homeStashScenes)
-        scanScenes(homeJavStashScenes)
-        scanScenes(homeSexMexScenes)
-        savedStudioCatalogs.values.forEach(::scanScenes)
-        savedActorCatalogs.values.forEach(::scanScenes)
-        if (updatedMap != null) {
-            studioLogosByName = updatedMap!!
-        }
-    }
-
-    val parsedLogoConfigs = remember(currentSettings.studioLogoConfigsJson) {
-        com.example.data.local.entity.parseStudioLogoConfigs(currentSettings.studioLogoConfigsJson)
-    }
+    val studioLogosByName by viewModel.studioLogosByName.collectAsStateWithLifecycle()
+    val parsedLogoConfigs by viewModel.studioLogoConfigsMap.collectAsStateWithLifecycle()
 
     val landscapeLogoState = remember(
         currentSettings.logoOnLandscape,
@@ -492,166 +440,192 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                         val isHazeEnabled = shouldShowBottomBar && currentSettings.navBarBlurDp > 0
 
-                        AnimatedContent(
-                            targetState = currentScreen,
+                        val isPrimaryBottomTab = currentScreen is ScreenState.Home ||
+                            currentScreen is ScreenState.Actors ||
+                            currentScreen is ScreenState.ActorScenes ||
+                            currentScreen is ScreenState.Studios ||
+                            currentScreen is ScreenState.StudioScenes ||
+                            currentScreen is ScreenState.Onlyhaven ||
+                            currentScreen is ScreenState.Settings
+
+                        var lastActivePrimaryTab by remember { mutableStateOf<ScreenState>(ScreenState.Home) }
+                        if (isPrimaryBottomTab) {
+                            lastActivePrimaryTab = when (currentScreen) {
+                                is ScreenState.Actors, is ScreenState.ActorScenes -> ScreenState.Actors
+                                is ScreenState.Studios, is ScreenState.StudioScenes -> ScreenState.Studios
+                                is ScreenState.Onlyhaven -> ScreenState.Onlyhaven
+                                is ScreenState.Settings -> ScreenState.Settings
+                                else -> ScreenState.Home
+                            }
+                        }
+
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clipToBounds()
-                                .let { if (isHazeEnabled) it.haze(hazeState) else it },
-                            transitionSpec = {
-                                val latestDirection = viewModel.navDirection.value
-                                val isBack = latestDirection == MainViewModel.NavigationDirection.BACK
+                                .let { if (isHazeEnabled) it.haze(hazeState) else it }
+                        ) {
+                            // Layer A: Persistent 5-Tab Host (Home, Actors, Studios, Onlyhaven, Settings)
+                            // All 5 tabs are pre-composed during the startup LoadingScreen warmup and kept
+                            // alive in memory so switching between bottom navigation tabs is 0ms instant
+                            // with zero subcomposition teardown, zero LazyList re-measurement, and zero Coil reload.
+                            PersistentFiveTabHost(
+                                viewModel = viewModel,
+                                activeTab = lastActivePrimaryTab,
+                                isForegroundTabLayer = isPrimaryBottomTab,
+                                onOpenDrawer = openDrawerLambda,
+                                backgroundColor = palette.bg
+                            )
 
-                                if (isBack) {
-                                    // Returning / Back: Slide from Left (-width) to Right (+width)
-                                    (slideInHorizontally(
-                                        animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
-                                    ) { width -> -(width * 0.28f).toInt() } +
-                                        fadeIn(animationSpec = tween(220, easing = LinearOutSlowInEasing)) +
-                                        scaleIn(
-                                            initialScale = 0.98f,
-                                            animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
-                                        ))
-                                        .togetherWith(
-                                            slideOutHorizontally(
+                            // Layer B: Secondary / Detail Screens (StashSceneDetails, HomeActor, HomeStudio, Saved, History, Notifications, etc.)
+                            // Strictly mounted only when navigating to a secondary screen so it NEVER blocks or covers the 5 persistent tabs.
+                            if (!isPrimaryBottomTab) {
+                                AnimatedContent(
+                                    targetState = currentScreen,
+                                    modifier = Modifier.fillMaxSize(),
+                                    transitionSpec = {
+                                        val latestDirection = viewModel.navDirection.value
+                                        val isBack = latestDirection == MainViewModel.NavigationDirection.BACK
+
+                                        if (isBack) {
+                                            (slideInHorizontally(
+                                                animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                            ) { width -> -(width * 0.28f).toInt() } +
+                                                fadeIn(animationSpec = tween(210, easing = LinearOutSlowInEasing)) +
+                                                scaleIn(
+                                                    initialScale = 0.98f,
+                                                    animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                ))
+                                                .togetherWith(
+                                                    slideOutHorizontally(
+                                                        animationSpec = tween(260, easing = SmoothScreenTransitionEasing)
+                                                    ) { width -> width } +
+                                                        fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing))
+                                                ).apply {
+                                                    targetContentZIndex = 0f
+                                                }
+                                        } else {
+                                            (slideInHorizontally(
                                                 animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
                                             ) { width -> width } +
-                                                fadeOut(animationSpec = tween(210, easing = FastOutLinearInEasing))
-                                        ).apply {
-                                            targetContentZIndex = 0f
+                                                fadeIn(animationSpec = tween(210, easing = LinearOutSlowInEasing)))
+                                                .togetherWith(
+                                                    slideOutHorizontally(
+                                                        animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                    ) { width -> -(width * 0.28f).toInt() } +
+                                                        fadeOut(animationSpec = tween(210, easing = FastOutLinearInEasing)) +
+                                                        scaleOut(
+                                                            targetScale = 0.98f,
+                                                            animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                        )
+                                                ).apply {
+                                                    targetContentZIndex = 1f
+                                                }
                                         }
-                                } else {
-                                    // Navigating Forward: Slide from Right (+width) to Left (-width)
-                                    (slideInHorizontally(
-                                        animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
-                                    ) { width -> width } +
-                                        fadeIn(animationSpec = tween(220, easing = LinearOutSlowInEasing)))
-                                        .togetherWith(
-                                            slideOutHorizontally(
-                                                animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
-                                            ) { width -> -(width * 0.28f).toInt() } +
-                                                fadeOut(animationSpec = tween(220, easing = FastOutLinearInEasing)) +
-                                                scaleOut(
-                                                    targetScale = 0.98f,
-                                                    animationSpec = tween(300, easing = SmoothScreenTransitionEasing)
+                                    },
+                                    label = "secondary_screen_motion_transition"
+                                ) { screen ->
+                                    val stateKey = remember(screen) { resolveSaveableStateKey(screen) }
+                                    saveableStateHolder.SaveableStateProvider(key = stateKey) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(palette.bg)
+                                                .graphicsLayer()
+                                        ) {
+                                            when (screen) {
+                                                is ScreenState.Bookmarks -> BookmarksScreen(
+                                                    viewModel = viewModel
                                                 )
-                                        ).apply {
-                                            targetContentZIndex = 1f
+                                                is ScreenState.AddEditLink -> AddEditLinkScreen(viewModel, screen.linkId)
+                                                is ScreenState.OnlyhavenCreatorDetails -> CreatorDetailsScreen(
+                                                    viewModel = viewModel,
+                                                    creator = screen.creator
+                                                )
+                                                is ScreenState.OnlyhavenSavedCreators -> SavedCreatorsScreen(
+                                                    viewModel = viewModel
+                                                )
+                                                is ScreenState.Kanime -> KanimeScreen(viewModel = viewModel)
+                                                is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
+                                                    viewModel = viewModel,
+                                                    order = screen.order,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.KanimeEpisodes -> KanimeEpisodesScreen(
+                                                    viewModel = viewModel,
+                                                    item = screen.item
+                                                )
+                                                is ScreenState.CatalogFeed -> CatalogFeedScreen(
+                                                    viewModel = viewModel,
+                                                    catalogType = screen.type,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.StashSceneDetails -> StashSceneDetailsScreen(
+                                                    viewModel = viewModel,
+                                                    scene = screen.scene,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.Photoset -> PhotosetScreen(
+                                                    viewModel = viewModel,
+                                                    title = screen.title,
+                                                    items = screen.items,
+                                                    femalePerformers = screen.femalePerformers,
+                                                    isJavStash = screen.isJavStash,
+                                                    initialPreviewIndex = screen.initialPreviewIndex,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.HomeActor -> ActorScreen(
+                                                    viewModel = viewModel,
+                                                    performer = screen.performer,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.SexMexPerformer -> SexMexPerformerScreen(
+                                                    viewModel = viewModel,
+                                                    performer = screen.performer,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.PornhubPerformer -> PornhubPerformerScreen(
+                                                    viewModel = viewModel,
+                                                    performer = screen.performer,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.XhamsterPerformer -> XhamsterPerformerScreen(
+                                                    viewModel = viewModel,
+                                                    performer = screen.performer,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.HomeStudio -> StudioScreen(
+                                                    viewModel = viewModel,
+                                                    studioId = screen.studioId,
+                                                    studioName = screen.studioName,
+                                                    isJavStash = screen.isJavStash,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.HomeSearchScenes -> HomeSearchScenesScreen(
+                                                    viewModel = viewModel,
+                                                    query = screen.query,
+                                                    isJavStash = screen.isJavStash,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.Saved -> SavedScreen(
+                                                    viewModel = viewModel,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.History -> HistoryScreen(
+                                                    viewModel = viewModel,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.Notifications -> NotificationsScreen(
+                                                    viewModel = viewModel,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.Downloads -> DownloadsScreen(
+                                                    viewModel = viewModel,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                else -> Unit
+                                            }
                                         }
-                                }
-                            },
-                            label = "screen_motion_transition"
-                        ) { screen ->
-                            val stateKey = remember(screen) { resolveSaveableStateKey(screen) }
-                            saveableStateHolder.SaveableStateProvider(key = stateKey) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(palette.bg)
-                                        .graphicsLayer()
-                                ) {
-                                    when (screen) {
-                                        is ScreenState.Home -> HomeScreen(
-                                            viewModel = viewModel,
-                                            screen = screen,
-                                            onOpenDrawer = openDrawerLambda
-                                        )
-                                        is ScreenState.Bookmarks -> BookmarksScreen(
-                                            viewModel = viewModel
-                                        )
-                                        is ScreenState.AddEditLink -> AddEditLinkScreen(viewModel, screen.linkId)
-                                        is ScreenState.Actors, is ScreenState.ActorScenes -> ActorManagementScreen(viewModel)
-                                        is ScreenState.Studios, is ScreenState.StudioScenes -> StudioManagementScreen(viewModel)
-                                        is ScreenState.Onlyhaven -> OnlyhavenScreen(
-                                             viewModel = viewModel,
-                                             onOpenDrawer = openDrawerLambda
-                                         )
-                                        is ScreenState.OnlyhavenCreatorDetails -> CreatorDetailsScreen(
-                                            viewModel = viewModel,
-                                            creator = screen.creator
-                                        )
-                                        is ScreenState.OnlyhavenSavedCreators -> SavedCreatorsScreen(
-                                            viewModel = viewModel
-                                        )
-                                         is ScreenState.Kanime -> KanimeScreen(viewModel = viewModel)
-                                         is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
-                                             viewModel = viewModel,
-                                             order = screen.order,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.KanimeEpisodes -> KanimeEpisodesScreen(
-                                             viewModel = viewModel,
-                                             item = screen.item
-                                         )
-                                         is ScreenState.Settings -> SettingsScreen(viewModel)
-                                         is ScreenState.CatalogFeed -> CatalogFeedScreen(
-                                             viewModel = viewModel,
-                                             catalogType = screen.type,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.StashSceneDetails -> StashSceneDetailsScreen(
-                                             viewModel = viewModel,
-                                             scene = screen.scene,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.Photoset -> PhotosetScreen(
-                                             viewModel = viewModel,
-                                             title = screen.title,
-                                             items = screen.items,
-                                             femalePerformers = screen.femalePerformers,
-                                             isJavStash = screen.isJavStash,
-                                             initialPreviewIndex = screen.initialPreviewIndex,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.HomeActor -> ActorScreen(
-                                             viewModel = viewModel,
-                                             performer = screen.performer,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.SexMexPerformer -> SexMexPerformerScreen(
-                                             viewModel = viewModel,
-                                             performer = screen.performer,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.PornhubPerformer -> PornhubPerformerScreen(
-                                             viewModel = viewModel,
-                                             performer = screen.performer,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.XhamsterPerformer -> XhamsterPerformerScreen(
-                                             viewModel = viewModel,
-                                             performer = screen.performer,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.HomeStudio -> StudioScreen(
-                                             viewModel = viewModel,
-                                             studioId = screen.studioId,
-                                             studioName = screen.studioName,
-                                             isJavStash = screen.isJavStash,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.HomeSearchScenes -> HomeSearchScenesScreen(
-                                             viewModel = viewModel,
-                                             query = screen.query,
-                                             isJavStash = screen.isJavStash,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.Saved -> SavedScreen(
-                                             viewModel = viewModel,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.History -> HistoryScreen(
-                                             viewModel = viewModel,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.Notifications -> NotificationsScreen(
-                                             viewModel = viewModel,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
-                                         is ScreenState.Downloads -> DownloadsScreen(
-                                             viewModel = viewModel,
-                                             onBack = { viewModel.navigateBack() }
-                                         )
                                     }
                                 }
                             }
@@ -987,3 +961,92 @@ fun MainAppShell(viewModel: MainViewModel) {
     }
     }
 }
+
+@Composable
+private fun PersistentFiveTabHost(
+    viewModel: MainViewModel,
+    activeTab: ScreenState,
+    isForegroundTabLayer: Boolean,
+    onOpenDrawer: () -> Unit,
+    backgroundColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backgroundColor)
+    ) {
+        PersistentTabLayerSlot(
+            isActive = activeTab is ScreenState.Home,
+            isInteractive = isForegroundTabLayer && activeTab is ScreenState.Home,
+            backgroundColor = backgroundColor
+        ) {
+            HomeScreen(
+                viewModel = viewModel,
+                screen = ScreenState.Home,
+                onOpenDrawer = onOpenDrawer
+            )
+        }
+
+        PersistentTabLayerSlot(
+            isActive = activeTab is ScreenState.Actors || activeTab is ScreenState.ActorScenes,
+            isInteractive = isForegroundTabLayer && (activeTab is ScreenState.Actors || activeTab is ScreenState.ActorScenes),
+            backgroundColor = backgroundColor
+        ) {
+            ActorManagementScreen(viewModel = viewModel)
+        }
+
+        PersistentTabLayerSlot(
+            isActive = activeTab is ScreenState.Studios || activeTab is ScreenState.StudioScenes,
+            isInteractive = isForegroundTabLayer && (activeTab is ScreenState.Studios || activeTab is ScreenState.StudioScenes),
+            backgroundColor = backgroundColor
+        ) {
+            StudioManagementScreen(viewModel = viewModel)
+        }
+
+        PersistentTabLayerSlot(
+            isActive = activeTab is ScreenState.Onlyhaven,
+            isInteractive = isForegroundTabLayer && activeTab is ScreenState.Onlyhaven,
+            backgroundColor = backgroundColor
+        ) {
+            OnlyhavenScreen(
+                viewModel = viewModel,
+                onOpenDrawer = onOpenDrawer
+            )
+        }
+
+        PersistentTabLayerSlot(
+            isActive = activeTab is ScreenState.Settings,
+            isInteractive = isForegroundTabLayer && activeTab is ScreenState.Settings,
+            backgroundColor = backgroundColor
+        ) {
+            SettingsScreen(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+private fun PersistentTabLayerSlot(
+    isActive: Boolean,
+    isInteractive: Boolean,
+    backgroundColor: Color,
+    content: @Composable () -> Unit
+) {
+    // Measure and compose the tab at full size so its LazyColumn/LazyRow and Coil images remain
+    // warm in memory, while only placing the active tab into the draw and hit-test tree.
+    Box(
+        modifier = Modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    if (isActive) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+            }
+            .fillMaxSize()
+            .background(backgroundColor)
+    ) {
+        content()
+    }
+}
+

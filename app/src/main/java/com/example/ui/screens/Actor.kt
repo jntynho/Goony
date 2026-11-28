@@ -72,11 +72,18 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.ActorDetailsDialog
 import com.example.ui.components.AppTophead
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
 import com.example.ui.components.PrivacyScrim
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.SettingsRow
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
+import com.example.ui.components.museSwitchColors
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -1030,181 +1037,132 @@ fun ActorScreen(
 
     if (showSortMenu) {
         val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        val hasActiveCustomization = currentSort != StashSceneSortMode.RELEASE_DATE ||
+            (isJavStash && (effectiveHideCompilations || effectiveHideVr)) ||
+            effectiveHideUpcoming
+        SettingsModalBottomSheet(
+            title = "Sort & Filter",
             onDismissRequest = { showSortMenu = false },
             sheetState = sortSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (hasActiveCustomization) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                if (currentSort != StashSceneSortMode.RELEASE_DATE) {
+                                    currentSort = StashSceneSortMode.RELEASE_DATE
+                                    viewModel.setActorSceneSortMode(actorCacheKey, StashSceneSortMode.RELEASE_DATE)
+                                }
+                                viewModel.setJavHideCompilations(false)
+                                viewModel.setJavHideVr(false)
+                                viewModel.setHideUpcomingJavScenes(false)
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("javstash_reset_filters_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort & Filter",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                    AnimatedVisibility(
-                        visible = currentSort != StashSceneSortMode.RELEASE_DATE ||
-                            (isJavStash && (effectiveHideCompilations || effectiveHideVr)) ||
-                            effectiveHideUpcoming,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    if (currentSort != StashSceneSortMode.RELEASE_DATE) {
-                                        currentSort = StashSceneSortMode.RELEASE_DATE
-                                        viewModel.setActorSceneSortMode(actorCacheKey, StashSceneSortMode.RELEASE_DATE)
-                                    }
-                                    viewModel.setJavHideCompilations(false)
-                                    viewModel.setJavHideVr(false)
-                                    viewModel.setHideUpcomingJavScenes(false)
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("javstash_reset_filters_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
+                GroupedCard(colors = settingsColors) {
+                    StashSceneSortMode.entries.forEachIndexed { index, mode ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    StashSceneSortMode.entries.forEach { mode ->
                         val isSelected = currentSort == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
-                                    showSortMenu = false
-                                    if (currentSort != mode) {
-                                        currentSort = mode
-                                        viewModel.setActorSceneSortMode(actorCacheKey, mode)
-                                    }
+                        SettingsBottomSheetOptionRow(
+                            title = mode.displayName,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("actor_sort_option_${mode.name.lowercase()}"),
+                            onClick = {
+                                showSortMenu = false
+                                if (currentSort != mode) {
+                                    currentSort = mode
+                                    viewModel.setActorSceneSortMode(actorCacheKey, mode)
                                 }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("actor_sort_option_${mode.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.displayName,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
-                        }
+                        )
                     }
                 }
 
                 if (isJavStash || !isPornhubMode) {
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(vertical = 14.dp)
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isJavStash) "JAVSTASH FILTERS" else "FILTERS",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = settingsColors.textSecondary,
+                            letterSpacing = 0.7.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
 
-                    Text(
-                        text = if (isJavStash) "JAVStash Filters" else "Filters",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textMuted,
-                        letterSpacing = 0.4.sp,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
+                        GroupedCard(colors = settingsColors) {
+                            var hasPrevFilter = false
+                            if (isJavStash) {
+                                SettingsRow(
+                                    title = "Hide Compilations",
+                                    trailing = {
+                                        Switch(
+                                            checked = hideJavCompilations,
+                                            onCheckedChange = { viewModel.setJavHideCompilations(it) },
+                                            colors = museSwitchColors(),
+                                            modifier = Modifier.testTag("javstash_toggle_hide_compilations")
+                                        )
+                                    },
+                                    onClick = { viewModel.setJavHideCompilations(!hideJavCompilations) }
+                                )
+                                SettingsDivider(colors = settingsColors)
+                                SettingsRow(
+                                    title = "Hide VR",
+                                    trailing = {
+                                        Switch(
+                                            checked = hideJavVr,
+                                            onCheckedChange = { viewModel.setJavHideVr(it) },
+                                            colors = museSwitchColors(),
+                                            modifier = Modifier.testTag("javstash_toggle_hide_vr")
+                                        )
+                                    },
+                                    onClick = { viewModel.setJavHideVr(!hideJavVr) }
+                                )
+                                hasPrevFilter = true
+                            }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (isJavStash) {
-                            ActorSheetToggleRow(
-                                label = "Hide Compilations",
-                                checked = hideJavCompilations,
-                                onCheckedChange = { viewModel.setJavHideCompilations(it) },
-                                accent = accent,
-                                textColor = palette.textPrimary,
-                                trackOffColor = palette.surface,
-                                borderOffColor = palette.border,
-                                testTag = "javstash_toggle_hide_compilations"
-                            )
-
-                            ActorSheetToggleRow(
-                                label = "Hide VR",
-                                checked = hideJavVr,
-                                onCheckedChange = { viewModel.setJavHideVr(it) },
-                                accent = accent,
-                                textColor = palette.textPrimary,
-                                trackOffColor = palette.surface,
-                                borderOffColor = palette.border,
-                                testTag = "javstash_toggle_hide_vr"
-                            )
-                        }
-
-                        if (!isPornhubMode) {
-                            ActorSheetToggleRow(
-                                label = "Hide Upcoming",
-                                checked = effectiveHideUpcoming,
-                                onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
-                                accent = accent,
-                                textColor = palette.textPrimary,
-                                trackOffColor = palette.surface,
-                                borderOffColor = palette.border,
-                                testTag = "javstash_toggle_hide_upcoming"
-                            )
+                            if (!isPornhubMode) {
+                                if (hasPrevFilter) SettingsDivider(colors = settingsColors)
+                                SettingsRow(
+                                    title = "Hide Upcoming",
+                                    trailing = {
+                                        Switch(
+                                            checked = effectiveHideUpcoming,
+                                            onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                                            colors = museSwitchColors(),
+                                            modifier = Modifier.testTag("javstash_toggle_hide_upcoming")
+                                        )
+                                    },
+                                    onClick = { viewModel.setHideUpcomingJavScenes(!effectiveHideUpcoming) }
+                                )
+                            }
                         }
                     }
                 }

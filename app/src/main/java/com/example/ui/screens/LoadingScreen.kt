@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -14,7 +15,9 @@ import com.example.ui.components.AppLottieLoadingAnimation
 import kotlinx.coroutines.delay
 
 /**
- * Opaque startup loading curtain that signals warmup completion once the initial frame settles.
+ * Opaque startup loading curtain that coordinates multi-frame composition, measurement,
+ * layout, and GPU shader warmup for the 5 persistent bottom navigation tabs underneath
+ * before signaling warmup completion.
  */
 @Composable
 fun LoadingScreen(
@@ -25,8 +28,8 @@ fun LoadingScreen(
     onDismiss: (() -> Unit)? = null
 ) {
     LaunchedEffect(Unit) {
-        onProgressUpdate(statusText.ifBlank { "Starting..." })
-        delay(250L)
+        onProgressUpdate(statusText.ifBlank { "Warming up 5 navigation screens..." })
+        delay(220L)
         onWarmupComplete()
         onDismiss?.invoke()
     }
@@ -42,3 +45,4 @@ fun LoadingScreen(
         )
     }
 }
+

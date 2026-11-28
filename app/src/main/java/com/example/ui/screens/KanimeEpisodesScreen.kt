@@ -66,6 +66,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -120,9 +121,12 @@ import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlin.math.abs
 
 private val EPISODE_POSTER_WIDTH = 115.dp
 private const val EPISODE_POSTER_RATIO = 2f / 3f
@@ -209,6 +213,8 @@ fun KanimeEpisodesScreen(
     }
 
     var hasAutoScrolledToTarget by remember(item.id, item.episodeUrl) { mutableStateOf(false) }
+    var isAutoScrollingToTarget by remember(item.id, item.episodeUrl) { mutableStateOf(false) }
+    var settledActiveEpisodeUrl by remember(item.id) { mutableStateOf<String?>(null) }
 
     // Initial Load: Fetch overall anime details and initial episode atomically before clearing loading flag
     LaunchedEffect(item.id) {
@@ -237,15 +243,64 @@ fun KanimeEpisodesScreen(
         }
     }
 
-    // Smoothly auto-scroll once to the selected episode (e.g., Episode 6) when opening fresh from catalogues
+    // 2-Stage Smooth Entrance:
+    // 1. Wait until Skeleton clears and Episode 1 (index 0) is composed & rendered cleanly
+    // 2. Smoothly scroll to the target episode (e.g. Episode 5) while pausing intermediate episode scrapes
     LaunchedEffect(isAnimeLoading, animeDetails, targetEpisodeIndex) {
         if (!isAnimeLoading && animeDetails != null && !hasAutoScrolledToTarget) {
             hasAutoScrolledToTarget = true
             val savedScroll = viewModel.getScrollPosition(scrollKey)
             if (targetEpisodeIndex > 0 && savedScroll.first == 0 && savedScroll.second == 0) {
-                delay(120)
-                runCatching {
+                // Ensure the LazyColumn has laid out Episode 1 and knows the full episode list before scrolling
+                snapshotFlow {
+                    listState.layoutInfo.visibleItemsInfo.isNotEmpty() &&
+                        listState.layoutInfo.totalItemsCount > targetEpisodeIndex
+                }.first { it }
+                // Let Episode 1 settle visibly for a beat after skeleton loading before gliding down
+                delay(280L)
+                isAutoScrollingToTarget = true
+                try {
                     listState.animateScrollToItem(index = targetEpisodeIndex)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                } finally {
+                    isAutoScrollingToTarget = false
+                }
+            }
+        }
+    }
+
+    // Single lightweight screen-level focus tracker:
+    // Only the ONE episode where vertical scrolling settled gets Gallery auto-scroll.
+    LaunchedEffect(listState, isAnimeLoading, isAutoScrollingToTarget) {
+        if (isAnimeLoading || isAutoScrollingToTarget) {
+            settledActiveEpisodeUrl = null
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            if (listState.isScrollInProgress) {
+                null
+            } else {
+                val layoutInfo = listState.layoutInfo
+                val visible = layoutInfo.visibleItemsInfo
+                if (visible.isEmpty()) {
+                    null
+                } else {
+                    val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                    visible.minByOrNull { info ->
+                        val itemCenter = info.offset + info.size / 2
+                        abs(itemCenter - viewportCenter)
+                    }?.key as? String
+                }
+            }
+        }.distinctUntilChanged().collect { candidateKey ->
+            if (candidateKey == null) {
+                settledActiveEpisodeUrl = null
+            } else {
+                // Short settle check so momentary scroll pauses don't flicker gallery timers
+                delay(220L)
+                if (!listState.isScrollInProgress && !isAutoScrollingToTarget) {
+                    settledActiveEpisodeUrl = candidateKey
                 }
             }
         }
@@ -392,10 +447,19 @@ fun KanimeEpisodesScreen(
                     val isEpLoading = (epDetails == null) && (isAnimeLoading || episode.episodeUrl in loadingEpisodeUrls)
                     val cardId = "kanime_ep_${episode.episodeUrl}"
 
-                    // Lazily fetch details for each episode when it enters composition
-                    LaunchedEffect(episode.episodeUrl, isAnimeLoading) {
+                    // Lazily fetch details for each episode without causing mid-scroll jank
+                    LaunchedEffect(episode.episodeUrl, isAnimeLoading, isAutoScrollingToTarget) {
                         if (isAnimeLoading) return@LaunchedEffect
+                        // Skip intermediate episodes while auto-gliding from Episode 1 -> target episode
+                        if (isAutoScrollingToTarget && index != 0 && index != targetEpisodeIndex) {
+                            return@LaunchedEffect
+                        }
                         if (!episodeDetailsMap.containsKey(episode.episodeUrl)) {
+                            // Brief debounce during active user flinging so we only scrape settled/visible items
+                            if (listState.isScrollInProgress && index != targetEpisodeIndex) {
+                                snapshotFlow { listState.isScrollInProgress }.first { !it }
+                            }
+                            if (episodeDetailsMap.containsKey(episode.episodeUrl)) return@LaunchedEffect
                             loadingEpisodeUrls = loadingEpisodeUrls + episode.episodeUrl
                             try {
                                 val epFallbackPoster = episode.posterUrl
@@ -426,6 +490,7 @@ fun KanimeEpisodesScreen(
                         fallbackPosterUrl = animeDetails?.posterUrl?.ifEmpty { item.posterUrl } ?: item.posterUrl,
                         fallbackDescription = animeDetails?.description?.ifEmpty { null },
                         isLoading = isEpLoading,
+                        isAutoScrollGalleryActive = settledActiveEpisodeUrl == episode.episodeUrl,
                         isActiveGalleryCard = activeGalleryCardId == cardId,
                         onActivateGalleryCard = { activeGalleryCardId = cardId },
                         onDismissGalleryCard = {
@@ -658,6 +723,7 @@ private fun KanimeEpisodeSection(
     fallbackPosterUrl: String,
     fallbackDescription: String?,
     isLoading: Boolean,
+    isAutoScrollGalleryActive: Boolean,
     isActiveGalleryCard: Boolean,
     onActivateGalleryCard: () -> Unit,
     onDismissGalleryCard: () -> Unit,
@@ -1397,18 +1463,35 @@ private fun KanimeEpisodeSection(
                             } else {
                                 val pagerState = rememberPagerState(pageCount = { shots.size })
 
-                                // Automatically advance gallery shots smoothly when idle and overlay is closed
-                                LaunchedEffect(shots, pagerState, isOverlayActive) {
-                                    if (shots.size > 1 && !isOverlayActive) {
-                                        while (true) {
-                                            delay(3500)
-                                            if (!pagerState.isScrollInProgress && !isOverlayActive) {
-                                                val nextPage = (pagerState.currentPage + 1) % shots.size
-                                                pagerState.animateScrollToPage(
-                                                    page = nextPage,
-                                                    animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
-                                                )
-                                            }
+                                // Lightweight single-item Gallery auto-scroll (2s interval) ONLY when this
+                                // exact episode is the settled focused result and user is not interacting.
+                                LaunchedEffect(
+                                    isAutoScrollGalleryActive,
+                                    shots,
+                                    pagerState,
+                                    isOverlayActive,
+                                    inlinePlayback,
+                                    isResolvingThisCard
+                                ) {
+                                    if (!isAutoScrollGalleryActive ||
+                                        shots.size <= 1 ||
+                                        isOverlayActive ||
+                                        inlinePlayback != null ||
+                                        isResolvingThisCard
+                                    ) {
+                                        return@LaunchedEffect
+                                    }
+                                    while (true) {
+                                        if (pagerState.isScrollInProgress) {
+                                            snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+                                        }
+                                        delay(2000L)
+                                        if (!pagerState.isScrollInProgress && !isOverlayActive) {
+                                            val nextPage = (pagerState.currentPage + 1) % shots.size
+                                            pagerState.animateScrollToPage(
+                                                page = nextPage,
+                                                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                                            )
                                         }
                                     }
                                 }
@@ -1450,11 +1533,17 @@ private fun KanimeEpisodeSection(
                                         }
 
                                         if (!isImageError) {
-                                            AsyncImage(
-                                                model = ImageRequest.Builder(context)
+                                            val shotRequest = remember(imgUrl, context) {
+                                                ImageRequest.Builder(context)
                                                     .data(imgUrl)
+                                                    .size(800, 450)
+                                                    .precision(coil.size.Precision.INEXACT)
+                                                    .allowHardware(true)
                                                     .crossfade(false)
-                                                    .build(),
+                                                    .build()
+                                            }
+                                            AsyncImage(
+                                                model = shotRequest,
                                                 contentDescription = "Episode ${episode.episodeNumber} shot ${pageIndex + 1}",
                                                 contentScale = ContentScale.Crop,
                                                 onSuccess = { state ->

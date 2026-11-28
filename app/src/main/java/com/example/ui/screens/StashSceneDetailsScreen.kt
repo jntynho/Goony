@@ -73,6 +73,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.DownloadQualityPickerSheet
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.StreamLinksSheetContent
 import com.example.ui.components.NavIconType
 import com.example.ui.components.PasteTrailingIcon
@@ -80,6 +81,11 @@ import com.example.ui.components.PhotosetEditorialCard
 import com.example.ui.components.PhotosetMoreGalleryCard
 import com.example.ui.components.SceneCoverTrailerOverlay
 import com.example.ui.components.SceneInputField
+import com.example.ui.components.SettingsBottomSheetDragHandle
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.SettingsMotion
 import com.example.ui.components.StudioLogoBackgroundDialog
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.adaptiveSkeleton
@@ -87,6 +93,7 @@ import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberPhotosetShimmerBrush
 import com.example.ui.components.rememberResolvedStudioCircleBackground
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -358,12 +365,15 @@ fun StashSceneDetailsScreen(
 
     if (showStreamLinksSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val settingsColors = rememberSettingsColors()
         ModalBottomSheet(
             onDismissRequest = { showStreamLinksSheet = false },
             sheetState = sheetState,
-            containerColor = palette.surface,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = settingsColors.background,
+            contentColor = settingsColors.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            scrimColor = Color.Black.copy(alpha = if (settingsColors.isLight) 0.40f else 0.65f),
+            dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
             modifier = Modifier.testTag("scene_details_stream_bottom_sheet")
         ) {
             StreamLinksSheetContent(
@@ -380,7 +390,10 @@ fun StashSceneDetailsScreen(
                 urlVR = draftUrlVR,
                 onUrlVRChange = { draftUrlVR = it },
                 onCancel = { showStreamLinksSheet = false },
-                onSave = { showStreamSaveModeDialog = true }
+                onSave = { showStreamSaveModeDialog = true },
+                modifier = Modifier
+                    .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                    .navigationBarsPadding()
             )
         }
     }
@@ -553,83 +566,42 @@ fun StashSceneDetailsScreen(
     }
 
     if (showCompletedDownloadSheet && sceneDownload != null) {
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        SettingsModalBottomSheet(
+            title = "Offline Download Ready",
+            subtitle = com.example.downloads.DownloadStorage.formatBytes(sceneDownload.totalBytes),
             onDismissRequest = { showCompletedDownloadSheet = false },
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            sheetState = sheetState,
+            colors = settingsColors
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Offline Download Ready",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            GroupedCard(colors = settingsColors) {
+                SettingsBottomSheetOptionRow(
+                    title = "Play Offline",
+                    subtitle = com.example.downloads.DownloadStorage.formatBytes(sceneDownload.totalBytes),
+                    iconRole = AppIconRole.PLAY,
+                    selected = true,
+                    colors = settingsColors,
+                    trailing = {},
+                    onClick = {
+                        showCompletedDownloadSheet = false
+                        viewModel.playDownloadedScene(sceneDownload) {
+                            Toast.makeText(context, "Offline file not found. Re-queueing download...", Toast.LENGTH_SHORT).show()
+                            viewModel.retryDownload(sceneDownload.id)
+                        }
+                    }
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accent.copy(alpha = 0.14f))
-                        .clickable {
-                            showCompletedDownloadSheet = false
-                            viewModel.playDownloadedScene(sceneDownload) {
-                                Toast.makeText(context, "Offline file not found. Re-queueing download...", Toast.LENGTH_SHORT).show()
-                                viewModel.retryDownload(sceneDownload.id)
-                            }
-                        }
-                        .defaultMinSize(minHeight = 52.dp)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.PLAY, isActive = true),
-                        contentDescription = "Play Offline",
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Play Offline (${com.example.downloads.DownloadStorage.formatBytes(sceneDownload.totalBytes)})",
-                        color = accent,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            showCompletedDownloadSheet = false
-                            viewModel.navigateTo(ScreenState.Downloads)
-                        }
-                        .defaultMinSize(minHeight = 50.dp)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.DOWNLOAD),
-                        contentDescription = "Open Downloads",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Open Downloads",
-                        color = palette.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                SettingsDivider(colors = settingsColors)
+                SettingsBottomSheetOptionRow(
+                    title = "Open Downloads",
+                    iconRole = AppIconRole.DOWNLOAD_LIST,
+                    showChevron = true,
+                    colors = settingsColors,
+                    onClick = {
+                        showCompletedDownloadSheet = false
+                        viewModel.navigateTo(ScreenState.Downloads)
+                    }
+                )
             }
         }
     }
@@ -2033,101 +2005,82 @@ private fun SexMexPerformerBrowseBottomSheet(
     onBrowseStashDb: () -> Unit,
     onBrowseSexMex: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val circleBg = if (settingsColors.isLight) Color(0xFF1F222A) else Color(0xFF1A1C22)
 
-    ModalBottomSheet(
+    SettingsModalBottomSheet(
+        title = "Browse Performer",
+        subtitle = "Choose a source catalog",
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.dialogBg,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 6.dp)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.textSecondary.copy(alpha = 0.35f))
-            )
-        }
+        colors = settingsColors,
+        modifier = Modifier.testTag("sexmex_performer_browse_sheet")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp)
-                .padding(top = 4.dp, bottom = 16.dp)
-                .testTag("sexmex_performer_browse_sheet"),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            // Option 1: Browse on StashDB (Flat list row)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onBrowseStashDb)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .testTag("sexmex_browse_option_stashdb"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Icon(
-                    imageVector = appIcon(AppIconRole.STORAGE),
-                    contentDescription = "StashDB",
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
-                )
+        GroupedCard(colors = settingsColors) {
+            SettingsBottomSheetOptionRow(
+                title = "Browse on StashDB",
+                showChevron = true,
+                colors = settingsColors,
+                leadingContent = {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.STORAGE),
+                            contentDescription = "StashDB",
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("sexmex_browse_option_stashdb"),
+                onClick = onBrowseStashDb
+            )
 
-                Text(
-                    text = "Browse on StashDB",
-                    color = palette.textPrimary,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            SettingsDivider(colors = settingsColors)
 
-            // Option 2: Browse on SexMex (Flat list row)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onBrowseSexMex)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .testTag("sexmex_browse_option_sexmex"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                val sexMexLogoReq = remember(context) {
-                    ImageRequest.Builder(context)
-                        .data(com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
-                        .size(96, 96)
-                        .crossfade(true)
-                        .build()
-                }
-                AsyncImage(
-                    model = sexMexLogoReq,
-                    contentDescription = "SexMex",
-                    placeholder = painterResource(id = R.drawable.ic_sexmex),
-                    error = painterResource(id = R.drawable.ic_sexmex),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(24.dp)
-                )
-
-                Text(
-                    text = "Browse on SexMex",
-                    color = palette.textPrimary,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            SettingsBottomSheetOptionRow(
+                title = "Browse on SexMex",
+                showChevron = true,
+                colors = settingsColors,
+                leadingContent = {
+                    val sexMexLogoReq = remember(context) {
+                        ImageRequest.Builder(context)
+                            .data(com.example.network.SexMexScraper.SEXMEX_LOGO_URL)
+                            .size(96, 96)
+                            .crossfade(true)
+                            .build()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(circleBg)
+                            .border(1.dp, settingsColors.divider, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = sexMexLogoReq,
+                            contentDescription = "SexMex",
+                            placeholder = painterResource(id = R.drawable.ic_sexmex),
+                            error = painterResource(id = R.drawable.ic_sexmex),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(6.dp)
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("sexmex_browse_option_sexmex"),
+                onClick = onBrowseSexMex
+            )
         }
     }
 }

@@ -83,60 +83,8 @@ fun SettingsScreen(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val allActors by viewModel.allActors.collectAsStateWithLifecycle()
-    val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val isSendingTestNotification by viewModel.isSendingTestNotification.collectAsStateWithLifecycle()
-    val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
-
-    var hasNotificationPermission by remember {
-        mutableStateOf(com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context))
-    }
-    var isBatteryOptimizationIgnored by remember {
-        mutableStateOf(viewModel.isBatteryOptimizationIgnored())
-    }
-    var notificationStatusMessage by remember { mutableStateOf("") }
-    var pendingTestNotificationAfterGrant by remember { mutableStateOf(false) }
-
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-                isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val effectiveGranted = granted && com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-        hasNotificationPermission = effectiveGranted
-        if (pendingTestNotificationAfterGrant) {
-            pendingTestNotificationAfterGrant = false
-            if (effectiveGranted) {
-                viewModel.sendRandomTestNotification { entity ->
-                    notificationStatusMessage = if (entity != null) {
-                        "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
-                    } else {
-                        "Could not fetch a random scene for test notification."
-                    }
-                }
-            } else {
-                notificationStatusMessage = "Permission denied. Enable notifications in System Settings to receive alerts."
-            }
-        } else {
-            notificationStatusMessage = if (effectiveGranted) {
-                "Notifications enabled."
-            } else {
-                "Permission denied. Enable notifications in System Settings."
-            }
-        }
-    }
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val isSettingsScreenActive = currentScreen is ScreenState.Settings
 
     var sampleDataStatus by remember { mutableStateOf("") }
     val pendingLandscapeTarget by viewModel.pendingLandscapeLogoEditTarget.collectAsStateWithLifecycle()
@@ -165,7 +113,29 @@ fun SettingsScreen(
     }
     var currentSection by remember { mutableStateOf(initialSection) }
     var showAddCatalogueSheet by remember { mutableStateOf(false) }
+    var openRestoreHistoryRequest by remember { mutableStateOf(false) }
     val sectionBackStack = remember { mutableStateListOf<SettingsSection>() }
+
+    LaunchedEffect(isSettingsScreenActive) {
+        if (isSettingsScreenActive && viewModel.initialSettingsSection != null) {
+            val targetSec = when (viewModel.initialSettingsSection) {
+                "DISPLAY" -> SettingsSection.DISPLAY
+                "CAPTIONS" -> SettingsSection.CAPTIONS
+                "CATALOGUES_MANAGEMENT" -> SettingsSection.CATALOGUES_MANAGEMENT
+                "PRIVACY" -> SettingsSection.PRIVACY
+                "NOTIFICATIONS" -> SettingsSection.NOTIFICATIONS
+                "INTEGRATIONS" -> SettingsSection.INTEGRATIONS
+                "FILTER" -> SettingsSection.FILTER
+                "PROFILE", "DATA_BACKUP" -> SettingsSection.PROFILE
+                "SAMPLE_DATA" -> SettingsSection.SAMPLE_DATA
+                else -> null
+            }
+            viewModel.initialSettingsSection = null
+            if (targetSec != null && targetSec != currentSection) {
+                currentSection = targetSec
+            }
+        }
+    }
 
     LaunchedEffect(pendingLandscapeTarget) {
         if (pendingLandscapeTarget != null && currentSection != SettingsSection.CATALOGUES_MANAGEMENT) {
@@ -177,6 +147,9 @@ fun SettingsScreen(
     LaunchedEffect(currentSection) {
         if (currentSection != SettingsSection.CATALOGUES_MANAGEMENT) {
             showAddCatalogueSheet = false
+        }
+        if (currentSection != SettingsSection.PROFILE) {
+            openRestoreHistoryRequest = false
         }
         viewModel.setActiveSettingsSection(currentSection)
     }
@@ -206,7 +179,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = isSettingsScreenActive) {
         handleBack()
     }
 
@@ -392,6 +365,61 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.NOTIFICATIONS -> {
+                        val allActors by viewModel.allActors.collectAsStateWithLifecycle()
+                        val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
+                        val isSendingTestNotification by viewModel.isSendingTestNotification.collectAsStateWithLifecycle()
+                        val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
+
+                        var hasNotificationPermission by remember {
+                            mutableStateOf(com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context))
+                        }
+                        var isBatteryOptimizationIgnored by remember {
+                            mutableStateOf(viewModel.isBatteryOptimizationIgnored())
+                        }
+                        var notificationStatusMessage by remember { mutableStateOf("") }
+                        var pendingTestNotificationAfterGrant by remember { mutableStateOf(false) }
+
+                        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                        DisposableEffect(lifecycleOwner) {
+                            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                    hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                                    isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
+                                }
+                            }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose {
+                                lifecycleOwner.lifecycle.removeObserver(observer)
+                            }
+                        }
+
+                        val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                        ) { granted ->
+                            val effectiveGranted = granted && com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                            hasNotificationPermission = effectiveGranted
+                            if (pendingTestNotificationAfterGrant) {
+                                pendingTestNotificationAfterGrant = false
+                                if (effectiveGranted) {
+                                    viewModel.sendRandomTestNotification { entity ->
+                                        notificationStatusMessage = if (entity != null) {
+                                            "Sent test notification: \"${entity.sceneTitle}\" (${entity.sourceName})"
+                                        } else {
+                                            "Could not fetch a random scene for test notification."
+                                        }
+                                    }
+                                } else {
+                                    notificationStatusMessage = "Permission denied. Enable notifications in System Settings to receive alerts."
+                                }
+                            } else {
+                                notificationStatusMessage = if (effectiveGranted) {
+                                    "Notifications enabled."
+                                } else {
+                                    "Permission denied. Enable notifications in System Settings."
+                                }
+                            }
+                        }
+
                         LaunchedEffect(Unit) {
                             com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
                             com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
@@ -629,7 +657,9 @@ fun SettingsScreen(
                                 onDismissConflictPrompt = { viewModel.dismissSupabaseConflictPrompt() },
                                 onCreateManualSnapshot = { viewModel.createManualSnapshotNow() },
                                 onRestoreSnapshot = { snapshotId, smartMerge -> viewModel.restoreSnapshotById(snapshotId, smartMerge) },
-                                onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) }
+                                onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) },
+                                openRestoreHistoryRequest = openRestoreHistoryRequest,
+                                onOpenRestoreHistoryHandled = { openRestoreHistoryRequest = false }
                             )
                         }
                     }
@@ -671,6 +701,14 @@ fun SettingsScreen(
                 } else {
                     null
                 },
+                onRestoreHistory = if (currentSection == SettingsSection.PROFILE && supabaseSyncState.isAuthenticated) {
+                    { openRestoreHistoryRequest = true }
+                } else {
+                    null
+                },
+                restoreHistoryEnabled = !(supabaseSyncState.isSyncing ||
+                    supabaseSyncState.isRestoring ||
+                    supabaseSyncState.isDeletingAccount),
                 colors = settingsColors,
                 modifier = Modifier.align(Alignment.TopCenter)
             )

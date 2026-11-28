@@ -41,11 +41,16 @@ import com.example.network.OnlyhavenSavedPost
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
 import com.example.ui.components.OnlyhavenMediaGridItem
 import com.example.ui.components.OnlyhavenModelRow
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
@@ -450,6 +455,7 @@ fun SavedCreatorsScreen(
 
     if (showSortMenu) {
         val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val settingsColors = rememberSettingsColors()
         val defaultSortForTab = if (selectedTab == SavedTab.MODELS) SavedSortOption.A_Z else SavedSortOption.RECENTLY_ADDED
         val savedOptions = if (selectedTab == SavedTab.MODELS) {
             listOf(
@@ -464,116 +470,60 @@ fun SavedCreatorsScreen(
                 SavedSortOption.OLDEST_ADDED
             )
         }
-        ModalBottomSheet(
+        SettingsModalBottomSheet(
+            title = "Sort Saved",
             onDismissRequest = { showSortMenu = false },
             sheetState = sortSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (sortOption != defaultSortForTab) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                viewModel.savedSortOption.value = defaultSortForTab
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("saved_creators_sort_reset_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort by",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                    AnimatedVisibility(
-                        visible = sortOption != defaultSortForTab,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    viewModel.savedSortOption.value = defaultSortForTab
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("saved_creators_sort_reset_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
+                GroupedCard(colors = settingsColors) {
+                    savedOptions.forEachIndexed { index, mode ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    savedOptions.forEach { mode ->
                         val isSelected = sortOption == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
-                                    showSortMenu = false
-                                    if (sortOption != mode) {
-                                        viewModel.savedSortOption.value = mode
-                                    }
+                        SettingsBottomSheetOptionRow(
+                            title = mode.displayName,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("saved_creators_sort_option_${mode.name.lowercase()}"),
+                            onClick = {
+                                showSortMenu = false
+                                if (sortOption != mode) {
+                                    viewModel.savedSortOption.value = mode
                                 }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("saved_creators_sort_option_${mode.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.displayName,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
-                        }
+                        )
                     }
                 }
             }

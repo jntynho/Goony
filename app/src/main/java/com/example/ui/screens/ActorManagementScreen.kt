@@ -45,10 +45,15 @@ import coil.request.ImageRequest
 import com.example.data.local.entity.ActorEntity
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.ui.components.GroupedCard
 import com.example.ui.components.SearchableTophead
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -78,7 +83,11 @@ fun ActorManagementScreen(
     val isLight = isAppLightTheme()
     val circleBorderColor = if (isLight) Color.Black else Color.White
 
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val isActorsScreenActive = currentScreen is ScreenState.Actors || currentScreen is ScreenState.ActorScenes
+
     val actors by viewModel.allActors.collectAsStateWithLifecycle()
+    val javFilteredActors by viewModel.javFilteredActorsForManagement.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     val sortOption by viewModel.actorManagementSort.collectAsStateWithLifecycle()
@@ -89,25 +98,12 @@ fun ActorManagementScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
 
-    BackHandler(enabled = isSearchExpanded) {
+    BackHandler(enabled = isActorsScreenActive && isSearchExpanded) {
         if (searchQuery.isNotEmpty()) {
             searchQuery = ""
         } else {
             isSearchExpanded = false
         }
-    }
-
-    val sortedActors = remember(actors, sortOption) {
-        when (sortOption) {
-            ManagementSortOption.NAME_AZ -> actors.sortedBy { it.name.lowercase() }
-            ManagementSortOption.NAME_ZA -> actors.sortedByDescending { it.name.lowercase() }
-            ManagementSortOption.NEWEST -> actors.sortedByDescending { it.createdAt }
-            ManagementSortOption.OLDEST -> actors.sortedBy { it.createdAt }
-        }
-    }
-
-    val javFilteredActors = remember(sortedActors, javOnly) {
-        if (javOnly) sortedActors.filter { it.isJavStash } else sortedActors
     }
 
     val scrollKey = "actor_management_list"
@@ -297,18 +293,22 @@ fun ActorManagementScreen(
                 },
                 label = "actor_management_sort_transition"
             ) { (renderedSort, renderedJavOnly) ->
-                val renderedActors = remember(actors, renderedSort, renderedJavOnly, searchQuery) {
-                    val sorted = when (renderedSort) {
-                        ManagementSortOption.NAME_AZ -> actors.sortedBy { it.name.lowercase() }
-                        ManagementSortOption.NAME_ZA -> actors.sortedByDescending { it.name.lowercase() }
-                        ManagementSortOption.NEWEST -> actors.sortedByDescending { it.createdAt }
-                        ManagementSortOption.OLDEST -> actors.sortedBy { it.createdAt }
-                    }
-                    val javFiltered = if (renderedJavOnly) sorted.filter { it.isJavStash } else sorted
-                    if (searchQuery.isBlank()) javFiltered
-                    else {
-                        val q = searchQuery.trim().lowercase()
-                        javFiltered.filter { it.name.lowercase().contains(q) }
+                val renderedActors = if (renderedSort == sortOption && renderedJavOnly == javOnly) {
+                    filteredActors
+                } else {
+                    remember(actors, renderedSort, renderedJavOnly, searchQuery) {
+                        val sorted = when (renderedSort) {
+                            ManagementSortOption.NAME_AZ -> actors.sortedBy { it.name.lowercase() }
+                            ManagementSortOption.NAME_ZA -> actors.sortedByDescending { it.name.lowercase() }
+                            ManagementSortOption.NEWEST -> actors.sortedByDescending { it.createdAt }
+                            ManagementSortOption.OLDEST -> actors.sortedBy { it.createdAt }
+                        }
+                        val javFiltered = if (renderedJavOnly) sorted.filter { it.isJavStash } else sorted
+                        if (searchQuery.isBlank()) javFiltered
+                        else {
+                            val q = searchQuery.trim().lowercase()
+                            javFiltered.filter { it.name.lowercase().contains(q) }
+                        }
                     }
                 }
                 val renderedListState = if (renderedSort == sortOption && renderedJavOnly == javOnly) {
@@ -326,7 +326,11 @@ fun ActorManagementScreen(
                         .fillMaxSize()
                         .testTag("actors_management_list")
                 ) {
-                    items(renderedActors, key = { it.id }) { actor ->
+                    items(
+                        items = renderedActors,
+                        key = { it.id },
+                        contentType = { "actor_management_row" }
+                    ) { actor ->
                         val isBetaTest = LocalBetaTestPrivacy.current
 
                         Column(
@@ -377,14 +381,17 @@ fun ActorManagementScreen(
                                         .background(palette.surface),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                                    val framing = remember(actor.id, actor.imageUrl, actor.name) {
+                                        com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                                    }
                                     if (framing.imageUrl.isNotEmpty()) {
                                         val context = LocalContext.current
                                         val imageRequest = remember(framing.imageUrl, context) {
                                             ImageRequest.Builder(context)
                                                 .data(framing.imageUrl)
                                                 .size(200, 200)
-                                                .crossfade(150)
+                                                .memoryCacheKey("${framing.imageUrl}_200")
+                                                .crossfade(120)
                                                 .build()
                                         }
 
@@ -477,153 +484,83 @@ fun ActorManagementScreen(
 
     if (showSortMenu) {
         val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        val actorSortOptions = listOf(
+            ManagementSortOption.NAME_AZ to "A - Z",
+            ManagementSortOption.NAME_ZA to "Z - A",
+            ManagementSortOption.NEWEST to "New",
+            ManagementSortOption.OLDEST to "Old"
+        )
+        SettingsModalBottomSheet(
+            title = "Sort & Filter Performers",
             onDismissRequest = { showSortMenu = false },
             sheetState = sortSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.border.copy(alpha = 0.85f))
-                )
+            colors = settingsColors,
+            trailingAction = if (sortOption != ManagementSortOption.NAME_AZ || javOnly) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.buttonContainer)
+                            .clickable {
+                                viewModel.setActorManagementSort(ManagementSortOption.NAME_AZ)
+                                viewModel.setActorManagementJavOnly(false)
+                                showSortMenu = false
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("actors_management_reset_sort_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent
+                        )
+                    }
+                }
+            } else {
+                null
             }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                    AnimatedVisibility(
-                        visible = sortOption != ManagementSortOption.NAME_AZ || javOnly,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .defaultMinSize(minWidth = 48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    viewModel.setActorManagementSort(ManagementSortOption.NAME_AZ)
-                                    viewModel.setActorManagementJavOnly(false)
-                                    showSortMenu = false
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("actors_management_reset_sort_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
+                GroupedCard(colors = settingsColors) {
+                    actorSortOptions.forEachIndexed { index, (option, label) ->
+                        if (index > 0) {
+                            SettingsDivider(colors = settingsColors)
                         }
+                        val isSelected = sortOption == option
+                        SettingsBottomSheetOptionRow(
+                            title = label,
+                            selected = isSelected,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("actors_management_sort_${option.name.lowercase()}"),
+                            onClick = {
+                                viewModel.setActorManagementSort(option)
+                                showSortMenu = false
+                            }
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val actorSortOptions = listOf(
-                    ManagementSortOption.NAME_AZ to "A - Z",
-                    ManagementSortOption.NAME_ZA to "Z - A",
-                    ManagementSortOption.NEWEST to "New",
-                    ManagementSortOption.OLDEST to "Old"
-                )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    actorSortOptions.forEach { (option, label) ->
-                        val isSelected = sortOption == option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
-                                )
-                                .clickable {
-                                    viewModel.setActorManagementSort(option)
-                                    showSortMenu = false
-                                }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("actors_management_sort_${option.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) accent else palette.textPrimary
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                    contentDescription = "Selected",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                GroupedCard(colors = settingsColors) {
+                    SettingsBottomSheetOptionRow(
+                        title = "JAV Performers Only",
+                        iconRole = AppIconRole.SUBTITLE_CAT,
+                        selected = javOnly,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("actors_management_sort_jav_actor"),
+                        onClick = {
+                            viewModel.setActorManagementJavOnly(!javOnly)
+                            showSortMenu = false
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (javOnly) accent.copy(alpha = 0.12f) else Color.Transparent
-                            )
-                            .clickable {
-                                viewModel.setActorManagementJavOnly(!javOnly)
-                                showSortMenu = false
-                            }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("actors_management_sort_jav_actor"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Jav Actor",
-                            fontSize = 15.sp,
-                            fontWeight = if (javOnly) FontWeight.Bold else FontWeight.Medium,
-                            color = if (javOnly) accent else palette.textPrimary
-                        )
-                        if (javOnly) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                contentDescription = "Selected",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }

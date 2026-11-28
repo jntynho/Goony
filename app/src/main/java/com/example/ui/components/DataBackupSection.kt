@@ -109,6 +109,8 @@ fun DataBackupSection(
     onCreateManualSnapshot: () -> Unit = {},
     onRestoreSnapshot: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteSnapshot: (String) -> Unit = {},
+    openRestoreHistoryRequest: Boolean = false,
+    onOpenRestoreHistoryHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = rememberSettingsColors()
@@ -206,8 +208,18 @@ fun DataBackupSection(
             showPassword = false
         } else {
             showSignOutConfirmDialog = false
+            showSnapshotsDialog = false
             showProfileEditorSheet = false
             showDeleteAccountDialog = false
+        }
+    }
+
+    LaunchedEffect(openRestoreHistoryRequest) {
+        if (openRestoreHistoryRequest) {
+            if (supabaseSyncState.isAuthenticated) {
+                showSnapshotsDialog = true
+            }
+            onOpenRestoreHistoryHandled()
         }
     }
 
@@ -1279,88 +1291,26 @@ fun DataBackupSection(
                 "Manual sync"
             }
 
-            // 1A. Profile Card (Background + Soft Gradient Mask + Left Avatar + Right Username)
+            // 1A. Fixed Profile Card (Background + Soft Gradient Mask + Left Avatar + Right Username)
             Column {
                 SettingsSectionHeader(text = "Account")
 
-                GroupedCard {
-                    AccountProfileBannerCard(
-                        username = displayUsername,
-                        avatarUrl = cleanAvatarUrl,
-                        avatarPosX = supabaseSyncState.avatarPosX,
-                        avatarPosY = supabaseSyncState.avatarPosY,
-                        avatarZoom = supabaseSyncState.avatarZoom,
-                        backgroundUrl = supabaseSyncState.backgroundUrl,
-                        backgroundPosX = supabaseSyncState.backgroundPosX,
-                        backgroundPosY = supabaseSyncState.backgroundPosY,
-                        backgroundZoom = supabaseSyncState.backgroundZoom,
-                        showEditButton = true,
-                        isUpdating = supabaseSyncState.isUpdatingAvatar,
-                        enabled = !isBusy,
-                        onEditClick = { showProfileEditorSheet = true },
-                        colors = colors
-                    )
-
-                    SettingsExpandableVisibility(
-                        visible = supabaseSyncState.isSyncBlockedByProtection,
-                        label = "protection_paused_banner"
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(fieldShape)
-                                    .background(colors.fieldContainer)
-                                    .padding(14.dp)
-                                    .testTag("supabase_protection_paused_banner"),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.WARNING),
-                                        contentDescription = null,
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = supabaseSyncState.protectionBannerMessage
-                                            ?: "Auto Sync paused to protect your cloud backup until verified.",
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 17.sp,
-                                        color = colors.textPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Button(
-                                    onClick = onRetryCloudVerification,
-                                    enabled = !isBusy,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primaryButtonBg,
-                                        contentColor = colors.primaryButtonText
-                                    ),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                        .testTag("supabase_retry_verification_button")
-                                ) {
-                                    Text(
-                                        text = "Verify & Restore Cloud",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                AccountProfileBannerCard(
+                    username = displayUsername,
+                    avatarUrl = cleanAvatarUrl,
+                    avatarPosX = supabaseSyncState.avatarPosX,
+                    avatarPosY = supabaseSyncState.avatarPosY,
+                    avatarZoom = supabaseSyncState.avatarZoom,
+                    backgroundUrl = supabaseSyncState.backgroundUrl,
+                    backgroundPosX = supabaseSyncState.backgroundPosX,
+                    backgroundPosY = supabaseSyncState.backgroundPosY,
+                    backgroundZoom = supabaseSyncState.backgroundZoom,
+                    showEditButton = true,
+                    isUpdating = supabaseSyncState.isUpdatingAvatar,
+                    enabled = !isBusy,
+                    onEditClick = { showProfileEditorSheet = true },
+                    colors = colors
+                )
             }
 
             // 1B. Side-by-Side Cloud Data & Last Sync Cards (each with title above its rounded card)
@@ -1432,48 +1382,6 @@ fun DataBackupSection(
             // 1C. Unified Sync & Account Actions Card
             GroupedCard {
                 SettingsRow(
-                    title = if (supabaseSyncState.isSyncing) "Syncing..." else "Upload",
-                    subtitle = "Upload local library to cloud",
-                    iconRole = AppIconRole.UPLOAD,
-                    trailing = {
-                        if (supabaseSyncState.isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.textPrimary
-                            )
-                        } else {
-                            SettingsNavigationChevron()
-                        }
-                    },
-                    onClick = if (!isBusy) onSupabaseSyncNow else null,
-                    modifier = Modifier.testTag("supabase_upload_backup_button")
-                )
-
-                SettingsDivider()
-
-                SettingsRow(
-                    title = if (supabaseSyncState.isRestoring) "Restoring..." else "Restore",
-                    subtitle = "Download latest cloud backup",
-                    iconRole = AppIconRole.DOWNLOAD,
-                    trailing = {
-                        if (supabaseSyncState.isRestoring) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.textPrimary
-                            )
-                        } else {
-                            SettingsNavigationChevron()
-                        }
-                    },
-                    onClick = if (!isBusy) onSupabaseRestoreNow else null,
-                    modifier = Modifier.testTag("supabase_restore_backup_button")
-                )
-
-                SettingsDivider()
-
-                SettingsRow(
                     title = "Auto Sync",
                     subtitle = if (supabaseSyncState.isSyncing && supabaseSyncState.autoSyncEnabled) {
                         "Syncing in the background..."
@@ -1490,19 +1398,6 @@ fun DataBackupSection(
                         )
                     },
                     onClick = { onToggleSupabaseAutoSync(!supabaseSyncState.autoSyncEnabled) }
-                )
-
-                SettingsDivider()
-
-                SettingsRow(
-                    title = "Restore History",
-                    subtitle = "${supabaseSyncState.availableSnapshots.size} saved restore points",
-                    iconRole = AppIconRole.HISTORY,
-                    trailing = { SettingsNavigationChevron() },
-                    onClick = if (!isBusy) {
-                        { showSnapshotsDialog = true }
-                    } else null,
-                    modifier = Modifier.testTag("supabase_snapshots_button")
                 )
 
                 SettingsExpandableVisibility(

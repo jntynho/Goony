@@ -98,6 +98,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.entity.DownloadEntity
+import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.rememberSettingsColors
 import com.example.data.local.entity.DownloadSourceType
 import com.example.data.local.entity.DownloadStatus
 import com.example.data.local.entity.defaultStudioLogoConfigFor
@@ -695,77 +700,33 @@ fun DownloadsScreen(
         }
     }
 
-    // Sort Options ModalBottomSheet (Title-only rows without subtitle description)
+    // Sort Options ModalBottomSheet
     if (showSortSheet) {
         val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        SettingsModalBottomSheet(
+            title = "Sort Downloads",
             onDismissRequest = { showSortSheet = false },
             sheetState = sortSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 6.dp)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.textSecondary.copy(alpha = 0.35f))
-                )
-            },
+            colors = settingsColors,
             modifier = Modifier.testTag("downloads_sort_bottom_sheet")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp)
-                    .padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "Sort Downloads",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-                DownloadSortOption.entries.forEach { option ->
-                    val isSelected = currentSort == option
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable {
-                                showSortSheet = false
-                                currentSort = option
-                            }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .testTag("downloads_sort_option_${option.name.lowercase()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = option.displayName,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) accent else palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CHECK_BOX, isActive = true),
-                                contentDescription = "Selected",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+            GroupedCard(colors = settingsColors) {
+                DownloadSortOption.entries.forEachIndexed { index, option ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
                     }
+                    val isSelected = currentSort == option
+                    SettingsBottomSheetOptionRow(
+                        title = option.displayName,
+                        selected = isSelected,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("downloads_sort_option_${option.name.lowercase()}"),
+                        onClick = {
+                            showSortSheet = false
+                            currentSort = option
+                        }
+                    )
                 }
             }
         }
@@ -775,50 +736,61 @@ fun DownloadsScreen(
     activeActionItem?.let { target ->
         val latest = allDownloads.firstOrNull { it.id == target.id } ?: target
         val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        val settingsColors = rememberSettingsColors()
+        val fullError = if (latest.status == DownloadStatus.FAILED) latest.errorMessage?.trim().orEmpty() else ""
+        val isDebridAccountIssue = latest.status == DownloadStatus.FAILED && (
+            fullError.contains("Debrid", ignoreCase = true) ||
+                fullError.contains("permission", ignoreCase = true) ||
+                fullError.contains("token", ignoreCase = true) ||
+                fullError.contains("premium", ignoreCase = true) ||
+                fullError.contains("API key", ignoreCase = true)
+            )
+        val canMoveToTop = latest.status == DownloadStatus.QUEUED && (queueIndexById[latest.id] ?: 1) > 1
+
+        SettingsModalBottomSheet(
+            title = "Download Actions",
+            subtitle = DownloadsFilterEngine.resolveDisplayTitle(latest),
             onDismissRequest = { activeActionItem = null },
             sheetState = actionSheetState,
-            containerColor = palette.dialogBg,
-            contentColor = palette.textPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 6.dp)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.textSecondary.copy(alpha = 0.35f))
-                )
-            },
+            colors = settingsColors,
             modifier = Modifier.testTag("download_item_actions_sheet")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = DownloadsFilterEngine.resolveDisplayTitle(latest),
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                )
+            if (fullError.isNotEmpty()) {
+                GroupedCard(colors = settingsColors) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Failure Reason",
+                            color = settingsColors.danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = fullError,
+                            color = settingsColors.textPrimary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            GroupedCard(colors = settingsColors) {
+                var hasPreviousRow = false
 
                 if (latest.status == DownloadStatus.COMPLETED) {
-                    DownloadActionSheetRow(
-                        label = "Play Offline",
+                    SettingsBottomSheetOptionRow(
+                        title = "Play Offline",
                         iconRole = AppIconRole.PLAY,
-                        tint = accent,
-                        testTag = "download_sheet_play_offline",
+                        selected = true,
+                        colors = settingsColors,
+                        trailing = {},
+                        modifier = Modifier.testTag("download_sheet_play_offline"),
                         onClick = {
                             activeActionItem = null
                             viewModel.playDownloadedScene(latest) {
@@ -827,88 +799,65 @@ fun DownloadsScreen(
                             }
                         }
                     )
+                    hasPreviousRow = true
                 }
 
                 if (DownloadStatus.isPendingOrActive(latest.status)) {
-                    DownloadActionSheetRow(
-                        label = "Pause Download",
+                    if (hasPreviousRow) SettingsDivider(colors = settingsColors)
+                    SettingsBottomSheetOptionRow(
+                        title = "Pause Download",
                         iconRole = AppIconRole.PAUSE,
-                        tint = palette.textPrimary,
-                        testTag = "download_sheet_pause",
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("download_sheet_pause"),
                         onClick = {
                             activeActionItem = null
                             viewModel.pauseDownload(latest.id)
                         }
                     )
+                    hasPreviousRow = true
                 }
 
                 if (latest.status == DownloadStatus.PAUSED) {
-                    DownloadActionSheetRow(
-                        label = "Resume Download",
+                    if (hasPreviousRow) SettingsDivider(colors = settingsColors)
+                    SettingsBottomSheetOptionRow(
+                        title = "Resume Download",
                         iconRole = AppIconRole.PLAY,
-                        tint = accent,
-                        testTag = "download_sheet_resume",
+                        selected = true,
+                        colors = settingsColors,
+                        trailing = {},
+                        modifier = Modifier.testTag("download_sheet_resume"),
                         onClick = {
                             activeActionItem = null
                             viewModel.resumeDownload(latest.id)
                         }
                     )
+                    hasPreviousRow = true
                 }
 
                 if (latest.status == DownloadStatus.FAILED) {
-                    val fullError = latest.errorMessage?.trim().orEmpty()
-                    if (fullError.isNotEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.11f))
-                                .border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.30f),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Failure Reason",
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = fullError,
-                                color = palette.textPrimary,
-                                fontSize = 12.5.sp,
-                                lineHeight = 17.5.sp
-                            )
-                        }
-                    }
-
-                    DownloadActionSheetRow(
-                        label = "Retry with Fresh Link",
+                    if (hasPreviousRow) SettingsDivider(colors = settingsColors)
+                    SettingsBottomSheetOptionRow(
+                        title = "Retry with Fresh Link",
                         iconRole = AppIconRole.REFRESH,
-                        tint = accent,
-                        testTag = "download_sheet_retry",
+                        selected = true,
+                        colors = settingsColors,
+                        trailing = {},
+                        modifier = Modifier.testTag("download_sheet_retry"),
                         onClick = {
                             activeActionItem = null
                             viewModel.retryDownload(latest.id)
                         }
                     )
+                    hasPreviousRow = true
 
-                    val isDebridAccountIssue = fullError.contains("Debrid", ignoreCase = true) ||
-                        fullError.contains("permission", ignoreCase = true) ||
-                        fullError.contains("token", ignoreCase = true) ||
-                        fullError.contains("premium", ignoreCase = true) ||
-                        fullError.contains("API key", ignoreCase = true)
                     if (isDebridAccountIssue) {
-                        DownloadActionSheetRow(
-                            label = "Open Debrid Settings",
+                        SettingsDivider(colors = settingsColors)
+                        SettingsBottomSheetOptionRow(
+                            title = "Open Debrid Settings",
                             iconRole = AppIconRole.SETTINGS,
-                            tint = palette.textPrimary,
-                            testTag = "download_sheet_open_settings",
+                            showChevron = true,
+                            colors = settingsColors,
+                            modifier = Modifier.testTag("download_sheet_open_settings"),
                             onClick = {
                                 activeActionItem = null
                                 viewModel.navigateTo(ScreenState.Settings)
@@ -917,41 +866,45 @@ fun DownloadsScreen(
                     }
                 }
 
-                if (latest.status == DownloadStatus.QUEUED && (queueIndexById[latest.id] ?: 1) > 1) {
-                    DownloadActionSheetRow(
-                        label = "Move to Top of Queue",
+                if (canMoveToTop) {
+                    if (hasPreviousRow) SettingsDivider(colors = settingsColors)
+                    SettingsBottomSheetOptionRow(
+                        title = "Move to Top of Queue",
                         iconRole = AppIconRole.SORT,
-                        tint = palette.textPrimary,
-                        testTag = "download_sheet_move_top",
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("download_sheet_move_top"),
                         onClick = {
                             activeActionItem = null
                             viewModel.moveDownloadToTop(latest.id)
                             Toast.makeText(context, "Moved to front of queue", Toast.LENGTH_SHORT).show()
                         }
                     )
+                    hasPreviousRow = true
                 }
 
-                DownloadActionSheetRow(
-                    label = "Open Scene Details",
+                if (hasPreviousRow) SettingsDivider(colors = settingsColors)
+                SettingsBottomSheetOptionRow(
+                    title = "Open Scene Details",
                     iconRole = AppIconRole.MOVIE,
-                    tint = palette.textPrimary,
-                    testTag = "download_sheet_open_details",
+                    showChevron = true,
+                    colors = settingsColors,
+                    modifier = Modifier.testTag("download_sheet_open_details"),
                     onClick = {
                         activeActionItem = null
                         viewModel.openDownloadedSceneDetails(latest)
                     }
                 )
+            }
 
-                HorizontalDivider(
-                    color = palette.border.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+            Spacer(modifier = Modifier.height(12.dp))
 
-                DownloadActionSheetRow(
-                    label = if (latest.status == DownloadStatus.COMPLETED) "Delete Offline File" else "Cancel & Delete",
+            GroupedCard(colors = settingsColors) {
+                SettingsBottomSheetOptionRow(
+                    title = if (latest.status == DownloadStatus.COMPLETED) "Delete Offline File" else "Cancel & Delete",
                     iconRole = AppIconRole.DELETE,
-                    tint = MaterialTheme.colorScheme.error,
-                    testTag = "download_sheet_delete",
+                    danger = true,
+                    colors = settingsColors,
+                    modifier = Modifier.testTag("download_sheet_delete"),
                     onClick = {
                         activeActionItem = null
                         pendingDeleteItem = latest
