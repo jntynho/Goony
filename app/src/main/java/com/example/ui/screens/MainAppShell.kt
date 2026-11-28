@@ -4,8 +4,10 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -459,35 +462,189 @@ fun MainAppShell(viewModel: MainViewModel) {
                             }
                         }
 
+                        val secondaryScreen: ScreenState? = if (isPrimaryBottomTab) null else currentScreen
+
+                        var observedIsPrimary by remember { mutableStateOf(isPrimaryBottomTab) }
+                        var activeLayerAMotion by remember {
+                            mutableStateOf(
+                                if (isPrimaryBottomTab) PrimaryLayerMotion.IDLE_VISIBLE
+                                else PrimaryLayerMotion.IDLE_HIDDEN
+                            )
+                        }
+                        var layerATransitionToken by remember { mutableIntStateOf(0) }
+                        var layerAAnimatedToken by remember { mutableIntStateOf(0) }
+                        val layerAProgress = remember { Animatable(1f) }
+
+                        if (isPrimaryBottomTab != observedIsPrimary) {
+                            val isBack = viewModel.navDirection.value == MainViewModel.NavigationDirection.BACK
+                            activeLayerAMotion = when {
+                                !isPrimaryBottomTab && !isBack -> PrimaryLayerMotion.EXIT_PARALLAX_LEFT
+                                !isPrimaryBottomTab && isBack -> PrimaryLayerMotion.EXIT_SLIDE_RIGHT
+                                isPrimaryBottomTab && isBack -> PrimaryLayerMotion.ENTER_PARALLAX_LEFT
+                                else -> PrimaryLayerMotion.ENTER_SLIDE_RIGHT
+                            }
+                            layerATransitionToken++
+                            observedIsPrimary = isPrimaryBottomTab
+                        }
+
+                        LaunchedEffect(layerATransitionToken) {
+                            if (layerATransitionToken > 0) {
+                                val motion = activeLayerAMotion
+                                val durationMs = if (motion == PrimaryLayerMotion.EXIT_SLIDE_RIGHT) 260 else 280
+                                layerAProgress.snapTo(0f)
+                                layerAAnimatedToken = layerATransitionToken
+                                layerAProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+                                )
+                                activeLayerAMotion = if (observedIsPrimary) {
+                                    PrimaryLayerMotion.IDLE_VISIBLE
+                                } else {
+                                    PrimaryLayerMotion.IDLE_HIDDEN
+                                }
+                            }
+                        }
+
+                        val layerAZIndex = when (activeLayerAMotion) {
+                            PrimaryLayerMotion.ENTER_SLIDE_RIGHT,
+                            PrimaryLayerMotion.EXIT_SLIDE_RIGHT -> 2f
+                            else -> 0f
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .background(palette.bg)
                                 .clipToBounds()
                                 .let { if (isHazeEnabled) it.haze(hazeState) else it }
                         ) {
                             // Layer A: Persistent 5-Tab Host (Home, Actors, Studios, Onlyhaven, Settings)
-                            // All 5 tabs are pre-composed during the startup LoadingScreen warmup and kept
-                            // alive in memory so switching between bottom navigation tabs is 0ms instant
-                            // with zero subcomposition teardown, zero LazyList re-measurement, and zero Coil reload.
+                            // Keeps all 5 tabs warm in memory while restoring full GPU-accelerated
+                            // horizontal slide + parallax + scale + fade screen transitions.
                             PersistentFiveTabHost(
                                 viewModel = viewModel,
                                 activeTab = lastActivePrimaryTab,
                                 isForegroundTabLayer = isPrimaryBottomTab,
+                                isLayerPlaced = activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN,
                                 onOpenDrawer = openDrawerLambda,
-                                backgroundColor = palette.bg
+                                backgroundColor = palette.bg,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(layerAZIndex)
+                                    .graphicsLayer {
+                                        val rawT = when (activeLayerAMotion) {
+                                            PrimaryLayerMotion.IDLE_VISIBLE,
+                                            PrimaryLayerMotion.IDLE_HIDDEN -> 1f
+                                            else -> if (layerAAnimatedToken != layerATransitionToken) 0f else layerAProgress.value
+                                        }
+                                        when (activeLayerAMotion) {
+                                            PrimaryLayerMotion.IDLE_VISIBLE -> {
+                                                translationX = 0f
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = 1f
+                                            }
+                                            PrimaryLayerMotion.IDLE_HIDDEN -> {
+                                                translationX = 0f
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = 0f
+                                            }
+                                            PrimaryLayerMotion.EXIT_PARALLAX_LEFT -> {
+                                                val slideT = SmoothScreenTransitionEasing.transform(rawT)
+                                                translationX = -(size.width * 0.28f) * slideT
+                                                val s = 1f - 0.02f * slideT
+                                                scaleX = s
+                                                scaleY = s
+                                                alpha = 1f - FastOutLinearInEasing.transform((rawT * 280f / 210f).coerceIn(0f, 1f))
+                                            }
+                                            PrimaryLayerMotion.EXIT_SLIDE_RIGHT -> {
+                                                val slideT = SmoothScreenTransitionEasing.transform(rawT)
+                                                translationX = size.width * slideT
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = 1f - FastOutLinearInEasing.transform((rawT * 260f / 200f).coerceIn(0f, 1f))
+                                            }
+                                            PrimaryLayerMotion.ENTER_PARALLAX_LEFT -> {
+                                                val slideT = SmoothScreenTransitionEasing.transform(rawT)
+                                                translationX = -(size.width * 0.28f) * (1f - slideT)
+                                                val s = 0.98f + 0.02f * slideT
+                                                scaleX = s
+                                                scaleY = s
+                                                alpha = LinearOutSlowInEasing.transform((rawT * 280f / 210f).coerceIn(0f, 1f))
+                                            }
+                                            PrimaryLayerMotion.ENTER_SLIDE_RIGHT -> {
+                                                val slideT = SmoothScreenTransitionEasing.transform(rawT)
+                                                translationX = size.width * (1f - slideT)
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = LinearOutSlowInEasing.transform((rawT * 280f / 210f).coerceIn(0f, 1f))
+                                            }
+                                        }
+                                    }
                             )
 
                             // Layer B: Secondary / Detail Screens (StashSceneDetails, HomeActor, HomeStudio, Saved, History, Notifications, etc.)
-                            // Strictly mounted only when navigating to a secondary screen so it NEVER blocks or covers the 5 persistent tabs.
-                            if (!isPrimaryBottomTab) {
-                                AnimatedContent(
-                                    targetState = currentScreen,
-                                    modifier = Modifier.fillMaxSize(),
-                                    transitionSpec = {
-                                        val latestDirection = viewModel.navDirection.value
-                                        val isBack = latestDirection == MainViewModel.NavigationDirection.BACK
+                            // Always mounted with nullable targetState so Primary <-> Secondary and Secondary <-> Secondary
+                            // transitions animate smoothly in both directions without blocking Layer A when settled on null.
+                            AnimatedContent(
+                                targetState = secondaryScreen,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(1f),
+                                transitionSpec = {
+                                    val latestDirection = viewModel.navDirection.value
+                                    val isBack = latestDirection == MainViewModel.NavigationDirection.BACK
 
-                                        if (isBack) {
+                                    val transform = when {
+                                        initialState == null && targetState == null -> {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        }
+                                        initialState == null && targetState != null -> {
+                                            if (isBack) {
+                                                (slideInHorizontally(
+                                                    animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                ) { width -> -(width * 0.28f).toInt() } +
+                                                    fadeIn(animationSpec = tween(210, easing = LinearOutSlowInEasing)) +
+                                                    scaleIn(
+                                                        initialScale = 0.98f,
+                                                        animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                    ))
+                                                    .togetherWith(ExitTransition.None)
+                                                    .apply { targetContentZIndex = 0f }
+                                            } else {
+                                                (slideInHorizontally(
+                                                    animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                ) { width -> width } +
+                                                    fadeIn(animationSpec = tween(210, easing = LinearOutSlowInEasing)))
+                                                    .togetherWith(ExitTransition.None)
+                                                    .apply { targetContentZIndex = 1f }
+                                            }
+                                        }
+                                        initialState != null && targetState == null -> {
+                                            if (isBack) {
+                                                EnterTransition.None
+                                                    .togetherWith(
+                                                        slideOutHorizontally(
+                                                            animationSpec = tween(260, easing = SmoothScreenTransitionEasing)
+                                                        ) { width -> width } +
+                                                            fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing))
+                                                    ).apply { targetContentZIndex = 0f }
+                                            } else {
+                                                EnterTransition.None
+                                                    .togetherWith(
+                                                        slideOutHorizontally(
+                                                            animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                        ) { width -> -(width * 0.28f).toInt() } +
+                                                            fadeOut(animationSpec = tween(210, easing = FastOutLinearInEasing)) +
+                                                            scaleOut(
+                                                                targetScale = 0.98f,
+                                                                animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
+                                                            )
+                                                    ).apply { targetContentZIndex = 1f }
+                                            }
+                                        }
+                                        isBack -> {
                                             (slideInHorizontally(
                                                 animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
                                             ) { width -> -(width * 0.28f).toInt() } +
@@ -504,7 +661,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 ).apply {
                                                     targetContentZIndex = 0f
                                                 }
-                                        } else {
+                                        }
+                                        else -> {
                                             (slideInHorizontally(
                                                 animationSpec = tween(280, easing = SmoothScreenTransitionEasing)
                                             ) { width -> width } +
@@ -522,9 +680,14 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                     targetContentZIndex = 1f
                                                 }
                                         }
-                                    },
-                                    label = "secondary_screen_motion_transition"
-                                ) { screen ->
+                                    }
+                                    transform.using(SizeTransform(clip = false))
+                                },
+                                label = "secondary_screen_motion_transition"
+                            ) { screen ->
+                                if (screen == null) {
+                                    Box(modifier = Modifier.fillMaxSize())
+                                } else {
                                     val stateKey = remember(screen) { resolveSaveableStateKey(screen) }
                                     saveableStateHolder.SaveableStateProvider(key = stateKey) {
                                         Box(
@@ -962,22 +1125,98 @@ fun MainAppShell(viewModel: MainViewModel) {
     }
 }
 
+private enum class PrimaryLayerMotion {
+    IDLE_VISIBLE,
+    IDLE_HIDDEN,
+    EXIT_PARALLAX_LEFT,
+    EXIT_SLIDE_RIGHT,
+    ENTER_PARALLAX_LEFT,
+    ENTER_SLIDE_RIGHT
+}
+
+private enum class TabSlotRole {
+    IDLE_ACTIVE,
+    INCOMING,
+    OUTGOING,
+    HIDDEN
+}
+
 @Composable
 private fun PersistentFiveTabHost(
     viewModel: MainViewModel,
     activeTab: ScreenState,
     isForegroundTabLayer: Boolean,
+    isLayerPlaced: Boolean,
     onOpenDrawer: () -> Unit,
-    backgroundColor: Color
+    backgroundColor: Color,
+    modifier: Modifier = Modifier
 ) {
+    var displayedTab by remember { mutableStateOf(activeTab) }
+    var outgoingTab by remember { mutableStateOf<ScreenState?>(null) }
+    var tabTransitionIsBack by remember { mutableStateOf(false) }
+    var tabTransitionToken by remember { mutableIntStateOf(0) }
+    var tabAnimatedToken by remember { mutableIntStateOf(0) }
+    val tabProgress = remember { Animatable(1f) }
+    var wasForeground by remember { mutableStateOf(isForegroundTabLayer) }
+
+    if (activeTab != displayedTab) {
+        if (isForegroundTabLayer && wasForeground) {
+            outgoingTab = displayedTab
+            displayedTab = activeTab
+            tabTransitionIsBack = viewModel.navDirection.value == MainViewModel.NavigationDirection.BACK
+            tabTransitionToken++
+        } else {
+            outgoingTab = null
+            displayedTab = activeTab
+            tabAnimatedToken = tabTransitionToken
+        }
+    } else if (!isForegroundTabLayer && outgoingTab != null) {
+        outgoingTab = null
+        tabAnimatedToken = tabTransitionToken
+    }
+    wasForeground = isForegroundTabLayer
+
+    LaunchedEffect(tabTransitionToken) {
+        if (tabTransitionToken > 0 && outgoingTab != null) {
+            tabProgress.snapTo(0f)
+            tabAnimatedToken = tabTransitionToken
+            tabProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = LinearEasing)
+            )
+            outgoingTab = null
+        }
+    }
+
+    fun resolveRole(matchesDisplayed: Boolean, matchesOutgoing: Boolean): TabSlotRole {
+        if (!isLayerPlaced) return TabSlotRole.HIDDEN
+        val isTransitioning = outgoingTab != null
+        return when {
+            !isTransitioning && matchesDisplayed -> TabSlotRole.IDLE_ACTIVE
+            isTransitioning && matchesDisplayed -> TabSlotRole.INCOMING
+            isTransitioning && matchesOutgoing -> TabSlotRole.OUTGOING
+            else -> TabSlotRole.HIDDEN
+        }
+    }
+
+    val readTabRawProgress: () -> Float = {
+        if (outgoingTab == null) 1f
+        else if (tabAnimatedToken != tabTransitionToken) 0f
+        else tabProgress.value
+    }
+
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(backgroundColor)
     ) {
         PersistentTabLayerSlot(
-            isActive = activeTab is ScreenState.Home,
-            isInteractive = isForegroundTabLayer && activeTab is ScreenState.Home,
+            role = resolveRole(
+                matchesDisplayed = displayedTab is ScreenState.Home,
+                matchesOutgoing = outgoingTab is ScreenState.Home
+            ),
+            isBack = tabTransitionIsBack,
+            readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
             HomeScreen(
@@ -988,24 +1227,36 @@ private fun PersistentFiveTabHost(
         }
 
         PersistentTabLayerSlot(
-            isActive = activeTab is ScreenState.Actors || activeTab is ScreenState.ActorScenes,
-            isInteractive = isForegroundTabLayer && (activeTab is ScreenState.Actors || activeTab is ScreenState.ActorScenes),
+            role = resolveRole(
+                matchesDisplayed = displayedTab is ScreenState.Actors || displayedTab is ScreenState.ActorScenes,
+                matchesOutgoing = outgoingTab is ScreenState.Actors || outgoingTab is ScreenState.ActorScenes
+            ),
+            isBack = tabTransitionIsBack,
+            readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
             ActorManagementScreen(viewModel = viewModel)
         }
 
         PersistentTabLayerSlot(
-            isActive = activeTab is ScreenState.Studios || activeTab is ScreenState.StudioScenes,
-            isInteractive = isForegroundTabLayer && (activeTab is ScreenState.Studios || activeTab is ScreenState.StudioScenes),
+            role = resolveRole(
+                matchesDisplayed = displayedTab is ScreenState.Studios || displayedTab is ScreenState.StudioScenes,
+                matchesOutgoing = outgoingTab is ScreenState.Studios || outgoingTab is ScreenState.StudioScenes
+            ),
+            isBack = tabTransitionIsBack,
+            readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
             StudioManagementScreen(viewModel = viewModel)
         }
 
         PersistentTabLayerSlot(
-            isActive = activeTab is ScreenState.Onlyhaven,
-            isInteractive = isForegroundTabLayer && activeTab is ScreenState.Onlyhaven,
+            role = resolveRole(
+                matchesDisplayed = displayedTab is ScreenState.Onlyhaven,
+                matchesOutgoing = outgoingTab is ScreenState.Onlyhaven
+            ),
+            isBack = tabTransitionIsBack,
+            readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
             OnlyhavenScreen(
@@ -1015,8 +1266,12 @@ private fun PersistentFiveTabHost(
         }
 
         PersistentTabLayerSlot(
-            isActive = activeTab is ScreenState.Settings,
-            isInteractive = isForegroundTabLayer && activeTab is ScreenState.Settings,
+            role = resolveRole(
+                matchesDisplayed = displayedTab is ScreenState.Settings,
+                matchesOutgoing = outgoingTab is ScreenState.Settings
+            ),
+            isBack = tabTransitionIsBack,
+            readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
             SettingsScreen(viewModel = viewModel)
@@ -1026,24 +1281,77 @@ private fun PersistentFiveTabHost(
 
 @Composable
 private fun PersistentTabLayerSlot(
-    isActive: Boolean,
-    isInteractive: Boolean,
+    role: TabSlotRole,
+    isBack: Boolean,
+    readProgress: () -> Float,
     backgroundColor: Color,
     content: @Composable () -> Unit
 ) {
-    // Measure and compose the tab at full size so its LazyColumn/LazyRow and Coil images remain
-    // warm in memory, while only placing the active tab into the draw and hit-test tree.
+    val shouldPlace = role != TabSlotRole.HIDDEN
+    val slotZIndex = when (role) {
+        TabSlotRole.IDLE_ACTIVE -> 1f
+        TabSlotRole.INCOMING -> if (isBack) 0f else 1f
+        TabSlotRole.OUTGOING -> if (isBack) 1f else 0f
+        TabSlotRole.HIDDEN -> 0f
+    }
+
+    // Measure and compose every tab at full size so its LazyColumn/LazyRow and Coil images remain
+    // warm in memory, while animating entering/exiting slots via GPU graphicsLayer.
     Box(
         modifier = Modifier
+            .zIndex(slotZIndex)
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 layout(placeable.width, placeable.height) {
-                    if (isActive) {
+                    if (shouldPlace) {
                         placeable.placeRelative(0, 0)
                     }
                 }
             }
             .fillMaxSize()
+            .graphicsLayer {
+                when (role) {
+                    TabSlotRole.IDLE_ACTIVE, TabSlotRole.HIDDEN -> {
+                        translationX = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        alpha = 1f
+                    }
+                    TabSlotRole.INCOMING -> {
+                        val rawT = readProgress()
+                        val slideT = SmoothScreenTransitionEasing.transform(rawT)
+                        if (isBack) {
+                            translationX = -(size.width * 0.28f) * (1f - slideT)
+                            val s = 0.98f + 0.02f * slideT
+                            scaleX = s
+                            scaleY = s
+                        } else {
+                            translationX = size.width * (1f - slideT)
+                            scaleX = 1f
+                            scaleY = 1f
+                        }
+                        alpha = LinearOutSlowInEasing.transform((rawT * 280f / 210f).coerceIn(0f, 1f))
+                    }
+                    TabSlotRole.OUTGOING -> {
+                        val rawT = readProgress()
+                        if (isBack) {
+                            val exitT = (rawT * 280f / 260f).coerceIn(0f, 1f)
+                            val slideT = SmoothScreenTransitionEasing.transform(exitT)
+                            translationX = size.width * slideT
+                            scaleX = 1f
+                            scaleY = 1f
+                            alpha = 1f - FastOutLinearInEasing.transform((rawT * 280f / 200f).coerceIn(0f, 1f))
+                        } else {
+                            val slideT = SmoothScreenTransitionEasing.transform(rawT)
+                            translationX = -(size.width * 0.28f) * slideT
+                            val s = 1f - 0.02f * slideT
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - FastOutLinearInEasing.transform((rawT * 280f / 210f).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }
             .background(backgroundColor)
     ) {
         content()
