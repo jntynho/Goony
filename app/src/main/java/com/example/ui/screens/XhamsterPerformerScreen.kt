@@ -297,9 +297,12 @@ fun XhamsterPerformerScreen(
         }
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(filterCacheKey) {
         val cached = viewModel.getXhamsterPerformerCache(filterCacheKey)
         if (cached == null || cached.scenes.isEmpty()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             launchFreshLoad(currentSort, currentQuality, forceReload = false)
         }
     }
@@ -492,18 +495,19 @@ fun XhamsterPerformerScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("xhamster_performer_filter_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Filter Videos",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Filter Videos",
+                        testTag = "xhamster_performer_filter_button"
+                    )
                 }
             )
         }

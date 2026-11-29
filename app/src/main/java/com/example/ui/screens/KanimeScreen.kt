@@ -64,8 +64,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.example.ui.ScreenState
+import com.example.ui.components.scrollToTopAndReset
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,10 +122,14 @@ internal fun KanimeSortOrder.iconRole(): AppIconRole = when (this) {
 @Composable
 fun KanimeScreen(
     viewModel: MainViewModel,
+    onOpenDrawer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val isKanimeActive = currentScreen is ScreenState.Kanime
 
     val catalogStates by viewModel.kanimeCatalogStates.collectAsStateWithLifecycle()
     val searchFeed by viewModel.kanimeFeed.collectAsStateWithLifecycle()
@@ -136,13 +143,21 @@ fun KanimeScreen(
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchInput by remember { mutableStateOf(currentSearchQuery) }
     var isManualRefreshing by remember { mutableStateOf(false) }
+    var hasRequestedInitialLoad by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(currentSearchQuery) {
         searchInput = currentSearchQuery
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.loadAllKanimeCatalogs(forceRefresh = false)
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
+    // Lazy-load Kanime catalogues on first actual visit to this tab so app startup stays lightweight
+    LaunchedEffect(isKanimeActive) {
+        if (isKanimeActive && !hasRequestedInitialLoad) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
+            hasRequestedInitialLoad = true
+            viewModel.loadAllKanimeCatalogs(forceRefresh = false)
+        }
     }
 
     val anyCatalogLoading = remember(catalogStates) {
@@ -154,8 +169,8 @@ fun KanimeScreen(
         }
     }
 
-    // Handle back button: close search input first if open; otherwise clear active search query
-    BackHandler(enabled = isSearchExpanded || currentSearchQuery.isNotEmpty()) {
+    // Handle back button strictly when Kanime tab is active
+    BackHandler(enabled = isKanimeActive && (isSearchExpanded || currentSearchQuery.isNotEmpty())) {
         if (isSearchExpanded) {
             isSearchExpanded = false
             searchInput = currentSearchQuery
@@ -167,6 +182,38 @@ fun KanimeScreen(
 
     val isSearchMode = currentSearchQuery.isNotBlank()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomBarClearancePadding = 108.dp + navBottomPadding
+
+    val verticalScrollKey = "kanime_catalogs_vertical"
+    val verticalListState = com.example.ui.components.rememberRestorableLazyListState(
+        scrollKey = verticalScrollKey,
+        viewModel = viewModel,
+        itemCount = KanimeSortOrder.entries.size
+    )
+
+    val searchScrollKey = "kanime_search_grid"
+    val searchGridState = com.example.ui.components.rememberRestorableLazyGridState(
+        scrollKey = searchScrollKey,
+        viewModel = viewModel,
+        itemCount = searchFeed.size,
+        isLoading = isSearchLoading,
+        resetKey = currentSearchQuery.trim().lowercase()
+    )
+
+    LaunchedEffect(Unit) {
+        viewModel.scrollToTopEvents.collect { targetTab ->
+            if (targetTab == "kanime") {
+                if (isSearchExpanded) {
+                    isSearchExpanded = false
+                    searchInput = currentSearchQuery
+                } else if (viewModel.kanimeSearchQuery.value.isNotBlank()) {
+                    searchGridState.scrollToTopAndReset(searchScrollKey, viewModel)
+                } else {
+                    verticalListState.scrollToTopAndReset(verticalScrollKey, viewModel)
+                }
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -175,8 +222,9 @@ fun KanimeScreen(
         topBar = {
             AppTophead(
                 title = if (isSearchMode) "Kanime: \"$currentSearchQuery\"" else "Kanime",
-                navIconType = NavIconType.BACK,
-                onNavClick = { viewModel.navigateBack() },
+                navIconType = NavIconType.DRAWER,
+                onNavClick = onOpenDrawer,
+                navTestTag = "kanime_drawer_button",
                 searchQuery = searchInput,
                 onSearchQueryChange = { newText ->
                     searchInput = newText
@@ -216,16 +264,19 @@ fun KanimeScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("kanime_search_action_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH, isActive = isSearchMode),
-                            contentDescription = "Search Kanime",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded || isSearchMode,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchInput = currentSearchQuery
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search Kanime",
+                        testTag = "kanime_search_action_button"
+                    )
                 }
             )
         }
@@ -253,13 +304,6 @@ fun KanimeScreen(
                     shrinkTowards = Alignment.Top
                 ) + fadeOut(tween(180))
             ) {
-                val verticalScrollKey = "kanime_catalogs_vertical"
-                val verticalListState = com.example.ui.components.rememberRestorableLazyListState(
-                    scrollKey = verticalScrollKey,
-                    viewModel = viewModel,
-                    itemCount = KanimeSortOrder.entries.size
-                )
-
                 val pullRefreshState = rememberPullToRefreshState()
                 PullToRefreshBox(
                     state = pullRefreshState,
@@ -286,7 +330,7 @@ fun KanimeScreen(
                             .testTag("kanime_catalog_list"),
                         contentPadding = PaddingValues(
                             top = 12.dp,
-                            bottom = 24.dp + navBottomPadding
+                            bottom = bottomBarClearancePadding
                         ),
                         verticalArrangement = Arrangement.spacedBy(24.dp)
                     ) {
@@ -331,15 +375,6 @@ fun KanimeScreen(
                     shrinkTowards = Alignment.Top
                 ) + fadeOut(tween(180))
             ) {
-                val searchScrollKey = "kanime_search_grid"
-                val searchGridState = com.example.ui.components.rememberRestorableLazyGridState(
-                    scrollKey = searchScrollKey,
-                    viewModel = viewModel,
-                    itemCount = searchFeed.size,
-                    isLoading = isSearchLoading,
-                    resetKey = currentSearchQuery.trim().lowercase()
-                )
-
                 val shouldLoadMoreSearch by remember(
                     searchGridState,
                     searchFeed.size,
@@ -376,7 +411,7 @@ fun KanimeScreen(
                                 start = 12.dp,
                                 end = 12.dp,
                                 top = 12.dp,
-                                bottom = 24.dp + navBottomPadding
+                                bottom = bottomBarClearancePadding
                             ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -438,7 +473,7 @@ fun KanimeScreen(
                                 start = 12.dp,
                                 end = 12.dp,
                                 top = 12.dp,
-                                bottom = 24.dp + navBottomPadding
+                                bottom = bottomBarClearancePadding
                             ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)

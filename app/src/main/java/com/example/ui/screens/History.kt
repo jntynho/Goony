@@ -291,18 +291,20 @@ fun HistoryScreen(
                         }
                     }
 
-                    // Search Button
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("history_screen_search_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search Watch History",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search Watch History",
+                        iconSize = 22.dp,
+                        testTag = "history_screen_search_button"
+                    )
                 }
             )
         }
@@ -762,12 +764,14 @@ private fun HistorySceneListRow(
 
             // Studio Logo on Landscape Card (reuses exact per-studio config)
             if (landscapeLogoState.enabled && logoConfig.enabled && rawStudioName.isNotBlank()) {
+                val cardTransitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
                 LaunchedEffect(rawStudioName, studioId, immediateLogoUrl, isParentCustomized) {
                     val isDirectPlatformCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
                         studioId.equals("pornhub", ignoreCase = true) ||
                         rawStudioName.equals("xHamster", ignoreCase = true) ||
                         studioId.equals("xhamster", ignoreCase = true)
                     if (!isDirectPlatformCard && immediateLogoUrl.isNullOrBlank()) {
+                        com.example.ui.components.awaitScreenTransitionSettled(cardTransitionSettledState)
                         val lookupName = if (isParentCustomized && parentStudioName.isNotBlank()) {
                             parentStudioName
                         } else {

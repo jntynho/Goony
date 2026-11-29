@@ -21,9 +21,9 @@ data class LiquidGlassNavItem(
         /**
          * The 5 core navigation items in the Bottom Bar:
          * 1. Home
-         * 2. Actors
-         * 3. Studios
-         * 4. Onlyhaven
+         * 2. Directory (ActorStudio)
+         * 3. Onlyhaven
+         * 4. Kanime
          * 5. Settings
          */
         val defaultNavItems = listOf(
@@ -35,18 +35,11 @@ data class LiquidGlassNavItem(
                 targetScreen = ScreenState.Home
             ),
             LiquidGlassNavItem(
-                id = "actor",
-                title = "Actors",
-                titleRes = R.string.nav_actors,
-                iconRole = AppIconRole.ACTOR,
-                targetScreen = ScreenState.Actors
-            ),
-            LiquidGlassNavItem(
-                id = "studio",
-                title = "Studios",
-                titleRes = R.string.nav_studios,
-                iconRole = AppIconRole.STUDIO,
-                targetScreen = ScreenState.Studios
+                id = "actor_studio",
+                title = "Directory",
+                titleRes = R.string.nav_directory,
+                iconRole = AppIconRole.DIRECTORY,
+                targetScreen = ScreenState.ActorStudio
             ),
             LiquidGlassNavItem(
                 id = "onlyhaven",
@@ -54,6 +47,13 @@ data class LiquidGlassNavItem(
                 titleRes = R.string.nav_onlyhaven,
                 brandIconRes = R.drawable.ic_onlyhaven,
                 targetScreen = ScreenState.Onlyhaven
+            ),
+            LiquidGlassNavItem(
+                id = "kanime",
+                title = "Kanime",
+                titleRes = R.string.nav_kanime,
+                brandIconRes = R.drawable.ic_kanime,
+                targetScreen = ScreenState.Kanime
             ),
             LiquidGlassNavItem(
                 id = "settings",

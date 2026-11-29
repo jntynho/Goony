@@ -262,6 +262,8 @@ fun CreatorDetailsScreen(
         }
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(creatorCacheKey) {
         val cached = viewModel.getCachedOnlyhavenCreatorDetails(creatorCacheKey)
         if (cached != null && cached.second.isNotEmpty()) {
@@ -272,6 +274,7 @@ fun CreatorDetailsScreen(
             mediaItems = emptyList()
             currentPage = 1
             canLoadMore = true
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             loadMedia(1, append = false, targetSort = sortMode)
         }
     }

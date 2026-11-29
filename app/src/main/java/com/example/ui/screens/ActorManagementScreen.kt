@@ -145,17 +145,20 @@ fun ActorManagementScreen(
                 onBack = { viewModel.navigateBack() },
                 showBorder = false,
                 actions = {
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("search_actors_action_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search",
+                        iconSize = 22.dp,
+                        testTag = "search_actors_action_button"
+                    )
 
                     IconButton(
                         onClick = { showSortMenu = true },
@@ -196,11 +199,69 @@ fun ActorManagementScreen(
             )
         }
     ) { padding ->
+        ActorsManagementPageContent(
+            viewModel = viewModel,
+            actors = actors,
+            javFilteredActors = javFilteredActors,
+            filteredActors = filteredActors,
+            sortOption = sortOption,
+            javOnly = javOnly,
+            searchQuery = searchQuery,
+            listState = listState,
+            topPadding = padding.calculateTopPadding(),
+            onClearSearch = {
+                searchQuery = ""
+                isSearchExpanded = false
+            },
+            onOpenAddDialog = { showAddDialog = true },
+            modifier = modifier.fillMaxSize()
+        )
+    }
+
+    if (showSortMenu) {
+        ActorsSortBottomSheet(
+            viewModel = viewModel,
+            sortOption = sortOption,
+            javOnly = javOnly,
+            onDismiss = { showSortMenu = false }
+        )
+    }
+
+    if (showAddDialog) {
+        AddActorDialog(
+            viewModel = viewModel,
+            actors = actors,
+            onDismiss = { showAddDialog = false }
+        )
+    }
+}
+
+@Composable
+internal fun ActorsManagementPageContent(
+    viewModel: MainViewModel,
+    actors: List<ActorEntity>,
+    javFilteredActors: List<ActorEntity>,
+    filteredActors: List<ActorEntity>,
+    sortOption: ManagementSortOption,
+    javOnly: Boolean,
+    searchQuery: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    topPadding: androidx.compose.ui.unit.Dp,
+    onClearSearch: () -> Unit,
+    onOpenAddDialog: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val isLight = isAppLightTheme()
+    val circleBorderColor = if (isLight) Color.Black else Color.White
+
+    Box(modifier = modifier) {
         if (actors.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding()),
+                    .padding(top = topPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -215,7 +276,7 @@ fun ActorManagementScreen(
                     )
                     Text("No actors in library", color = palette.textPrimary, fontWeight = FontWeight.Bold)
                     Button(
-                        onClick = { showAddDialog = true },
+                        onClick = onOpenAddDialog,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = accent)
                     ) {
@@ -227,7 +288,7 @@ fun ActorManagementScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding()),
+                    .padding(top = topPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -253,12 +314,7 @@ fun ActorManagementScreen(
                         fontWeight = FontWeight.Bold
                     )
                     if (searchQuery.isNotBlank()) {
-                        TextButton(
-                            onClick = {
-                                searchQuery = ""
-                                isSearchExpanded = false
-                            }
-                        ) {
+                        TextButton(onClick = onClearSearch) {
                             Text("Clear Search", color = accent, fontWeight = FontWeight.SemiBold)
                         }
                     } else if (javOnly) {
@@ -319,7 +375,7 @@ fun ActorManagementScreen(
                 LazyColumn(
                     state = renderedListState,
                     contentPadding = PaddingValues(
-                        top = padding.calculateTopPadding() + 8.dp,
+                        top = topPadding + 8.dp,
                         bottom = 116.dp
                     ),
                     modifier = Modifier
@@ -338,430 +394,448 @@ fun ActorManagementScreen(
                                 .fillMaxWidth()
                                 .animateItem()
                         ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
-                                        viewModel.openSexMexPerformer(
-                                            com.example.network.StashPerformer(
-                                                id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
-                                                    ?: actor.stashDbId.orEmpty(),
-                                                name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name),
-                                                imageUrl = actor.imageUrl,
-                                                isJavStash = false
-                                            )
-                                        )
-                                    } else {
-                                        viewModel.navigateTo(
-                                            ScreenState.HomeActor(
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
+                                            viewModel.openSexMexPerformer(
                                                 com.example.network.StashPerformer(
-                                                    id = actor.stashDbId ?: actor.id,
-                                                    name = actor.name,
+                                                    id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                                                        ?: actor.stashDbId.orEmpty(),
+                                                    name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name),
                                                     imageUrl = actor.imageUrl,
-                                                    isJavStash = actor.isJavStash
+                                                    isJavStash = false
                                                 )
                                             )
-                                        )
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.surface),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val framing = remember(actor.id, actor.imageUrl, actor.name) {
-                                        com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
-                                    }
-                                    if (framing.imageUrl.isNotEmpty()) {
-                                        val context = LocalContext.current
-                                        val imageRequest = remember(framing.imageUrl, context) {
-                                            ImageRequest.Builder(context)
-                                                .data(framing.imageUrl)
-                                                .size(200, 200)
-                                                .memoryCacheKey("${framing.imageUrl}_200")
-                                                .crossfade(120)
-                                                .build()
+                                        } else {
+                                            viewModel.navigateTo(
+                                                ScreenState.HomeActor(
+                                                    com.example.network.StashPerformer(
+                                                        id = actor.stashDbId ?: actor.id,
+                                                        name = actor.name,
+                                                        imageUrl = actor.imageUrl,
+                                                        isJavStash = actor.isJavStash
+                                                    )
+                                                )
+                                            )
                                         }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.surface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val framing = remember(actor.id, actor.imageUrl, actor.name) {
+                                            com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                                        }
+                                        if (framing.imageUrl.isNotEmpty()) {
+                                            val context = LocalContext.current
+                                            val imageRequest = remember(framing.imageUrl, context) {
+                                                ImageRequest.Builder(context)
+                                                    .data(framing.imageUrl)
+                                                    .size(200, 200)
+                                                    .memoryCacheKey("${framing.imageUrl}_200")
+                                                    .crossfade(120)
+                                                    .build()
+                                            }
 
-                                        AsyncImage(
-                                            model = imageRequest,
-                                            contentDescription = actor.name,
-                                            contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(framing.biasX, framing.biasY),
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .privacyImageBlur(isBetaTest)
-                                                .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
-                                        )
-                                        if (isBetaTest) {
+                                            AsyncImage(
+                                                model = imageRequest,
+                                                contentDescription = actor.name,
+                                                contentScale = ContentScale.Crop,
+                                                alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .privacyImageBlur(isBetaTest)
+                                                    .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                                            )
+                                            if (isBetaTest) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(PrivacyScrim)
+                                                )
+                                            }
+                                        } else {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .background(PrivacyScrim)
-                                            )
+                                                    .background(palette.cardBg.copy(alpha = 0.85f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.ACTOR),
+                                                    contentDescription = null,
+                                                    tint = palette.textSecondary.copy(alpha = 0.9f),
+                                                    modifier = Modifier.size(26.dp)
+                                                )
+                                            }
                                         }
-                                    } else {
+
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .background(palette.cardBg.copy(alpha = 0.85f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.ACTOR),
-                                                contentDescription = null,
-                                                tint = palette.textSecondary.copy(alpha = 0.9f),
-                                                modifier = Modifier.size(26.dp)
-                                            )
-                                        }
+                                                .border(1.5.dp, circleBorderColor, CircleShape)
+                                        )
                                     }
 
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .border(1.5.dp, circleBorderColor, CircleShape)
+                                    Text(
+                                        text = actor.name,
+                                        color = palette.textPrimary,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
 
-                                Text(
-                                    text = actor.name,
-                                    color = palette.textPrimary,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    viewModel.toggleSaveActor(
-                                        com.example.network.StashPerformer(
-                                            id = actor.stashDbId ?: actor.id,
-                                            name = actor.name,
-                                            imageUrl = actor.imageUrl,
-                                            isJavStash = actor.isJavStash
+                                IconButton(
+                                    onClick = {
+                                        viewModel.toggleSaveActor(
+                                            com.example.network.StashPerformer(
+                                                id = actor.stashDbId ?: actor.id,
+                                                name = actor.name,
+                                                imageUrl = actor.imageUrl,
+                                                isJavStash = actor.isJavStash
+                                            )
                                         )
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("actor_card_heart_${actor.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.HEART, isActive = true),
+                                        contentDescription = "Saved in Management",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("actor_card_heart_${actor.id}")
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.HEART, isActive = true),
-                                    contentDescription = "Saved in Management",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                }
                             }
-                        }
 
-                        HorizontalDivider(
-                            color = palette.border.copy(alpha = 0.35f),
-                            thickness = 0.5.dp,
-                            modifier = Modifier.padding(start = 86.dp, end = 16.dp)
-                        )
+                            HorizontalDivider(
+                                color = palette.border.copy(alpha = 0.35f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(start = 86.dp, end = 16.dp)
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
 
-    if (showSortMenu) {
-        val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val settingsColors = rememberSettingsColors()
-        val actorSortOptions = listOf(
-            ManagementSortOption.NAME_AZ to "A - Z",
-            ManagementSortOption.NAME_ZA to "Z - A",
-            ManagementSortOption.NEWEST to "New",
-            ManagementSortOption.OLDEST to "Old"
-        )
-        SettingsModalBottomSheet(
-            title = "Sort & Filter Performers",
-            onDismissRequest = { showSortMenu = false },
-            sheetState = sortSheetState,
-            colors = settingsColors,
-            trailingAction = if (sortOption != ManagementSortOption.NAME_AZ || javOnly) {
-                {
-                    Box(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.buttonContainer)
-                            .clickable {
-                                viewModel.setActorManagementSort(ManagementSortOption.NAME_AZ)
-                                viewModel.setActorManagementJavOnly(false)
-                                showSortMenu = false
-                            }
-                            .padding(horizontal = 14.dp)
-                            .testTag("actors_management_reset_sort_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Reset",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
-                    }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ActorsSortBottomSheet(
+    viewModel: MainViewModel,
+    sortOption: ManagementSortOption,
+    javOnly: Boolean,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val settingsColors = rememberSettingsColors()
+    val actorSortOptions = listOf(
+        ManagementSortOption.NAME_AZ to "A - Z",
+        ManagementSortOption.NAME_ZA to "Z - A",
+        ManagementSortOption.NEWEST to "New",
+        ManagementSortOption.OLDEST to "Old"
+    )
+    SettingsModalBottomSheet(
+        title = "Sort & Filter Performers",
+        onDismissRequest = onDismiss,
+        sheetState = sortSheetState,
+        colors = settingsColors,
+        trailingAction = if (sortOption != ManagementSortOption.NAME_AZ || javOnly) {
+            {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            viewModel.setActorManagementSort(ManagementSortOption.NAME_AZ)
+                            viewModel.setActorManagementJavOnly(false)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("actors_management_reset_sort_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
                 }
-            } else {
-                null
             }
+        } else {
+            null
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            GroupedCard(colors = settingsColors) {
+                actorSortOptions.forEachIndexed { index, (option, label) ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    val isSelected = sortOption == option
+                    SettingsBottomSheetOptionRow(
+                        title = label,
+                        selected = isSelected,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("actors_management_sort_${option.name.lowercase()}"),
+                        onClick = {
+                            viewModel.setActorManagementSort(option)
+                            onDismiss()
+                        }
+                    )
+                }
+            }
+
+            GroupedCard(colors = settingsColors) {
+                SettingsBottomSheetOptionRow(
+                    title = "JAV Performers Only",
+                    iconRole = AppIconRole.SUBTITLE_CAT,
+                    selected = javOnly,
+                    colors = settingsColors,
+                    modifier = Modifier.testTag("actors_management_sort_jav_actor"),
+                    onClick = {
+                        viewModel.setActorManagementJavOnly(!javOnly)
+                        onDismiss()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AddActorDialog(
+    viewModel: MainViewModel,
+    actors: List<ActorEntity>,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val isLight = isAppLightTheme()
+    val circleBorderColor = if (isLight) Color.Black else Color.White
+
+    var name by remember { mutableStateOf("") }
+    var imageUrl by remember { mutableStateOf("") }
+    var isJavActor by remember { mutableStateOf(false) }
+
+    val isDuplicate = remember(name, actors) {
+        val trimmed = name.trim()
+        trimmed.isNotEmpty() && actors.any { it.name.equals(trimmed, ignoreCase = true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.vaultTopGlow(),
+        shape = VaultDialogShape,
+        containerColor = palette.dialogBg,
+        title = {
+            Text(
+                text = "Add Actor",
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                GroupedCard(colors = settingsColors) {
-                    actorSortOptions.forEachIndexed { index, (option, label) ->
-                        if (index > 0) {
-                            SettingsDivider(colors = settingsColors)
-                        }
-                        val isSelected = sortOption == option
-                        SettingsBottomSheetOptionRow(
-                            title = label,
-                            selected = isSelected,
-                            colors = settingsColors,
-                            modifier = Modifier.testTag("actors_management_sort_${option.name.lowercase()}"),
-                            onClick = {
-                                viewModel.setActorManagementSort(option)
-                                showSortMenu = false
-                            }
-                        )
-                    }
-                }
-
-                GroupedCard(colors = settingsColors) {
-                    SettingsBottomSheetOptionRow(
-                        title = "JAV Performers Only",
-                        iconRole = AppIconRole.SUBTITLE_CAT,
-                        selected = javOnly,
-                        colors = settingsColors,
-                        modifier = Modifier.testTag("actors_management_sort_jav_actor"),
-                        onClick = {
-                            viewModel.setActorManagementJavOnly(!javOnly)
-                            showSortMenu = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showAddDialog) {
-        var name by remember { mutableStateOf("") }
-        var imageUrl by remember { mutableStateOf("") }
-        var isJavActor by remember { mutableStateOf(false) }
-
-        val isDuplicate = remember(name, actors) {
-            val trimmed = name.trim()
-            trimmed.isNotEmpty() && actors.any { it.name.equals(trimmed, ignoreCase = true) }
-        }
-
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            modifier = Modifier.vaultTopGlow(),
-            shape = VaultDialogShape,
-            containerColor = palette.dialogBg,
-            title = {
-                Text(
-                    text = "Add Actor",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Actor Name") },
-                        isError = isDuplicate,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            errorContainerColor = Color.Transparent
-                        ),
-                        supportingText = {
-                            if (isDuplicate) {
-                                Text(
-                                    text = "An actor with this name already exists",
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(32.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("actor_name_input")
-                    )
-
-                    OutlinedTextField(
-                        value = imageUrl,
-                        onValueChange = { imageUrl = it },
-                        label = { Text("Profile Image URL") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            errorContainerColor = Color.Transparent
-                        ),
-                        shape = RoundedCornerShape(32.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        val isBetaTest = LocalBetaTestPrivacy.current
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface)
-                                .border(1.5.dp, circleBorderColor, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (imageUrl.trim().isNotEmpty()) {
-                                AsyncImage(
-                                    model = imageUrl.trim(),
-                                    contentDescription = "Preview",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .privacyImageBlur(isBetaTest)
-                                )
-                                if (isBetaTest) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(PrivacyScrim)
-                                    )
-                                }
-                            } else {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.ACTOR),
-                                    contentDescription = null,
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                        }
-                        Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Actor Name") },
+                    isError = isDuplicate,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        errorContainerColor = Color.Transparent
+                    ),
+                    supportingText = {
+                        if (isDuplicate) {
                             Text(
-                                text = "Preview",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
-                                color = palette.textPrimary
+                                text = "An actor with this name already exists",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp
                             )
-                            Text(
-                                text = if (imageUrl.trim().isNotEmpty()) "Live actor photo preview" else "No image URL",
-                                fontSize = 11.5.sp,
-                                color = palette.textMuted
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.surface.copy(alpha = 0.6f))
-                            .clickable { isJavActor = !isJavActor }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .testTag("add_actor_jav_toggle"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Jav Actor",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = "Include in Jav Actor filter",
-                                fontSize = 11.5.sp,
-                                color = palette.textMuted
-                            )
-                        }
-                        Switch(
-                            checked = isJavActor,
-                            onCheckedChange = { isJavActor = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = accent,
-                                uncheckedThumbColor = palette.textMuted,
-                                uncheckedTrackColor = palette.surface,
-                                uncheckedBorderColor = palette.border
-                            )
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (name.isNotBlank() && !isDuplicate) {
-                            val newActor = ActorEntity(
-                                id = UUID.randomUUID().toString(),
-                                name = name.trim(),
-                                imageUrl = imageUrl.trim(),
-                                imagePositionX = 50f,
-                                imagePositionY = 0f,
-                                imageZoom = 1.0f,
-                                isJavStash = isJavActor
-                            )
-                            viewModel.saveActor(newActor)
-                            showAddDialog = false
                         }
                     },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    enabled = name.isNotBlank() && !isDuplicate
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("actor_name_input")
+                )
+
+                OutlinedTextField(
+                    value = imageUrl,
+                    onValueChange = { imageUrl = it },
+                    label = { Text("Profile Image URL") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        errorContainerColor = Color.Transparent
+                    ),
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
+                    val isBetaTest = LocalBetaTestPrivacy.current
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(palette.surface)
+                            .border(1.5.dp, circleBorderColor, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (imageUrl.trim().isNotEmpty()) {
+                            AsyncImage(
+                                model = imageUrl.trim(),
+                                contentDescription = "Preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .privacyImageBlur(isBetaTest)
+                            )
+                            if (isBetaTest) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(PrivacyScrim)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.ACTOR),
+                                contentDescription = null,
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Preview",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = if (imageUrl.trim().isNotEmpty()) "Live actor photo preview" else "No image URL",
+                            fontSize = 11.5.sp,
+                            color = palette.textMuted
+                        )
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showAddDialog = false },
-                    shape = CircleShape
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.surface.copy(alpha = 0.6f))
+                        .clickable { isJavActor = !isJavActor }
+                        .defaultMinSize(minHeight = 48.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("add_actor_jav_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Jav Actor",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "Include in Jav Actor filter",
+                            fontSize = 11.5.sp,
+                            color = palette.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = isJavActor,
+                        onCheckedChange = { isJavActor = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surface,
+                            uncheckedBorderColor = palette.border
+                        )
+                    )
                 }
             }
-        )
-    }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank() && !isDuplicate) {
+                        val newActor = ActorEntity(
+                            id = UUID.randomUUID().toString(),
+                            name = name.trim(),
+                            imageUrl = imageUrl.trim(),
+                            imagePositionX = 50f,
+                            imagePositionY = 0f,
+                            imageZoom = 1.0f,
+                            isJavStash = isJavActor
+                        )
+                        viewModel.saveActor(newActor)
+                        onDismiss()
+                    }
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                enabled = name.isNotBlank() && !isDuplicate
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
+                Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
+            }
+        }
+    )
 }

@@ -286,25 +286,20 @@ fun CatalogFeedScreen(
                 showBorder = false,
                 actions = {
                     if (isSexMexFeed) {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    activeOverlayCardId = null
+                        com.example.ui.components.TopheadSearchActionButton(
+                            isExpanded = isSexMexSearchExpanded,
+                            onToggle = {
+                                activeOverlayCardId = null
+                                if (isSexMexSearchExpanded) {
+                                    viewModel.clearSexMexSearch()
+                                } else {
                                     viewModel.setSexMexSearchExpanded(true)
                                 }
-                                .testTag("sexmex_catalog_search_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SEARCH),
-                                contentDescription = "Search SexMex",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                            },
+                            contentDescription = "Search SexMex",
+                            iconSize = 22.dp,
+                            testTag = "sexmex_catalog_search_button"
+                        )
                     }
                 }
             )

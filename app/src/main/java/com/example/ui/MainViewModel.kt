@@ -67,6 +67,11 @@ enum class SettingsSection {
     CATALOGUES_MANAGEMENT
 }
 
+enum class ActorStudioTab {
+    ACTORS,
+    STUDIOS
+}
+
 sealed class ScreenState {
     object Home : ScreenState()
     object Bookmarks : ScreenState()
@@ -75,6 +80,7 @@ sealed class ScreenState {
     data class ActorScenes(val actorId: String) : ScreenState()
     object Studios : ScreenState()
     data class StudioScenes(val studioId: String) : ScreenState()
+    object ActorStudio : ScreenState()
     object Onlyhaven : ScreenState()
     data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
     object OnlyhavenSavedCreators : ScreenState()
@@ -1324,23 +1330,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateTo(screen: ScreenState) {
+        val targetScreen = when (screen) {
+            is ScreenState.Actors -> {
+                _actorStudioActiveTab.value = ActorStudioTab.ACTORS
+                ScreenState.ActorStudio
+            }
+            is ScreenState.Studios -> {
+                _actorStudioActiveTab.value = ActorStudioTab.STUDIOS
+                ScreenState.ActorStudio
+            }
+            else -> screen
+        }
         val previous = _screenState.value
-        if (screen == previous) return
-        onScreenChanged(previous, screen)
+        if (targetScreen == previous) return
+        onScreenChanged(previous, targetScreen)
         synchronized(screenStack) {
             _navDirection.value = NavigationDirection.FORWARD
-            val existingIndex = screenStack.indexOf(screen)
+            val existingIndex = screenStack.indexOf(targetScreen)
             if (existingIndex >= 0) {
                 screenStack.removeAt(existingIndex)
             }
-            screenStack.add(screen)
+            screenStack.add(targetScreen)
             // Keep back-stack bounded while always preserving Home at index 0
             while (screenStack.size > MAX_SCREEN_STACK_SIZE) {
                 val pruned = screenStack.removeAt(1)
                 _evictedBackstackScreens.tryEmit(pruned)
             }
         }
-        _screenState.value = screen
+        _screenState.value = targetScreen
     }
 
     fun navigateBack(): Boolean {
@@ -2215,6 +2232,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { settingsReady, actorsReady, studiosReady, prefsReady ->
         settingsReady && actorsReady && studiosReady && prefsReady
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    // Unified ActorStudio Directory active sub-tab state
+    private val _actorStudioActiveTab = MutableStateFlow(ActorStudioTab.ACTORS)
+    val actorStudioActiveTab: StateFlow<ActorStudioTab> = _actorStudioActiveTab.asStateFlow()
+
+    fun setActorStudioActiveTab(tab: ActorStudioTab) {
+        _actorStudioActiveTab.value = tab
+    }
 
     // Management Sort States (persisted across navigation & synced with cloud backup)
     val actorManagementSort = MutableStateFlow(com.example.ui.screens.ManagementSortOption.NAME_AZ)

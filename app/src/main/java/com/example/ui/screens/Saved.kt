@@ -618,18 +618,20 @@ fun SavedScreen(
                             }
                         }
 
-                        // Search Button
-                        IconButton(
-                            onClick = { isSearchExpanded = true },
-                            modifier = Modifier.testTag("saved_screen_search_button")
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SEARCH),
-                                contentDescription = "Search Saved Scenes",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        com.example.ui.components.TopheadSearchActionButton(
+                            isExpanded = isSearchExpanded,
+                            onToggle = {
+                                if (isSearchExpanded) {
+                                    isSearchExpanded = false
+                                    searchQuery = ""
+                                } else {
+                                    isSearchExpanded = true
+                                }
+                            },
+                            contentDescription = "Search Saved Scenes",
+                            iconSize = 22.dp,
+                            testTag = "saved_screen_search_button"
+                        )
                     }
                 )
             }

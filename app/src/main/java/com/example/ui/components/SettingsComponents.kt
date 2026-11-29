@@ -810,18 +810,18 @@ fun settingsTransitionSpec(): AnimatedContentTransitionScope<SettingsSection>.()
     val isBack = targetState == SettingsSection.MAIN_MENU ||
         (targetState.sectionOrder() < initialState.sectionOrder())
     val transform = if (isBack) {
-        (slideInHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> -(width * 0.22f).toInt() } +
-            fadeIn(animationSpec = tween(durationMillis = 190, easing = LinearOutSlowInEasing)))
+        (slideInHorizontally(animationSpec = tween(durationMillis = 250, easing = AppMotion.SmoothEaseOut)) { width -> -(width * 0.22f).toInt() } +
+            fadeIn(animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing)))
             .togetherWith(
-                slideOutHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> (width * 0.26f).toInt() } +
-                    fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing))
+                slideOutHorizontally(animationSpec = tween(durationMillis = 230, easing = AppMotion.SmoothEaseOut)) { width -> (width * 0.26f).toInt() } +
+                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing))
             )
     } else {
-        (slideInHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> (width * 0.26f).toInt() } +
-            fadeIn(animationSpec = tween(durationMillis = 190, easing = LinearOutSlowInEasing)))
+        (slideInHorizontally(animationSpec = tween(durationMillis = 260, easing = AppMotion.SmoothEaseOut)) { width -> (width * 0.26f).toInt() } +
+            fadeIn(animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing)))
             .togetherWith(
-                slideOutHorizontally(animationSpec = SettingsMotion.SlideSpringIntOffset) { width -> -(width * 0.18f).toInt() } +
-                    fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing))
+                slideOutHorizontally(animationSpec = tween(durationMillis = 240, easing = AppMotion.SmoothEaseOut)) { width -> -(width * 0.18f).toInt() } +
+                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing))
             )
     }
     transform.using(SizeTransform(clip = false))

@@ -140,18 +140,20 @@ fun StudioManagementScreen(
                 onBack = { viewModel.navigateBack() },
                 showBorder = false,
                 actions = {
-                    // Search Button
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("search_studios_action_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search",
+                        iconSize = 22.dp,
+                        testTag = "search_studios_action_button"
+                    )
 
                     // Sort Menu Button (opens unified BottomSheet)
                     IconButton(
@@ -194,12 +196,68 @@ fun StudioManagementScreen(
             )
         }
     ) { padding ->
+        StudiosManagementPageContent(
+            viewModel = viewModel,
+            studios = studios,
+            filteredStudios = filteredStudios,
+            studioLogoConfigs = studioLogoConfigs,
+            sortOption = sortOption,
+            searchQuery = searchQuery,
+            listState = listState,
+            topPadding = padding.calculateTopPadding(),
+            onClearSearch = {
+                searchQuery = ""
+                isSearchExpanded = false
+            },
+            onOpenAddDialog = { showAddDialog = true },
+            modifier = modifier.fillMaxSize()
+        )
+    }
+
+    if (showSortMenu) {
+        StudiosSortBottomSheet(
+            viewModel = viewModel,
+            sortOption = sortOption,
+            onDismiss = { showSortMenu = false }
+        )
+    }
+
+    // Add Studio Dialog with Keyboard / IME Scroll Protection
+    if (showAddDialog) {
+        AddStudioDialog(
+            viewModel = viewModel,
+            studios = studios,
+            onDismiss = { showAddDialog = false }
+        )
+    }
+}
+
+@Composable
+internal fun StudiosManagementPageContent(
+    viewModel: MainViewModel,
+    studios: List<StudioEntity>,
+    filteredStudios: List<StudioEntity>,
+    studioLogoConfigs: Map<String, com.example.data.local.entity.StudioLogoConfig>,
+    sortOption: ManagementSortOption,
+    searchQuery: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    topPadding: androidx.compose.ui.unit.Dp,
+    onClearSearch: () -> Unit,
+    onOpenAddDialog: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val isLight = isAppLightTheme()
+    val circleBorderColor = if (isLight) Color.Black else Color.White
+
+    Box(modifier = modifier) {
         if (studios.isEmpty()) {
             // Empty Library State
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding()),
+                    .padding(top = topPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -214,7 +272,7 @@ fun StudioManagementScreen(
                     )
                     Text("No studios in library", color = palette.textPrimary, fontWeight = FontWeight.Bold)
                     Button(
-                        onClick = { showAddDialog = true },
+                        onClick = onOpenAddDialog,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = accent)
                     ) {
@@ -227,7 +285,7 @@ fun StudioManagementScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding()),
+                    .padding(top = topPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -245,12 +303,7 @@ fun StudioManagementScreen(
                         color = palette.textPrimary,
                         fontWeight = FontWeight.Bold
                     )
-                    TextButton(
-                        onClick = {
-                            searchQuery = ""
-                            isSearchExpanded = false
-                        }
-                    ) {
+                    TextButton(onClick = onClearSearch) {
                         Text("Clear Search", color = accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -302,7 +355,7 @@ fun StudioManagementScreen(
                 LazyColumn(
                     state = renderedListState,
                     contentPadding = PaddingValues(
-                        top = padding.calculateTopPadding() + 8.dp,
+                        top = topPadding + 8.dp,
                         bottom = 116.dp
                     ),
                     modifier = Modifier
@@ -338,351 +391,367 @@ fun StudioManagementScreen(
                                 .fillMaxWidth()
                                 .animateItem()
                         ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.navigateTo(
-                                        ScreenState.HomeStudio(
-                                            studioId = studio.stashDbId ?: studio.id,
-                                            studioName = studio.name
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.navigateTo(
+                                            ScreenState.HomeStudio(
+                                                studioId = studio.stashDbId ?: studio.id,
+                                                studioName = studio.name
+                                            )
                                         )
-                                    )
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .testTag("studio_list_row_${studio.id}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            // Circular Studio Logo
-                            if (!effectiveLogoUrl.isNullOrEmpty()) {
-                                val context = LocalContext.current
-                                val imageRequest = remember(effectiveLogoUrl, context) {
-                                    ImageRequest.Builder(context)
-                                        .data(effectiveLogoUrl)
-                                        .size(200, 200)
-                                        .memoryCacheKey("${effectiveLogoUrl}_200")
-                                        .crossfade(120)
-                                        .build()
-                                }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("studio_list_row_${studio.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                // Circular Studio Logo
+                                if (!effectiveLogoUrl.isNullOrEmpty()) {
+                                    val context = LocalContext.current
+                                    val imageRequest = remember(effectiveLogoUrl, context) {
+                                        ImageRequest.Builder(context)
+                                            .data(effectiveLogoUrl)
+                                            .size(200, 200)
+                                            .memoryCacheKey("${effectiveLogoUrl}_200")
+                                            .crossfade(120)
+                                            .build()
+                                    }
 
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(studioCustomBg)
-                                        .border(1.5.dp, circleBorderColor, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = imageRequest,
-                                        contentDescription = studio.name,
-                                        contentScale = ContentScale.Fit,
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(6.dp)
-                                            .privacyImageBlur(isBetaTest)
-                                    )
-                                    if (isBetaTest) {
-                                        Box(
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(studioCustomBg)
+                                            .border(1.5.dp, circleBorderColor, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AsyncImage(
+                                            model = imageRequest,
+                                            contentDescription = studio.name,
+                                            contentScale = ContentScale.Fit,
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .background(PrivacyScrim)
+                                                .padding(6.dp)
+                                                .privacyImageBlur(isBetaTest)
+                                        )
+                                        if (isBetaTest) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(PrivacyScrim)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.cardBg.copy(alpha = 0.85f))
+                                            .border(1.5.dp, circleBorderColor, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.STUDIO),
+                                            contentDescription = null,
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.size(28.dp)
                                         )
                                     }
                                 }
-                            } else {
-                                Box(
+
+                                // Studio Name
+                                Text(
+                                    text = studio.name,
+                                    color = palette.textPrimary,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                // Heart Action Button
+                                IconButton(
+                                    onClick = {
+                                        viewModel.toggleSaveStudio(
+                                            studioId = studio.stashDbId ?: studio.id,
+                                            studioName = studio.name,
+                                            studioLogo = studio.logoUrl ?: studio.imageUrl
+                                        )
+                                    },
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.cardBg.copy(alpha = 0.85f))
-                                        .border(1.5.dp, circleBorderColor, CircleShape),
-                                    contentAlignment = Alignment.Center
+                                        .size(48.dp)
+                                        .testTag("studio_card_heart_${studio.id}")
                                 ) {
                                     Icon(
-                                        imageVector = appIcon(AppIconRole.STUDIO),
-                                        contentDescription = null,
-                                        tint = palette.textMuted,
-                                        modifier = Modifier.size(28.dp)
+                                        imageVector = appIcon(AppIconRole.HEART, isActive = true),
+                                        contentDescription = "Saved in Management",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
 
-                            // Studio Name
-                            Text(
-                                text = studio.name,
-                                color = palette.textPrimary,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 86.dp, end = 16.dp),
+                                thickness = 0.5.dp,
+                                color = palette.border.copy(alpha = 0.35f)
                             )
-
-                            // Heart Action Button
-                            IconButton(
-                                onClick = {
-                                    viewModel.toggleSaveStudio(
-                                        studioId = studio.stashDbId ?: studio.id,
-                                        studioName = studio.name,
-                                        studioLogo = studio.logoUrl ?: studio.imageUrl
-                                    )
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("studio_card_heart_${studio.id}")
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.HEART, isActive = true),
-                                    contentDescription = "Saved in Management",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 86.dp, end = 16.dp),
-                            thickness = 0.5.dp,
-                            color = palette.border.copy(alpha = 0.35f)
-                        )
                         }
                     }
                 }
             }
         }
     }
+}
 
-    if (showSortMenu) {
-        val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val settingsColors = rememberSettingsColors()
-        val studioSortOptions = listOf(
-            ManagementSortOption.NAME_AZ to "A - Z",
-            ManagementSortOption.NAME_ZA to "Z - A",
-            ManagementSortOption.NEWEST to "New",
-            ManagementSortOption.OLDEST to "Old"
-        )
-        SettingsModalBottomSheet(
-            title = "Sort Studios",
-            onDismissRequest = { showSortMenu = false },
-            sheetState = sortSheetState,
-            colors = settingsColors,
-            trailingAction = if (sortOption != ManagementSortOption.NAME_AZ) {
-                {
-                    Box(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.buttonContainer)
-                            .clickable {
-                                viewModel.setStudioManagementSort(ManagementSortOption.NAME_AZ)
-                                showSortMenu = false
-                            }
-                            .padding(horizontal = 14.dp)
-                            .testTag("studios_management_reset_sort_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Reset",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
-                    }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StudiosSortBottomSheet(
+    viewModel: MainViewModel,
+    sortOption: ManagementSortOption,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val settingsColors = rememberSettingsColors()
+    val studioSortOptions = listOf(
+        ManagementSortOption.NAME_AZ to "A - Z",
+        ManagementSortOption.NAME_ZA to "Z - A",
+        ManagementSortOption.NEWEST to "New",
+        ManagementSortOption.OLDEST to "Old"
+    )
+    SettingsModalBottomSheet(
+        title = "Sort Studios",
+        onDismissRequest = onDismiss,
+        sheetState = sortSheetState,
+        colors = settingsColors,
+        trailingAction = if (sortOption != ManagementSortOption.NAME_AZ) {
+            {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            viewModel.setStudioManagementSort(ManagementSortOption.NAME_AZ)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("studios_management_reset_sort_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
                 }
-            } else {
-                null
             }
+        } else {
+            null
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
         ) {
+            GroupedCard(colors = settingsColors) {
+                studioSortOptions.forEachIndexed { index, (option, label) ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    val isSelected = sortOption == option
+                    SettingsBottomSheetOptionRow(
+                        title = label,
+                        selected = isSelected,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("studios_management_sort_${option.name.lowercase()}"),
+                        onClick = {
+                            viewModel.setStudioManagementSort(option)
+                            onDismiss()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AddStudioDialog(
+    viewModel: MainViewModel,
+    studios: List<StudioEntity>,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val isLight = isAppLightTheme()
+    val circleBorderColor = if (isLight) Color.Black else Color.White
+
+    var name by remember { mutableStateOf("") }
+    var logoUrl by remember { mutableStateOf("") }
+
+    val isDuplicate = remember(name, studios) {
+        val trimmed = name.trim()
+        trimmed.isNotEmpty() && studios.any { it.name.equals(trimmed, ignoreCase = true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.vaultTopGlow(),
+        shape = VaultDialogShape,
+        containerColor = palette.dialogBg,
+        title = {
+            Text(
+                text = "Add Studio",
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                GroupedCard(colors = settingsColors) {
-                    studioSortOptions.forEachIndexed { index, (option, label) ->
-                        if (index > 0) {
-                            SettingsDivider(colors = settingsColors)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Studio Name") },
+                    isError = isDuplicate,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        errorContainerColor = Color.Transparent
+                    ),
+                    supportingText = {
+                        if (isDuplicate) {
+                            Text(
+                                text = "A studio with this name already exists",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp
+                            )
                         }
-                        val isSelected = sortOption == option
-                        SettingsBottomSheetOptionRow(
-                            title = label,
-                            selected = isSelected,
-                            colors = settingsColors,
-                            modifier = Modifier.testTag("studios_management_sort_${option.name.lowercase()}"),
-                            onClick = {
-                                viewModel.setStudioManagementSort(option)
-                                showSortMenu = false
+                    },
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_name_input")
+                )
+
+                OutlinedTextField(
+                    value = logoUrl,
+                    onValueChange = { logoUrl = it },
+                    label = { Text("Logo Image URL") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        errorContainerColor = Color.Transparent
+                    ),
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_logo_url_input")
+                )
+
+                // Live Circular Preview Section
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    val isBetaTest = LocalBetaTestPrivacy.current
+                    val previewBgColor = rememberResolvedStudioCircleBackground(
+                        logoUrl = logoUrl.trim().ifEmpty { null }
+                    ).color
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(if (logoUrl.trim().isNotEmpty()) previewBgColor else palette.cardBg.copy(alpha = 0.85f))
+                            .border(1.5.dp, circleBorderColor, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (logoUrl.trim().isNotEmpty()) {
+                            AsyncImage(
+                                model = logoUrl.trim(),
+                                contentDescription = "Preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp)
+                                    .privacyImageBlur(isBetaTest)
+                            )
+                            if (isBetaTest) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(PrivacyScrim)
+                                )
                             }
+                        } else {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.STUDIO),
+                                contentDescription = null,
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Preview",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = if (logoUrl.trim().isNotEmpty()) "Live studio logo preview" else "No logo URL",
+                            fontSize = 11.5.sp,
+                            color = palette.textMuted
                         )
                     }
                 }
             }
-        }
-    }
-
-    // Add Studio Dialog with Keyboard / IME Scroll Protection
-    if (showAddDialog) {
-        var name by remember { mutableStateOf("") }
-        var logoUrl by remember { mutableStateOf("") }
-
-        val isDuplicate = remember(name, studios) {
-            val trimmed = name.trim()
-            trimmed.isNotEmpty() && studios.any { it.name.equals(trimmed, ignoreCase = true) }
-        }
-
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            modifier = Modifier.vaultTopGlow(),
-            shape = VaultDialogShape,
-            containerColor = palette.dialogBg,
-            title = {
-                Text(
-                    text = "Add Studio",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Studio Name") },
-                        isError = isDuplicate,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            errorContainerColor = Color.Transparent
-                        ),
-                        supportingText = {
-                            if (isDuplicate) {
-                                Text(
-                                    text = "A studio with this name already exists",
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(32.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("studio_name_input")
-                    )
-
-                    OutlinedTextField(
-                        value = logoUrl,
-                        onValueChange = { logoUrl = it },
-                        label = { Text("Logo Image URL") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            errorContainerColor = Color.Transparent
-                        ),
-                        shape = RoundedCornerShape(32.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("studio_logo_url_input")
-                    )
-
-                    // Live Circular Preview Section
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        val isBetaTest = LocalBetaTestPrivacy.current
-                        val previewBgColor = rememberResolvedStudioCircleBackground(
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank() && !isDuplicate) {
+                        val newStudio = StudioEntity(
+                            id = UUID.randomUUID().toString(),
+                            name = name.trim(),
                             logoUrl = logoUrl.trim().ifEmpty { null }
-                        ).color
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(if (logoUrl.trim().isNotEmpty()) previewBgColor else palette.cardBg.copy(alpha = 0.85f))
-                                .border(1.5.dp, circleBorderColor, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (logoUrl.trim().isNotEmpty()) {
-                                AsyncImage(
-                                    model = logoUrl.trim(),
-                                    contentDescription = "Preview",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(6.dp)
-                                        .privacyImageBlur(isBetaTest)
-                                )
-                                if (isBetaTest) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(PrivacyScrim)
-                                    )
-                                }
-                            } else {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.STUDIO),
-                                    contentDescription = null,
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                        }
-                        Column {
-                            Text(
-                                text = "Preview",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = if (logoUrl.trim().isNotEmpty()) "Live studio logo preview" else "No logo URL",
-                                fontSize = 11.5.sp,
-                                color = palette.textMuted
-                            )
-                        }
+                        )
+                        viewModel.saveStudio(newStudio)
+                        onDismiss()
                     }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (name.isNotBlank() && !isDuplicate) {
-                            val newStudio = StudioEntity(
-                                id = UUID.randomUUID().toString(),
-                                name = name.trim(),
-                                logoUrl = logoUrl.trim().ifEmpty { null }
-                            )
-                            viewModel.saveStudio(newStudio)
-                            showAddDialog = false
-                        }
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    enabled = name.isNotBlank() && !isDuplicate
-                ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showAddDialog = false },
-                    shape = CircleShape
-                ) {
-                    Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
-                }
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                enabled = name.isNotBlank() && !isDuplicate
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
             }
-        )
-    }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
+                Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
+            }
+        }
+    )
 }

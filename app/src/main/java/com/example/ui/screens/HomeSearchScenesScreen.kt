@@ -175,16 +175,19 @@ fun HomeSearchScenesScreen(
                 onSearchSubmit = { focusManager.clearFocus() },
                 showBorder = false,
                 actions = {
-                    IconButton(
-                        onClick = { isFilterExpanded = true },
-                        modifier = Modifier.testTag("home_search_scenes_filter_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Filter Scenes",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isFilterExpanded,
+                        onToggle = {
+                            if (isFilterExpanded) {
+                                isFilterExpanded = false
+                                localFilterQuery = ""
+                            } else {
+                                isFilterExpanded = true
+                            }
+                        },
+                        contentDescription = "Filter Scenes",
+                        testTag = "home_search_scenes_filter_button"
+                    )
                 }
             )
         }

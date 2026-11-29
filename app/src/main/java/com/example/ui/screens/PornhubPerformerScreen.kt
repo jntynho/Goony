@@ -277,9 +277,12 @@ fun PornhubPerformerScreen(
         }
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(sortCacheKey) {
         val cached = viewModel.getPornhubPerformerCache(sortCacheKey)
         if (cached == null || cached.scenes.isEmpty()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             launchFreshLoad(currentSort, forceReload = false)
         }
     }
@@ -455,18 +458,19 @@ fun PornhubPerformerScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pornhub_performer_filter_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Filter Scenes",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Filter Scenes",
+                        testTag = "pornhub_performer_filter_button"
+                    )
                 }
             )
         }

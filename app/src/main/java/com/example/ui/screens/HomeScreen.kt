@@ -547,17 +547,20 @@ fun HomeScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("search_action_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(21.5.dp)
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                viewModel.searchQuery.value = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search",
+                        iconSize = 21.5.dp,
+                        testTag = "search_action_button"
+                    )
                 }
             )
         }

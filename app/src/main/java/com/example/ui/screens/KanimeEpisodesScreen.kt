@@ -216,9 +216,12 @@ fun KanimeEpisodesScreen(
     var isAutoScrollingToTarget by remember(item.id, item.episodeUrl) { mutableStateOf(false) }
     var settledActiveEpisodeUrl by remember(item.id) { mutableStateOf<String?>(null) }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     // Initial Load: Fetch overall anime details and initial episode atomically before clearing loading flag
     LaunchedEffect(item.id) {
         isAnimeLoading = true
+        com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
         try {
             val result = kstreamScraper.getAnimeDetails(item)
             if (result.defaultEpisodeDetails != null) {
@@ -1463,6 +1466,8 @@ private fun KanimeEpisodeSection(
                             } else {
                                 val pagerState = rememberPagerState(pageCount = { shots.size })
 
+                                val galleryTransitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
                                 // Lightweight single-item Gallery auto-scroll (2s interval) ONLY when this
                                 // exact episode is the settled focused result and user is not interacting.
                                 LaunchedEffect(
@@ -1482,11 +1487,12 @@ private fun KanimeEpisodeSection(
                                         return@LaunchedEffect
                                     }
                                     while (true) {
+                                        com.example.ui.components.awaitScreenTransitionSettled(galleryTransitionSettledState)
                                         if (pagerState.isScrollInProgress) {
                                             snapshotFlow { pagerState.isScrollInProgress }.first { !it }
                                         }
                                         delay(2000L)
-                                        if (!pagerState.isScrollInProgress && !isOverlayActive) {
+                                        if (galleryTransitionSettledState.value && !pagerState.isScrollInProgress && !isOverlayActive) {
                                             val nextPage = (pagerState.currentPage + 1) % shots.size
                                             pagerState.animateScrollToPage(
                                                 page = nextPage,

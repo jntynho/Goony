@@ -555,6 +555,8 @@ fun ActorScreen(
         }
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(
         actorCacheKey,
         currentSort,
@@ -576,6 +578,7 @@ fun ActorScreen(
             latestCache.hideUpcoming == effectiveHideUpcoming &&
             latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             activeOverlayCardId = null
             triggerReload()
         }
@@ -714,6 +717,7 @@ fun ActorScreen(
     }
     LaunchedEffect(actorCacheKey, cleanDisplayName, isJavStash, isPornhubMode, immediateAvatarUrl) {
         if (!isPornhubMode && immediateAvatarUrl.isNullOrBlank() && cleanDisplayName.isNotBlank()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             isResolvingAvatar = true
             try {
                 val apiKey = if (isJavStash) {
@@ -834,17 +838,19 @@ fun ActorScreen(
                         }
                     }
 
-                    // Search Button (for searching Studio within Actor scenes)
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("actor_screen_search_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search Studio",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                studioSearchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search Studio",
+                        testTag = "actor_screen_search_button"
+                    )
                 }
             )
         }

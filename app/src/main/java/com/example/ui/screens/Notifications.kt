@@ -159,7 +159,10 @@ fun NotificationsScreen(
         }
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(Unit) {
+        com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
         SceneNotificationHelper.ensureChannelCreated(context)
         hasSystemNotificationPermission = SceneNotificationHelper.hasNotificationPermission(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

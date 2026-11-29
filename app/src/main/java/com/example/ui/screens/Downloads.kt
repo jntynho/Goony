@@ -594,18 +594,20 @@ fun DownloadsScreen(
                         )
                     }
 
-                    // 4. Search Button (Strictly neutral palette.textPrimary)
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("downloads_search_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH, isActive = false),
-                            contentDescription = "Search Downloads",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search Downloads",
+                        iconSize = 22.dp,
+                        testTag = "downloads_search_button"
+                    )
                 }
             )
         }
@@ -1157,11 +1159,14 @@ private fun DownloadSceneRowCard(
         mutableIntStateOf(initial)
     }
 
+    val cardTransitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(item.id, item.status, item.localFilePath, resolvedDurationSeconds) {
         if (resolvedDurationSeconds <= 0 &&
             item.status == DownloadStatus.COMPLETED &&
             item.localFilePath.isNotBlank()
         ) {
+            com.example.ui.components.awaitScreenTransitionSettled(cardTransitionSettledState)
             val probed = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = File(item.localFilePath)
@@ -1385,6 +1390,7 @@ private fun DownloadSceneRowCard(
                         rawStudioName.equals("xHamster", ignoreCase = true) ||
                         studioId.equals("xhamster", ignoreCase = true)
                     if (!isDirectPlatformCard && immediateLogoUrl.isNullOrBlank()) {
+                        com.example.ui.components.awaitScreenTransitionSettled(cardTransitionSettledState)
                         val lookupName = if (isParentCustomized && parentStudioName.isNotBlank()) {
                             parentStudioName
                         } else {

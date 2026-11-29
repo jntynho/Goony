@@ -136,16 +136,19 @@ fun BookmarksScreen(
                 onBack = { viewModel.navigateBack() },
                 showBorder = true,
                 actions = {
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("search_action_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                viewModel.searchQuery.value = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search",
+                        testTag = "search_action_button"
+                    )
 
                     Box {
                         IconButton(

@@ -152,7 +152,7 @@ fun UiEngineWarmupSandbox(
         // =========================================================================
         currentStage = 1
         onProgressUpdate("Warming up navigation & glass shaders...")
-        val tabSequence = listOf("home", "actor", "studio", "live", "settings", "home")
+        val tabSequence = listOf("home", "actor_studio", "onlyhaven", "kanime", "settings", "home")
         for (tab in tabSequence) {
             simulatedTabId = tab
             animatedProgressTarget = if (animatedProgressTarget < 0.5f) 0.95f else 0.25f

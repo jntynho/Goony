@@ -417,6 +417,8 @@ fun StudioScreen(
         }
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(
         screenKey,
         currentSort,
@@ -438,6 +440,7 @@ fun StudioScreen(
             latestCache.hideUpcoming == effectiveHideUpcoming &&
             latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             activeOverlayCardId = null
             coroutineScope.launch {
                 loadPage(startPage = 1, append = false)
@@ -580,6 +583,7 @@ fun StudioScreen(
 
     LaunchedEffect(screenKey, displayStudioTitle, effectiveIsJavStash, immediateLogoUrl) {
         if (immediateLogoUrl.isNullOrBlank() && displayStudioTitle.isNotBlank()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             isResolvingLogo = true
             try {
                 val apiKey = if (effectiveIsJavStash) {
@@ -728,17 +732,19 @@ fun StudioScreen(
                         }
                     }
 
-                    // Search Button (for searching Performers within Studio scenes)
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier.testTag("studio_screen_search_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Search Performer",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                performerSearchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Search Performer",
+                        testTag = "studio_screen_search_button"
+                    )
                 }
             )
         }

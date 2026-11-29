@@ -72,7 +72,12 @@ fun KanimeCatalogScreen(
     val catalogStates by viewModel.kanimeCatalogStates.collectAsStateWithLifecycle()
     val state = catalogStates[order] ?: MainViewModel.KanimeCatalogFeedState(isLoading = true)
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(order) {
+        if (state.items.isEmpty()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
+        }
         viewModel.loadKanimeCatalog(order = order, forceRefresh = false)
     }
 

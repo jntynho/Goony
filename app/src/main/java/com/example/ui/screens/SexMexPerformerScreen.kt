@@ -138,8 +138,11 @@ fun SexMexPerformerScreen(
     var resolvedFallbackAvatar by remember(baseKey) { mutableStateOf<String?>(null) }
     var isResolvingAvatar by remember(baseKey) { mutableStateOf(false) }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(baseKey, cleanDisplayName, immediateAvatarUrl) {
         if (immediateAvatarUrl.isNullOrBlank() && cleanDisplayName.isNotBlank()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             isResolvingAvatar = true
             try {
                 val apiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
@@ -221,6 +224,7 @@ fun SexMexPerformerScreen(
 
     LaunchedEffect(sexMexCacheKey) {
         if (initialSexMexCache == null || initialSexMexCache.scenes.isEmpty()) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
             loadInitialSexMex()
         }
     }
@@ -375,18 +379,19 @@ fun SexMexPerformerScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { isSearchExpanded = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("sexmex_performer_filter_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = "Filter Scenes",
-                            tint = palette.textPrimary
-                        )
-                    }
+                    com.example.ui.components.TopheadSearchActionButton(
+                        isExpanded = isSearchExpanded,
+                        onToggle = {
+                            if (isSearchExpanded) {
+                                isSearchExpanded = false
+                                searchQuery = ""
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        contentDescription = "Filter Scenes",
+                        testTag = "sexmex_performer_filter_button"
+                    )
                 }
             )
         }

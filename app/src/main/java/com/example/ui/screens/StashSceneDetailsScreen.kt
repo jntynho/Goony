@@ -198,13 +198,15 @@ fun StashSceneDetailsScreen(
         )
     }
 
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(scene.id) {
+        com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
         viewModel.markSceneNotificationsAsRead(scene.id)
         if (isCatalogueNativeAvatarScene) {
             photosetResult = null
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(220L)
         val isJavStash = currentScene.isJavStash
         val key = if (isJavStash) {
             currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
@@ -999,6 +1001,7 @@ fun StashSceneDetailsScreen(
                                     immediateLogoUrl.isNullOrBlank() &&
                                     rawStudioName.isNotBlank()
                                 ) {
+                                    com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
                                     val lookupName = if (isParentCustomized && !currentScene.parentStudioName.isNullOrBlank()) {
                                         currentScene.parentStudioName!!
                                     } else {
@@ -1695,6 +1698,7 @@ fun StashSceneDetailsScreen(
                             LaunchedEffect(perf.id, perf.name, resolvedStashAvatar, savedCustomAvatar, isCatalogueNativeAvatarScene) {
                                 if (isCatalogueNativeAvatarScene) {
                                     if (resolvedStashAvatar.isEmpty()) {
+                                        com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
                                         val fetchedNative = viewModel.resolveCatalogueNativePerformerAvatar(currentScene, perf)
                                         if (!fetchedNative.isNullOrBlank()) {
                                             resolvedStashAvatar = fetchedNative
@@ -1703,6 +1707,7 @@ fun StashSceneDetailsScreen(
                                     return@LaunchedEffect
                                 }
                                 if (savedCustomAvatar == null && resolvedStashAvatar.isEmpty() && cleanedName.isNotBlank()) {
+                                    com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
                                     val isPerfJav = currentScene.isJavStash || perf.isJavStash
                                     val key = if (isPerfJav) {
                                         currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
@@ -2133,6 +2138,8 @@ private fun SceneStudioHierarchySection(
         )
     }
 
+    val studioSectionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
     LaunchedEffect(scene.id, primaryStudioName, scene.studioId, isPornhubScene) {
         if (isPornhubScene) {
             if (primaryLogoUrl.isNullOrBlank()) {
@@ -2140,6 +2147,7 @@ private fun SceneStudioHierarchySection(
             }
             return@LaunchedEffect
         }
+        com.example.ui.components.awaitScreenTransitionSettled(studioSectionSettledState)
         // Resolve primary studio logo and parent studio info if not already present
         if (primaryLogoUrl.isNullOrBlank() && primaryStudioName.isNotBlank() && !primaryStudioName.equals("SexMex", ignoreCase = true)) {
             primaryLogoUrl = com.example.network.StashDbApiService.resolveStudioLogoFromStashDb(

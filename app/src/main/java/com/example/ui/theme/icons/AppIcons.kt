@@ -29,6 +29,7 @@ val LocalAppIconStyle = compositionLocalOf { AppIconStyle.OUTLINE }
 
 enum class AppIconRole {
     HOME,
+    DIRECTORY,
     ACTOR,
     STUDIO,
     SETTINGS,
@@ -161,6 +162,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.HomeTwo
                 AppIconStyle.BROKEN -> Iconsax.Broken.HomeTwo
                 AppIconStyle.SOLID -> Iconsax.Bold.HomeTwo
+            }
+            AppIconRole.DIRECTORY -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.ElementFour
+                AppIconStyle.BROKEN -> Iconsax.Broken.ElementFour
+                AppIconStyle.SOLID -> Iconsax.Bold.ElementFour
             }
             AppIconRole.ACTOR -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.User
