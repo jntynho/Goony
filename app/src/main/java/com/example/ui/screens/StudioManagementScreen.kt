@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -46,10 +47,13 @@ import com.example.data.local.entity.parseStudioLogoConfigs
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.PasteTrailingIcon
+import com.example.ui.components.SceneInputField
 import com.example.ui.components.SearchableTophead
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberResolvedStudioCircleBackground
@@ -415,9 +419,18 @@ internal fun StudiosManagementPageContent(
                                             .data(effectiveLogoUrl)
                                             .size(200, 200)
                                             .memoryCacheKey("${effectiveLogoUrl}_200")
-                                            .crossfade(120)
+                                            .crossfade(false)
                                             .build()
                                     }
+                                    var isLogoLoaded by remember(effectiveLogoUrl) { mutableStateOf(false) }
+                                    var isLogoError by remember(effectiveLogoUrl) { mutableStateOf(false) }
+                                    var wasLogoCacheHit by remember(effectiveLogoUrl) { mutableStateOf(false) }
+                                    val logoReveal = com.example.ui.components.rememberSceneCoverRevealState(
+                                        isImageLoaded = isLogoLoaded,
+                                        isImageError = isLogoError,
+                                        wasMemoryCacheHit = wasLogoCacheHit,
+                                        label = "studio_row_logo_reveal"
+                                    )
 
                                     Box(
                                         modifier = Modifier
@@ -427,13 +440,41 @@ internal fun StudiosManagementPageContent(
                                             .border(1.5.dp, circleBorderColor, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        if (logoReveal.alpha < 0.99f && !isLogoError) {
+                                            val shimmerBrush = ShimmerBrush(targetValue = 700f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer { alpha = (1f - logoReveal.alpha).coerceIn(0f, 1f) }
+                                                    .background(palette.cardBg)
+                                                    .background(shimmerBrush)
+                                            )
+                                        }
+
                                         AsyncImage(
                                             model = imageRequest,
                                             contentDescription = studio.name,
                                             contentScale = ContentScale.Fit,
+                                            onSuccess = { state ->
+                                                if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                                    wasLogoCacheHit = true
+                                                }
+                                                isLogoLoaded = true
+                                                isLogoError = false
+                                            },
+                                            onError = {
+                                                isLogoLoaded = true
+                                                isLogoError = true
+                                            },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(6.dp)
+                                                .graphicsLayer {
+                                                    alpha = logoReveal.alpha
+                                                    scaleX = logoReveal.scale
+                                                    scaleY = logoReveal.scale
+                                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                                                }
                                                 .privacyImageBlur(isBetaTest)
                                         )
                                         if (isBetaTest) {
@@ -583,14 +624,14 @@ internal fun StudiosSortBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AddStudioDialog(
     viewModel: MainViewModel,
     studios: List<StudioEntity>,
     onDismiss: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
+    val settingsColors = com.example.ui.components.rememberSettingsColors()
     val isLight = isAppLightTheme()
     val circleBorderColor = if (isLight) Color.Black else Color.White
 
@@ -602,132 +643,127 @@ internal fun AddStudioDialog(
         trimmed.isNotEmpty() && studios.any { it.name.equals(trimmed, ignoreCase = true) }
     }
 
-    AlertDialog(
+    SettingsModalBottomSheet(
+        title = "Add Studio",
+        subtitle = "Save a new studio profile to your directory",
         onDismissRequest = onDismiss,
-        modifier = Modifier.vaultTopGlow(),
-        shape = VaultDialogShape,
-        containerColor = palette.dialogBg,
-        title = {
-            Text(
-                text = "Add Studio",
-                color = palette.textPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        colors = settingsColors
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            GroupedCard(
+                colors = settingsColors,
+                contentPadding = PaddingValues(16.dp)
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Studio Name") },
-                    isError = isDuplicate,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        errorContainerColor = Color.Transparent
-                    ),
-                    supportingText = {
-                        if (isDuplicate) {
-                            Text(
-                                text = "A studio with this name already exists",
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 12.sp
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("studio_name_input")
-                )
-
-                OutlinedTextField(
-                    value = logoUrl,
-                    onValueChange = { logoUrl = it },
-                    label = { Text("Logo Image URL") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        errorContainerColor = Color.Transparent
-                    ),
-                    shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("studio_logo_url_input")
-                )
-
-                // Live Circular Preview Section
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    val isBetaTest = LocalBetaTestPrivacy.current
-                    val previewBgColor = rememberResolvedStudioCircleBackground(
-                        logoUrl = logoUrl.trim().ifEmpty { null }
-                    ).color
-                    Box(
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SceneInputField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "Studio Name",
+                        readOnly = false,
+                        trailingIcon = { PasteTrailingIcon(onPaste = { name = it }) },
+                        backgroundColor = settingsColors.fieldContainer,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(if (logoUrl.trim().isNotEmpty()) previewBgColor else palette.cardBg.copy(alpha = 0.85f))
-                            .border(1.5.dp, circleBorderColor, CircleShape),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .testTag("studio_name_input")
+                    )
+
+                    com.example.ui.components.SettingsExpandableVisibility(
+                        visible = isDuplicate,
+                        label = "add_studio_duplicate_error"
                     ) {
-                        if (logoUrl.trim().isNotEmpty()) {
-                            AsyncImage(
-                                model = logoUrl.trim(),
-                                contentDescription = "Preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp)
-                                    .privacyImageBlur(isBetaTest)
-                            )
-                            if (isBetaTest) {
-                                Box(
+                        Text(
+                            text = "A studio with this name already exists",
+                            color = settingsColors.danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+
+                    SceneInputField(
+                        value = logoUrl,
+                        onValueChange = { logoUrl = it },
+                        placeholder = "Logo Image URL",
+                        readOnly = false,
+                        trailingIcon = { PasteTrailingIcon(onPaste = { logoUrl = it }) },
+                        backgroundColor = settingsColors.fieldContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_logo_url_input")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        val isBetaTest = LocalBetaTestPrivacy.current
+                        val previewBgColor = rememberResolvedStudioCircleBackground(
+                            logoUrl = logoUrl.trim().ifEmpty { null }
+                        ).color
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(if (logoUrl.trim().isNotEmpty()) previewBgColor else settingsColors.buttonContainer)
+                                .border(1.5.dp, circleBorderColor, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (logoUrl.trim().isNotEmpty()) {
+                                AsyncImage(
+                                    model = logoUrl.trim(),
+                                    contentDescription = "Preview",
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(PrivacyScrim)
+                                        .padding(6.dp)
+                                        .privacyImageBlur(isBetaTest)
+                                )
+                                if (isBetaTest) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(PrivacyScrim)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.STUDIO),
+                                    contentDescription = null,
+                                    tint = settingsColors.textSecondary,
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.STUDIO),
-                                contentDescription = null,
-                                tint = palette.textMuted,
-                                modifier = Modifier.size(30.dp)
+                        }
+                        Column {
+                            Text(
+                                text = "Preview",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = settingsColors.textPrimary
+                            )
+                            Text(
+                                text = if (logoUrl.trim().isNotEmpty()) "Live studio logo preview" else "No logo URL",
+                                fontSize = 12.sp,
+                                color = settingsColors.textSecondary
                             )
                         }
-                    }
-                    Column {
-                        Text(
-                            text = "Preview",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = if (logoUrl.trim().isNotEmpty()) "Live studio logo preview" else "No logo URL",
-                            fontSize = 11.5.sp,
-                            color = palette.textMuted
-                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
+
+            com.example.ui.components.SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = onDismiss,
+                primaryLabel = "Save",
+                onPrimaryClick = {
                     if (name.isNotBlank() && !isDuplicate) {
                         val newStudio = StudioEntity(
                             id = UUID.randomUUID().toString(),
@@ -738,20 +774,10 @@ internal fun AddStudioDialog(
                         onDismiss()
                     }
                 },
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                enabled = name.isNotBlank() && !isDuplicate
-            ) {
-                Text("Save", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = CircleShape
-            ) {
-                Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
-            }
+                primaryEnabled = name.isNotBlank() && !isDuplicate,
+                useAccentPrimary = true,
+                colors = settingsColors
+            )
         }
-    )
+    }
 }

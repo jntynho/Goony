@@ -6,27 +6,20 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,7 +46,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -164,8 +156,9 @@ fun TopheadSearchActionButton(
  *
  * Unifies header behavior across the entire app:
  * - Standard, Drawer, Close, or Custom navigation icons with haptic feedback.
- * - Rock-solid title, subtitle, or custom branded title composable (never jumps when searching).
- * - Unified smooth slide-down search tray directly below the TopAppBar with post-animation keyboard focus.
+ * - Single-row in-place inline search mode directly inside the TopAppBar (zero vertical content shift)
+ *   with leading Back button to close, expanded search field, conditional Clear button, and smooth
+ *   horizontal fade-slide transition.
  * - Center-aligned mode (e.g. for Settings).
  * - Palette-aware flat matte container, content, and optional bottom divider line.
  * - Flexible trailing action buttons slot.
@@ -207,10 +200,8 @@ fun AppTophead(
     val primaryColor = titleColor ?: palette.textPrimary
 
     val isSearchActive = isSearchExpanded && searchQuery != null && onSearchQueryChange != null
-    var isSearchFieldFocused by remember { mutableStateOf(false) }
 
-    // Open keyboard & request focus STRICTLY AFTER the slide-down animation completes so IME
-    // window resize never competes with the slide-down frames; dismiss immediately on collapse.
+    // Open keyboard & request focus after the horizontal cross-slide finishes; dismiss immediately on collapse.
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
             delay(AppMotion.HeaderSearchFocusDelayMs)
@@ -219,7 +210,6 @@ fun AppTophead(
                 keyboardController?.show()
             }
         } else {
-            isSearchFieldFocused = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -338,123 +328,104 @@ fun AppTophead(
         }
     }
 
-    val searchBorderColor by animateColorAsState(
-        targetValue = if (isSearchFieldFocused) accent.copy(alpha = 0.55f) else palette.border,
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
-        label = "tophead_search_tray_border"
-    )
-    val searchLeadingIconTint by animateColorAsState(
-        targetValue = if (isSearchFieldFocused) accent else palette.textSecondary,
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
-        label = "tophead_search_tray_icon_tint"
-    )
-
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .topheadBackground(showBorder)
+            .clipToBounds()
     ) {
-        if (centerTitle) {
-            CenterAlignedTopAppBar(
-                title = titleContentComposable,
-                navigationIcon = navIconComposable,
-                actions = actionsComposable,
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = palette.textPrimary,
-                    navigationIconContentColor = palette.textPrimary,
-                    actionIconContentColor = palette.textPrimary
-                )
-            )
-        } else {
-            TopAppBar(
-                title = titleContentComposable,
-                navigationIcon = navIconComposable,
-                actions = actionsComposable,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = palette.textPrimary,
-                    navigationIconContentColor = palette.textPrimary,
-                    actionIconContentColor = palette.textPrimary
-                )
-            )
-        }
-
-        // Unified Smooth Slide-Down Search Tray directly beneath the TopAppBar
-        AnimatedVisibility(
-            visible = isSearchActive,
-            enter = expandVertically(
-                animationSpec = tween(
-                    durationMillis = AppMotion.HeaderSearchEnterMs,
-                    easing = AppMotion.SmoothEaseOut
-                ),
-                expandFrom = Alignment.Top
-            ) + slideInVertically(
-                animationSpec = tween(
-                    durationMillis = AppMotion.HeaderSearchEnterMs,
-                    easing = AppMotion.SmoothEaseOut
-                ),
-                initialOffsetY = { fullHeight -> -(fullHeight * AppMotion.HeaderSearchSlideOffsetFraction).toInt() }
-            ) + fadeIn(
-                animationSpec = tween(
-                    durationMillis = AppMotion.HeaderSearchFadeInMs,
-                    easing = AppMotion.SmoothEaseOut
-                )
-            ),
-            exit = shrinkVertically(
-                animationSpec = tween(
-                    durationMillis = AppMotion.HeaderSearchExitMs,
-                    easing = AppMotion.FadeOutEasing
-                ),
-                shrinkTowards = Alignment.Top
-            ) + slideOutVertically(
-                animationSpec = tween(
-                    durationMillis = AppMotion.HeaderSearchExitMs,
-                    easing = AppMotion.FadeOutEasing
-                ),
-                targetOffsetY = { fullHeight -> -(fullHeight * AppMotion.HeaderSearchSlideOffsetFraction).toInt() }
-            ) + fadeOut(
-                animationSpec = tween(
-                    durationMillis = AppMotion.HeaderSearchFadeOutMs,
-                    easing = AppMotion.FadeOutEasing
-                )
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clipToBounds(),
-            label = "tophead_slide_down_search_tray"
-        ) {
-            if (searchQuery != null && onSearchQueryChange != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
-                ) {
-                    val trayShape = RoundedCornerShape(14.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(trayShape)
-                            .background(palette.cardBg)
-                            .border(width = 1.dp, color = searchBorderColor, shape = trayShape)
-                            .padding(start = 14.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = null,
-                            tint = searchLeadingIconTint,
-                            modifier = Modifier.size(18.dp)
+        AnimatedContent(
+            targetState = isSearchActive,
+            transitionSpec = {
+                if (targetState) {
+                    (fadeIn(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchFadeInMs,
+                            easing = AppMotion.SmoothEaseOut
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                    ) + slideInHorizontally(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchEnterMs,
+                            easing = AppMotion.SmoothEaseOut
+                        ),
+                        initialOffsetX = { fullWidth ->
+                            (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
+                        }
+                    )) togetherWith (fadeOut(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchFadeOutMs,
+                            easing = AppMotion.FadeOutEasing
+                        )
+                    ) + slideOutHorizontally(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchExitMs,
+                            easing = AppMotion.FadeOutEasing
+                        ),
+                        targetOffsetX = { fullWidth ->
+                            -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
+                        }
+                    ))
+                } else {
+                    (fadeIn(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchFadeInMs,
+                            easing = AppMotion.SmoothEaseOut
+                        )
+                    ) + slideInHorizontally(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchEnterMs,
+                            easing = AppMotion.SmoothEaseOut
+                        ),
+                        initialOffsetX = { fullWidth ->
+                            -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
+                        }
+                    )) togetherWith (fadeOut(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchFadeOutMs,
+                            easing = AppMotion.FadeOutEasing
+                        )
+                    ) + slideOutHorizontally(
+                        animationSpec = tween(
+                            durationMillis = AppMotion.HeaderSearchExitMs,
+                            easing = AppMotion.FadeOutEasing
+                        ),
+                        targetOffsetX = { fullWidth ->
+                            (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
+                        }
+                    ))
+                } using SizeTransform(clip = true)
+            },
+            label = "tophead_inline_search_transition"
+        ) { searching ->
+            if (searching && searchQuery != null && onSearchQueryChange != null) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                onSearchQueryChange("")
+                                onSearchExpandedChange?.invoke(false)
+                            },
+                            modifier = Modifier.testTag("close_search_button")
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.BACK),
+                                contentDescription = "Close Search",
+                                tint = primaryColor,
+                                modifier = Modifier.size(navIconSize)
+                            )
+                        }
+                    },
+                    title = {
                         BasicTextField(
                             value = searchQuery,
                             onValueChange = onSearchQueryChange,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = palette.textPrimary,
-                                fontSize = 15.sp
+                                fontSize = 17.sp
                             ),
                             cursorBrush = SolidColor(accent),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -464,9 +435,8 @@ fun AppTophead(
                                 onSearchSubmit?.invoke()
                             }),
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .focusRequester(focusRequester)
-                                .onFocusChanged { isSearchFieldFocused = it.isFocused }
                                 .testTag(searchTestTag),
                             decorationBox = { innerTextField ->
                                 Box(
@@ -477,7 +447,7 @@ fun AppTophead(
                                         Text(
                                             text = searchPlaceholder,
                                             style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = 15.sp,
+                                                fontSize = 17.sp,
                                                 color = palette.textSecondary
                                             ),
                                             maxLines = 1,
@@ -488,52 +458,71 @@ fun AppTophead(
                                 }
                             }
                         )
-                        AnimatedContent(
-                            targetState = searchQuery.isNotEmpty(),
-                            contentAlignment = Alignment.Center,
-                            transitionSpec = {
-                                fadeIn(tween(150, easing = AppMotion.SmoothEaseOut)) togetherWith
-                                    fadeOut(tween(110, easing = AppMotion.FadeOutEasing)) using SizeTransform(clip = false)
-                            },
-                            label = "tophead_search_tray_action_anim"
-                        ) { hasQuery ->
-                            if (hasQuery) {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSearchQueryChange("")
-                                    },
-                                    modifier = Modifier.testTag("clear_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                        contentDescription = "Clear Search",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            } else if (onSearchExpandedChange != null) {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        focusManager.clearFocus(force = true)
-                                        keyboardController?.hide()
-                                        onSearchExpandedChange(false)
-                                        onSearchQueryChange("")
-                                    },
-                                    modifier = Modifier.testTag("close_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                        contentDescription = "Close Search",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                    },
+                    actions = {
+                        AnimatedVisibility(
+                            visible = searchQuery.isNotEmpty(),
+                            enter = fadeIn(
+                                animationSpec = tween(150, easing = AppMotion.SmoothEaseOut)
+                            ) + scaleIn(
+                                initialScale = 0.82f,
+                                animationSpec = tween(150, easing = AppMotion.SmoothEaseOut)
+                            ),
+                            exit = fadeOut(
+                                animationSpec = tween(110, easing = AppMotion.FadeOutEasing)
+                            ) + scaleOut(
+                                targetScale = 0.82f,
+                                animationSpec = tween(110, easing = AppMotion.FadeOutEasing)
+                            ),
+                            label = "tophead_inline_clear_btn_anim"
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSearchQueryChange("")
+                                },
+                                modifier = Modifier.testTag("clear_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                    contentDescription = "Clear Search",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                    }
-                }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = palette.textPrimary,
+                        navigationIconContentColor = palette.textPrimary,
+                        actionIconContentColor = palette.textPrimary
+                    )
+                )
+            } else if (centerTitle) {
+                CenterAlignedTopAppBar(
+                    title = titleContentComposable,
+                    navigationIcon = navIconComposable,
+                    actions = actionsComposable,
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = palette.textPrimary,
+                        navigationIconContentColor = palette.textPrimary,
+                        actionIconContentColor = palette.textPrimary
+                    )
+                )
+            } else {
+                TopAppBar(
+                    title = titleContentComposable,
+                    navigationIcon = navIconComposable,
+                    actions = actionsComposable,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = palette.textPrimary,
+                        navigationIconContentColor = palette.textPrimary,
+                        actionIconContentColor = palette.textPrimary
+                    )
+                )
             }
         }
     }

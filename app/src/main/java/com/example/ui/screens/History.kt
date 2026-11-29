@@ -169,49 +169,22 @@ fun HistoryScreen(
     }
 
     if (showClearConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmDialog = false },
-            containerColor = palette.dialogBg,
-            titleContentColor = palette.textPrimary,
-            textContentColor = palette.textMuted,
-            title = {
-                Text(
-                    text = "Clear Watch History?",
-                    fontWeight = FontWeight.Bold
-                )
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = "Clear Watch History?",
+            subtitle = "Saved Vault scenes stay untouched",
+            message = "This will remove all watched scenes from your History list. Saved scenes in your Vault will not be affected.",
+            confirmLabel = "Clear All",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            cancelTestTag = "cancel_clear_history_button",
+            confirmTestTag = "confirm_clear_history_button",
+            onConfirm = {
+                viewModel.clearWatchHistory()
+                showClearConfirmDialog = false
+                Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show()
             },
-            text = {
-                Text(
-                    text = "This will remove all watched scenes from your History list. Saved scenes in your Vault will not be affected."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.clearWatchHistory()
-                        showClearConfirmDialog = false
-                        Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.testTag("confirm_clear_history_button")
-                ) {
-                    Text(
-                        text = "Clear All",
-                        color = Color(0xFFEF4444),
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showClearConfirmDialog = false },
-                    modifier = Modifier.testTag("cancel_clear_history_button")
-                ) {
-                    Text(
-                        text = "Cancel",
-                        color = palette.textMuted
-                    )
-                }
-            }
+            onDismissRequest = { showClearConfirmDialog = false }
         )
     }
 

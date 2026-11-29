@@ -1,19 +1,24 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +34,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,6 +53,7 @@ import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActorDetailsDialog(
     actor: ActorEntity,
@@ -187,273 +194,251 @@ fun ActorDetailsDialog(
 
     val isBetaTest = LocalBetaTestPrivacy.current
     val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val isLight = isAppLightTheme()
     val circleBorderColor = if (isLight) Color.Black else Color.White
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    SettingsModalBottomSheet(
+        title = if (isAdjustMode) "Adjust Photo" else "Actor Details",
         onDismissRequest = {
             if (isAdjustMode && !adjustOnlyMode) isAdjustMode = false else onDismiss()
         },
-        modifier = Modifier.vaultTopGlow(),
-        containerColor = palette.dialogBg,
-        shape = VaultDialogShape,
-        title = {
-            if (!isAdjustMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Actor Details",
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleLarge
+        sheetState = sheetState,
+        colors = settingsColors,
+        showHeader = false
+    ) {
+        AnimatedContent(
+            targetState = isAdjustMode,
+            transitionSpec = {
+                (fadeIn(
+                    animationSpec = tween(
+                        durationMillis = 220,
+                        delayMillis = 40,
+                        easing = FastOutSlowInEasing
                     )
-                    IconButton(
-                        onClick = { isAdjustMode = true },
-                        modifier = Modifier.testTag("adjust_actor_photo_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.BRUSH_ADJUST),
-                            contentDescription = "Adjust Photo Position & Zoom",
-                            tint = accent
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                ) togetherWith fadeOut(
+                    animationSpec = tween(
+                        durationMillis = 140,
+                        easing = FastOutSlowInEasing
+                    )
+                )).using(
+                    SizeTransform(
+                        clip = false,
+                        sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                    )
+                )
+            },
+            label = "actor_details_sheet_mode"
+        ) { adjustMode ->
+            if (!adjustMode) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface)
-                                .testTag("adjust_photo_back_button")
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {
-                                        if (adjustOnlyMode) onDismiss() else isAdjustMode = false
-                                    }
-                                )
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.BACK),
-                                contentDescription = "Back",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Adjust Photo",
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                    }
-                    val isModified = posX != 50f || posY != 0f || zoom != 1.0f || (selectedImageUrl != actor.imageUrl)
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            resetRotationTarget -= 360f
-                            posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
-                            posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
-                            zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
-                            selectedImageUrl = editedImageUrl.ifBlank { actor.imageUrl }
-                        },
-                        modifier = Modifier.testTag("adjust_photo_reset_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.RESET),
-                            contentDescription = "Reset",
-                            tint = if (isModified) accent else palette.textPrimary.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .size(22.dp)
-                                .graphicsLayer {
-                                    rotationZ = resetRotation
+                    SettingsBottomSheetHeader(
+                        title = "Actor Details",
+                        subtitle = actor.name,
+                        trailingAction = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.copy(alpha = 0.14f))
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = { isAdjustMode = true }
+                                        )
+                                        .testTag("adjust_actor_photo_button")
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.BRUSH_ADJUST),
+                                        contentDescription = "Adjust Photo Position & Zoom",
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                        )
-                    }
-                }
-            }
-        },
-        text = {
-            if (!isAdjustMode) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Editable Name Field
-                    SceneInputField(
-                        value = editedName,
-                        onValueChange = { editedName = it },
-                        placeholder = "Name",
-                        readOnly = false,
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { editedName = it })
-                        },
-                        backgroundColor = palette.cardBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("actor_name_static_input")
-                    )
-                    if (isDuplicateName) {
-                        Text(
-                            text = "An actor with this name already exists",
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    // Editable Image URL Field
-                    SceneInputField(
-                        value = editedImageUrl,
-                        onValueChange = { newValue ->
-                            val prevValue = editedImageUrl
-                            editedImageUrl = newValue
-                            selectedImageUrl = newValue
-                            // Detect clipboard paste via keyboard/context-menu (multi-character jump to a URL)
-                            val trimmed = newValue.trim()
-                            if (trimmed.isNotEmpty() && kotlin.math.abs(newValue.length - prevValue.length) > 5) {
-                                pendingPastedImageUrl = trimmed
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable(role = Role.Button, onClick = onDismiss)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                        contentDescription = "Close",
+                                        tint = settingsColors.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         },
-                        placeholder = "Image URL",
-                        readOnly = false,
-                        trailingIcon = {
-                            PasteTrailingIcon(onPaste = { pastedUrl ->
-                                val trimmed = pastedUrl.trim()
-                                editedImageUrl = trimmed
-                                selectedImageUrl = trimmed
-                                pendingPastedImageUrl = trimmed
-                            })
-                        },
-                        backgroundColor = palette.cardBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("actor_image_static_input")
+                        showCloseButton = false,
+                        colors = settingsColors
                     )
 
-                    // Jav Actor toggle
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.cardBg)
-                            .clickable { isJavActor = !isJavActor }
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .testTag("actor_details_jav_toggle"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    GroupedCard(
+                        colors = settingsColors,
+                        contentPadding = PaddingValues(16.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Jav Actor",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = "Include in Jav Actor filter",
-                                fontSize = 11.5.sp,
-                                color = palette.textMuted
-                            )
-                        }
-                        Switch(
-                            checked = isJavActor,
-                            onCheckedChange = { isJavActor = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = accent,
-                                uncheckedThumbColor = palette.textMuted,
-                                uncheckedTrackColor = palette.surface,
-                                uncheckedBorderColor = palette.border
-                            )
-                        )
-                    }
-
-                    // Delete Actor and Linked Scenes Section
-                    if (showDeleteOption) {
-                        if (!confirmDeleteActor) {
-                            Button(
-                                onClick = { confirmDeleteActor = true },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.12f),
-                                    contentColor = MaterialTheme.colorScheme.error
-                                ),
-                                shape = CircleShape,
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SceneInputField(
+                                value = editedName,
+                                onValueChange = { editedName = it },
+                                placeholder = "Name",
+                                readOnly = false,
+                                trailingIcon = {
+                                    PasteTrailingIcon(onPaste = { editedName = it })
+                                },
+                                backgroundColor = settingsColors.fieldContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("delete_actor_cascade_button")
+                                    .testTag("actor_name_static_input")
+                            )
+
+                            SettingsExpandableVisibility(
+                                visible = isDuplicateName,
+                                label = "actor_duplicate_name_error"
                             ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.DELETE),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Delete Actor Scene",
-                                    fontWeight = FontWeight.SemiBold
+                                    text = "An actor with this name already exists",
+                                    color = settingsColors.danger,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                             }
-                        } else {
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.12f)
-                                ),
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.fillMaxWidth()
+
+                            SceneInputField(
+                                value = editedImageUrl,
+                                onValueChange = { newValue ->
+                                    val prevValue = editedImageUrl
+                                    editedImageUrl = newValue
+                                    selectedImageUrl = newValue
+                                    val trimmed = newValue.trim()
+                                    if (trimmed.isNotEmpty() && kotlin.math.abs(newValue.length - prevValue.length) > 5) {
+                                        pendingPastedImageUrl = trimmed
+                                    }
+                                },
+                                placeholder = "Image URL",
+                                readOnly = false,
+                                trailingIcon = {
+                                    PasteTrailingIcon(onPaste = { pastedUrl ->
+                                        val trimmed = pastedUrl.trim()
+                                        editedImageUrl = trimmed
+                                        selectedImageUrl = trimmed
+                                        pendingPastedImageUrl = trimmed
+                                    })
+                                },
+                                backgroundColor = settingsColors.fieldContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("actor_image_static_input")
+                            )
+                        }
+                    }
+
+                    GroupedCard(colors = settingsColors) {
+                        SettingsRow(
+                            title = "Jav Actor",
+                            subtitle = "Include in Jav Actor filter",
+                            iconRole = AppIconRole.ACTOR,
+                            trailing = {
+                                Switch(
+                                    checked = isJavActor,
+                                    onCheckedChange = { isJavActor = it },
+                                    colors = museSwitchColors()
+                                )
+                            },
+                            onClick = { isJavActor = !isJavActor },
+                            modifier = Modifier.testTag("actor_details_jav_toggle")
+                        )
+                    }
+
+                    if (showDeleteOption) {
+                        GroupedCard(colors = settingsColors) {
+                            SettingsBottomSheetOptionRow(
+                                title = "Delete Actor Scene",
+                                subtitle = if (confirmDeleteActor) {
+                                    "Tap Confirm Delete below to remove '${actor.name}' and linked scenes"
+                                } else {
+                                    "Remove actor and scenes referencing solely this actor"
+                                },
+                                iconRole = AppIconRole.DELETE,
+                                danger = true,
+                                onClick = { confirmDeleteActor = !confirmDeleteActor },
+                                colors = settingsColors,
+                                modifier = Modifier.testTag("delete_actor_cascade_button")
+                            )
+
+                            SettingsExpandableVisibility(
+                                visible = confirmDeleteActor,
+                                label = "actor_delete_confirm_expand"
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    SettingsDivider(colors = settingsColors)
                                     Text(
-                                        text = "Delete '${actor.name}' and all scenes referencing solely this actor? (Scenes with multiple actors will be preserved).",
+                                        text = "Delete '${actor.name}' and all scenes referencing solely this actor? Scenes with multiple actors will be preserved.",
                                         fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.error,
+                                        lineHeight = 18.sp,
+                                        color = settingsColors.danger,
                                         fontWeight = FontWeight.Medium
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TextButton(
-                                            onClick = { confirmDeleteActor = false },
-                                            shape = CircleShape
-                                        ) {
-                                            Text("Cancel", color = palette.textSecondary)
-                                        }
-                                        Spacer(Modifier.width(6.dp))
-                                        Button(
-                                            onClick = {
-                                                confirmDeleteActor = false
-                                                onDeleteCascade(actor.id)
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.error
-                                            ),
-                                            shape = CircleShape
-                                        ) {
-                                            Text("Confirm Delete", color = Color.White)
-                                        }
-                                    }
+                                    SettingsBottomSheetActionRow(
+                                        secondaryLabel = "Cancel",
+                                        onSecondaryClick = { confirmDeleteActor = false },
+                                        primaryLabel = "Confirm Delete",
+                                        onPrimaryClick = {
+                                            confirmDeleteActor = false
+                                            onDeleteCascade(actor.id)
+                                        },
+                                        isPrimaryDanger = true,
+                                        colors = settingsColors
+                                    )
                                 }
                             }
                         }
                     }
+
+                    SettingsBottomSheetActionRow(
+                        secondaryLabel = "Close",
+                        onSecondaryClick = onDismiss,
+                        primaryLabel = "Save",
+                        onPrimaryClick = {
+                            val updatedActor = actor.copy(
+                                name = editedName.trim().ifBlank { actor.name },
+                                imageUrl = editedImageUrl.trim().ifBlank { actor.imageUrl },
+                                imagePositionX = posX,
+                                imagePositionY = posY,
+                                imageZoom = zoom,
+                                isJavStash = isJavActor
+                            )
+                            onSave(updatedActor)
+                            onDismiss()
+                        },
+                        primaryEnabled = editedName.isNotBlank() && !isDuplicateName,
+                        useAccentPrimary = true,
+                        primaryTestTag = "actor_details_save_button",
+                        colors = settingsColors
+                    )
                 }
             } else {
-                // Inline Adjust Photo View
+                val isModified = posX != 50f || posY != 0f || zoom != 1.0f || (selectedImageUrl != actor.imageUrl)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -461,13 +446,77 @@ fun ActorDetailsDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    SettingsBottomSheetHeader(
+                        title = "Adjust Photo",
+                        subtitle = editedName.trim().ifBlank { actor.name },
+                        leadingAction = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(settingsColors.buttonContainer)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = {
+                                            if (adjustOnlyMode) onDismiss() else isAdjustMode = false
+                                        }
+                                    )
+                                    .testTag("adjust_photo_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.BACK),
+                                    contentDescription = "Back",
+                                    tint = settingsColors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        trailingAction = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isModified) accent.copy(alpha = 0.14f) else settingsColors.buttonContainer
+                                    )
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            resetRotationTarget -= 360f
+                                            posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
+                                            posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
+                                            zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
+                                            selectedImageUrl = editedImageUrl.ifBlank { actor.imageUrl }
+                                        }
+                                    )
+                                    .testTag("adjust_photo_reset_button")
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.RESET),
+                                    contentDescription = "Reset",
+                                    tint = if (isModified) accent else settingsColors.textSecondary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer {
+                                            rotationZ = resetRotation
+                                        }
+                                )
+                            }
+                        },
+                        showCloseButton = false,
+                        colors = settingsColors
+                    )
+
                     // Big Circular Preview
                     Box(
                         modifier = Modifier
-                            .size(160.dp)
+                            .size(164.dp)
                             .shadow(3.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(palette.surface),
+                            .background(settingsColors.cardContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         val currentPreviewUrl = selectedImageUrl.ifBlank { actor.imageUrl }
@@ -497,13 +546,12 @@ fun ActorDetailsDialog(
                                 Icon(
                                     imageVector = appIcon(AppIconRole.ACTOR),
                                     contentDescription = null,
-                                    tint = palette.textMuted,
+                                    tint = settingsColors.textSecondary,
                                     modifier = Modifier.size(64.dp)
                                 )
                             }
                         }
 
-                        // Top border overlay
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -511,237 +559,207 @@ fun ActorDetailsDialog(
                         )
                     }
 
-                    // 3 Compact Sliders: X, Y, Z (Zoom)
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    // 3 Compact Sliders inside GroupedCard
+                    GroupedCard(
+                        colors = settingsColors,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        // Slider X
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "X",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                modifier = Modifier.width(16.dp)
-                            )
-                            SleekSlimSlider(
-                                value = posX,
-                                onValueChange = { posX = it },
-                                valueRange = 0f..100f,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${posX.toInt()}%",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.width(38.dp)
-                            )
-                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "X",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    modifier = Modifier.width(16.dp)
+                                )
+                                SleekSlimSlider(
+                                    value = posX,
+                                    onValueChange = { posX = it },
+                                    valueRange = 0f..100f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${posX.toInt()}%",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(38.dp)
+                                )
+                            }
 
-                        // Slider Y
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Y",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                modifier = Modifier.width(16.dp)
-                            )
-                            SleekSlimSlider(
-                                value = posY,
-                                onValueChange = { posY = it },
-                                valueRange = 0f..100f,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${posY.toInt()}%",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.width(38.dp)
-                            )
-                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Y",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    modifier = Modifier.width(16.dp)
+                                )
+                                SleekSlimSlider(
+                                    value = posY,
+                                    onValueChange = { posY = it },
+                                    valueRange = 0f..100f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${posY.toInt()}%",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(38.dp)
+                                )
+                            }
 
-                        // Slider Z (Zoom)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Z",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                modifier = Modifier.width(16.dp)
-                            )
-                            SleekSlimSlider(
-                                value = zoom,
-                                onValueChange = { zoom = it },
-                                valueRange = 1.0f..3.0f,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.1fx", zoom),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.width(38.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Z",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    modifier = Modifier.width(16.dp)
+                                )
+                                SleekSlimSlider(
+                                    value = zoom,
+                                    onValueChange = { zoom = it },
+                                    valueRange = 1.0f..3.0f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1fx", zoom),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(38.dp)
+                                )
+                            }
                         }
                     }
 
-                    // Horizontal Circle Photo Selector
-                    if (isFetchingImages || fetchedImages.size > 1) {
-                        val skeletonBg = palette.skeletonBg
-                        val skeletonBorder = if (isLight) Color.Black.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.25f)
+                    // Smoothly expandable Horizontal Circle Photo Selector
+                    SettingsExpandableVisibility(
+                        visible = isFetchingImages || fetchedImages.size > 1 || (hasFetchedRemoteImages && fetchedImages.size <= 1),
+                        label = "actor_adjust_photo_gallery"
+                    ) {
+                        if (isFetchingImages || fetchedImages.size > 1) {
+                            val skeletonBg = palette.skeletonBg
+                            val skeletonBorder = if (isLight) Color.Black.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.25f)
 
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (fetchedImages.size > 1) "Select Photo (${fetchedImages.size})" else "Select Photo",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textSecondary
-                            )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalFadeEdge(20.dp)
+                            GroupedCard(
+                                colors = settingsColors,
+                                contentPadding = PaddingValues(vertical = 12.dp)
                             ) {
-                                val selectedCanonicalKey = StashDbApiService.normalizeGalleryImageUrlKey(selectedImageUrl)
-                                itemsIndexed(fetchedImages, key = { index, imgUrl -> "${imgUrl}_$index" }) { _, imgUrl ->
-                                    val isCurrentPhoto = imgUrl == selectedImageUrl ||
-                                        (selectedCanonicalKey.isNotEmpty() &&
-                                            StashDbApiService.normalizeGalleryImageUrlKey(imgUrl) == selectedCanonicalKey)
-                                    SelectPhotoCircleItem(
-                                        imgUrl = imgUrl,
-                                        isSelected = isCurrentPhoto,
-                                        skeletonBg = skeletonBg,
-                                        skeletonBorder = skeletonBorder,
-                                        isBetaTest = isBetaTest,
-                                        onSelect = {
-                                            if (!isCurrentPhoto) {
-                                                posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
-                                                posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
-                                                zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
-                                            }
-                                            selectedImageUrl = imgUrl
-                                            editedImageUrl = imgUrl
-                                        }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (fetchedImages.size > 1) "Select Photo (${fetchedImages.size})" else "Select Photo",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = settingsColors.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     )
-                                }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalFadeEdge(20.dp)
+                                    ) {
+                                        val selectedCanonicalKey = StashDbApiService.normalizeGalleryImageUrlKey(selectedImageUrl)
+                                        itemsIndexed(fetchedImages, key = { index, imgUrl -> "${imgUrl}_$index" }) { _, imgUrl ->
+                                            val isCurrentPhoto = imgUrl == selectedImageUrl ||
+                                                (selectedCanonicalKey.isNotEmpty() &&
+                                                    StashDbApiService.normalizeGalleryImageUrlKey(imgUrl) == selectedCanonicalKey)
+                                            SelectPhotoCircleItem(
+                                                imgUrl = imgUrl,
+                                                isSelected = isCurrentPhoto,
+                                                skeletonBg = skeletonBg,
+                                                skeletonBorder = skeletonBorder,
+                                                isBetaTest = isBetaTest,
+                                                onSelect = {
+                                                    if (!isCurrentPhoto) {
+                                                        posX = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X
+                                                        posY = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
+                                                        zoom = com.example.data.util.ActorPhotoFraming.DEFAULT_ZOOM
+                                                    }
+                                                    selectedImageUrl = imgUrl
+                                                    editedImageUrl = imgUrl
+                                                }
+                                            )
+                                        }
 
-                                if (isFetchingImages) {
-                                    val skeletonCount = (8 - fetchedImages.size).coerceAtLeast(5)
-                                    items(skeletonCount) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(50.dp)
-                                                .clip(CircleShape)
-                                                .background(skeletonBg)
-                                                .border(
-                                                    BorderStroke(1.2.dp, skeletonBorder),
-                                                    CircleShape
+                                        if (isFetchingImages) {
+                                            val skeletonCount = (8 - fetchedImages.size).coerceAtLeast(5)
+                                            items(skeletonCount) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(50.dp)
+                                                        .clip(CircleShape)
+                                                        .background(skeletonBg)
+                                                        .border(
+                                                            BorderStroke(1.2.dp, skeletonBorder),
+                                                            CircleShape
+                                                        )
                                                 )
-                                        )
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        } else if (hasFetchedRemoteImages && fetchedImages.size <= 1) {
+                            val sourceLabel = if (actor.isJavStash) "JAVStash" else "StashDB"
+                            Text(
+                                text = "No extra performer photos found on $sourceLabel",
+                                fontSize = 12.sp,
+                                color = settingsColors.textSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                    } else if (hasFetchedRemoteImages && fetchedImages.size <= 1) {
-                        val sourceLabel = if (actor.isJavStash) "JAVStash" else "StashDB"
-                        Text(
-                            text = "No extra performer photos found on $sourceLabel",
-                            fontSize = 11.sp,
-                            color = palette.textMuted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
-                }
-            }
-        },
-        confirmButton = {
-            if (isAdjustMode) {
-                Button(
-                    onClick = {
-                        val updatedActor = actor.copy(
-                            name = editedName.trim().ifBlank { actor.name },
-                            imageUrl = selectedImageUrl.ifBlank { actor.imageUrl },
-                            imagePositionX = posX,
-                            imagePositionY = posY,
-                            imageZoom = zoom,
-                            isJavStash = isJavActor
-                        )
-                        onSave(updatedActor)
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("actor_adjust_save_button")
-                ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = {
-                        val updatedActor = actor.copy(
-                            name = editedName.trim().ifBlank { actor.name },
-                            imageUrl = editedImageUrl.trim().ifBlank { actor.imageUrl },
-                            imagePositionX = posX,
-                            imagePositionY = posY,
-                            imageZoom = zoom,
-                            isJavStash = isJavActor
-                        )
-                        onSave(updatedActor)
-                        onDismiss()
-                    },
-                    enabled = editedName.isNotBlank() && !isDuplicateName,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("actor_details_save_button")
-                ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
-                }
-            }
-        },
-        dismissButton = {
-            if (!isAdjustMode) {
-                TextButton(
-                    onClick = onDismiss,
-                    shape = CircleShape
-                ) {
-                    Text("Close", color = palette.textSecondary)
-                }
-            } else {
-                TextButton(
-                    onClick = { if (adjustOnlyMode) onDismiss() else isAdjustMode = false },
-                    shape = CircleShape
-                ) {
-                    Text(
-                        text = if (adjustOnlyMode) "Cancel" else "Back",
-                        color = palette.textSecondary
+
+                    SettingsBottomSheetActionRow(
+                        secondaryLabel = if (adjustOnlyMode) "Cancel" else "Back",
+                        onSecondaryClick = { if (adjustOnlyMode) onDismiss() else isAdjustMode = false },
+                        primaryLabel = "Save",
+                        onPrimaryClick = {
+                            val updatedActor = actor.copy(
+                                name = editedName.trim().ifBlank { actor.name },
+                                imageUrl = selectedImageUrl.ifBlank { actor.imageUrl },
+                                imagePositionX = posX,
+                                imagePositionY = posY,
+                                imageZoom = zoom,
+                                isJavStash = isJavActor
+                            )
+                            onSave(updatedActor)
+                            onDismiss()
+                        },
+                        useAccentPrimary = true,
+                        primaryTestTag = "actor_adjust_save_button",
+                        colors = settingsColors
                     )
                 }
             }
         }
-    )
+    }
 }

@@ -46,10 +46,13 @@ import com.example.data.local.entity.ActorEntity
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.PasteTrailingIcon
+import com.example.ui.components.SceneInputField
 import com.example.ui.components.SearchableTophead
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
@@ -447,8 +450,28 @@ internal fun ActorsManagementPageContent(
                                                     .data(framing.imageUrl)
                                                     .size(200, 200)
                                                     .memoryCacheKey("${framing.imageUrl}_200")
-                                                    .crossfade(120)
+                                                    .crossfade(false)
                                                     .build()
+                                            }
+                                            var isAvatarLoaded by remember(framing.imageUrl) { mutableStateOf(false) }
+                                            var isAvatarError by remember(framing.imageUrl) { mutableStateOf(false) }
+                                            var wasAvatarCacheHit by remember(framing.imageUrl) { mutableStateOf(false) }
+                                            val avatarReveal = com.example.ui.components.rememberSceneCoverRevealState(
+                                                isImageLoaded = isAvatarLoaded,
+                                                isImageError = isAvatarError,
+                                                wasMemoryCacheHit = wasAvatarCacheHit,
+                                                label = "actor_row_avatar_reveal"
+                                            )
+
+                                            if (avatarReveal.alpha < 0.99f && !isAvatarError) {
+                                                val shimmerBrush = ShimmerBrush(targetValue = 700f)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .graphicsLayer { alpha = (1f - avatarReveal.alpha).coerceIn(0f, 1f) }
+                                                        .background(palette.cardBg)
+                                                        .background(shimmerBrush)
+                                                )
                                             }
 
                                             AsyncImage(
@@ -456,8 +479,25 @@ internal fun ActorsManagementPageContent(
                                                 contentDescription = actor.name,
                                                 contentScale = ContentScale.Crop,
                                                 alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                onSuccess = { state ->
+                                                    if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                                                        wasAvatarCacheHit = true
+                                                    }
+                                                    isAvatarLoaded = true
+                                                    isAvatarError = false
+                                                },
+                                                onError = {
+                                                    isAvatarLoaded = true
+                                                    isAvatarError = true
+                                                },
                                                 modifier = Modifier
                                                     .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = avatarReveal.alpha
+                                                        scaleX = avatarReveal.scale
+                                                        scaleY = avatarReveal.scale
+                                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                                                    }
                                                     .privacyImageBlur(isBetaTest)
                                                     .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                                             )
@@ -631,14 +671,14 @@ internal fun ActorsSortBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AddActorDialog(
     viewModel: MainViewModel,
     actors: List<ActorEntity>,
     onDismiss: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
+    val settingsColors = com.example.ui.components.rememberSettingsColors()
     val isLight = isAppLightTheme()
     val circleBorderColor = if (isLight) Color.Black else Color.White
 
@@ -651,163 +691,138 @@ internal fun AddActorDialog(
         trimmed.isNotEmpty() && actors.any { it.name.equals(trimmed, ignoreCase = true) }
     }
 
-    AlertDialog(
+    SettingsModalBottomSheet(
+        title = "Add Actor",
+        subtitle = "Save a new actor profile to your directory",
         onDismissRequest = onDismiss,
-        modifier = Modifier.vaultTopGlow(),
-        shape = VaultDialogShape,
-        containerColor = palette.dialogBg,
-        title = {
-            Text(
-                text = "Add Actor",
-                color = palette.textPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        colors = settingsColors
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            GroupedCard(
+                colors = settingsColors,
+                contentPadding = PaddingValues(16.dp)
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Actor Name") },
-                    isError = isDuplicate,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        errorContainerColor = Color.Transparent
-                    ),
-                    supportingText = {
-                        if (isDuplicate) {
-                            Text(
-                                text = "An actor with this name already exists",
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 12.sp
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("actor_name_input")
-                )
-
-                OutlinedTextField(
-                    value = imageUrl,
-                    onValueChange = { imageUrl = it },
-                    label = { Text("Profile Image URL") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        errorContainerColor = Color.Transparent
-                    ),
-                    shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    val isBetaTest = LocalBetaTestPrivacy.current
-                    Box(
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SceneInputField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "Actor Name",
+                        readOnly = false,
+                        trailingIcon = { PasteTrailingIcon(onPaste = { name = it }) },
+                        backgroundColor = settingsColors.fieldContainer,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(palette.surface)
-                            .border(1.5.dp, circleBorderColor, CircleShape),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .testTag("actor_name_input")
+                    )
+
+                    com.example.ui.components.SettingsExpandableVisibility(
+                        visible = isDuplicate,
+                        label = "add_actor_duplicate_error"
                     ) {
-                        if (imageUrl.trim().isNotEmpty()) {
-                            AsyncImage(
-                                model = imageUrl.trim(),
-                                contentDescription = "Preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .privacyImageBlur(isBetaTest)
-                            )
-                            if (isBetaTest) {
-                                Box(
+                        Text(
+                            text = "An actor with this name already exists",
+                            color = settingsColors.danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+
+                    SceneInputField(
+                        value = imageUrl,
+                        onValueChange = { imageUrl = it },
+                        placeholder = "Profile Image URL",
+                        readOnly = false,
+                        trailingIcon = { PasteTrailingIcon(onPaste = { imageUrl = it }) },
+                        backgroundColor = settingsColors.fieldContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        val isBetaTest = LocalBetaTestPrivacy.current
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(settingsColors.buttonContainer)
+                                .border(1.5.dp, circleBorderColor, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (imageUrl.trim().isNotEmpty()) {
+                                AsyncImage(
+                                    model = imageUrl.trim(),
+                                    contentDescription = "Preview",
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(PrivacyScrim)
+                                        .privacyImageBlur(isBetaTest)
+                                )
+                                if (isBetaTest) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(PrivacyScrim)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.ACTOR),
+                                    contentDescription = null,
+                                    tint = settingsColors.textSecondary,
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.ACTOR),
-                                contentDescription = null,
-                                tint = palette.textMuted,
-                                modifier = Modifier.size(30.dp)
+                        }
+                        Column {
+                            Text(
+                                text = "Preview",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = settingsColors.textPrimary
+                            )
+                            Text(
+                                text = if (imageUrl.trim().isNotEmpty()) "Live actor photo preview" else "No image URL",
+                                fontSize = 12.sp,
+                                color = settingsColors.textSecondary
                             )
                         }
                     }
-                    Column {
-                        Text(
-                            text = "Preview",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = if (imageUrl.trim().isNotEmpty()) "Live actor photo preview" else "No image URL",
-                            fontSize = 11.5.sp,
-                            color = palette.textMuted
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surface.copy(alpha = 0.6f))
-                        .clickable { isJavActor = !isJavActor }
-                        .defaultMinSize(minHeight = 48.dp)
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                        .testTag("add_actor_jav_toggle"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Jav Actor",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = "Include in Jav Actor filter",
-                            fontSize = 11.5.sp,
-                            color = palette.textMuted
-                        )
-                    }
-                    Switch(
-                        checked = isJavActor,
-                        onCheckedChange = { isJavActor = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = accent,
-                            uncheckedThumbColor = palette.textMuted,
-                            uncheckedTrackColor = palette.surface,
-                            uncheckedBorderColor = palette.border
-                        )
-                    )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
+
+            GroupedCard(colors = settingsColors) {
+                com.example.ui.components.SettingsRow(
+                    title = "Jav Actor",
+                    subtitle = "Include in Jav Actor filter",
+                    iconRole = AppIconRole.ACTOR,
+                    trailing = {
+                        Switch(
+                            checked = isJavActor,
+                            onCheckedChange = { isJavActor = it },
+                            colors = com.example.ui.components.museSwitchColors()
+                        )
+                    },
+                    onClick = { isJavActor = !isJavActor },
+                    modifier = Modifier.testTag("add_actor_jav_toggle")
+                )
+            }
+
+            com.example.ui.components.SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = onDismiss,
+                primaryLabel = "Save",
+                onPrimaryClick = {
                     if (name.isNotBlank() && !isDuplicate) {
                         val newActor = ActorEntity(
                             id = UUID.randomUUID().toString(),
@@ -822,20 +837,10 @@ internal fun AddActorDialog(
                         onDismiss()
                     }
                 },
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                enabled = name.isNotBlank() && !isDuplicate
-            ) {
-                Text("Save", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = CircleShape
-            ) {
-                Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
-            }
+                primaryEnabled = name.isNotBlank() && !isDuplicate,
+                useAccentPrimary = true,
+                colors = settingsColors
+            )
         }
-    )
+    }
 }

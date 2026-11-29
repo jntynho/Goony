@@ -5,10 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,10 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalAccentColor
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 
@@ -29,6 +27,7 @@ data class TagPickerItem(
     val usageCount: Int = 0
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TagMultiSelectDialog(
     title: String,
@@ -38,7 +37,7 @@ fun TagMultiSelectDialog(
     onConfirm: (Set<String>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     var currentSelected by remember { mutableStateOf(selectedIds) }
     var searchQuery by remember { mutableStateOf("") }
@@ -48,53 +47,49 @@ fun TagMultiSelectDialog(
         else items.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
-    AlertDialog(
+    SettingsModalBottomSheet(
+        title = title,
+        subtitle = if (singleSelection) "Select one option" else "${currentSelected.size} selected",
         onDismissRequest = onDismiss,
-        modifier = Modifier.vaultTopGlow(),
-        title = {
-            Text(title, fontWeight = FontWeight.Bold, color = palette.textPrimary, fontSize = 18.sp)
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Sleek Compact Fully-Rounded Search Input matching Add Scene style
-                SceneInputField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = "Search...",
-                    backgroundColor = palette.cardBg,
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                    contentDescription = "Clear",
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+        colors = settingsColors
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SceneInputField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "Search...",
+                backgroundColor = settingsColors.fieldContainer,
+                modifier = Modifier.fillMaxWidth(),
+                leadingIcon = {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.SEARCH),
+                        contentDescription = null,
+                        tint = settingsColors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                contentDescription = "Clear",
+                                tint = settingsColors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-                    } else null,
-                    testTag = "tag_dialog_search_input"
-                )
+                    }
+                } else null,
+                testTag = "tag_dialog_search_input"
+            )
 
-                // List of items with Circular Selection Indicators
+            GroupedCard(colors = settingsColors) {
                 if (filteredItems.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -102,21 +97,19 @@ fun TagMultiSelectDialog(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("No items found", color = palette.textMuted, fontSize = 13.sp)
+                        Text("No items found", color = settingsColors.textSecondary, fontSize = 13.5.sp)
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .heightIn(max = 320.dp)
                     ) {
-                        items(filteredItems, key = { it.id }) { item ->
+                        itemsIndexed(filteredItems, key = { _, item -> item.id }) { index, item ->
                             val isChecked = currentSelected.contains(item.id)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable {
                                         currentSelected = if (singleSelection) {
                                             if (isChecked) emptySet() else setOf(item.id)
@@ -124,8 +117,7 @@ fun TagMultiSelectDialog(
                                             if (isChecked) currentSelected - item.id else currentSelected + item.id
                                         }
                                     }
-                                    .background(if (isChecked) accent.copy(alpha = 0.08f) else Color.Transparent)
-                                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                                    .padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
@@ -135,7 +127,7 @@ fun TagMultiSelectDialog(
                                         .background(if (isChecked) accent else Color.Transparent)
                                         .border(
                                             width = if (isChecked) 0.dp else 1.8.dp,
-                                            color = if (isChecked) accent else palette.border,
+                                            color = if (isChecked) accent else settingsColors.textSecondary.copy(alpha = 0.45f),
                                             shape = CircleShape
                                         ),
                                     contentAlignment = Alignment.Center
@@ -154,40 +146,30 @@ fun TagMultiSelectDialog(
 
                                 Text(
                                     text = item.name,
-                                    color = if (isChecked) accent else palette.textPrimary,
-                                    fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 14.sp,
+                                    color = if (isChecked) accent else settingsColors.textPrimary,
+                                    fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+                            if (index < filteredItems.lastIndex) {
+                                SettingsDivider(colors = settingsColors)
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(currentSelected) },
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                shape = CircleShape,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            ) {
-                Text(
-                    text = if (singleSelection) "Done" else if (currentSelected.isNotEmpty()) "Done (${currentSelected.size})" else "Done",
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = CircleShape,
-                border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
-            ) {
-                Text("Cancel", color = palette.textPrimary)
-            }
-        },
-        shape = VaultDialogShape,
-        containerColor = palette.dialogBg
-    )
+
+            SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = onDismiss,
+                primaryLabel = if (singleSelection) "Done" else if (currentSelected.isNotEmpty()) "Done (${currentSelected.size})" else "Done",
+                onPrimaryClick = { onConfirm(currentSelected) },
+                useAccentPrimary = true,
+                colors = settingsColors
+            )
+        }
+    }
 }

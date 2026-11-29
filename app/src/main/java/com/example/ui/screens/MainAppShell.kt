@@ -458,7 +458,9 @@ fun MainAppShell(viewModel: MainViewModel) {
                             currentScreen !is ScreenState.KanimeEpisodes &&
                             !isSettingsSubScreen
 
-                        val isHazeEnabled = shouldShowBottomBar && currentSettings.navBarBlurDp > 0
+                        // Keep Haze structurally stable whenever blur is enabled in Settings so hiding/showing
+                        // the bottom bar during transitions never rebuilds the root modifier tree on Frame 0.
+                        val isHazeEnabled = currentSettings.navBarBlurDp > 0
 
                         val isPrimaryBottomTab = currentScreen is ScreenState.Home ||
                             currentScreen is ScreenState.ActorStudio ||
@@ -550,8 +552,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                             activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN
                         val isSecondaryTransitioning = secondaryTransition.currentState != secondaryTransition.targetState
                         val isAnyTransitionRunning = isLayerATransitioning || isSecondaryTransitioning || isTabCrossfading
-                        if (screenTransitionSettledState.value == isAnyTransitionRunning) {
-                            screenTransitionSettledState.value = !isAnyTransitionRunning
+                        SideEffect {
+                            val settled = !isAnyTransitionRunning
+                            if (screenTransitionSettledState.value != settled) {
+                                screenTransitionSettledState.value = settled
+                            }
                         }
 
                         val layerAZIndex = when (activeLayerAMotion) {
@@ -567,9 +572,9 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 .clipToBounds()
                                 .let { if (isHazeEnabled) it.haze(hazeState) else it }
                         ) {
-                            // Layer A: Persistent 5-Tab Host (Home, Actors, Studios, Onlyhaven, Settings)
-                            // Keeps all 5 tabs warm in memory with soft GPU crossfade between tabs and
-                            // synchronized parallax motion when entering/leaving secondary screens.
+                            // Layer A: Persistent 5-Tab Host (Home, Directory, Onlyhaven, Kanime, Settings)
+                            // Keeps all 5 tabs warm in memory with prominent directional GPU horizontal
+                            // slide between tabs and synchronized parallax motion for secondary screens.
                             PersistentFiveTabHost(
                                 viewModel = viewModel,
                                 activeTab = lastActivePrimaryTab,
@@ -582,7 +587,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     .fillMaxSize()
                                     .zIndex(layerAZIndex)
                                     .graphicsLayer {
-                                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                                        compositingStrategy = CompositingStrategy.Auto
                                         val rawT = when (activeLayerAMotion) {
                                             PrimaryLayerMotion.IDLE_VISIBLE,
                                             PrimaryLayerMotion.IDLE_HIDDEN -> 1f
@@ -1122,45 +1127,55 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                         if (resolvingCardId == null && !isInPipMode) {
                             videoResolutionError?.let { errText ->
-                                AlertDialog(
+                                val settingsColors = com.example.ui.components.rememberSettingsColors()
+                                com.example.ui.components.SettingsModalBottomSheet(
+                                    title = "Stream Playback Error",
+                                    subtitle = "Unable to resolve playable video stream",
                                     onDismissRequest = { viewModel.dismissVideoError() },
-                                    modifier = Modifier.vaultTopGlow(glowColor = MaterialTheme.colorScheme.error),
-                                    shape = VaultDialogShape,
-                                    containerColor = palette.dialogBg,
-                                    icon = {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.ERROR),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(36.dp)
-                                        )
-                                    },
-                                    title = {
-                                        Text(
-                                            text = "Stream Playback Error",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            color = palette.textPrimary
-                                        )
-                                    },
-                                    text = {
-                                        Text(
-                                            text = errText,
-                                            fontSize = 13.sp,
-                                            lineHeight = 18.sp,
-                                            color = palette.textSecondary
-                                        )
-                                    },
-                                    confirmButton = {
-                                        Button(
-                                            onClick = { viewModel.dismissVideoError() },
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.buttonColors(containerColor = accent)
+                                    colors = settingsColors,
+                                    leadingAction = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(settingsColors.danger.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Text("OK", fontWeight = FontWeight.Bold)
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.ERROR),
+                                                contentDescription = null,
+                                                tint = settingsColors.danger,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
-                                )
+                                ) {
+                                    com.example.ui.components.GroupedCard(
+                                        colors = settingsColors,
+                                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+                                    ) {
+                                        Text(
+                                            text = errText,
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp,
+                                            color = settingsColors.textSecondary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Button(
+                                        onClick = { viewModel.dismissVideoError() },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = accent,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text("OK", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                    }
+                                }
                             }
                         }
                         if (!isInPipMode) {
@@ -1286,6 +1301,19 @@ private enum class TabSlotRole {
     HIDDEN
 }
 
+private fun primaryTabSpatialIndex(tab: ScreenState): Int = when (tab) {
+    is ScreenState.Home -> 0
+    is ScreenState.ActorStudio,
+    is ScreenState.Actors,
+    is ScreenState.ActorScenes,
+    is ScreenState.Studios,
+    is ScreenState.StudioScenes -> 1
+    is ScreenState.Onlyhaven -> 2
+    is ScreenState.Kanime -> 3
+    is ScreenState.Settings -> 4
+    else -> 0
+}
+
 @Composable
 private fun PersistentFiveTabHost(
     viewModel: MainViewModel,
@@ -1299,6 +1327,7 @@ private fun PersistentFiveTabHost(
 ) {
     var displayedTab by remember { mutableStateOf(activeTab) }
     var outgoingTab by remember { mutableStateOf<ScreenState?>(null) }
+    var slideDirection by remember { mutableIntStateOf(1) }
     var tabTransitionToken by remember { mutableIntStateOf(0) }
     var tabAnimatedToken by remember { mutableIntStateOf(0) }
     val tabProgress = remember { Animatable(1f) }
@@ -1306,36 +1335,45 @@ private fun PersistentFiveTabHost(
 
     if (activeTab != displayedTab) {
         if (isForegroundTabLayer && wasForeground) {
+            val fromIndex = primaryTabSpatialIndex(displayedTab)
+            val toIndex = primaryTabSpatialIndex(activeTab)
+            slideDirection = if (toIndex >= fromIndex) 1 else -1
             outgoingTab = displayedTab
             displayedTab = activeTab
             tabTransitionToken++
-            onTabTransitionRunningChange(true)
         } else {
             outgoingTab = null
             displayedTab = activeTab
             tabAnimatedToken = tabTransitionToken
-            onTabTransitionRunningChange(false)
         }
     } else if (!isForegroundTabLayer && outgoingTab != null) {
         outgoingTab = null
         tabAnimatedToken = tabTransitionToken
-        onTabTransitionRunningChange(false)
     }
     wasForeground = isForegroundTabLayer
 
+    val isCurrentlyTransitioning = outgoingTab != null
+    SideEffect {
+        onTabTransitionRunningChange(isCurrentlyTransitioning)
+    }
+
     LaunchedEffect(tabTransitionToken) {
         if (tabTransitionToken > 0 && outgoingTab != null) {
-            onTabTransitionRunningChange(true)
             tabProgress.snapTo(0f)
             tabAnimatedToken = tabTransitionToken
             try {
                 tabProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = AppMotion.TabCrossfadeDurationMs, easing = LinearEasing)
+                    animationSpec = tween(
+                        durationMillis = AppMotion.TabSlideDurationMs,
+                        easing = LinearEasing
+                    )
                 )
             } finally {
-                outgoingTab = null
-                onTabTransitionRunningChange(false)
+                // Only clear outgoingTab when this animation is still the latest active token
+                if (tabAnimatedToken == tabTransitionToken) {
+                    outgoingTab = null
+                }
             }
         }
     }
@@ -1367,6 +1405,7 @@ private fun PersistentFiveTabHost(
                 matchesDisplayed = displayedTab is ScreenState.Home,
                 matchesOutgoing = outgoingTab is ScreenState.Home
             ),
+            slideDirection = slideDirection,
             readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
@@ -1390,6 +1429,7 @@ private fun PersistentFiveTabHost(
                     outgoingTab is ScreenState.Studios ||
                     outgoingTab is ScreenState.StudioScenes
             ),
+            slideDirection = slideDirection,
             readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
@@ -1404,6 +1444,7 @@ private fun PersistentFiveTabHost(
                 matchesDisplayed = displayedTab is ScreenState.Onlyhaven,
                 matchesOutgoing = outgoingTab is ScreenState.Onlyhaven
             ),
+            slideDirection = slideDirection,
             readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
@@ -1418,6 +1459,7 @@ private fun PersistentFiveTabHost(
                 matchesDisplayed = displayedTab is ScreenState.Kanime,
                 matchesOutgoing = outgoingTab is ScreenState.Kanime
             ),
+            slideDirection = slideDirection,
             readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
@@ -1432,6 +1474,7 @@ private fun PersistentFiveTabHost(
                 matchesDisplayed = displayedTab is ScreenState.Settings,
                 matchesOutgoing = outgoingTab is ScreenState.Settings
             ),
+            slideDirection = slideDirection,
             readProgress = readTabRawProgress,
             backgroundColor = backgroundColor
         ) {
@@ -1443,6 +1486,7 @@ private fun PersistentFiveTabHost(
 @Composable
 private fun PersistentTabLayerSlot(
     role: TabSlotRole,
+    slideDirection: Int,
     readProgress: () -> Float,
     backgroundColor: Color,
     content: @Composable () -> Unit
@@ -1450,13 +1494,13 @@ private fun PersistentTabLayerSlot(
     val shouldPlace = role != TabSlotRole.HIDDEN
     val slotZIndex = when (role) {
         TabSlotRole.IDLE_ACTIVE -> 1f
-        TabSlotRole.INCOMING -> 1f
+        TabSlotRole.INCOMING -> 2f
         TabSlotRole.OUTGOING -> 0f
         TabSlotRole.HIDDEN -> 0f
     }
 
-    // Measure and compose every primary tab at full size so LazyLists & Coil caches stay warm,
-    // while performing a silky GPU crossfade + subtle micro-scale (0.992 -> 1.0) between tabs.
+    // Measure and compose every primary tab at full size so LazyLists, Pagers & Coil caches
+    // stay warm, while gliding directionally across the full viewport width on the GPU.
     Box(
         modifier = Modifier
             .zIndex(slotZIndex)
@@ -1470,7 +1514,7 @@ private fun PersistentTabLayerSlot(
             }
             .fillMaxSize()
             .graphicsLayer {
-                compositingStrategy = CompositingStrategy.ModulateAlpha
+                compositingStrategy = CompositingStrategy.Auto
                 when (role) {
                     TabSlotRole.IDLE_ACTIVE, TabSlotRole.HIDDEN -> {
                         translationX = 0f
@@ -1481,18 +1525,20 @@ private fun PersistentTabLayerSlot(
                     TabSlotRole.INCOMING -> {
                         val rawT = readProgress()
                         val eased = SmoothScreenTransitionEasing.transform(rawT)
-                        translationX = 0f
-                        val s = AppMotion.TabMicroScaleStart + (1f - AppMotion.TabMicroScaleStart) * eased
-                        scaleX = s
-                        scaleY = s
-                        alpha = eased
+                        translationX = slideDirection * size.width * (1f - eased)
+                        scaleX = 1f
+                        scaleY = 1f
+                        val fadeInT = LinearOutSlowInEasing.transform((rawT * 1.45f).coerceIn(0f, 1f))
+                        alpha = AppMotion.TabIncomingAlphaStart + (1f - AppMotion.TabIncomingAlphaStart) * fadeInT
                     }
                     TabSlotRole.OUTGOING -> {
                         val rawT = readProgress()
-                        val fadeOutT = (rawT * AppMotion.TabCrossfadeDurationMs / AppMotion.TabFadeOutDurationMs).coerceIn(0f, 1f)
-                        translationX = 0f
-                        scaleX = 1f
-                        scaleY = 1f
+                        val eased = SmoothScreenTransitionEasing.transform(rawT)
+                        translationX = -slideDirection * (size.width * AppMotion.TabOutgoingParallaxRatio) * eased
+                        val s = 1f - (1f - AppMotion.TabOutgoingScaleEnd) * eased
+                        scaleX = s
+                        scaleY = s
+                        val fadeOutT = (rawT * AppMotion.TabSlideDurationMs / AppMotion.TabFadeOutDurationMs).coerceIn(0f, 1f)
                         alpha = 1f - FastOutLinearInEasing.transform(fadeOutT)
                     }
                 }

@@ -1263,23 +1263,29 @@ internal fun ActorProfileHeader(
                             .allowHardware(true)
                             .memoryCacheKey(cleanUrl)
                             .diskCacheKey(cleanUrl)
-                            .crossfade(180)
+                            .crossfade(false)
                             .build()
                     }
                     val painter = rememberAsyncImagePainter(model = imageRequest)
-                    val isPainterLoading = painter.state is AsyncImagePainter.State.Loading
-                    val isPainterError = painter.state is AsyncImagePainter.State.Error
-                    val imageAlpha by animateFloatAsState(
-                        targetValue = if (painter.state is AsyncImagePainter.State.Success) 1f else 0f,
-                        animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+                    val painterState = painter.state
+                    val isPainterLoading = painterState is AsyncImagePainter.State.Loading
+                    val isPainterError = painterState is AsyncImagePainter.State.Error
+                    val isPainterSuccess = painterState is AsyncImagePainter.State.Success
+                    val wasCacheHit = (painterState as? AsyncImagePainter.State.Success)
+                        ?.result?.dataSource == coil.decode.DataSource.MEMORY_CACHE
+                    val avatarReveal = com.example.ui.components.rememberSceneCoverRevealState(
+                        isImageLoaded = isPainterSuccess,
+                        isImageError = isPainterError,
+                        wasMemoryCacheHit = wasCacheHit,
                         label = "actor_avatar_reveal"
                     )
 
-                    if (isPainterLoading) {
+                    if (avatarReveal.alpha < 0.99f && !isPainterError) {
                         val shimmerBrush = ShimmerBrush(targetValue = 900f)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer { alpha = (1f - avatarReveal.alpha).coerceIn(0f, 1f) }
                                 .background(palette.cardBg)
                                 .background(shimmerBrush)
                         )
@@ -1297,7 +1303,12 @@ internal fun ActorProfileHeader(
                             alignment = BiasAlignment(biasX, biasY),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = imageAlpha }
+                                .graphicsLayer {
+                                    alpha = avatarReveal.alpha
+                                    scaleX = avatarReveal.scale
+                                    scaleY = avatarReveal.scale
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                                }
                                 .privacyImageBlur(isBetaTest)
                                 .applyActorZoomAndPan(z, biasX, biasY)
                         )

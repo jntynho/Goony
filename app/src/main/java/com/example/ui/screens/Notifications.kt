@@ -6,13 +6,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,18 +23,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,9 +78,14 @@ import com.example.data.local.entity.StudioEntity
 import com.example.data.util.SceneNotificationHelper
 import com.example.ui.MainViewModel
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
+import com.example.ui.components.SettingsConfirmBottomSheet
+import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.components.SettingsTokens
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.rememberSettingsColors
@@ -132,7 +128,8 @@ fun NotificationsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(NotificationFilterTab.ALL) }
-    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showClearConfirmSheet by remember { mutableStateOf(false) }
 
     var hasSystemNotificationPermission by remember {
         mutableStateOf(SceneNotificationHelper.hasNotificationPermission(context))
@@ -203,6 +200,13 @@ fun NotificationsScreen(
         }
     }
 
+    val unreadFiltered = remember(filteredNotifications) {
+        filteredNotifications.filter { !it.isRead }
+    }
+    val earlierFiltered = remember(filteredNotifications) {
+        filteredNotifications.filter { it.isRead }
+    }
+
     val notificationsListState = com.example.ui.components.rememberRestorableLazyListState(
         scrollKey = "notifications_list_${selectedTab.name}",
         viewModel = viewModel,
@@ -223,70 +227,151 @@ fun NotificationsScreen(
         }
     }
 
-    if (showClearConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmDialog = false },
-            shape = RoundedCornerShape(SettingsTokens.CardRadius),
-            containerColor = colors.cardContainer,
-            tonalElevation = 0.dp,
-            title = {
-                Text(
-                    text = "Clear Notifications",
-                    color = colors.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "Are you sure you want to remove all notifications from your history?",
-                    color = colors.textSecondary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.clearAllNotifications()
-                        showClearConfirmDialog = false
-                        Toast.makeText(context, "Notifications cleared", Toast.LENGTH_SHORT).show()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.danger,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 44.dp)
-                        .testTag("notifications_confirm_clear_button")
-                ) {
-                    Text("Clear All", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            },
-            dismissButton = {
-                Button(
-                    onClick = { showClearConfirmDialog = false },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.buttonContainer,
-                        contentColor = colors.textPrimary
-                    ),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 44.dp)
-                        .testTag("notifications_cancel_clear_button")
-                ) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    // Header Filter & Actions Bottom Sheet (Settings UI Design Language)
+    if (showFilterSheet) {
+        SettingsModalBottomSheet(
+            title = "Filter Notifications",
+            subtitle = "Choose which updates appear in your feed",
+            onDismissRequest = { showFilterSheet = false },
+            colors = colors
+        ) {
+            SettingsSectionHeader(text = "Category")
+            GroupedCard(colors = colors) {
+                NotificationFilterTab.entries.forEachIndexed { index, tab ->
+                    val count = when (tab) {
+                        NotificationFilterTab.ALL -> notifications.size
+                        NotificationFilterTab.UNREAD -> unreadCount
+                        NotificationFilterTab.ACTORS -> actorCount
+                        NotificationFilterTab.STUDIOS -> studioCount
+                    }
+                    val iconRole = when (tab) {
+                        NotificationFilterTab.ALL -> AppIconRole.NOTIFICATION
+                        NotificationFilterTab.UNREAD -> AppIconRole.NOTIFICATION
+                        NotificationFilterTab.ACTORS -> AppIconRole.ACTOR
+                        NotificationFilterTab.STUDIOS -> AppIconRole.STUDIO
+                    }
+                    val isSelected = selectedTab == tab
+                    SettingsBottomSheetOptionRow(
+                        title = tab.label,
+                        subtitle = when (tab) {
+                            NotificationFilterTab.ALL -> "Show all actor and studio release updates"
+                            NotificationFilterTab.UNREAD -> "Only updates you haven't opened yet"
+                            NotificationFilterTab.ACTORS -> "New scenes from saved actors"
+                            NotificationFilterTab.STUDIOS -> "New scenes from saved studios"
+                        },
+                        iconRole = iconRole,
+                        selected = isSelected,
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) accent.copy(alpha = 0.16f) else colors.buttonContainer
+                                        )
+                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = count.toString(),
+                                        color = if (isSelected) accent else colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CHECK),
+                                        contentDescription = "Selected",
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            selectedTab = tab
+                            showFilterSheet = false
+                        },
+                        colors = colors,
+                        modifier = Modifier.testTag("notifications_filter_${tab.name.lowercase()}")
+                    )
+                    if (index < NotificationFilterTab.entries.lastIndex) {
+                        SettingsDivider(colors = colors)
+                    }
                 }
             }
+
+            if (unreadCount > 0 || notifications.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                SettingsSectionHeader(text = "Quick Actions")
+                GroupedCard(colors = colors) {
+                    if (unreadCount > 0) {
+                        SettingsBottomSheetOptionRow(
+                            title = "Mark All as Read",
+                            subtitle = "$unreadCount unread notification${if (unreadCount == 1) "" else "s"}",
+                            iconRole = AppIconRole.CHECK,
+                            onClick = {
+                                viewModel.markAllNotificationsAsRead()
+                                showFilterSheet = false
+                                Toast.makeText(context, "All notifications marked as read", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = colors,
+                            modifier = Modifier.testTag("notifications_mark_all_read_button")
+                        )
+                    }
+                    if (unreadCount > 0 && notifications.isNotEmpty()) {
+                        SettingsDivider(colors = colors)
+                    }
+                    if (notifications.isNotEmpty()) {
+                        SettingsBottomSheetOptionRow(
+                            title = "Clear All Notifications",
+                            subtitle = "Remove all ${notifications.size} notifications from history",
+                            iconRole = AppIconRole.DELETE,
+                            danger = true,
+                            onClick = {
+                                showFilterSheet = false
+                                showClearConfirmSheet = true
+                            },
+                            colors = colors,
+                            modifier = Modifier.testTag("notifications_clear_all_button")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showClearConfirmSheet) {
+        SettingsConfirmBottomSheet(
+            title = "Clear Notifications",
+            subtitle = "This action cannot be undone",
+            message = "Are you sure you want to remove all notifications from your history?",
+            confirmLabel = "Clear All",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            cancelTestTag = "notifications_cancel_clear_button",
+            confirmTestTag = "notifications_confirm_clear_button",
+            onConfirm = {
+                viewModel.clearAllNotifications()
+                showClearConfirmSheet = false
+                Toast.makeText(context, "Notifications cleared", Toast.LENGTH_SHORT).show()
+            },
+            onDismissRequest = { showClearConfirmSheet = false },
+            colors = colors
         )
     }
 
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val subtitleText = when {
         isChecking -> "Checking saved updates..."
-        unreadCount > 0 -> "$unreadCount unread"
-        notifications.isNotEmpty() -> "${notifications.size} total"
+        selectedTab != NotificationFilterTab.ALL -> "${selectedTab.label} · ${filteredNotifications.size} item${if (filteredNotifications.size == 1) "" else "s"}"
+        unreadCount > 0 -> "All · $unreadCount unread"
+        notifications.isNotEmpty() -> "All · ${notifications.size} total"
         else -> "${allActors.size} actors · ${allStudios.size} studios"
     }
 
@@ -298,15 +383,11 @@ fun NotificationsScreen(
             NotificationsSettingsTopBar(
                 subtitle = subtitleText,
                 statusBarTopPadding = statusBarTopPadding,
-                showMarkAllRead = unreadCount > 0,
-                showClearAll = notifications.isNotEmpty(),
+                isFilterActive = selectedTab != NotificationFilterTab.ALL,
                 onBack = onBack,
-                onMarkAllRead = {
-                    viewModel.markAllNotificationsAsRead()
-                    Toast.makeText(context, "All notifications marked as read", Toast.LENGTH_SHORT).show()
-                },
-                onClearAll = { showClearConfirmDialog = true },
-                colors = colors
+                onOpenFilterSheet = { showFilterSheet = true },
+                colors = colors,
+                accent = accent
             )
         }
     ) { paddingValues ->
@@ -315,33 +396,6 @@ fun NotificationsScreen(
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding())
         ) {
-            // Scrollable capsule filter tabs
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = SettingsTokens.PageGutter, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NotificationFilterTab.entries.forEach { tab ->
-                    val count = when (tab) {
-                        NotificationFilterTab.ALL -> notifications.size
-                        NotificationFilterTab.UNREAD -> unreadCount
-                        NotificationFilterTab.ACTORS -> actorCount
-                        NotificationFilterTab.STUDIOS -> studioCount
-                    }
-                    NotificationsFilterPill(
-                        label = tab.label,
-                        count = count,
-                        selected = selectedTab == tab,
-                        colors = colors,
-                        onClick = { selectedTab = tab },
-                        modifier = Modifier.testTag("notifications_filter_${tab.name.lowercase()}")
-                    )
-                }
-            }
-
             // Smooth expandable matte permission card
             SettingsExpandableVisibility(
                 visible = !hasSystemNotificationPermission,
@@ -354,11 +408,12 @@ fun NotificationsScreen(
                             start = SettingsTokens.PageGutter,
                             end = SettingsTokens.PageGutter,
                             top = 4.dp,
-                            bottom = 8.dp
+                            bottom = 12.dp
                         )
                 ) {
                     GroupedCard(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        colors = colors
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -386,7 +441,7 @@ fun NotificationsScreen(
                                 Text(
                                     text = "Phone Notifications Off",
                                     color = colors.textPrimary,
-                                    fontSize = 14.sp,
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -394,7 +449,7 @@ fun NotificationsScreen(
                                 Text(
                                     text = "Enable system alerts for new scene releases.",
                                     color = colors.textSecondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 12.5.sp,
                                     lineHeight = 16.sp
                                 )
                             }
@@ -455,68 +510,109 @@ fun NotificationsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = maxHeight)
-                                .padding(horizontal = 28.dp, vertical = 24.dp)
+                                .padding(horizontal = 24.dp, vertical = 24.dp)
                                 .padding(bottom = 84.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            GroupedCard(
+                                colors = colors,
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(72.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.cardContainer),
-                                    contentAlignment = Alignment.Center
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.NOTIFICATION),
-                                        contentDescription = null,
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-                                Text(
-                                    text = when (selectedTab) {
-                                        NotificationFilterTab.UNREAD -> "No Unread Notifications"
-                                        NotificationFilterTab.ACTORS -> "No Actor Notifications Yet"
-                                        NotificationFilterTab.STUDIOS -> "No Studio Notifications Yet"
-                                        NotificationFilterTab.ALL -> "No Notifications Yet"
-                                    },
-                                    color = colors.textPrimary,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = "You are monitoring ${allActors.size} saved actor${if (allActors.size == 1) "" else "s"} and ${allStudios.size} saved studio${if (allStudios.size == 1) "" else "s"}. Whenever a new scene is released after saving, you'll be notified here and on your phone.",
-                                    color = colors.textSecondary,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Button(
-                                    onClick = runManualRefreshCheck,
-                                    enabled = !isChecking,
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primaryButtonBg,
-                                        contentColor = colors.primaryButtonText,
-                                        disabledContainerColor = colors.buttonContainer,
-                                        disabledContentColor = colors.textSecondary
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("notifications_empty_check_now_button")
-                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.buttonContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(
+                                                when (selectedTab) {
+                                                    NotificationFilterTab.ACTORS -> AppIconRole.ACTOR
+                                                    NotificationFilterTab.STUDIOS -> AppIconRole.STUDIO
+                                                    else -> AppIconRole.NOTIFICATION
+                                                }
+                                            ),
+                                            contentDescription = null,
+                                            tint = colors.textPrimary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = if (isChecking) "Checking..." else "Check Now",
+                                        text = when (selectedTab) {
+                                            NotificationFilterTab.UNREAD -> "No Unread Notifications"
+                                            NotificationFilterTab.ACTORS -> "No Actor Notifications Yet"
+                                            NotificationFilterTab.STUDIOS -> "No Studio Notifications Yet"
+                                            NotificationFilterTab.ALL -> "No Notifications Yet"
+                                        },
+                                        color = colors.textPrimary,
+                                        fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        textAlign = TextAlign.Center
                                     )
+                                    Text(
+                                        text = if (selectedTab != NotificationFilterTab.ALL && notifications.isNotEmpty()) {
+                                            "There are no notifications matching \"${selectedTab.label}\". Switch back to All or check for new releases."
+                                        } else {
+                                            "Monitoring ${allActors.size} saved actor${if (allActors.size == 1) "" else "s"} and ${allStudios.size} saved studio${if (allStudios.size == 1) "" else "s"}. New scene releases will appear here automatically."
+                                        },
+                                        color = colors.textSecondary,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 19.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (selectedTab != NotificationFilterTab.ALL && notifications.isNotEmpty()) {
+                                            Button(
+                                                onClick = { selectedTab = NotificationFilterTab.ALL },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = colors.buttonContainer,
+                                                    contentColor = colors.textPrimary
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .testTag("notifications_empty_show_all_button")
+                                            ) {
+                                                Text(
+                                                    text = "Show All",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 14.sp
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = runManualRefreshCheck,
+                                            enabled = !isChecking,
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colors.primaryButtonBg,
+                                                contentColor = colors.primaryButtonText,
+                                                disabledContainerColor = colors.buttonContainer,
+                                                disabledContentColor = colors.textSecondary
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("notifications_empty_check_now_button")
+                                        ) {
+                                            Text(
+                                                text = if (isChecking) "Checking..." else "Check Now",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -530,50 +626,119 @@ fun NotificationsScreen(
                         contentPadding = PaddingValues(
                             start = SettingsTokens.PageGutter,
                             end = SettingsTokens.PageGutter,
-                            top = 6.dp,
+                            top = 8.dp,
                             bottom = 116.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
                     ) {
-                        items(filteredNotifications, key = { it.id }) { notification ->
-                            val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
-                            val srcIdKey = notification.sourceId.trim().lowercase()
-                            val srcNameKey = notification.sourceName.trim().lowercase()
-                            val matchedActor = if (isActor) {
-                                savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
-                            } else null
-                            val matchedStudio = if (!isActor) {
-                                studiosByLookupKey["id:$srcIdKey"]
-                                    ?: studiosByLookupKey["stash:$srcIdKey"]
-                                    ?: studiosByLookupKey["name:$srcNameKey"]
-                                    ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
-                                    ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
-                            } else null
-
-                            NotificationSettingsCard(
-                                notification = notification,
-                                matchedActor = matchedActor,
-                                matchedStudio = matchedStudio,
-                                stashDbApiKey = settings.stashDbApiKey,
-                                javstashApiKey = settings.javstashApiKey,
-                                blurCovers = settings.blurCovers,
-                                colors = colors,
-                                accent = accent,
-                                onBackfillSourceImage = { resolvedUrl ->
-                                    viewModel.backfillNotificationSourceImage(
-                                        notification = notification,
-                                        resolvedImageUrl = resolvedUrl,
-                                        matchedActor = matchedActor,
-                                        matchedStudio = matchedStudio
+                        if (unreadFiltered.isNotEmpty()) {
+                            item(key = "section_unread") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    SettingsSectionHeader(
+                                        text = if (selectedTab == NotificationFilterTab.UNREAD) {
+                                            "Unread (${unreadFiltered.size})"
+                                        } else {
+                                            "New (${unreadFiltered.size})"
+                                        }
                                     )
-                                },
-                                onClick = {
-                                    viewModel.openNotificationScene(notification)
-                                },
-                                onDelete = {
-                                    viewModel.deleteNotification(notification.id)
+                                    GroupedCard(colors = colors) {
+                                        unreadFiltered.forEachIndexed { index, notification ->
+                                            val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
+                                            val srcIdKey = notification.sourceId.trim().lowercase()
+                                            val srcNameKey = notification.sourceName.trim().lowercase()
+                                            val matchedActor = if (isActor) {
+                                                savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
+                                            } else null
+                                            val matchedStudio = if (!isActor) {
+                                                studiosByLookupKey["id:$srcIdKey"]
+                                                    ?: studiosByLookupKey["stash:$srcIdKey"]
+                                                    ?: studiosByLookupKey["name:$srcNameKey"]
+                                                    ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
+                                                    ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
+                                            } else null
+
+                                            NotificationSettingsRow(
+                                                notification = notification,
+                                                matchedActor = matchedActor,
+                                                matchedStudio = matchedStudio,
+                                                stashDbApiKey = settings.stashDbApiKey,
+                                                javstashApiKey = settings.javstashApiKey,
+                                                blurCovers = settings.blurCovers,
+                                                colors = colors,
+                                                accent = accent,
+                                                onBackfillSourceImage = { resolvedUrl ->
+                                                    viewModel.backfillNotificationSourceImage(
+                                                        notification = notification,
+                                                        resolvedImageUrl = resolvedUrl,
+                                                        matchedActor = matchedActor,
+                                                        matchedStudio = matchedStudio
+                                                    )
+                                                },
+                                                onClick = { viewModel.openNotificationScene(notification) },
+                                                onDelete = { viewModel.deleteNotification(notification.id) }
+                                            )
+                                            if (index < unreadFiltered.lastIndex) {
+                                                SettingsDivider(colors = colors)
+                                            }
+                                        }
+                                    }
                                 }
-                            )
+                            }
+                        }
+
+                        if (earlierFiltered.isNotEmpty()) {
+                            item(key = "section_earlier") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    SettingsSectionHeader(
+                                        text = if (unreadFiltered.isNotEmpty()) {
+                                            "Earlier (${earlierFiltered.size})"
+                                        } else {
+                                            "${selectedTab.label} (${earlierFiltered.size})"
+                                        }
+                                    )
+                                    GroupedCard(colors = colors) {
+                                        earlierFiltered.forEachIndexed { index, notification ->
+                                            val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
+                                            val srcIdKey = notification.sourceId.trim().lowercase()
+                                            val srcNameKey = notification.sourceName.trim().lowercase()
+                                            val matchedActor = if (isActor) {
+                                                savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
+                                            } else null
+                                            val matchedStudio = if (!isActor) {
+                                                studiosByLookupKey["id:$srcIdKey"]
+                                                    ?: studiosByLookupKey["stash:$srcIdKey"]
+                                                    ?: studiosByLookupKey["name:$srcNameKey"]
+                                                    ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
+                                                    ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
+                                            } else null
+
+                                            NotificationSettingsRow(
+                                                notification = notification,
+                                                matchedActor = matchedActor,
+                                                matchedStudio = matchedStudio,
+                                                stashDbApiKey = settings.stashDbApiKey,
+                                                javstashApiKey = settings.javstashApiKey,
+                                                blurCovers = settings.blurCovers,
+                                                colors = colors,
+                                                accent = accent,
+                                                onBackfillSourceImage = { resolvedUrl ->
+                                                    viewModel.backfillNotificationSourceImage(
+                                                        notification = notification,
+                                                        resolvedImageUrl = resolvedUrl,
+                                                        matchedActor = matchedActor,
+                                                        matchedStudio = matchedStudio
+                                                    )
+                                                },
+                                                onClick = { viewModel.openNotificationScene(notification) },
+                                                onDelete = { viewModel.deleteNotification(notification.id) }
+                                            )
+                                            if (index < earlierFiltered.lastIndex) {
+                                                SettingsDivider(colors = colors)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -586,12 +751,11 @@ fun NotificationsScreen(
 private fun NotificationsSettingsTopBar(
     subtitle: String,
     statusBarTopPadding: Dp,
-    showMarkAllRead: Boolean,
-    showClearAll: Boolean,
+    isFilterActive: Boolean,
     onBack: () -> Unit,
-    onMarkAllRead: () -> Unit,
-    onClearAll: () -> Unit,
+    onOpenFilterSheet: () -> Unit,
     colors: SettingsColors,
+    accent: Color,
     modifier: Modifier = Modifier
 ) {
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
@@ -623,7 +787,7 @@ private fun NotificationsSettingsTopBar(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = if (showMarkAllRead && showClearAll) 104.dp else 64.dp)
+                    .padding(horizontal = 64.dp)
             ) {
                 Text(
                     text = "Notifications",
@@ -643,104 +807,31 @@ private fun NotificationsSettingsTopBar(
                         lineHeight = 14.sp,
                         fontWeight = FontWeight.Medium
                     ),
-                    color = colors.textSecondary,
+                    color = if (isFilterActive) accent else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd)
             ) {
-                if (showMarkAllRead) {
-                    SettingsCircleIconButton(
-                        icon = appIcon(AppIconRole.CHECK),
-                        contentDescription = "Mark All Read",
-                        onClick = onMarkAllRead,
-                        colors = colors,
-                        modifier = Modifier.testTag("notifications_mark_all_read_button")
-                    )
-                }
-                if (showClearAll) {
-                    SettingsCircleIconButton(
-                        icon = appIcon(AppIconRole.DELETE),
-                        contentDescription = "Clear All Notifications",
-                        onClick = onClearAll,
-                        colors = colors,
-                        modifier = Modifier.testTag("notifications_clear_all_button")
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotificationsFilterPill(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    colors: SettingsColors,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val pillBg by animateColorAsState(
-        targetValue = if (selected) colors.primaryButtonBg else colors.cardContainer,
-        animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing),
-        label = "notif_pill_bg"
-    )
-    val pillContent by animateColorAsState(
-        targetValue = if (selected) colors.primaryButtonText else colors.textSecondary,
-        animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing),
-        label = "notif_pill_text"
-    )
-    val badgeBg by animateColorAsState(
-        targetValue = if (selected) colors.primaryButtonText.copy(alpha = 0.16f) else colors.buttonContainer,
-        animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing),
-        label = "notif_pill_badge_bg"
-    )
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .height(48.dp)
-            .clickable(
-                role = Role.Tab,
-                onClick = onClick
-            )
-    ) {
-        Row(
-            modifier = Modifier
-                .height(38.dp)
-                .clip(CircleShape)
-                .background(pillBg)
-                .padding(horizontal = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Text(
-                text = label,
-                color = pillContent,
-                fontSize = 13.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1
-            )
-            if (count > 0) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(badgeBg)
-                        .padding(horizontal = 6.5.dp, vertical = 1.5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = count.toString(),
-                        color = pillContent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.SETTINGS_FILTER),
+                    contentDescription = "Filter Notifications",
+                    onClick = onOpenFilterSheet,
+                    colors = colors,
+                    modifier = Modifier.testTag("notifications_filter_header_button")
+                )
+                if (isFilterActive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 7.dp, end = 7.dp)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                            .border(1.5.dp, colors.background, CircleShape)
                     )
                 }
             }
@@ -749,7 +840,7 @@ private fun NotificationsFilterPill(
 }
 
 @Composable
-private fun NotificationSettingsCard(
+private fun NotificationSettingsRow(
     notification: NotificationEntity,
     matchedActor: ActorEntity?,
     matchedStudio: StudioEntity?,
@@ -868,53 +959,76 @@ private fun NotificationSettingsCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(SettingsTokens.CardRadius)
-
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(colors.cardContainer)
             .clickable(onClick = onClick)
-            .testTag("notification_card_${notification.id}")
+            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)
+            .testTag("notification_card_${notification.id}"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        // Circular Actor or Studio Avatar
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(if (isPortraitAvatar) colors.buttonContainer else studioCustomBg)
+                .border(
+                    width = if (isUnread) 1.6.dp else 0.8.dp,
+                    color = if (isUnread) accent.copy(alpha = 0.80f) else colors.divider,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            // Circular Actor or Studio Avatar
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(if (isPortraitAvatar) colors.buttonContainer else studioCustomBg)
-                    .border(
-                        width = if (isUnread) 1.5.dp else 0.8.dp,
-                        color = if (isUnread) accent.copy(alpha = 0.72f) else colors.divider,
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isPortraitAvatar) {
-                    if (!effectiveImageUrl.isNullOrBlank()) {
-                        val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
-                            savedActor = matchedActor,
-                            fallbackImageUrl = effectiveImageUrl
-                        )
+            if (isPortraitAvatar) {
+                if (!effectiveImageUrl.isNullOrBlank()) {
+                    val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(
+                        savedActor = matchedActor,
+                        fallbackImageUrl = effectiveImageUrl
+                    )
+                    AsyncImage(
+                        model = remember(effectiveImageUrl) {
+                            ImageRequest.Builder(context)
+                                .data(effectiveImageUrl)
+                                .size(200, 200)
+                                .crossfade(180)
+                                .build()
+                        },
+                        contentDescription = notification.sourceName,
+                        contentScale = ContentScale.Crop,
+                        alignment = BiasAlignment(framing.biasX, framing.biasY),
+                        onError = {
+                            if (effectiveImageUrl == primaryImageUrl) {
+                                isImageLoadError = true
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
+                            .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                    )
+                } else {
+                    Text(
+                        text = notification.sourceName.trim().take(1).uppercase().ifEmpty { "?" },
+                        color = colors.textSecondary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else {
+                when {
+                    !effectiveImageUrl.isNullOrBlank() -> {
                         AsyncImage(
                             model = remember(effectiveImageUrl) {
                                 ImageRequest.Builder(context)
                                     .data(effectiveImageUrl)
                                     .size(200, 200)
-                                    .crossfade(150)
+                                    .crossfade(180)
                                     .build()
                             },
                             contentDescription = notification.sourceName,
-                            contentScale = ContentScale.Crop,
-                            alignment = BiasAlignment(framing.biasX, framing.biasY),
+                            contentScale = ContentScale.Fit,
                             onError = {
                                 if (effectiveImageUrl == primaryImageUrl) {
                                     isImageLoadError = true
@@ -922,181 +1036,151 @@ private fun NotificationSettingsCard(
                             },
                             modifier = Modifier
                                 .fillMaxSize()
+                                .padding(8.dp)
                                 .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
-                                .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
                         )
-                    } else {
+                    }
+                    isSexMexStudio -> {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_sexmex),
+                            contentDescription = notification.sourceName,
+                            tint = Color.Unspecified,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(8.dp)
+                                .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
+                        )
+                    }
+                    else -> {
                         Text(
                             text = notification.sourceName.trim().take(1).uppercase().ifEmpty { "?" },
-                            color = colors.textSecondary,
-                            fontSize = 18.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                } else {
-                    when {
-                        !effectiveImageUrl.isNullOrBlank() -> {
-                            AsyncImage(
-                                model = remember(effectiveImageUrl) {
-                                    ImageRequest.Builder(context)
-                                        .data(effectiveImageUrl)
-                                        .size(200, 200)
-                                        .crossfade(150)
-                                        .build()
-                                },
-                                contentDescription = notification.sourceName,
-                                contentScale = ContentScale.Fit,
-                                onError = {
-                                    if (effectiveImageUrl == primaryImageUrl) {
-                                        isImageLoadError = true
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp)
-                                    .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
-                            )
-                        }
-                        isSexMexStudio -> {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_sexmex),
-                                contentDescription = notification.sourceName,
-                                tint = Color.Unspecified,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp)
-                                    .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = notification.sourceName.trim().take(1).uppercase().ifEmpty { "?" },
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
                 }
             }
+        }
 
-            // Right Content Column (Source, Time, Scene Title, Metadata)
-            Box(modifier = Modifier.weight(1f)) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Row(
+        // Content Column (Source + Time, Scene Title, Metadata)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isUnread) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = 34.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (isUnread) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                        }
-                        Text(
-                            text = notification.sourceName,
-                            color = if (isUnread) colors.textPrimary else colors.textSecondary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = formatNotificationRelativeTime(notification.createdAt),
-                            color = colors.chevron,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Text(
-                        text = notification.sceneTitle,
-                        color = colors.textPrimary,
-                        fontSize = 14.5.sp,
-                        fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 19.sp,
-                        modifier = Modifier.padding(end = 28.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accent)
                     )
+                }
+                Text(
+                    text = notification.sourceName,
+                    color = if (isUnread) colors.textPrimary else colors.textSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    text = "· ${formatNotificationRelativeTime(notification.createdAt)}",
+                    color = colors.chevron,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
 
-                    val singleStudioPerformerName = remember(notification.id, notification.sceneJson, isStudioSource) {
-                        if (isStudioSource) {
-                            extractFirstPerformerNameFromSceneJson(notification.sceneJson)
-                        } else null
-                    }
+            Text(
+                text = notification.sceneTitle,
+                color = colors.textPrimary,
+                fontSize = 14.5.sp,
+                fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 19.sp
+            )
 
-                    val metaParts = remember(
-                        notification.studioName,
-                        notification.sceneDate,
-                        singleStudioPerformerName,
-                        isActorSource,
-                        isStudioSource
-                    ) {
-                        buildList {
-                            when {
-                                isActorSource -> {
-                                    if (!notification.studioName.isNullOrBlank()) {
-                                        add(notification.studioName)
-                                    }
-                                    if (!notification.sceneDate.isNullOrBlank()) {
-                                        add(notification.sceneDate)
-                                    }
-                                }
-                                isStudioSource -> {
-                                    if (!singleStudioPerformerName.isNullOrBlank()) {
-                                        add(singleStudioPerformerName)
-                                    }
-                                    if (!notification.sceneDate.isNullOrBlank()) {
-                                        add(notification.sceneDate)
-                                    }
-                                }
+            val singleStudioPerformerName = remember(notification.id, notification.sceneJson, isStudioSource) {
+                if (isStudioSource) {
+                    extractFirstPerformerNameFromSceneJson(notification.sceneJson)
+                } else null
+            }
+
+            val metaParts = remember(
+                notification.studioName,
+                notification.sceneDate,
+                singleStudioPerformerName,
+                isActorSource,
+                isStudioSource
+            ) {
+                buildList {
+                    when {
+                        isActorSource -> {
+                            if (!notification.studioName.isNullOrBlank()) {
+                                add(notification.studioName)
                             }
-                        }.joinToString(" • ")
+                            if (!notification.sceneDate.isNullOrBlank()) {
+                                add(notification.sceneDate)
+                            }
+                        }
+                        isStudioSource -> {
+                            if (!singleStudioPerformerName.isNullOrBlank()) {
+                                add(singleStudioPerformerName)
+                            }
+                            if (!notification.sceneDate.isNullOrBlank()) {
+                                add(notification.sceneDate)
+                            }
+                        }
                     }
+                }.joinToString(" • ")
+            }
 
-                    if (metaParts.isNotEmpty()) {
-                        Text(
-                            text = metaParts,
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts,
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
 
-                // Discrete 48dp touch target dismiss button
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 12.dp, y = (-10).dp)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onDelete
-                        )
-                        .testTag("notification_delete_${notification.id}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                        contentDescription = "Remove Notification",
-                        tint = colors.chevron,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+        // Cleanly aligned 48dp touch-target dismiss button (no negative offset overlap)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onDelete
+                )
+                .testTag("notification_delete_${notification.id}"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(colors.buttonContainer.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                    contentDescription = "Remove Notification",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
             }
         }
     }

@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -89,6 +88,7 @@ import com.example.ui.components.SettingsBottomSheetHeader
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.SettingsMotion
 import com.example.ui.components.SettingsNavigationChevron
 import com.example.ui.components.SettingsSectionHeader
@@ -1151,54 +1151,24 @@ fun CataloguesManagementSection(
         }
     }
 
-    // Delete Custom Pornhub Catalogue Confirmation Dialog
+    // Delete Custom Catalogue Confirmation Bottom Sheet
     pendingDeleteCatalogue?.let { targetCat ->
-        AlertDialog(
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = "Delete Catalogue",
+            subtitle = targetCat.title,
+            message = "Remove \"${targetCat.title}\" from your catalogues list and Home screen?",
+            confirmLabel = "Delete",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            confirmTestTag = "confirm_delete_catalogue_button",
+            onConfirm = {
+                viewModel.deleteManagedCatalogue(targetCat.id)
+                Toast.makeText(context, "Catalogue removed", Toast.LENGTH_SHORT).show()
+                pendingDeleteCatalogue = null
+            },
             onDismissRequest = { pendingDeleteCatalogue = null },
-            shape = RoundedCornerShape(SettingsTokens.CardRadius),
-            containerColor = settingsColors.cardContainer,
-            title = {
-                Text(
-                    text = "Delete Catalogue",
-                    color = settingsColors.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "Remove \"${targetCat.title}\" from your catalogues list and Home screen?",
-                    color = settingsColors.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteCatalogue = null }) {
-                    Text(
-                        text = "Cancel",
-                        color = settingsColors.textSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteManagedCatalogue(targetCat.id)
-                        Toast.makeText(context, "Catalogue removed", Toast.LENGTH_SHORT).show()
-                        pendingDeleteCatalogue = null
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = settingsColors.danger,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("confirm_delete_catalogue_button")
-                ) {
-                    Text("Delete", fontWeight = FontWeight.SemiBold)
-                }
-            },
+            colors = settingsColors,
             modifier = Modifier.testTag("confirm_delete_catalogue_dialog")
         )
     }
@@ -3125,165 +3095,115 @@ private fun AddCatalogueBottomSheet(
     pendingPornhubForConfirm?.let { performer ->
         val candidateId = PornhubScraper.buildCustomCatalogueId(performer.name, performer.profileUrl)
         val alreadyExists = existingPhIds.contains(candidateId.lowercase())
-        AlertDialog(
+        val confirmColors = rememberSettingsColors()
+        SettingsModalBottomSheet(
+            title = if (alreadyExists) "Update Catalogue" else "Add Catalogue",
+            subtitle = "${performer.name} • Most Recent",
             onDismissRequest = { pendingPornhubForConfirm = null },
-            shape = VaultDialogShape,
-            containerColor = palette.surface,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PerformerAvatarBadge(
-                        name = performer.name,
-                        avatarUrl = performer.avatarUrl,
-                        isBetaTest = isBetaTest,
-                        size = 44.dp
-                    )
-                    Column {
-                        Text(
-                            text = if (alreadyExists) "Update Catalogue" else "Add Catalogue",
-                            color = palette.textPrimary,
-                            fontSize = 17.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${performer.name} • Most Recent",
-                            color = accent,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+            colors = confirmColors,
+            leadingAction = {
+                PerformerAvatarBadge(
+                    name = performer.name,
+                    avatarUrl = performer.avatarUrl,
+                    isBetaTest = isBetaTest,
+                    size = 42.dp
+                )
             },
-            text = {
+            modifier = Modifier.testTag("confirm_add_pornhub_catalogue_dialog")
+        ) {
+            GroupedCard(
+                colors = confirmColors,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+            ) {
                 Text(
                     text = if (alreadyExists) {
                         "\"${performer.name}\" is already in your catalogues. Refresh and ensure it is enabled on Home?"
                     } else {
                         "Add \"${performer.name}\" as a new Pornhub catalogue on your Home screen?"
                     },
-                    color = palette.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
+                    color = confirmColors.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingPornhubForConfirm = null }) {
-                    Text(
-                        text = "Cancel",
-                        color = palette.textSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.addCustomPornhubCatalogue(performer)
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        Toast.makeText(
-                            context,
-                            "${performer.name} added to Home",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        pendingPornhubForConfirm = null
-                        onDismiss()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("confirm_add_pornhub_catalogue_button")
-                ) {
-                    Text(if (alreadyExists) "Confirm" else "Add", fontWeight = FontWeight.Bold)
-                }
-            },
-            modifier = Modifier.testTag("confirm_add_pornhub_catalogue_dialog")
-        )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            com.example.ui.components.SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = { pendingPornhubForConfirm = null },
+                primaryLabel = if (alreadyExists) "Confirm" else "Add",
+                onPrimaryClick = {
+                    viewModel.addCustomPornhubCatalogue(performer)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Toast.makeText(
+                        context,
+                        "${performer.name} added to Home",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    pendingPornhubForConfirm = null
+                    onDismiss()
+                },
+                useAccentPrimary = true,
+                primaryTestTag = "confirm_add_pornhub_catalogue_button",
+                colors = confirmColors
+            )
+        }
     }
 
     pendingXhamsterForConfirm?.let { performer ->
         val candidateId = XhamsterCatalogScraper.buildCustomCatalogueId(performer.name, performer.profileUrl)
         val alreadyExists = existingXhIds.contains(candidateId.lowercase())
-        AlertDialog(
+        val confirmColors = rememberSettingsColors()
+        SettingsModalBottomSheet(
+            title = if (alreadyExists) "Update Catalogue" else "Add Catalogue",
+            subtitle = "${performer.name} • ${performer.badgeType.ifBlank { "Pornstar" }}",
             onDismissRequest = { pendingXhamsterForConfirm = null },
-            shape = VaultDialogShape,
-            containerColor = palette.surface,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PerformerAvatarBadge(
-                        name = performer.name,
-                        avatarUrl = performer.avatarUrl,
-                        isBetaTest = isBetaTest,
-                        size = 44.dp
-                    )
-                    Column {
-                        Text(
-                            text = if (alreadyExists) "Update Catalogue" else "Add Catalogue",
-                            color = palette.textPrimary,
-                            fontSize = 17.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${performer.name} • ${performer.badgeType.ifBlank { "Pornstar" }}",
-                            color = accent,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+            colors = confirmColors,
+            leadingAction = {
+                PerformerAvatarBadge(
+                    name = performer.name,
+                    avatarUrl = performer.avatarUrl,
+                    isBetaTest = isBetaTest,
+                    size = 42.dp
+                )
             },
-            text = {
+            modifier = Modifier.testTag("confirm_add_xhamster_catalogue_dialog")
+        ) {
+            GroupedCard(
+                colors = confirmColors,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+            ) {
                 Text(
                     text = if (alreadyExists) {
                         "\"${performer.name}\" is already in your catalogues. Refresh and ensure it is enabled on Home?"
                     } else {
                         "Add \"${performer.name}\" as a new xHamster catalogue on your Home screen?"
                     },
-                    color = palette.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
+                    color = confirmColors.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingXhamsterForConfirm = null }) {
-                    Text(
-                        text = "Cancel",
-                        color = palette.textSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.addCustomXhamsterCatalogue(performer)
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        Toast.makeText(
-                            context,
-                            "${performer.name} added to Home",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        pendingXhamsterForConfirm = null
-                        onDismiss()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("confirm_add_xhamster_catalogue_button")
-                ) {
-                    Text(if (alreadyExists) "Confirm" else "Add", fontWeight = FontWeight.Bold)
-                }
-            },
-            modifier = Modifier.testTag("confirm_add_xhamster_catalogue_dialog")
-        )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            com.example.ui.components.SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = { pendingXhamsterForConfirm = null },
+                primaryLabel = if (alreadyExists) "Confirm" else "Add",
+                onPrimaryClick = {
+                    viewModel.addCustomXhamsterCatalogue(performer)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Toast.makeText(
+                        context,
+                        "${performer.name} added to Home",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    pendingXhamsterForConfirm = null
+                    onDismiss()
+                },
+                useAccentPrimary = true,
+                primaryTestTag = "confirm_add_xhamster_catalogue_button",
+                colors = confirmColors
+            )
+        }
     }
 }
 

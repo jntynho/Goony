@@ -177,6 +177,7 @@ fun SettingsMainMenu(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDisplaySection(
     modifier: Modifier = Modifier,
@@ -288,54 +289,37 @@ fun SettingsDisplaySection(
         }
 
         if (showIconStyleDialog) {
-            Dialog(onDismissRequest = { showIconStyleDialog = false }) {
-                Surface(
+            SettingsModalBottomSheet(
+                title = stringResource(id = R.string.settings_icon_style_title),
+                subtitle = "Choose the icon library style across the app",
+                onDismissRequest = { showIconStyleDialog = false },
+                colors = settingsColors,
+                modifier = Modifier.testTag("icon_style_picker_dialog")
+            ) {
+                IconStyleSelector(
+                    selectedStyle = iconStyle,
+                    onSelectStyle = { selected ->
+                        onIconStyleChange(selected)
+                        showIconStyleDialog = false
+                    }
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = { showIconStyleDialog = false },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = settingsColors.buttonContainer,
+                        contentColor = settingsColors.textPrimary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("icon_style_picker_dialog"),
-                    shape = RoundedCornerShape(SettingsTokens.CardRadius),
-                    color = settingsColors.background
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = stringResource(id = R.string.settings_icon_style_title),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = settingsColors.textPrimary
-                        )
-
-                        IconStyleSelector(
-                            selectedStyle = iconStyle,
-                            onSelectStyle = { selected ->
-                                onIconStyleChange(selected)
-                                showIconStyleDialog = false
-                            }
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = { showIconStyleDialog = false },
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = "Done",
-                                    color = settingsColors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "Done",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.5.sp
+                    )
                 }
             }
         }
@@ -1059,6 +1043,7 @@ fun SettingsCaptionsSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SystemLocalesLanguagePickerDialog(
     title: String,
@@ -1085,152 +1070,116 @@ private fun SystemLocalesLanguagePickerDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(dialogTestTag),
-            shape = RoundedCornerShape(SettingsTokens.CardRadius),
-            color = settingsColors.cardContainer
+    SettingsModalBottomSheet(
+        title = title,
+        subtitle = "Search and select preferred language",
+        onDismissRequest = onDismiss,
+        colors = settingsColors,
+        modifier = Modifier.testTag(dialogTestTag)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = title,
-                    fontWeight = FontWeight.Bold,
-                    color = settingsColors.textPrimary,
-                    fontSize = 18.sp
-                )
-
-                SceneInputField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = "Search...",
-                    backgroundColor = settingsColors.fieldContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = null,
-                            tint = settingsColors.textSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                    contentDescription = "Clear",
-                                    tint = settingsColors.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    } else null,
-                    testTag = "${dialogTestTag}_search_input"
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(settingsColors.fieldContainer)
-                ) {
-                    if (filteredLanguages.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
+            SceneInputField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "Search...",
+                backgroundColor = settingsColors.fieldContainer,
+                modifier = Modifier.fillMaxWidth(),
+                leadingIcon = {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.SEARCH),
+                        contentDescription = null,
+                        tint = settingsColors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(28.dp)
                         ) {
-                            Text(
-                                text = "No languages found",
-                                color = settingsColors.textSecondary,
-                                fontSize = 13.5.sp
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                contentDescription = "Clear",
+                                tint = settingsColors.textSecondary,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                    } else {
-                        LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            items(filteredLanguages, key = { it.code }) { option ->
-                                val isSelected = pendingCode.equals(option.code, ignoreCase = true)
-                                Row(
+                    }
+                } else null,
+                testTag = "${dialogTestTag}_search_input"
+            )
+
+            GroupedCard(colors = settingsColors) {
+                if (filteredLanguages.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No languages found",
+                            color = settingsColors.textSecondary,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                    ) {
+                        items(filteredLanguages, key = { it.code }) { option ->
+                            val isSelected = pendingCode.equals(option.code, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clickable { pendingCode = option.code }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("lang_option_${option.code}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = option.englishName,
+                                    color = settingsColors.textPrimary,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
-                                        .clickable { pendingCode = option.code }
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                                        .testTag("lang_option_${option.code}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = option.englishName,
-                                        color = settingsColors.textPrimary,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 12.dp)
-                                    )
-                                    SettingsRadioIndicator(
-                                        selected = isSelected,
-                                        colors = settingsColors
-                                    )
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    thickness = 0.8.dp,
-                                    color = settingsColors.divider
+                                        .weight(1f)
+                                        .padding(end = 12.dp)
+                                )
+                                SettingsRadioIndicator(
+                                    selected = isSelected,
+                                    colors = settingsColors
                                 )
                             }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.8.dp,
+                                color = settingsColors.divider
+                            )
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("${dialogTestTag}_close")
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            color = settingsColors.textSecondary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = { onSelectLanguage(pendingCode) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = settingsColors.primaryButtonBg,
-                            contentColor = settingsColors.primaryButtonText
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("${dialogTestTag}_done")
-                    ) {
-                        Text(
-                            text = "Done",
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
             }
+
+            SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = onDismiss,
+                primaryLabel = "Done",
+                onPrimaryClick = { onSelectLanguage(pendingCode) },
+                secondaryTestTag = "${dialogTestTag}_close",
+                primaryTestTag = "${dialogTestTag}_done",
+                colors = settingsColors
+            )
         }
     }
 }

@@ -53,8 +53,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
@@ -78,7 +76,7 @@ import java.util.Locale
  * - Critically-damped NoBouncy expansion animations for mode changes, status messages, and verification cards
  * - Cloud Vault sync, Restore History snapshots, 2-step deletion safeguards, and Local JSON Export/Import
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DataBackupSection(
     onExportJson: suspend () -> String,
@@ -338,64 +336,33 @@ fun DataBackupSection(
         cursorColor = colors.textPrimary
     )
 
-    val dialogShape = RoundedCornerShape(SettingsTokens.CardRadius)
     val fieldShape = RoundedCornerShape(SettingsTokens.FieldRadius)
 
     // =========================================================================
-    // DIALOG 1: SIGN OUT CONFIRMATION
+    // SHEET 1: SIGN OUT CONFIRMATION
     // =========================================================================
     if (showSignOutConfirmDialog) {
-        AlertDialog(
+        val accountLabel = supabaseSyncState.username.trim().ifBlank { "your account" }
+        SettingsConfirmBottomSheet(
+            title = "Log out?",
+            subtitle = accountLabel,
+            message = "You will be logged out of $accountLabel. Your local library stays on this device, and auto sync will pause until you sign in again.",
+            confirmLabel = "Log out",
+            cancelLabel = "Cancel",
+            isDanger = true,
             onDismissRequest = { showSignOutConfirmDialog = false },
-            shape = dialogShape,
-            containerColor = colors.cardContainer,
-            title = {
-                Text(
-                    text = "Log out?",
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary
-                )
+            onConfirm = {
+                showSignOutConfirmDialog = false
+                onSupabaseSignOut()
             },
-            text = {
-                val accountLabel = supabaseSyncState.username.trim().ifBlank { "your account" }
-                Text(
-                    text = "You will be logged out of $accountLabel. Your local library stays on this device, and auto sync will pause until you sign in again.",
-                    color = colors.textSecondary,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showSignOutConfirmDialog = false
-                        onSupabaseSignOut()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.danger,
-                        contentColor = Color.White
-                    ),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("supabase_confirm_signout_button")
-                ) {
-                    Text("Log out", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showSignOutConfirmDialog = false },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("supabase_cancel_signout_button")
-                ) {
-                    Text("Cancel", color = colors.textSecondary, fontWeight = FontWeight.Medium)
-                }
-            }
+            modifier = Modifier.testTag("supabase_signout_sheet"),
+            confirmTestTag = "supabase_confirm_signout_button",
+            cancelTestTag = "supabase_cancel_signout_button"
         )
     }
 
     // =========================================================================
-    // DIALOG 2: PROTECT CLOUD BACKUP (CONFLICT RESOLUTION)
+    // SHEET 2: PROTECT CLOUD BACKUP (CONFLICT RESOLUTION)
     // =========================================================================
     val conflictPrompt = supabaseSyncState.pendingConflictPrompt
     if (conflictPrompt != null) {
@@ -410,290 +377,221 @@ fun DataBackupSection(
             "-"
         }
 
-        Dialog(
+        SettingsModalBottomSheet(
+            title = "Protect Cloud Backup",
+            subtitle = "Overwrite prevented to keep data safe",
             onDismissRequest = onDismissConflictPrompt,
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            modifier = Modifier.testTag("supabase_conflict_dialog")
         ) {
-            Surface(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 460.dp)
-                    .testTag("supabase_conflict_dialog"),
-                shape = dialogShape,
-                color = colors.cardContainer
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                GroupedCard(colors = colors) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Text(
-                            text = "Protect Cloud Backup",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "Overwrite prevented to keep data safe",
+                            text = conflictPrompt.reason,
                             fontSize = 13.sp,
+                            lineHeight = 19.sp,
                             color = colors.textSecondary
                         )
-                    }
 
-                    Text(
-                        text = conflictPrompt.reason,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = colors.textSecondary
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(fieldShape)
-                                .background(colors.fieldContainer)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "This Device",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textSecondary
-                            )
-                            Text(
-                                text = "${conflictPrompt.localRealItemsCount} custom items",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "${conflictPrompt.localItemsCount} total incl. samples",
-                                fontSize = 11.sp,
-                                color = colors.textSecondary
-                            )
-                        }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(fieldShape)
+                                    .background(colors.fieldContainer)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "This Device",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary
+                                )
+                                Text(
+                                    text = "${conflictPrompt.localRealItemsCount} custom items",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "${conflictPrompt.localItemsCount} total incl. samples",
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary
+                                )
+                            }
 
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(fieldShape)
-                                .background(colors.fieldContainer)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "Cloud Backup",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textSecondary
-                            )
-                            Text(
-                                text = "${conflictPrompt.remoteItemsCount} items",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "$cloudDateText • $cloudSizeText",
-                                fontSize = 11.sp,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onResolveConflictSmartMerge,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("supabase_conflict_smart_merge_button"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryButtonBg,
-                            contentColor = colors.primaryButtonText
-                        )
-                    ) {
-                        Text(
-                            text = "Smart Merge & Sync (Recommended)",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Button(
-                        onClick = onResolveConflictRestore,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("supabase_conflict_restore_button"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.buttonContainer,
-                            contentColor = colors.textPrimary
-                        )
-                    ) {
-                        Text(
-                            text = "Restore Cloud Backup First",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = onDismissConflictPrompt,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("supabase_conflict_cancel_button")
-                        ) {
-                            Text("Cancel", color = colors.textSecondary, fontWeight = FontWeight.Medium)
-                        }
-
-                        TextButton(
-                            onClick = onResolveConflictOverwrite,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("supabase_conflict_overwrite_button")
-                        ) {
-                            Text(
-                                text = "Overwrite Cloud",
-                                color = colors.danger,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(fieldShape)
+                                    .background(colors.fieldContainer)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Cloud Backup",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary
+                                )
+                                Text(
+                                    text = "${conflictPrompt.remoteItemsCount} items",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "$cloudDateText • $cloudSizeText",
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
+
+                Button(
+                    onClick = onResolveConflictSmartMerge,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("supabase_conflict_smart_merge_button"),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButtonBg,
+                        contentColor = colors.primaryButtonText
+                    )
+                ) {
+                    Text(
+                        text = "Smart Merge & Sync (Recommended)",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = onResolveConflictRestore,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("supabase_conflict_restore_button"),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.buttonContainer,
+                        contentColor = colors.textPrimary
+                    )
+                ) {
+                    Text(
+                        text = "Restore Cloud Backup First",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                SettingsBottomSheetActionRow(
+                    secondaryLabel = "Cancel",
+                    onSecondaryClick = onDismissConflictPrompt,
+                    primaryLabel = "Overwrite Cloud",
+                    onPrimaryClick = onResolveConflictOverwrite,
+                    isPrimaryDanger = true,
+                    secondaryTestTag = "supabase_conflict_cancel_button",
+                    primaryTestTag = "supabase_conflict_overwrite_button"
+                )
             }
         }
     }
 
     // =========================================================================
-    // DIALOG 3: RESTORE HISTORY (SNAPSHOTS)
+    // SHEET 3: RESTORE HISTORY (SNAPSHOTS)
     // =========================================================================
     if (showSnapshotsDialog) {
         val snapshots = supabaseSyncState.availableSnapshots
         val isBusySnap = supabaseSyncState.isRestoring || supabaseSyncState.isSyncing
 
-        Dialog(
+        SettingsModalBottomSheet(
+            title = "Restore History",
+            subtitle = "${snapshots.size} saved backup snapshots",
             onDismissRequest = { showSnapshotsDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            modifier = Modifier.testTag("supabase_snapshots_dialog")
         ) {
-            Surface(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 500.dp)
-                    .heightIn(max = 620.dp)
-                    .testTag("supabase_snapshots_dialog"),
-                shape = dialogShape,
-                color = colors.cardContainer
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Button(
+                    onClick = onCreateManualSnapshot,
+                    enabled = !isBusySnap,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("supabase_create_snapshot_button"),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButtonBg,
+                        contentColor = colors.primaryButtonText,
+                        disabledContainerColor = colors.buttonContainer,
+                        disabledContentColor = colors.textSecondary
+                    )
+                ) {
+                    Text(
+                        text = "Save Restore Point Now",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        sqlCopiedFeedback = false
+                        showHistorySqlDialog = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("supabase_open_history_sql_button"),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.buttonContainer,
+                        contentColor = colors.textPrimary
+                    )
+                ) {
+                    Text(
+                        text = "Cloud History SQL Setup (Optional)",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Restore History",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "${snapshots.size} saved backup snapshots",
-                                fontSize = 12.5.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { showSnapshotsDialog = false },
-                            modifier = Modifier.testTag("supabase_snapshots_close_button")
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                contentDescription = "Close snapshots dialog",
-                                tint = colors.textSecondary
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onCreateManualSnapshot,
-                        enabled = !isBusySnap,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("supabase_create_snapshot_button"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryButtonBg,
-                            contentColor = colors.primaryButtonText,
-                            disabledContainerColor = colors.buttonContainer,
-                            disabledContentColor = colors.textSecondary
-                        )
-                    ) {
-                        Text(
-                            text = "Save Restore Point Now",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            sqlCopiedFeedback = false
-                            showHistorySqlDialog = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("supabase_open_history_sql_button"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.buttonContainer,
-                            contentColor = colors.textPrimary
-                        )
-                    ) {
-                        Text(
-                            text = "Cloud History SQL Setup (Optional)",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (snapshots.isEmpty()) {
+                    if (snapshots.isEmpty()) {
+                        GroupedCard(colors = colors) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(fieldShape)
-                                    .background(colors.fieldContainer)
                                     .padding(18.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -717,17 +615,17 @@ fun DataBackupSection(
                                     textAlign = TextAlign.Center
                                 )
                             }
-                        } else {
-                            snapshots.forEach { snap ->
-                                val snapDate = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.US)
-                                    .format(Date(snap.createdAtMs))
-                                val snapSize = CloudBackupCodec.formatByteSize(snap.compressedBytes)
+                        }
+                    } else {
+                        snapshots.forEach { snap ->
+                            val snapDate = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.US)
+                                .format(Date(snap.createdAtMs))
+                            val snapSize = CloudBackupCodec.formatByteSize(snap.compressedBytes)
 
+                            GroupedCard(colors = colors) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(fieldShape)
-                                        .background(colors.fieldContainer)
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -791,58 +689,22 @@ fun DataBackupSection(
                                         color = colors.textSecondary
                                     )
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                showSnapshotsDialog = false
-                                                onRestoreSnapshot(snap.id, true)
-                                            },
-                                            enabled = !isBusySnap,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp)
-                                                .testTag("supabase_snapshot_merge_${snap.id}"),
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.primaryButtonBg,
-                                                contentColor = colors.primaryButtonText
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = "Smart Merge",
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-
-                                        Button(
-                                            onClick = {
-                                                showSnapshotsDialog = false
-                                                onRestoreSnapshot(snap.id, false)
-                                            },
-                                            enabled = !isBusySnap,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp)
-                                                .testTag("supabase_snapshot_restore_${snap.id}"),
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.buttonContainer,
-                                                contentColor = colors.textPrimary
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = "Exact Restore",
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
+                                    SettingsBottomSheetActionRow(
+                                        secondaryLabel = "Exact Restore",
+                                        onSecondaryClick = {
+                                            showSnapshotsDialog = false
+                                            onRestoreSnapshot(snap.id, false)
+                                        },
+                                        primaryLabel = "Smart Merge",
+                                        onPrimaryClick = {
+                                            showSnapshotsDialog = false
+                                            onRestoreSnapshot(snap.id, true)
+                                        },
+                                        secondaryEnabled = !isBusySnap,
+                                        primaryEnabled = !isBusySnap,
+                                        secondaryTestTag = "supabase_snapshot_restore_${snap.id}",
+                                        primaryTestTag = "supabase_snapshot_merge_${snap.id}"
+                                    )
                                 }
                             }
                         }
@@ -853,74 +715,33 @@ fun DataBackupSection(
     }
 
     // =========================================================================
-    // DIALOG 4: OPTIONAL CLOUD HISTORY SQL SETUP
+    // SHEET 4: OPTIONAL CLOUD HISTORY SQL SETUP
     // =========================================================================
     if (showHistorySqlDialog) {
-        Dialog(
+        SettingsModalBottomSheet(
+            title = "Supabase Cloud History SQL",
+            subtitle = "Optional server-side 15-version archive & trigger",
             onDismissRequest = { showHistorySqlDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            modifier = Modifier.testTag("supabase_history_sql_dialog")
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 520.dp)
-                    .heightIn(max = 640.dp)
-                    .testTag("supabase_history_sql_dialog"),
-                shape = dialogShape,
-                color = colors.cardContainer
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Supabase Cloud History SQL",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "Optional server-side 15-version archive & trigger",
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                        IconButton(
-                            onClick = { showHistorySqlDialog = false },
-                            modifier = Modifier.testTag("supabase_history_sql_close_button")
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                contentDescription = "Close SQL setup dialog",
-                                tint = colors.textSecondary
-                            )
-                        }
-                    }
+                Text(
+                    text = "Run this idempotent SQL once in your Supabase SQL Editor to enable automatic server-side backup history before every cloud update.",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = colors.textSecondary
+                )
 
-                    Text(
-                        text = "Run this idempotent SQL once in your Supabase SQL Editor to enable automatic server-side backup history before every cloud update.",
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
-                        color = colors.textSecondary
-                    )
-
+                GroupedCard(colors = colors) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(min = 180.dp, max = 340.dp)
-                            .clip(fieldShape)
-                            .background(colors.fieldContainer)
+                            .heightIn(min = 180.dp, max = 320.dp)
                             .verticalScroll(rememberScrollState())
-                            .padding(12.dp)
+                            .padding(14.dp)
                     ) {
                         Text(
                             text = SupabaseSyncService.OPTIONAL_HISTORY_SQL_SCRIPT,
@@ -930,302 +751,258 @@ fun DataBackupSection(
                             color = colors.textPrimary
                         )
                     }
-
-                    Button(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(SupabaseSyncService.OPTIONAL_HISTORY_SQL_SCRIPT))
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            sqlCopiedFeedback = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("supabase_copy_history_sql_button"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryButtonBg,
-                            contentColor = colors.primaryButtonText
-                        )
-                    ) {
-                        Icon(
-                            imageVector = appIcon(if (sqlCopiedFeedback) AppIconRole.CHECK_CIRCLE else AppIconRole.COPY),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (sqlCopiedFeedback) "SQL Copied to Clipboard" else "Copy SQL Script",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
                 }
+
+                SettingsBottomSheetActionRow(
+                    secondaryLabel = "Close",
+                    onSecondaryClick = { showHistorySqlDialog = false },
+                    primaryLabel = if (sqlCopiedFeedback) "SQL Copied" else "Copy SQL",
+                    onPrimaryClick = {
+                        clipboardManager.setText(AnnotatedString(SupabaseSyncService.OPTIONAL_HISTORY_SQL_SCRIPT))
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        sqlCopiedFeedback = true
+                    },
+                    secondaryTestTag = "supabase_history_sql_close_button",
+                    primaryTestTag = "supabase_copy_history_sql_button"
+                )
             }
         }
     }
 
     // =========================================================================
-    // DIALOG 5: 2-STEP DELETE MY DATA (ACCOUNT & CLOUD DATA DELETION)
+    // SHEET 5: 2-STEP DELETE MY DATA (ACCOUNT & CLOUD DATA DELETION)
     // =========================================================================
     if (showDeleteAccountDialog) {
         val isActionInFlight = supabaseSyncState.isDeletingAccount
         val accountHandle = supabaseSyncState.username.trim().ifBlank { "your account" }
-        AlertDialog(
+
+        SettingsModalBottomSheet(
+            title = if (deleteDialogStep == 1) "Verify Password" else "Delete My Data?",
+            subtitle = if (deleteDialogStep == 1) accountHandle else "Permanent cloud account removal",
             onDismissRequest = {
                 if (!isVerifyingDeletePassword && !isActionInFlight) {
                     showDeleteAccountDialog = false
                 }
             },
-            shape = dialogShape,
-            containerColor = colors.cardContainer,
-            title = {
-                AnimatedContent(
-                    targetState = deleteDialogStep,
-                    transitionSpec = {
-                        fadeIn(tween(180, easing = LinearOutSlowInEasing)) togetherWith
-                            fadeOut(tween(120, easing = FastOutLinearInEasing))
-                    },
-                    label = "delete_dialog_title"
-                ) { step ->
-                    Text(
-                        text = if (step == 1) "Verify Password" else "Delete My Data?",
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
-                }
-            },
-            text = {
-                AnimatedContent(
-                    targetState = deleteDialogStep,
-                    transitionSpec = {
-                        (fadeIn(tween(200, easing = LinearOutSlowInEasing)) togetherWith
-                            fadeOut(tween(130, easing = FastOutLinearInEasing)))
-                            .using(SizeTransform(clip = false) { _, _ -> SettingsMotion.ExpandSpringIntSize })
-                    },
-                    label = "delete_dialog_body"
-                ) { step ->
-                    if (step == 1) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Enter your password for $accountHandle to continue deleting your account and cloud data.",
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                color = colors.textSecondary
-                            )
+            modifier = Modifier.testTag("supabase_delete_account_sheet")
+        ) {
+            AnimatedContent(
+                targetState = deleteDialogStep,
+                transitionSpec = {
+                    (fadeIn(tween(200, easing = LinearOutSlowInEasing)) togetherWith
+                        fadeOut(tween(130, easing = FastOutLinearInEasing)))
+                        .using(SizeTransform(clip = false) { _, _ -> SettingsMotion.ExpandSpringIntSize })
+                },
+                label = "delete_account_sheet_step"
+            ) { step ->
+                if (step == 1) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        GroupedCard(colors = colors) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Enter your password for $accountHandle to continue deleting your account and cloud data.",
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    color = colors.textSecondary
+                                )
 
-                            OutlinedTextField(
-                                value = deletePasswordInput,
-                                onValueChange = {
-                                    deletePasswordInput = it
-                                    if (deletePasswordError != null) deletePasswordError = null
-                                },
-                                placeholder = {
-                                    Text("Enter your password", fontSize = 14.sp, color = colors.textSecondary)
-                                },
-                                singleLine = true,
-                                isError = deletePasswordError != null,
-                                visualTransformation = if (showDeletePassword) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.KEY),
-                                        contentDescription = null,
-                                        tint = if (deletePasswordError != null) colors.danger else colors.textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { showDeletePassword = !showDeletePassword },
-                                        modifier = Modifier.testTag("supabase_delete_toggle_password")
-                                    ) {
+                                OutlinedTextField(
+                                    value = deletePasswordInput,
+                                    onValueChange = {
+                                        deletePasswordInput = it
+                                        if (deletePasswordError != null) deletePasswordError = null
+                                    },
+                                    placeholder = {
+                                        Text("Enter your password", fontSize = 14.sp, color = colors.textSecondary)
+                                    },
+                                    singleLine = true,
+                                    isError = deletePasswordError != null,
+                                    visualTransformation = if (showDeletePassword) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    leadingIcon = {
                                         Icon(
-                                            imageVector = appIcon(
-                                                if (showDeletePassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY
-                                            ),
-                                            contentDescription = if (showDeletePassword) "Hide password" else "Show password",
-                                            tint = colors.textSecondary
+                                            imageVector = appIcon(AppIconRole.KEY),
+                                            contentDescription = null,
+                                            tint = if (deletePasswordError != null) colors.danger else colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        focusManager.clearFocus()
-                                        if (deletePasswordInput.isNotBlank() && !isVerifyingDeletePassword) {
-                                            isVerifyingDeletePassword = true
-                                            deletePasswordError = null
-                                            coroutineScope.launch {
-                                                val result = onVerifySupabasePassword(deletePasswordInput)
-                                                isVerifyingDeletePassword = false
-                                                if (result.isSuccess) {
-                                                    deleteCountdownSeconds = 5
-                                                    deleteDialogStep = 2
-                                                } else {
-                                                    deletePasswordError = result.exceptionOrNull()?.message
-                                                        ?: "Incorrect account password."
+                                    },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { showDeletePassword = !showDeletePassword },
+                                            modifier = Modifier.testTag("supabase_delete_toggle_password")
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(
+                                                    if (showDeletePassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY
+                                                ),
+                                                contentDescription = if (showDeletePassword) "Hide password" else "Show password",
+                                                tint = colors.textSecondary
+                                            )
+                                        }
+                                    },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            focusManager.clearFocus()
+                                            if (deletePasswordInput.isNotBlank() && !isVerifyingDeletePassword) {
+                                                isVerifyingDeletePassword = true
+                                                deletePasswordError = null
+                                                coroutineScope.launch {
+                                                    val result = onVerifySupabasePassword(deletePasswordInput)
+                                                    isVerifyingDeletePassword = false
+                                                    if (result.isSuccess) {
+                                                        deleteCountdownSeconds = 5
+                                                        deleteDialogStep = 2
+                                                    } else {
+                                                        deletePasswordError = result.exceptionOrNull()?.message
+                                                            ?: "Incorrect account password."
+                                                    }
                                                 }
                                             }
                                         }
+                                    ),
+                                    colors = monochromeInputColors,
+                                    shape = fieldShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("supabase_delete_password_input")
+                                )
+
+                                SettingsExpandableVisibility(visible = !deletePasswordError.isNullOrBlank()) {
+                                    Text(
+                                        text = deletePasswordError.orEmpty(),
+                                        fontSize = 12.sp,
+                                        color = colors.danger,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsBottomSheetActionRow(
+                            secondaryLabel = "Cancel",
+                            onSecondaryClick = {
+                                if (!isVerifyingDeletePassword) {
+                                    showDeleteAccountDialog = false
+                                    deletePasswordInput = ""
+                                    deletePasswordError = null
+                                }
+                            },
+                            primaryLabel = if (isVerifyingDeletePassword) "Verifying..." else "Verify",
+                            onPrimaryClick = {
+                                focusManager.clearFocus()
+                                isVerifyingDeletePassword = true
+                                deletePasswordError = null
+                                coroutineScope.launch {
+                                    val result = onVerifySupabasePassword(deletePasswordInput)
+                                    isVerifyingDeletePassword = false
+                                    if (result.isSuccess) {
+                                        deleteCountdownSeconds = 5
+                                        deleteDialogStep = 2
+                                    } else {
+                                        deletePasswordError = result.exceptionOrNull()?.message
+                                            ?: "Incorrect account password."
                                     }
-                                ),
-                                colors = monochromeInputColors,
-                                shape = fieldShape,
+                                }
+                            },
+                            secondaryEnabled = !isVerifyingDeletePassword,
+                            primaryEnabled = deletePasswordInput.isNotBlank() && !isVerifyingDeletePassword,
+                            isPrimaryDanger = true,
+                            isPrimaryLoading = isVerifyingDeletePassword,
+                            secondaryTestTag = "supabase_delete_cancel_button",
+                            primaryTestTag = "supabase_delete_verify_button"
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        GroupedCard(colors = colors) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("supabase_delete_password_input")
-                            )
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.WARNING),
+                                        contentDescription = null,
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Your account, username, and all cloud backups will be permanently erased and cannot be undone. Your local device library will remain safe.",
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp,
+                                        color = colors.textPrimary
+                                    )
+                                }
 
-                            if (!deletePasswordError.isNullOrBlank()) {
                                 Text(
-                                    text = deletePasswordError.orEmpty(),
-                                    fontSize = 12.sp,
-                                    color = colors.danger,
+                                    text = if (deleteCountdownSeconds > 0) {
+                                        "Please wait ${deleteCountdownSeconds}s before confirming deletion..."
+                                    } else {
+                                        "Verification complete. You may now delete your data."
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (deleteCountdownSeconds > 0) colors.textSecondary else colors.danger,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(fieldShape)
-                                    .background(colors.fieldContainer)
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.WARNING),
-                                    contentDescription = null,
-                                    tint = colors.danger,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Your account, username, and all cloud backups will be permanently erased and cannot be undone. Your local device library will remain safe.",
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    color = colors.textPrimary
-                                )
-                            }
 
-                            Text(
-                                text = if (deleteCountdownSeconds > 0) {
-                                    "Please wait ${deleteCountdownSeconds}s before confirming deletion..."
-                                } else {
-                                    "Verification complete. You may now delete your data."
-                                },
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (deleteCountdownSeconds > 0) colors.textSecondary else colors.danger,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (deleteDialogStep == 1) {
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            isVerifyingDeletePassword = true
-                            deletePasswordError = null
-                            coroutineScope.launch {
-                                val result = onVerifySupabasePassword(deletePasswordInput)
-                                isVerifyingDeletePassword = false
-                                if (result.isSuccess) {
-                                    deleteCountdownSeconds = 5
-                                    deleteDialogStep = 2
-                                } else {
-                                    deletePasswordError = result.exceptionOrNull()?.message
-                                        ?: "Incorrect account password."
+                        SettingsBottomSheetActionRow(
+                            secondaryLabel = "Cancel",
+                            onSecondaryClick = {
+                                if (!isActionInFlight) {
+                                    showDeleteAccountDialog = false
+                                    deletePasswordInput = ""
+                                    deletePasswordError = null
                                 }
-                            }
-                        },
-                        enabled = deletePasswordInput.isNotBlank() && !isVerifyingDeletePassword,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.danger,
-                            contentColor = Color.White,
-                            disabledContainerColor = colors.buttonContainer,
-                            disabledContentColor = colors.textSecondary
-                        ),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("supabase_delete_verify_button")
-                    ) {
-                        if (isVerifyingDeletePassword) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Verifying...", fontWeight = FontWeight.SemiBold)
-                        } else {
-                            Text("Verify", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            val verifiedPwd = deletePasswordInput
-                            showDeleteAccountDialog = false
-                            deletePasswordInput = ""
-                            onDeleteSupabaseAccount(verifiedPwd)
-                        },
-                        enabled = deleteCountdownSeconds == 0 && !isActionInFlight,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.danger,
-                            contentColor = Color.White,
-                            disabledContainerColor = colors.danger.copy(alpha = 0.28f),
-                            disabledContentColor = Color.White.copy(alpha = 0.72f)
-                        ),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("supabase_delete_confirm_button")
-                    ) {
-                        Text(
-                            text = if (deleteCountdownSeconds > 0) {
-                                "Delete My Data (${deleteCountdownSeconds}s)"
+                            },
+                            primaryLabel = if (deleteCountdownSeconds > 0) {
+                                "Delete (${deleteCountdownSeconds}s)"
                             } else {
                                 "Delete My Data"
                             },
-                            fontWeight = FontWeight.SemiBold
+                            onPrimaryClick = {
+                                val verifiedPwd = deletePasswordInput
+                                showDeleteAccountDialog = false
+                                deletePasswordInput = ""
+                                onDeleteSupabaseAccount(verifiedPwd)
+                            },
+                            secondaryEnabled = !isActionInFlight,
+                            primaryEnabled = deleteCountdownSeconds == 0 && !isActionInFlight,
+                            isPrimaryDanger = true,
+                            secondaryTestTag = "supabase_delete_cancel_button",
+                            primaryTestTag = "supabase_delete_confirm_button"
                         )
                     }
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        if (!isVerifyingDeletePassword) {
-                            showDeleteAccountDialog = false
-                            deletePasswordInput = ""
-                            deletePasswordError = null
-                        }
-                    },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("supabase_delete_cancel_button")
-                ) {
-                    Text("Cancel", color = colors.textSecondary, fontWeight = FontWeight.Medium)
-                }
             }
-        )
+        }
     }
 
     // =========================================================================

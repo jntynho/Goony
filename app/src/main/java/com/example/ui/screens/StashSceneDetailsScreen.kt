@@ -409,73 +409,58 @@ fun StashSceneDetailsScreen(
             magnetVR = draftMagnetVR.trim(),
             urlVR = draftUrlVR.trim()
         )
-        AlertDialog(
+        val settingsColors = com.example.ui.components.rememberSettingsColors()
+        com.example.ui.components.SettingsModalBottomSheet(
+            title = "Save Stream Links",
+            subtitle = "Choose how to save these streams",
             onDismissRequest = { showStreamSaveModeDialog = false },
-            shape = VaultDialogShape,
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = "Save Stream Links",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
+            colors = settingsColors
+        ) {
+            com.example.ui.components.GroupedCard(
+                colors = settingsColors,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+            ) {
                 Text(
                     text = "Would you like to also save this scene to Saved, or attach these links for watching only?",
-                    color = palette.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
+                    color = settingsColors.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.saveSceneWithEmbeddedStreams(currentScene, pendingStreams)
-                        showStreamSaveModeDialog = false
-                        showStreamLinksSheet = false
-                        showDownloadQualitySheet = false
-                        viewModel.cancelDownloadPreparation()
-                        Toast.makeText(
-                            context,
-                            "Scene & stream links saved to Saved",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("stream_dialog_save_scene_and_links")
-                ) {
-                    Text("Save Scene & Links", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        viewModel.attachStreamsForWatchOnly(currentScene, pendingStreams)
-                        showStreamSaveModeDialog = false
-                        showStreamLinksSheet = false
-                        showDownloadQualitySheet = false
-                        viewModel.cancelDownloadPreparation()
-                        Toast.makeText(
-                            context,
-                            "Stream links attached for watching only",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    shape = CircleShape,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
-                    modifier = Modifier.testTag("stream_dialog_watch_only")
-                ) {
-                    Text("Watch Only", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                }
             }
-        )
+            Spacer(modifier = Modifier.height(14.dp))
+            com.example.ui.components.SettingsBottomSheetActionRow(
+                secondaryLabel = "Watch Only",
+                onSecondaryClick = {
+                    viewModel.attachStreamsForWatchOnly(currentScene, pendingStreams)
+                    showStreamSaveModeDialog = false
+                    showStreamLinksSheet = false
+                    showDownloadQualitySheet = false
+                    viewModel.cancelDownloadPreparation()
+                    Toast.makeText(
+                        context,
+                        "Stream links attached for watching only",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                primaryLabel = "Save Scene & Links",
+                onPrimaryClick = {
+                    viewModel.saveSceneWithEmbeddedStreams(currentScene, pendingStreams)
+                    showStreamSaveModeDialog = false
+                    showStreamLinksSheet = false
+                    showDownloadQualitySheet = false
+                    viewModel.cancelDownloadPreparation()
+                    Toast.makeText(
+                        context,
+                        "Scene & stream links saved to Saved",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                useAccentPrimary = true,
+                secondaryTestTag = "stream_dialog_watch_only",
+                primaryTestTag = "stream_dialog_save_scene_and_links",
+                colors = settingsColors
+            )
+        }
     }
 
     if (showDownloadQualitySheet) {

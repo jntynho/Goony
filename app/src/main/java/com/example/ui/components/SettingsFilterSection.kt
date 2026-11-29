@@ -36,48 +36,20 @@ fun SettingsFilterSection(
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     if (showClearConfirmDialog) {
-        AlertDialog(
+        SettingsConfirmBottomSheet(
+            title = "Clear All Blocked Studios?",
+            subtitle = "${blockedStudioNames.size} studio${if (blockedStudioNames.size == 1) "" else "s"} will be unblocked",
+            message = "All blocked studios will be removed from the filter and will be allowed to appear in StashDB results again.",
+            confirmLabel = "Clear All",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            onConfirm = {
+                onClearAll()
+                showClearConfirmDialog = false
+            },
             onDismissRequest = { showClearConfirmDialog = false },
-            shape = RoundedCornerShape(SettingsTokens.CardRadius),
-            containerColor = settingsColors.cardContainer,
-            title = {
-                Text(
-                    text = "Clear All Blocked Studios?",
-                    fontWeight = FontWeight.Bold,
-                    color = settingsColors.textPrimary
-                )
-            },
-            text = {
-                Text(
-                    text = "All blocked studios will be removed from the filter and will be allowed to appear in StashDB results again.",
-                    color = settingsColors.textSecondary
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onClearAll()
-                        showClearConfirmDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = settingsColors.danger,
-                        contentColor = Color.White
-                    ),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
-                ) {
-                    Text("Clear All", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showClearConfirmDialog = false },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Text("Cancel", color = settingsColors.textSecondary, fontWeight = FontWeight.Medium)
-                }
-            }
+            colors = settingsColors
         )
     }
 

@@ -464,11 +464,11 @@ fun LinkCard(
     val effectiveAspectRatio = (1f / animatedHeightRatio.coerceAtLeast(0.1f))
         .coerceIn(MIN_ADAPTIVE_COVER_ASPECT_RATIO, MAX_ADAPTIVE_COVER_ASPECT_RATIO)
 
-    val coverImageAlpha = rememberSceneCoverRevealAlpha(
+    val coverReveal = rememberSceneCoverRevealState(
         isImageLoaded = isImageLoaded,
         isImageError = isImageError,
         wasMemoryCacheHit = wasMemoryCacheHit,
-        label = "cover_image_alpha"
+        label = "cover_image_reveal"
     )
 
     val inlinePlayerAlpha by animateFloatAsState(
@@ -515,12 +515,12 @@ fun LinkCard(
                             scaleY = coverZoomScale
                         }
                 ) {
-                if (coverImageAlpha < 0.99f && activeCandidateUrl.isNotEmpty() && !isImageError) {
+                if (coverReveal.alpha < 0.99f && activeCandidateUrl.isNotEmpty() && !isImageError) {
                     val shimmerBrush = ShimmerBrush(targetValue = 900f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = 1f - coverImageAlpha }
+                            .graphicsLayer { alpha = (1f - coverReveal.alpha).coerceIn(0f, 1f) }
                             .background(palette.cardBg)
                             .background(shimmerBrush)
                     )
@@ -577,7 +577,10 @@ fun LinkCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = coverImageAlpha
+                                alpha = coverReveal.alpha
+                                scaleX = coverReveal.scale
+                                scaleY = coverReveal.scale
+                                transformOrigin = TransformOrigin.Center
                             }
                             .privacyImageBlur(isBetaTest)
                             .then(

@@ -2277,11 +2277,11 @@ fun CompactCatalogLinkCard(
         label = "compact_link_card_zoom"
     )
 
-    val coverImageAlpha = com.example.ui.components.rememberSceneCoverRevealAlpha(
+    val coverReveal = com.example.ui.components.rememberSceneCoverRevealState(
         isImageLoaded = isImageLoaded,
         isImageError = isImageError,
         wasMemoryCacheHit = wasMemoryCacheHit,
-        label = "compact_link_card_alpha"
+        label = "compact_link_card_reveal"
     )
 
     val edgeEffectEnabled = LocalCardEdgeEffectEnabled.current
@@ -2518,12 +2518,12 @@ fun CompactCatalogLinkCard(
                                 scaleY = coverZoomScale
                             }
                     ) {
-                        if (coverImageAlpha < 0.99f && coverUrl.isNotEmpty() && !isImageError) {
+                        if (coverReveal.alpha < 0.99f && coverUrl.isNotEmpty() && !isImageError) {
                             val shimmerBrush = ShimmerBrush(targetValue = 900f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = 1f - coverImageAlpha }
+                                    .graphicsLayer { alpha = (1f - coverReveal.alpha).coerceIn(0f, 1f) }
                                     .background(palette.cardBg)
                                     .background(shimmerBrush)
                             )
@@ -2568,7 +2568,10 @@ fun CompactCatalogLinkCard(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        alpha = coverImageAlpha
+                                        alpha = coverReveal.alpha
+                                        scaleX = coverReveal.scale
+                                        scaleY = coverReveal.scale
+                                        transformOrigin = TransformOrigin.Center
                                     }
                                     .privacyImageBlur(isBetaTest)
                                     .then(
@@ -2612,7 +2615,7 @@ fun CompactCatalogLinkCard(
 
                     // Thumbnail Badges (native TopStart position)
                     if (showLiveBadge) {
-                        val badgeCoverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverImageAlpha
+                        val badgeCoverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverReveal.alpha
                         val badgeAlpha = (1f - menuProgress).coerceIn(0f, 1f) * badgeCoverReadyAlpha
                         Row(
                             modifier = Modifier
@@ -2666,7 +2669,7 @@ fun CompactCatalogLinkCard(
                         } else {
                             null
                         }
-                        val coverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverImageAlpha
+                        val coverReadyAlpha = if (coverUrl.isEmpty() || isImageError) 1f else coverReveal.alpha
 
                         LandscapeCardStudioLogoBadge(
                             studioLogoUrl = effectiveLogoUrl,

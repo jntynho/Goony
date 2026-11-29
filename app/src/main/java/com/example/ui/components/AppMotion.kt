@@ -18,23 +18,26 @@ import kotlinx.coroutines.flow.first
  */
 object AppMotion {
     // Primary smooth deceleration curve shared across screen and header animations
-    val SmoothEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+    // Keeps horizontal motion visibly expressive and fluid across the full 300ms duration
+    val SmoothEaseOut = CubicBezierEasing(0.20f, 0.90f, 0.28f, 1.0f)
     val FadeInEasing = LinearOutSlowInEasing
     val FadeOutEasing = FastOutLinearInEasing
 
-    // Group A: Primary 5 Bottom Tabs (Soft GPU Crossfade + subtle micro-scale)
-    const val TabCrossfadeDurationMs = 190
-    const val TabFadeOutDurationMs = 150
-    const val TabMicroScaleStart = 0.992f
+    // Group A: Primary 5 Bottom Tabs (Prominent Directional Full-Width Horizontal Slide + Parallax)
+    const val TabSlideDurationMs = 300
+    const val TabFadeOutDurationMs = 240
+    const val TabOutgoingParallaxRatio = 0.35f
+    const val TabOutgoingScaleEnd = 0.975f
+    const val TabIncomingAlphaStart = 0.15f
 
-    // Group B & C: Secondary Detail, Profile, Feed & List Screens (Horizontal Slide + Parallax)
-    const val SecondarySlideForwardMs = 280
-    const val SecondarySlideBackMs = 260
-    const val SecondaryFadeInMs = 210
-    const val SecondaryFadeOutForwardMs = 210
-    const val SecondaryFadeOutBackMs = 200
-    const val SecondaryParallaxRatio = 0.28f
-    const val SecondaryParallaxScale = 0.98f
+    // Group B & C: Secondary Detail, Profile, Feed & List Screens (Full-Width Horizontal Slide + Parallax)
+    const val SecondarySlideForwardMs = 300
+    const val SecondarySlideBackMs = 280
+    const val SecondaryFadeInMs = 220
+    const val SecondaryFadeOutForwardMs = 240
+    const val SecondaryFadeOutBackMs = 220
+    const val SecondaryParallaxRatio = 0.30f
+    const val SecondaryParallaxScale = 0.975f
 
     // Group D1: Fullscreen Media Viewer (Photoset — Zoom-Fade so it never clashes with HorizontalPager)
     const val ViewerZoomFadeEnterMs = 240
@@ -46,14 +49,15 @@ object AppMotion {
     const val FormRiseExitMs = 220
     const val FormRiseOffsetFraction = 0.10f
 
-    // Unified Header Slide-Down Search Tray (AppTophead)
-    const val HeaderSearchEnterMs = 250
-    const val HeaderSearchFadeInMs = 200
+    // Unified Inline Header Search Bar (AppTophead single-row horizontal cross-slide)
+    const val HeaderSearchEnterMs = 220
+    const val HeaderSearchFadeInMs = 190
     const val HeaderSearchExitMs = 200
     const val HeaderSearchFadeOutMs = 150
-    const val HeaderSearchSlideOffsetFraction = 0.32f
-    // Focus & IME open strictly AFTER the 250ms slide-down completes to prevent frame drops
-    const val HeaderSearchFocusDelayMs = 265L
+    const val HeaderSearchSlideOffsetFraction = 0.12f
+    const val HeaderSearchCounterSlideFraction = 0.08f
+    // Focus & IME open right after the 220ms horizontal cross-slide settles to prevent frame drops
+    const val HeaderSearchFocusDelayMs = 230L
 }
 
 private val DefaultSettledState: State<Boolean> = mutableStateOf(true)

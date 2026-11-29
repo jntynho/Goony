@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,7 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -233,38 +233,19 @@ fun AddEditLinkScreen(
     }
 
     if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            title = {
-                Text(
-                    text = "Discard Changes?",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = "Discard Changes?",
+            subtitle = "Unsaved edits will be lost",
+            message = "You have unsaved changes. Are you sure you want to discard them?",
+            confirmLabel = "Discard",
+            cancelLabel = "Keep Editing",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            onConfirm = {
+                showDiscardDialog = false
+                viewModel.navigateBack()
             },
-            text = {
-                Text(
-                    text = "You have unsaved changes. Are you sure you want to discard them?",
-                    color = palette.textSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDiscardDialog = false
-                        viewModel.navigateBack()
-                    }
-                ) {
-                    Text("Discard", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDiscardDialog = false }) {
-                    Text("Keep Editing", color = accent)
-                }
-            },
-            containerColor = palette.cardBg,
-            shape = VaultDialogShape
+            onDismissRequest = { showDiscardDialog = false }
         )
     }
 
@@ -275,29 +256,33 @@ fun AddEditLinkScreen(
         } else {
             "PornHub"
         }
-        AlertDialog(
+        val settingsColors = com.example.ui.components.rememberSettingsColors()
+        com.example.ui.components.SettingsModalBottomSheet(
+            title = "$detectedSourceName Link Detected",
+            subtitle = "Auto-fill scene metadata from URL",
             onDismissRequest = {
                 if (!isCapturingPornhubMetadata) {
                     pendingPornhubUrl = null
                 }
             },
-            modifier = Modifier.vaultTopGlow(),
-            title = {
-                Text(
-                    text = "$detectedSourceName Link Detected",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
+            showCloseButton = !isCapturingPornhubMetadata,
+            colors = settingsColors
+        ) {
+            com.example.ui.components.GroupedCard(
+                colors = settingsColors,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Would you like to capture the scene metadata (Title, Date, First Performer, $detectedSourceName Studio, and Cover), or add the URL only?",
-                        color = palette.textSecondary,
+                        color = settingsColors.textSecondary,
                         fontSize = 14.sp,
                         lineHeight = 20.sp
                     )
-                    if (isCapturingPornhubMetadata) {
+                    com.example.ui.components.SettingsExpandableVisibility(
+                        visible = isCapturingPornhubMetadata,
+                        label = "pornhub_capture_progress"
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -316,73 +301,56 @@ fun AddEditLinkScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !isCapturingPornhubMetadata,
-                    onClick = {
-                        isCapturingPornhubMetadata = true
-                        viewModel.capturePornhubSceneMetadata(
-                            url = targetPornhubUrl,
-                            onSuccess = { captured ->
-                                isCapturingPornhubMetadata = false
-                                pendingPornhubUrl = null
-                                triggerVibrate(context)
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            com.example.ui.components.SettingsBottomSheetActionRow(
+                secondaryLabel = "Add URL Only",
+                onSecondaryClick = { pendingPornhubUrl = null },
+                primaryLabel = if (isCapturingPornhubMetadata) "Capturing..." else "Capture Metadata",
+                onPrimaryClick = {
+                    isCapturingPornhubMetadata = true
+                    viewModel.capturePornhubSceneMetadata(
+                        url = targetPornhubUrl,
+                        onSuccess = { captured ->
+                            isCapturingPornhubMetadata = false
+                            pendingPornhubUrl = null
+                            triggerVibrate(context)
 
-                                if (!captured.title.isNullOrBlank()) {
-                                    title = captured.title
-                                }
-                                if (!captured.coverUrl.isNullOrBlank()) {
-                                    coverImage = captured.coverUrl
-                                }
-                                if (captured.assignedDateMillis != null) {
-                                    assignedDate = captured.assignedDateMillis
-                                }
-                                if (!captured.firstActorId.isNullOrBlank()) {
-                                    selectedActorIds = (listOf(captured.firstActorId) + selectedActorIds).distinct()
-                                }
-                                if (!captured.studioId.isNullOrBlank()) {
-                                    selectedStudioIds = listOf(captured.studioId)
-                                }
-
-                                Toast.makeText(
-                                    context,
-                                    "${captured.studioName} metadata captured successfully!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            onError = { errMsg ->
-                                isCapturingPornhubMetadata = false
-                                pendingPornhubUrl = null
-                                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                            if (!captured.title.isNullOrBlank()) {
+                                title = captured.title
                             }
-                        )
-                    }
-                ) {
-                    Text(
-                        text = "Capture Metadata",
-                        color = accent,
-                        fontWeight = FontWeight.Bold
+                            if (!captured.coverUrl.isNullOrBlank()) {
+                                coverImage = captured.coverUrl
+                            }
+                            if (captured.assignedDateMillis != null) {
+                                assignedDate = captured.assignedDateMillis
+                            }
+                            if (!captured.firstActorId.isNullOrBlank()) {
+                                selectedActorIds = (listOf(captured.firstActorId) + selectedActorIds).distinct()
+                            }
+                            if (!captured.studioId.isNullOrBlank()) {
+                                selectedStudioIds = listOf(captured.studioId)
+                            }
+
+                            Toast.makeText(
+                                context,
+                                "${captured.studioName} metadata captured successfully!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onError = { errMsg ->
+                            isCapturingPornhubMetadata = false
+                            pendingPornhubUrl = null
+                            Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                        }
                     )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isCapturingPornhubMetadata,
-                    onClick = {
-                        pendingPornhubUrl = null
-                    }
-                ) {
-                    Text(
-                        text = "Add URL Only",
-                        color = palette.textSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            containerColor = palette.cardBg,
-            shape = VaultDialogShape
-        )
+                },
+                primaryEnabled = !isCapturingPornhubMetadata,
+                secondaryEnabled = !isCapturingPornhubMetadata,
+                useAccentPrimary = true,
+                colors = settingsColors
+            )
+        }
     }
 
     val formattedAssignedDate = remember(assignedDate) {

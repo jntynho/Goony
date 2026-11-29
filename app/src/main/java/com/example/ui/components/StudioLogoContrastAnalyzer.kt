@@ -353,6 +353,7 @@ fun rememberResolvedStudioCircleBackground(
  * or reverting back to Automatic contrast detection. Accessible via long-pressing a studio logo circle
  * in Scene Details or Studio Screen.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudioLogoBackgroundDialog(
     studioName: String,
@@ -405,215 +406,183 @@ fun StudioLogoBackgroundDialog(
     val manualHexString = String.format(Locale.US, "#%02X%02X%02X", currentGray, currentGray, currentGray)
     val autoHexString = remember(autoColor) { StudioLogoContrastAnalyzer.colorToHex(autoColor) }
 
-    Dialog(
+    val settingsColors = rememberSettingsColors()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    SettingsModalBottomSheet(
+        title = "Logo Background",
+        subtitle = studioName,
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .widthIn(max = 400.dp)
-                .vaultTopGlow()
-                .testTag("studio_logo_bg_dialog"),
-            shape = VaultDialogShape,
-            color = palette.dialogBg
-        ) {
-            Column(
+        sheetState = sheetState,
+        colors = settingsColors,
+        trailingAction = {
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
-            ) {
-                // Header
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Logo Background",
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleLarge
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (!isCustomBgEnabled) accent.copy(alpha = 0.16f)
+                        else settingsColors.buttonContainer
                     )
-                    Text(
-                        text = studioName,
-                        color = palette.textSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Preview & Shade Slider
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    val cleanUrl = remember(logoUrl) {
-                        logoUrl?.trim()?.replace("http://", "https://").orEmpty()
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(144.dp)
-                            .shadow(3.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(currentBgColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when {
-                            cleanUrl.isNotEmpty() -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                        .padding(18.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = cleanUrl,
-                                        contentDescription = studioName,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .privacyImageBlur(isBetaTest)
-                                    )
-                                    if (isBetaTest) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(PrivacyScrim)
-                                        )
-                                    }
-                                }
-                            }
-                            fallbackDrawableRes != null -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                        .padding(18.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = fallbackDrawableRes),
-                                        contentDescription = studioName,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .privacyImageBlur(isBetaTest)
-                                    )
-                                    if (isBetaTest) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(PrivacyScrim)
-                                        )
-                                    }
-                                }
-                            }
-                            else -> {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.STUDIO),
-                                    contentDescription = null,
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(56.dp)
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .border(2.5.dp, circleBorderColor, CircleShape)
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Background Shade",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = if (isCustomBgEnabled) manualHexString else "Auto ($autoHexString)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent
-                            )
-                        }
-
-                        GradientSlider(
-                            value = gradientFraction,
-                            onValueChange = {
-                                gradientFraction = it
-                                isCustomBgEnabled = true
-                            },
-                            currentColor = currentBgColor
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                // Bottom Action Row: Text-only Auto on the left, Cancel + Save on the right
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
+                    .clickable(
+                        role = androidx.compose.ui.semantics.Role.Button,
                         onClick = {
                             isCustomBgEnabled = false
                             gradientFraction = autoFraction
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("studio_bg_auto_reset_button")
+                        }
+                    )
+                    .padding(horizontal = 14.dp)
+                    .testTag("studio_bg_auto_reset_button")
+            ) {
+                Text(
+                    text = "Auto",
+                    color = if (!isCustomBgEnabled) accent else settingsColors.textSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+        },
+        showCloseButton = false,
+        modifier = Modifier.testTag("studio_logo_bg_dialog")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            val cleanUrl = remember(logoUrl) {
+                logoUrl?.trim()?.replace("http://", "https://").orEmpty()
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(152.dp)
+                    .shadow(3.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(currentBgColor),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    cleanUrl.isNotEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .padding(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = cleanUrl,
+                                contentDescription = studioName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .privacyImageBlur(isBetaTest)
+                            )
+                            if (isBetaTest) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(PrivacyScrim)
+                                )
+                            }
+                        }
+                    }
+                    fallbackDrawableRes != null -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .padding(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = fallbackDrawableRes),
+                                contentDescription = studioName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .privacyImageBlur(isBetaTest)
+                            )
+                            if (isBetaTest) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(PrivacyScrim)
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.STUDIO),
+                            contentDescription = null,
+                            tint = settingsColors.textSecondary,
+                            modifier = Modifier.size(56.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(2.5.dp, circleBorderColor, CircleShape)
+                )
+            }
+
+            GroupedCard(
+                colors = settingsColors,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Auto",
-                            color = if (!isCustomBgEnabled) accent else palette.textSecondary,
+                            text = "Background Shade",
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
+                            color = settingsColors.textPrimary
+                        )
+                        Text(
+                            text = if (isCustomBgEnabled) manualHexString else "Auto ($autoHexString)",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
                         )
                     }
 
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    TextButton(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("studio_bg_dialog_cancel_button")
-                    ) {
-                        Text("Cancel", color = palette.textSecondary)
-                    }
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    Button(
-                        onClick = {
-                            val resultHex = if (isCustomBgEnabled) manualHexString else null
-                            onSave(resultHex)
-                            onDismiss()
+                    GradientSlider(
+                        value = gradientFraction,
+                        onValueChange = {
+                            gradientFraction = it
+                            isCustomBgEnabled = true
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = accent),
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("studio_bg_dialog_save_button")
-                    ) {
-                        Text("Save", fontWeight = FontWeight.Bold)
-                    }
+                        currentColor = currentBgColor
+                    )
                 }
             }
+
+            SettingsBottomSheetActionRow(
+                secondaryLabel = "Cancel",
+                onSecondaryClick = onDismiss,
+                primaryLabel = "Save",
+                onPrimaryClick = {
+                    val resultHex = if (isCustomBgEnabled) manualHexString else null
+                    onSave(resultHex)
+                    onDismiss()
+                },
+                useAccentPrimary = true,
+                secondaryTestTag = "studio_bg_dialog_cancel_button",
+                primaryTestTag = "studio_bg_dialog_save_button",
+                colors = settingsColors
+            )
         }
     }
 }

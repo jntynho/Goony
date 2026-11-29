@@ -25,8 +25,6 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
@@ -45,6 +43,7 @@ enum class PasscodeDialogMode {
  * Aesthetic Dialog for setting up, confirming, changing or disabling
  * the 4-digit numeric passcode.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PasscodeSetupDialog(
     mode: PasscodeDialogMode,
@@ -158,166 +157,128 @@ fun PasscodeSetupDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        val settingsColors = rememberSettingsColors()
-        val closeBtnBg = settingsColors.buttonContainer
-        val keypadButtonBg = settingsColors.buttonContainer
+    val settingsColors = rememberSettingsColors()
+    val keypadButtonBg = settingsColors.buttonContainer
+    val sheetTitle = when (currentStep) {
+        "VERIFY_CURRENT", "VERIFY_CURRENT_FOR_CHANGE" -> "Verify Passcode"
+        "ENTER_NEW" -> "Set New Passcode"
+        "CONFIRM_NEW" -> "Confirm Passcode"
+        else -> "App Security"
+    }
+    val sheetSubtitle = statusMessage ?: when (currentStep) {
+        "VERIFY_CURRENT" -> "Enter your current 4-digit code to disable protection"
+        "VERIFY_CURRENT_FOR_CHANGE" -> "Enter your current 4-digit code to proceed"
+        "ENTER_NEW" -> "Choose a 4-digit security code for the app"
+        "CONFIRM_NEW" -> "Re-enter the 4-digit security code to confirm"
+        else -> null
+    }
 
-        Box(
+    SettingsModalBottomSheet(
+        title = sheetTitle,
+        subtitle = sheetSubtitle,
+        onDismissRequest = onDismiss,
+        colors = settingsColors,
+        modifier = Modifier.testTag("passcode_dialog")
+    ) {
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .offset(x = shakeOffset.value.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                shape = RoundedCornerShape(SettingsTokens.CardRadius),
-                color = settingsColors.cardContainer,
-                modifier = Modifier
-                    .widthIn(max = 345.dp)
-                    .fillMaxWidth()
-                    .wrapContentHeight()
-                    .testTag("passcode_dialog")
+            if (isError && statusMessage != null) {
+                Text(
+                    text = statusMessage!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = settingsColors.danger,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Pin Dots in flat monochrome Settings style
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .padding(horizontal = 22.dp, vertical = 22.dp)
-                        .offset(x = shakeOffset.value.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when (currentStep) {
-                            "VERIFY_CURRENT", "VERIFY_CURRENT_FOR_CHANGE" -> "Verify Passcode"
-                            "ENTER_NEW" -> "Set New Passcode"
-                            "CONFIRM_NEW" -> "Confirm Passcode"
-                            else -> "App Security"
+                for (i in 0 until 4) {
+                    val isFilled = i < currentPinInput.length
+                    val dotScale by animateFloatAsState(
+                        targetValue = if (isFilled) 1.12f else 1.0f,
+                        animationSpec = SettingsMotion.MicroSpringFloat,
+                        label = "DialogDotScale_$i"
+                    )
+                    val dotColor by animateColorAsState(
+                        targetValue = when {
+                            isError -> settingsColors.danger
+                            isFilled -> settingsColors.textPrimary
+                            else -> Color.Transparent
                         },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = settingsColors.textPrimary
+                        animationSpec = tween(160),
+                        label = "DialogDotColor_$i"
+                    )
+                    val dotBorderColor by animateColorAsState(
+                        targetValue = when {
+                            isError -> settingsColors.danger
+                            isFilled -> settingsColors.textPrimary
+                            else -> settingsColors.textSecondary.copy(alpha = 0.55f)
+                        },
+                        animationSpec = tween(160),
+                        label = "DialogDotBorder_$i"
                     )
 
                     Box(
-                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size((16 * dotScale).dp)
                             .clip(CircleShape)
-                            .background(closeBtnBg)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onDismiss
+                            .background(dotColor)
+                            .border(
+                                BorderStroke(1.5.dp, dotBorderColor),
+                                shape = CircleShape
                             )
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                            contentDescription = "Close",
-                            tint = settingsColors.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-                Text(
-                    text = statusMessage ?: when (currentStep) {
-                        "VERIFY_CURRENT" -> "Enter your current 4-digit code to disable protection"
-                        "VERIFY_CURRENT_FOR_CHANGE" -> "Enter your current 4-digit code to proceed"
-                        "ENTER_NEW" -> "Choose a 4-digit security code for the app"
-                        "CONFIRM_NEW" -> "Re-enter the 4-digit security code to confirm"
-                        else -> ""
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError) settingsColors.danger else settingsColors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
+            // Keypad matching AppLockScreen circular button style inside GroupedCard
+            val rows = listOf(
+                listOf("1", "2", "3"),
+                listOf("4", "5", "6"),
+                listOf("7", "8", "9"),
+                listOf("", "0", "DEL")
+            )
 
-                Spacer(modifier = Modifier.height(26.dp))
-
-                // Pin Dots in flat monochrome Settings style
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (i in 0 until 4) {
-                        val isFilled = i < currentPinInput.length
-                        val dotScale by animateFloatAsState(
-                            targetValue = if (isFilled) 1.12f else 1.0f,
-                            animationSpec = SettingsMotion.MicroSpringFloat,
-                            label = "DialogDotScale_$i"
-                        )
-                        val dotColor by animateColorAsState(
-                            targetValue = when {
-                                isError -> settingsColors.danger
-                                isFilled -> settingsColors.textPrimary
-                                else -> Color.Transparent
-                            },
-                            animationSpec = tween(160),
-                            label = "DialogDotColor_$i"
-                        )
-                        val dotBorderColor by animateColorAsState(
-                            targetValue = when {
-                                isError -> settingsColors.danger
-                                isFilled -> settingsColors.textPrimary
-                                else -> settingsColors.textSecondary.copy(alpha = 0.55f)
-                            },
-                            animationSpec = tween(160),
-                            label = "DialogDotBorder_$i"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .size((16 * dotScale).dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                                .border(
-                                    BorderStroke(1.5.dp, dotBorderColor),
-                                    shape = CircleShape
-                                )
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // Keypad matching AppLockScreen circular button style
-                val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("", "0", "DEL")
-                )
-
+            GroupedCard(
+                colors = settingsColors,
+                contentPadding = PaddingValues(vertical = 18.dp, horizontal = 16.dp)
+            ) {
                 Column(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     for (row in rows) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             for (btn in row) {
                                 when (btn) {
-                                    "" -> Spacer(modifier = Modifier.size(68.dp))
+                                    "" -> Spacer(modifier = Modifier.size(66.dp))
                                     "DEL" -> {
                                         Surface(
                                             modifier = Modifier
-                                                .size(68.dp)
+                                                .size(66.dp)
                                                 .clip(CircleShape)
                                                 .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = ripple(bounded = true)
-                                            ) { onDel() },
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = ripple(bounded = true)
+                                                ) { onDel() },
                                             shape = CircleShape,
                                             color = keypadButtonBg
                                         ) {
@@ -328,8 +289,8 @@ fun PasscodeSetupDialog(
                                                 Icon(
                                                     imageVector = appIcon(AppIconRole.BACKSPACE),
                                                     contentDescription = "Backspace",
-                                                    tint = palette.textPrimary,
-                                                    modifier = Modifier.size(26.dp)
+                                                    tint = settingsColors.textPrimary,
+                                                    modifier = Modifier.size(24.dp)
                                                 )
                                             }
                                         }
@@ -337,7 +298,7 @@ fun PasscodeSetupDialog(
                                     else -> {
                                         Surface(
                                             modifier = Modifier
-                                                .size(68.dp)
+                                                .size(66.dp)
                                                 .clip(CircleShape)
                                                 .clickable(
                                                     interactionSource = remember { MutableInteractionSource() },
@@ -365,7 +326,7 @@ fun PasscodeSetupDialog(
                                                     ),
                                                     fontWeight = FontWeight.SemiBold,
                                                     textAlign = TextAlign.Center,
-                                                    color = palette.textPrimary
+                                                    color = settingsColors.textPrimary
                                                 )
                                             }
                                         }
@@ -378,6 +339,5 @@ fun PasscodeSetupDialog(
             }
         }
     }
-}
 }
 

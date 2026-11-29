@@ -45,6 +45,13 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.testTag
+
 /**
  * Unified flat-matte ModalBottomSheet styled in the Settings design language:
  * - Consistent unified theme background (Dark / AMOLED / Light) via [SettingsColors]
@@ -64,6 +71,7 @@ fun SettingsModalBottomSheet(
     leadingAction: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     showCloseButton: Boolean = true,
+    showHeader: Boolean = true,
     contentPaddingHorizontal: Dp = SettingsTokens.PageGutter,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -82,21 +90,207 @@ fun SettingsModalBottomSheet(
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = contentPaddingHorizontal)
                 .padding(bottom = 24.dp)
         ) {
-            SettingsBottomSheetHeader(
-                title = title,
-                subtitle = subtitle,
-                leadingAction = leadingAction,
-                trailingAction = trailingAction,
-                showCloseButton = showCloseButton,
-                onClose = onDismissRequest,
-                colors = colors
-            )
-            Spacer(modifier = Modifier.height(14.dp))
+            if (showHeader) {
+                SettingsBottomSheetHeader(
+                    title = title,
+                    subtitle = subtitle,
+                    leadingAction = leadingAction,
+                    trailingAction = trailingAction,
+                    showCloseButton = showCloseButton,
+                    onClose = onDismissRequest,
+                    colors = colors
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
             content()
         }
+    }
+}
+
+/**
+ * Standardized side-by-side rounded pill action buttons for Settings-styled bottom sheets.
+ */
+@Composable
+fun SettingsBottomSheetActionRow(
+    secondaryLabel: String,
+    onSecondaryClick: () -> Unit,
+    primaryLabel: String,
+    onPrimaryClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primaryEnabled: Boolean = true,
+    secondaryEnabled: Boolean = true,
+    isPrimaryDanger: Boolean = false,
+    useAccentPrimary: Boolean = false,
+    isPrimaryLoading: Boolean = false,
+    secondaryTestTag: String? = null,
+    primaryTestTag: String? = null,
+    colors: SettingsColors = rememberSettingsColors()
+) {
+    val accent = LocalAccentColor.current
+    val primaryBg = when {
+        isPrimaryDanger -> colors.danger
+        useAccentPrimary -> accent
+        else -> colors.primaryButtonBg
+    }
+    val primaryContent = when {
+        isPrimaryDanger -> Color.White
+        useAccentPrimary -> Color.White
+        else -> colors.primaryButtonText
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Button(
+            onClick = onSecondaryClick,
+            enabled = secondaryEnabled,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.buttonContainer,
+                contentColor = colors.textPrimary,
+                disabledContainerColor = colors.buttonContainer.copy(alpha = 0.5f),
+                disabledContentColor = colors.textSecondary.copy(alpha = 0.6f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .then(if (secondaryTestTag != null) Modifier.testTag(secondaryTestTag) else Modifier)
+        ) {
+            Text(
+                text = secondaryLabel,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Button(
+            onClick = onPrimaryClick,
+            enabled = primaryEnabled,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = primaryBg,
+                contentColor = primaryContent,
+                disabledContainerColor = colors.buttonContainer.copy(alpha = 0.6f),
+                disabledContentColor = colors.textSecondary.copy(alpha = 0.6f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .then(if (primaryTestTag != null) Modifier.testTag(primaryTestTag) else Modifier)
+        ) {
+            if (isPrimaryLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = primaryContent
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = primaryLabel,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Reusable Settings-styled confirmation ModalBottomSheet replacing legacy AlertDialogs.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsConfirmBottomSheet(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    cancelLabel: String = "Cancel",
+    isDanger: Boolean = false,
+    useAccentConfirm: Boolean = false,
+    confirmEnabled: Boolean = true,
+    iconRole: AppIconRole? = null,
+    cancelTestTag: String? = null,
+    confirmTestTag: String? = null,
+    colors: SettingsColors = rememberSettingsColors(),
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null
+) {
+    SettingsModalBottomSheet(
+        title = title,
+        subtitle = subtitle,
+        onDismissRequest = onDismissRequest,
+        colors = colors,
+        leadingAction = if (iconRole != null) {
+            {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isDanger) colors.danger.copy(alpha = 0.14f) else colors.buttonContainer
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(iconRole),
+                        contentDescription = null,
+                        tint = if (isDanger) colors.danger else colors.textPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        } else null,
+        modifier = modifier
+    ) {
+        if (message.isNotBlank()) {
+            GroupedCard(
+                colors = colors,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 18.dp,
+                    vertical = 16.dp
+                )
+            ) {
+                Text(
+                    text = message,
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        if (extraContent != null) {
+            extraContent()
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        SettingsBottomSheetActionRow(
+            secondaryLabel = cancelLabel,
+            onSecondaryClick = onDismissRequest,
+            primaryLabel = confirmLabel,
+            onPrimaryClick = onConfirm,
+            primaryEnabled = confirmEnabled,
+            isPrimaryDanger = isDanger,
+            useAccentPrimary = useAccentConfirm,
+            secondaryTestTag = cancelTestTag,
+            primaryTestTag = confirmTestTag,
+            colors = colors
+        )
     }
 }
 

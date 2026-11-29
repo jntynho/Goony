@@ -1117,64 +1117,35 @@ fun SavedScreen(
         val singleTitle = remember(deleteTargets) {
             deleteTargets.firstOrNull()?.let { SavedSceneSortEngine.resolveDisplayedCardTitle(it) }.orEmpty()
         }
-        AlertDialog(
-            onDismissRequest = { pendingDeleteScenes = emptyList() },
-            containerColor = palette.dialogBg,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Text(
-                    text = if (isBatch) "Delete ${deleteTargets.size} Scenes?" else "Delete Scene?",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = if (isBatch) "Delete ${deleteTargets.size} Scenes?" else "Delete Scene?",
+            message = if (isBatch) {
+                "Remove ${deleteTargets.size} selected scenes from Saved?"
+            } else {
+                "Remove \"$singleTitle\" from Saved?"
             },
-            text = {
-                Text(
-                    text = if (isBatch) {
-                        "Remove ${deleteTargets.size} selected scenes from Saved?"
+            confirmLabel = "Delete",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            cancelTestTag = "saved_cancel_delete_button",
+            confirmTestTag = "saved_confirm_delete_button",
+            onConfirm = {
+                pendingDeleteScenes = emptyList()
+                viewModel.deleteSavedScenes(deleteTargets) { removedCount ->
+                    if (isSelectionMode) {
+                        isSelectionMode = false
+                        selectedSceneIds = emptySet()
+                    }
+                    val msg = if (removedCount == 1) {
+                        "Scene removed from Saved"
                     } else {
-                        "Remove \"$singleTitle\" from Saved?"
-                    },
-                    color = palette.textSecondary,
-                    fontSize = 14.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeleteScenes = emptyList()
-                        viewModel.deleteSavedScenes(deleteTargets) { removedCount ->
-                            if (isSelectionMode) {
-                                isSelectionMode = false
-                                selectedSceneIds = emptySet()
-                            }
-                            val msg = if (removedCount == 1) {
-                                "Scene removed from Saved"
-                            } else {
-                                "Removed $removedCount scenes from Saved"
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = Color.White
-                    ),
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("saved_confirm_delete_button")
-                ) {
-                    Text("Delete", fontWeight = FontWeight.Bold)
+                        "Removed $removedCount scenes from Saved"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingDeleteScenes = emptyList() },
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("saved_cancel_delete_button")
-                ) {
-                    Text("Cancel", color = palette.textSecondary)
-                }
-            },
+            onDismissRequest = { pendingDeleteScenes = emptyList() },
             modifier = Modifier.testTag("saved_delete_confirm_dialog")
         )
     }

@@ -916,105 +916,41 @@ fun DownloadsScreen(
         }
     }
 
-    // Confirm Single Delete Dialog
+    // Confirm Single Delete Bottom Sheet
     pendingDeleteItem?.let { itemToDelete ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteItem = null },
-            shape = VaultDialogShape,
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = "Delete Download?",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = "Delete Download?",
+            subtitle = "Frees local storage immediately",
+            message = "This removes \"${DownloadsFilterEngine.resolveDisplayTitle(itemToDelete)}\" and frees its local storage immediately.",
+            confirmLabel = "Delete",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            confirmTestTag = "download_confirm_delete_button",
+            onConfirm = {
+                val id = itemToDelete.id
+                pendingDeleteItem = null
+                viewModel.deleteDownload(id)
             },
-            text = {
-                Text(
-                    text = "This removes \"${DownloadsFilterEngine.resolveDisplayTitle(itemToDelete)}\" and frees its local storage immediately.",
-                    color = palette.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val id = itemToDelete.id
-                        pendingDeleteItem = null
-                        viewModel.deleteDownload(id)
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("download_confirm_delete_button")
-                ) {
-                    Text("Delete", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { pendingDeleteItem = null },
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, palette.border),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary)
-                ) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold)
-                }
-            }
+            onDismissRequest = { pendingDeleteItem = null }
         )
     }
 
-    // Confirm Clear Completed Dialog
+    // Confirm Clear Completed Bottom Sheet
     if (showClearCompletedDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearCompletedDialog = false },
-            shape = VaultDialogShape,
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = "Clear Completed Downloads?",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = "Clear Completed Downloads?",
+            subtitle = "$completedCount offline video${if (completedCount == 1) "" else "s"}",
+            message = "This permanently deletes all $completedCount completed offline video files from app storage.",
+            confirmLabel = "Delete All",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.DELETE,
+            onConfirm = {
+                showClearCompletedDialog = false
+                viewModel.clearCompletedDownloads()
             },
-            text = {
-                Text(
-                    text = "This permanently deletes all $completedCount completed offline video files from app storage.",
-                    color = palette.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearCompletedDialog = false
-                        viewModel.clearCompletedDownloads()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text("Delete All", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { showClearCompletedDialog = false },
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, palette.border),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary)
-                ) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold)
-                }
-            }
+            onDismissRequest = { showClearCompletedDialog = false }
         )
     }
 }

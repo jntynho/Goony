@@ -942,59 +942,26 @@ fun StudioScreen(
     }
 
     if (showBlockConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showBlockConfirmDialog = false },
-            modifier = Modifier.vaultTopGlow(glowColor = MaterialTheme.colorScheme.error),
-            shape = VaultDialogShape,
-            containerColor = palette.dialogBg,
-            title = {
-                Text(
-                    text = "Block $effectiveStudioTitle?",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+        com.example.ui.components.SettingsConfirmBottomSheet(
+            title = "Block $effectiveStudioTitle?",
+            subtitle = "Hidden from all feeds",
+            message = "Are you sure you want to permanently block \"$effectiveStudioTitle\"? All scenes from this studio will be hidden from your feeds.",
+            confirmLabel = "Block Studio",
+            cancelLabel = "Cancel",
+            isDanger = true,
+            iconRole = AppIconRole.STUDIO,
+            cancelTestTag = "studio_cancel_block_button",
+            confirmTestTag = "studio_confirm_block_button",
+            onConfirm = {
+                viewModel.blockStudio(
+                    studioId = resolvedStudioId.ifBlank { studioId },
+                    studioName = effectiveStudioTitle
                 )
+                showBlockConfirmDialog = false
+                Toast.makeText(context, "$effectiveStudioTitle permanently blocked", Toast.LENGTH_SHORT).show()
+                onBack()
             },
-            text = {
-                Text(
-                    text = "Are you sure you want to permanently block \"$effectiveStudioTitle\"? All scenes from this studio will be hidden from your feeds.",
-                    color = palette.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.blockStudio(
-                            studioId = resolvedStudioId.ifBlank { studioId },
-                            studioName = effectiveStudioTitle
-                        )
-                        showBlockConfirmDialog = false
-                        Toast.makeText(context, "$effectiveStudioTitle permanently blocked", Toast.LENGTH_SHORT).show()
-                        onBack()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("studio_confirm_block_button")
-                ) {
-                    Text("Block Studio", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showBlockConfirmDialog = false },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("studio_cancel_block_button")
-                ) {
-                    Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
-                }
-            }
+            onDismissRequest = { showBlockConfirmDialog = false }
         )
     }
 
@@ -1240,23 +1207,29 @@ private fun StudioProfileHeader(
                                 .allowHardware(true)
                                 .memoryCacheKey(cleanUrl)
                                 .diskCacheKey(cleanUrl)
-                                .crossfade(180)
+                                .crossfade(false)
                                 .build()
                         }
                         val painter = rememberAsyncImagePainter(model = imageRequest)
-                        val isPainterLoading = painter.state is AsyncImagePainter.State.Loading
-                        val isPainterError = painter.state is AsyncImagePainter.State.Error
-                        val imageAlpha by animateFloatAsState(
-                            targetValue = if (painter.state is AsyncImagePainter.State.Success) 1f else 0f,
-                            animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+                        val painterState = painter.state
+                        val isPainterLoading = painterState is AsyncImagePainter.State.Loading
+                        val isPainterError = painterState is AsyncImagePainter.State.Error
+                        val isPainterSuccess = painterState is AsyncImagePainter.State.Success
+                        val wasCacheHit = (painterState as? AsyncImagePainter.State.Success)
+                            ?.result?.dataSource == coil.decode.DataSource.MEMORY_CACHE
+                        val logoReveal = com.example.ui.components.rememberSceneCoverRevealState(
+                            isImageLoaded = isPainterSuccess,
+                            isImageError = isPainterError,
+                            wasMemoryCacheHit = wasCacheHit,
                             label = "studio_logo_reveal"
                         )
 
-                        if (isPainterLoading) {
+                        if (logoReveal.alpha < 0.99f && !isPainterError) {
                             val shimmerBrush = ShimmerBrush(targetValue = 900f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .graphicsLayer { alpha = (1f - logoReveal.alpha).coerceIn(0f, 1f) }
                                     .background(palette.cardBg)
                                     .background(shimmerBrush)
                             )
@@ -1270,7 +1243,12 @@ private fun StudioProfileHeader(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(10.dp)
-                                    .graphicsLayer { alpha = imageAlpha }
+                                    .graphicsLayer {
+                                        alpha = logoReveal.alpha
+                                        scaleX = logoReveal.scale
+                                        scaleY = logoReveal.scale
+                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                                    }
                                     .privacyImageBlur(isBetaTest)
                             )
                             if (isBetaTest && !isPainterLoading) {
