@@ -95,8 +95,8 @@ import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.components.SettingsStudioCircleLogo
 import com.example.ui.components.SettingsTokens
 import com.example.ui.components.SmoothFluidSlider
+import com.example.ui.components.AppSwitch
 import com.example.ui.components.VaultDialogShape
-import com.example.ui.components.museSwitchColors
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -789,12 +789,11 @@ fun CataloguesManagementSection(
                                             )
                                         }
 
-                                        Switch(
+                                        AppSwitch(
                                             checked = isVisible,
                                             onCheckedChange = { checked ->
                                                 toggleCatalogVisibility(item.id, checked)
                                             },
-                                            colors = museSwitchColors(),
                                             modifier = Modifier.testTag("catalog_visibility_switch_${item.id}")
                                         )
 
@@ -862,12 +861,11 @@ fun CataloguesManagementSection(
                                 lineHeight = 17.sp
                             )
                         }
-                        Switch(
+                        AppSwitch(
                             checked = currentSettingsUpdated.hideUpcomingJavScenes,
                             onCheckedChange = { enabled ->
                                 viewModel.setHideUpcomingJavScenes(enabled)
                             },
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("hide_upcoming_scenes_switch")
                         )
                     }
@@ -916,12 +914,11 @@ fun CataloguesManagementSection(
                             )
                         }
 
-                        Switch(
+                        AppSwitch(
                             checked = currentSettings.logoOnLandscape,
                             onCheckedChange = { checked ->
                                 viewModel.updateSettings(currentSettingsUpdated.copy(logoOnLandscape = checked))
                             },
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("logo_on_landscape_switch")
                         )
                     }
@@ -1093,12 +1090,11 @@ fun CataloguesManagementSection(
                                                     isEnabled = isLogoEnabled
                                                 )
 
-                                                Switch(
+                                                AppSwitch(
                                                     checked = isLogoEnabled,
                                                     onCheckedChange = { checked ->
                                                         toggleStudioLogoEnabled(studioItem.key, checked)
                                                     },
-                                                    colors = museSwitchColors(),
                                                     modifier = Modifier.testTag("studio_logo_switch_${studioItem.key}")
                                                 )
 
@@ -1760,10 +1756,9 @@ fun StudioLogoCustomizerContent(
                 }
             }
 
-            Switch(
+            AppSwitch(
                 checked = selectedEnabled,
                 onCheckedChange = { selectedEnabled = it },
-                colors = museSwitchColors(),
                 modifier = Modifier.testTag("dialog_studio_logo_enabled_switch")
             )
         }

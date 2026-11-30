@@ -80,7 +80,6 @@ private val CompactLinkCardWidth = 224.dp
 fun HomeScreen(
     viewModel: MainViewModel,
     screen: ScreenState? = null,
-    onOpenDrawer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentScreenState by viewModel.screenState.collectAsStateWithLifecycle()
@@ -437,9 +436,7 @@ fun HomeScreen(
                     }
                 },
                 enableBackHandler = false,
-                navIconType = NavIconType.DRAWER,
-                navIconSize = 22.dp,
-                onNavClick = onOpenDrawer,
+                navIconType = NavIconType.NONE,
                 actions = {
                     IconButton(
                         onClick = { viewModel.navigateTo(ScreenState.Notifications) },
@@ -488,7 +485,7 @@ fun HomeScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = appIcon(
-                                    AppIconRole.DOWNLOAD_LIST,
+                                    AppIconRole.DOWNLOAD,
                                     isActive = activeDownloadsCount > 0
                                 ),
                                 contentDescription = "Downloads",

@@ -46,23 +46,16 @@ class HeadButtonsRobolectricTest {
 
     @Test
     fun testHomeScreenHeadButtons() {
-        var drawerOpened = false
-
         composeTestRule.setContent {
             GVJVaultTheme {
                 HomeScreen(
-                    viewModel = viewModel,
-                    onOpenDrawer = { drawerOpened = true }
+                    viewModel = viewModel
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        // 1. Test Open Drawer Button in Head
-        composeTestRule.onNodeWithTag("open_drawer_button").assertIsDisplayed().performClick()
-        assertTrue("Drawer callback must be triggered on head drawer button click", drawerOpened)
-
-        // 2. Verify Home Catalog sections are displayed
+        // 1. Verify drawer button is removed and Home Catalog sections are displayed
         composeTestRule.onNodeWithTag("home_section_stashdb").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_section_sexmex").assertIsDisplayed()
 
@@ -162,7 +155,9 @@ class HeadButtonsRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Test Circular Back Button in Settings Head
+        // Navigate into a Settings sub-section and verify the Circular Back Button in Settings Head
+        composeTestRule.onNodeWithTag("settings_display_row").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("back_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
     }

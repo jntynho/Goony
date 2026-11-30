@@ -89,7 +89,6 @@ fun MainAppShell(viewModel: MainViewModel) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val coroutineScope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val hazeState = remember { HazeState() }
 
     val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
@@ -156,11 +155,9 @@ fun MainAppShell(viewModel: MainViewModel) {
     }
 
     // Handle back button press
-    BackHandler(enabled = activeVideo != null || drawerState.isOpen || currentScreen !is ScreenState.Home) {
+    BackHandler(enabled = activeVideo != null || currentScreen !is ScreenState.Home) {
         if (activeVideo != null) {
             viewModel.closeVideo()
-        } else if (drawerState.isOpen) {
-            coroutineScope.launch { drawerState.close() }
         } else {
             viewModel.navigateBack()
         }
@@ -250,142 +247,6 @@ fun MainAppShell(viewModel: MainViewModel) {
         com.example.ui.components.LocalCardEdgeEffectEnabled provides currentSettings.edgeEffectEnabled,
         com.example.ui.components.LocalSavedActorIndex provides savedActorIndex
     ) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            gesturesEnabled = drawerState.isOpen && activeVideo == null && !isInPipMode,
-            scrimColor = Color.Black.copy(alpha = 0.5f),
-            drawerContent = {
-                    ModalDrawerSheet(
-                        drawerContainerColor = palette.cardBg,
-                        drawerContentColor = palette.textPrimary,
-                        modifier = Modifier.width(280.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_app_icon_full),
-                                    contentDescription = "Goony Logo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                )
-                                Text("Goony", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.textPrimary)
-                            }
-
-                            Spacer(modifier = Modifier.height(24.dp))
-                            HorizontalDivider(color = palette.border)
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            val drawerItemColors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = accent.copy(alpha = 0.18f),
-                                selectedTextColor = accent,
-                                selectedIconColor = accent,
-                                unselectedTextColor = palette.textPrimary,
-                                unselectedIconColor = palette.textSecondary
-                            )
-
-                            @Composable
-                            fun VaultDrawerItem(
-                                label: String,
-                                iconRole: AppIconRole? = null,
-                                brandIconRes: Int? = null,
-                                selected: Boolean,
-                                targetScreen: ScreenState
-                            ) {
-                                NavigationDrawerItem(
-                                    icon = {
-                                        if (iconRole != null) {
-                                            Icon(
-                                                imageVector = appIcon(iconRole, isActive = selected),
-                                                contentDescription = label,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        } else if (brandIconRes != null) {
-                                            Icon(
-                                                painter = painterResource(id = brandIconRes),
-                                                contentDescription = label,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    selected = selected,
-                                    onClick = {
-                                        viewModel.navigateTo(targetScreen)
-                                        coroutineScope.launch { drawerState.close() }
-                                    },
-                                    colors = drawerItemColors,
-                                    shape = CircleShape,
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                )
-                            }
-
-                            VaultDrawerItem(
-                                label = "Home",
-                                iconRole = AppIconRole.HOME,
-                                selected = currentScreen is ScreenState.Home,
-                                targetScreen = ScreenState.Home
-                            )
-
-                            VaultDrawerItem(
-                                label = "History",
-                                iconRole = AppIconRole.HISTORY,
-                                selected = currentScreen is ScreenState.History,
-                                targetScreen = ScreenState.History
-                            )
-
-                            VaultDrawerItem(
-                                label = "Directory",
-                                iconRole = AppIconRole.DIRECTORY,
-                                selected = currentScreen is ScreenState.ActorStudio ||
-                                    currentScreen is ScreenState.Actors ||
-                                    currentScreen is ScreenState.ActorScenes ||
-                                    currentScreen is ScreenState.Studios ||
-                                    currentScreen is ScreenState.StudioScenes,
-                                targetScreen = ScreenState.ActorStudio
-                            )
-
-                            VaultDrawerItem(
-                                label = "Onlyhaven",
-                                brandIconRes = R.drawable.ic_onlyhaven,
-                                selected = currentScreen is ScreenState.Onlyhaven ||
-                                    currentScreen is ScreenState.OnlyhavenCreatorDetails ||
-                                    currentScreen is ScreenState.OnlyhavenSavedCreators,
-                                targetScreen = ScreenState.Onlyhaven
-                            )
-
-                            VaultDrawerItem(
-                                label = "Kanime",
-                                brandIconRes = R.drawable.ic_kanime,
-                                selected = currentScreen is ScreenState.Kanime ||
-                                    currentScreen is ScreenState.KanimeCatalog ||
-                                    currentScreen is ScreenState.KanimeEpisodes,
-                                targetScreen = ScreenState.Kanime
-                            )
-
-                            Spacer(modifier = Modifier.weight(1f))
-                            HorizontalDivider(color = palette.border)
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            VaultDrawerItem(
-                                label = "Settings",
-                                iconRole = AppIconRole.SETTINGS,
-                                selected = currentScreen is ScreenState.Settings,
-                                targetScreen = ScreenState.Settings
-                            )
-                        }
-                    }
-                }
-            ) {
                 Scaffold(
                     containerColor = palette.bg,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -393,13 +254,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                     Box(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val openDrawerLambda = remember(coroutineScope, drawerState) {
-                            {
-                                coroutineScope.launch { drawerState.open() }
-                                Unit
-                            }
-                        }
-
                         val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
                         fun resolveSaveableStateKey(screen: ScreenState): String = when (screen) {
@@ -581,7 +435,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 isForegroundTabLayer = isPrimaryBottomTab,
                                 isLayerPlaced = activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN,
                                 onTabTransitionRunningChange = { isTabCrossfading = it },
-                                onOpenDrawer = openDrawerLambda,
                                 backgroundColor = palette.bg,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1278,7 +1131,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                         }
                     }
                 }
-            }
     }
     }
 }
@@ -1321,7 +1173,6 @@ private fun PersistentFiveTabHost(
     isForegroundTabLayer: Boolean,
     isLayerPlaced: Boolean,
     onTabTransitionRunningChange: (Boolean) -> Unit,
-    onOpenDrawer: () -> Unit,
     backgroundColor: Color,
     modifier: Modifier = Modifier
 ) {
@@ -1411,8 +1262,7 @@ private fun PersistentFiveTabHost(
         ) {
             HomeScreen(
                 viewModel = viewModel,
-                screen = ScreenState.Home,
-                onOpenDrawer = onOpenDrawer
+                screen = ScreenState.Home
             )
         }
 
@@ -1434,8 +1284,7 @@ private fun PersistentFiveTabHost(
             backgroundColor = backgroundColor
         ) {
             ActorStudioScreen(
-                viewModel = viewModel,
-                onOpenDrawer = onOpenDrawer
+                viewModel = viewModel
             )
         }
 
@@ -1449,8 +1298,7 @@ private fun PersistentFiveTabHost(
             backgroundColor = backgroundColor
         ) {
             OnlyhavenScreen(
-                viewModel = viewModel,
-                onOpenDrawer = onOpenDrawer
+                viewModel = viewModel
             )
         }
 
@@ -1464,8 +1312,7 @@ private fun PersistentFiveTabHost(
             backgroundColor = backgroundColor
         ) {
             KanimeScreen(
-                viewModel = viewModel,
-                onOpenDrawer = onOpenDrawer
+                viewModel = viewModel
             )
         }
 

@@ -64,10 +64,9 @@ fun SettingsFilterSection(
                 SettingsRow(
                     title = "Block Male Performers",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = blockMalePerformers,
                             onCheckedChange = onBlockMalePerformersChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("block_male_performers_switch")
                         )
                     },
@@ -107,10 +106,9 @@ fun SettingsFilterSection(
                     title = "Enable Studio Filter",
                     iconRole = AppIconRole.SETTINGS_FILTER,
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = enableStudioFilter,
                             onCheckedChange = onEnableStudioFilterChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("enable_studio_filter_switch")
                         )
                     },

@@ -122,7 +122,6 @@ internal fun KanimeSortOrder.iconRole(): AppIconRole = when (this) {
 @Composable
 fun KanimeScreen(
     viewModel: MainViewModel,
-    onOpenDrawer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
@@ -222,9 +221,7 @@ fun KanimeScreen(
         topBar = {
             AppTophead(
                 title = if (isSearchMode) "Kanime: \"$currentSearchQuery\"" else "Kanime",
-                navIconType = NavIconType.DRAWER,
-                onNavClick = onOpenDrawer,
-                navTestTag = "kanime_drawer_button",
+                navIconType = NavIconType.NONE,
                 searchQuery = searchInput,
                 onSearchQueryChange = { newText ->
                     searchInput = newText

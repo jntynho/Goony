@@ -301,7 +301,10 @@ fun SettingsCircleIconButton(
 }
 
 /**
- * Clean centered top bar with circular back button and optional trailing circular action button.
+ * Clean Settings top bar:
+ * - On the primary Settings root tab (MAIN_MENU): left-aligned title with no leading back/menu button,
+ *   matching the other 4 primary bottom-navigation screens.
+ * - On Settings sub-sections: leading circular back button, title, and optional trailing circular action button.
  */
 @Composable
 fun SettingsTopBar(
@@ -315,6 +318,8 @@ fun SettingsTopBar(
     modifier: Modifier = Modifier
 ) {
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
+    val isRootMenu = currentSection == SettingsSection.MAIN_MENU
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -328,15 +333,17 @@ fun SettingsTopBar(
                 .height(SettingsTokens.TopBarHeight)
                 .padding(horizontal = 12.dp)
         ) {
-            SettingsCircleIconButton(
-                icon = appIcon(AppIconRole.BACK),
-                contentDescription = "Back",
-                onClick = onBack,
-                colors = colors,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .testTag("back_button")
-            )
+            if (!isRootMenu) {
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.BACK),
+                    contentDescription = "Back",
+                    onClick = onBack,
+                    colors = colors,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .testTag("back_button")
+                )
+            }
 
             AnimatedContent(
                 targetState = currentSection,
@@ -346,16 +353,27 @@ fun SettingsTopBar(
                 },
                 label = "settings_topbar_title",
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 64.dp)
+                    .align(Alignment.CenterStart)
+                    .padding(
+                        start = if (isRootMenu) 4.dp else 56.dp,
+                        end = if (onAddCatalogue != null || onRestoreHistory != null) 56.dp else 4.dp
+                    )
             ) { sec ->
+                val isRoot = sec == SettingsSection.MAIN_MENU
                 Text(
                     text = sec.title(),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        lineHeight = 22.sp
-                    ),
+                    style = if (isRoot) {
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp
+                        )
+                    } else {
+                        MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            lineHeight = 22.sp
+                        )
+                    },
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

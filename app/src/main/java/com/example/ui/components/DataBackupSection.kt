@@ -13,14 +13,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,7 +35,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -43,6 +48,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -877,7 +883,7 @@ fun DataBackupSection(
                                         }
                                     ),
                                     colors = monochromeInputColors,
-                                    shape = fieldShape,
+                                    shape = CircleShape,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("supabase_delete_password_input")
@@ -1167,10 +1173,9 @@ fun DataBackupSection(
                     },
                     iconRole = AppIconRole.REFRESH,
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = supabaseSyncState.autoSyncEnabled,
                             onCheckedChange = onToggleSupabaseAutoSync,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("supabase_auto_sync_switch")
                         )
                     },
@@ -1310,13 +1315,11 @@ fun DataBackupSection(
                             val hasFormatIssue = trimmedU.isNotEmpty() && cleanSignUpUsername == null
                             val isTaken = isUsernameAvailable == false
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                OutlinedTextField(
+                                AccountCapsuleTextField(
                                     value = signupUsernameInput,
                                     onValueChange = { signupUsernameInput = it.replace(" ", "") },
-                                    placeholder = {
-                                        Text("Username", fontSize = 14.sp, color = colors.textSecondary)
-                                    },
-                                    singleLine = true,
+                                    placeholder = "Username",
+                                    colors = colors,
                                     isError = hasFormatIssue || isTaken,
                                     leadingIcon = {
                                         Icon(
@@ -1326,39 +1329,39 @@ fun DataBackupSection(
                                             modifier = Modifier.size(19.dp)
                                         )
                                     },
-                                    trailingIcon = {
-                                        when {
-                                            isCheckingUsernameAvailability -> {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(16.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = colors.textSecondary
-                                                )
-                                            }
-                                            isUsernameAvailable == true -> {
-                                                Icon(
-                                                    imageVector = appIcon(AppIconRole.CHECK_CIRCLE),
-                                                    contentDescription = "Username available",
-                                                    tint = colors.textPrimary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            isTaken || hasFormatIssue -> {
-                                                Icon(
-                                                    imageVector = appIcon(AppIconRole.ERROR),
-                                                    contentDescription = "Username unavailable",
-                                                    tint = colors.danger,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                    trailingIcon = if (isCheckingUsernameAvailability || isUsernameAvailable == true || isTaken || hasFormatIssue) {
+                                        {
+                                            when {
+                                                isCheckingUsernameAvailability -> {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = colors.textSecondary
+                                                    )
+                                                }
+                                                isUsernameAvailable == true -> {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.CHECK_CIRCLE),
+                                                        contentDescription = "Username available",
+                                                        tint = colors.textPrimary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                isTaken || hasFormatIssue -> {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.ERROR),
+                                                        contentDescription = "Username unavailable",
+                                                        tint = colors.danger,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
-                                    },
+                                    } else null,
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Ascii,
                                         imeAction = ImeAction.Next
                                     ),
-                                    colors = monochromeInputColors,
-                                    shape = fieldShape,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("supabase_username_input")
@@ -1393,13 +1396,11 @@ fun DataBackupSection(
 
                         // Email (Sign Up) / Username or Email (Sign In)
                         if (isSignUpMode) {
-                            OutlinedTextField(
+                            AccountCapsuleTextField(
                                 value = emailInput,
                                 onValueChange = { emailInput = it },
-                                placeholder = {
-                                    Text("Email address", fontSize = 14.sp, color = colors.textSecondary)
-                                },
-                                singleLine = true,
+                                placeholder = "Email address",
+                                colors = colors,
                                 leadingIcon = {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.URL_LINK),
@@ -1412,20 +1413,16 @@ fun DataBackupSection(
                                     keyboardType = KeyboardType.Email,
                                     imeAction = ImeAction.Next
                                 ),
-                                colors = monochromeInputColors,
-                                shape = fieldShape,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("supabase_email_input")
                             )
                         } else {
-                            OutlinedTextField(
+                            AccountCapsuleTextField(
                                 value = identifierInput,
                                 onValueChange = { identifierInput = it },
-                                placeholder = {
-                                    Text("Username or email", fontSize = 14.sp, color = colors.textSecondary)
-                                },
-                                singleLine = true,
+                                placeholder = "Username or email",
+                                colors = colors,
                                 leadingIcon = {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.ACTOR),
@@ -1438,8 +1435,6 @@ fun DataBackupSection(
                                     keyboardType = KeyboardType.Email,
                                     imeAction = ImeAction.Next
                                 ),
-                                colors = monochromeInputColors,
-                                shape = fieldShape,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .autofill(
@@ -1458,17 +1453,11 @@ fun DataBackupSection(
 
                         // Password Field
                         key(isSignUpMode) {
-                            OutlinedTextField(
+                            AccountCapsuleTextField(
                                 value = passwordInput,
                                 onValueChange = { passwordInput = it },
-                                placeholder = {
-                                    Text(
-                                        if (isSignUpMode) "Password (at least 6 characters)" else "Password",
-                                        fontSize = 14.sp,
-                                        color = colors.textSecondary
-                                    )
-                                },
-                                singleLine = true,
+                                placeholder = if (isSignUpMode) "Password (at least 6 characters)" else "Password",
+                                colors = colors,
                                 leadingIcon = {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.KEY),
@@ -1497,21 +1486,29 @@ fun DataBackupSection(
                                     }
                                 ),
                                 trailingIcon = {
-                                    IconButton(
-                                        onClick = { showPassword = !showPassword },
-                                        modifier = Modifier.testTag("supabase_toggle_password_visibility")
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                role = Role.Button,
+                                                onClick = { showPassword = !showPassword }
+                                            )
+                                            .testTag("supabase_toggle_password_visibility"),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = appIcon(
                                                 if (showPassword) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY
                                             ),
                                             contentDescription = if (showPassword) "Hide password" else "Show password",
-                                            tint = colors.textSecondary
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 },
-                                colors = monochromeInputColors,
-                                shape = fieldShape,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .let { baseModifier ->
@@ -1761,13 +1758,12 @@ fun DataBackupSection(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        OutlinedTextField(
+                                        AccountCapsuleTextField(
                                             value = otpCodeInput,
                                             onValueChange = { otpCodeInput = it.filter { ch -> ch.isDigit() }.take(8) },
-                                            placeholder = {
-                                                Text("6-digit code", fontSize = 13.5.sp, color = colors.textSecondary)
-                                            },
-                                            singleLine = true,
+                                            placeholder = "6-digit code",
+                                            colors = colors,
+                                            containerColor = colors.cardContainer,
                                             keyboardOptions = KeyboardOptions(
                                                 keyboardType = KeyboardType.Number,
                                                 imeAction = ImeAction.Done
@@ -1783,16 +1779,6 @@ fun DataBackupSection(
                                                     }
                                                 }
                                             ),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedContainerColor = colors.cardContainer,
-                                                unfocusedContainerColor = colors.cardContainer,
-                                                focusedBorderColor = colors.textPrimary.copy(alpha = 0.42f),
-                                                unfocusedBorderColor = Color.Transparent,
-                                                focusedTextColor = colors.textPrimary,
-                                                unfocusedTextColor = colors.textPrimary,
-                                                cursorColor = colors.textPrimary
-                                            ),
-                                            shape = fieldShape,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("supabase_otp_input")
@@ -1806,9 +1792,9 @@ fun DataBackupSection(
                                                 targetEmail.isNotBlank() &&
                                                 otpCodeInput.length >= 6,
                                             modifier = Modifier
-                                                .height(54.dp)
+                                                .height(50.dp)
                                                 .testTag("supabase_verify_otp_button"),
-                                            shape = fieldShape,
+                                            shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = colors.primaryButtonBg,
                                                 contentColor = colors.primaryButtonText,
@@ -2024,3 +2010,108 @@ fun DataBackupSection(
         }
     }
 }
+
+/**
+ * 50.dp circular capsule input field matching the 50.dp Sign In pill button:
+ * - Optically balanced horizontal insets (18.dp leading icon margin from left curve,
+ *   12.dp icon-to-text gap, 8.dp trailing action margin so 36.dp trailing slots sit centered in the right cap)
+ * - Exact vertical centerline alignment for icons, single-line text, and placeholders
+ */
+@Composable
+private fun AccountCapsuleTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    colors: SettingsColors,
+    modifier: Modifier = Modifier,
+    containerColor: Color = colors.fieldContainer,
+    isError: Boolean = false,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isError -> colors.danger.copy(alpha = 0.72f)
+            isFocused -> colors.textPrimary.copy(alpha = 0.42f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing),
+        label = "account_capsule_field_border"
+    )
+
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = colors.textPrimary,
+            fontSize = 14.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        cursorBrush = SolidColor(colors.textPrimary),
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        modifier = modifier
+            .height(50.dp)
+            .clip(CircleShape)
+            .background(containerColor)
+            .border(width = 1.2.dp, color = borderColor, shape = CircleShape)
+            .onFocusChanged { isFocused = it.isFocused },
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (leadingIcon != null) 18.dp else 20.dp,
+                        end = if (trailingIcon != null) 8.dp else 20.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (leadingIcon != null) {
+                    Box(
+                        modifier = Modifier.size(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        leadingIcon()
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            fontSize = 14.5.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    innerTextField()
+                }
+
+                if (trailingIcon != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier.size(36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        trailingIcon()
+                    }
+                }
+            }
+        }
+    )
+}
+

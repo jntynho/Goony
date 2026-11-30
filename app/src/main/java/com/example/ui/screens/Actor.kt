@@ -81,8 +81,8 @@ import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.SettingsRow
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.applyActorZoomAndPan
+import com.example.ui.components.AppSwitch
 import com.example.ui.components.isAppLightTheme
-import com.example.ui.components.museSwitchColors
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -1113,7 +1113,7 @@ fun ActorScreen(
                 }
 
                 if (isJavStash || !isPornhubMode) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = if (isJavStash) "JAVSTASH FILTERS" else "FILTERS",
                             fontSize = 11.5.sp,
@@ -1123,50 +1123,40 @@ fun ActorScreen(
                             modifier = Modifier.padding(horizontal = 6.dp)
                         )
 
-                        GroupedCard(colors = settingsColors) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(settingsColors.cardContainer)
+                        ) {
                             var hasPrevFilter = false
                             if (isJavStash) {
-                                SettingsRow(
+                                CompactSortFilterSwitchRow(
                                     title = "Hide Compilations",
-                                    trailing = {
-                                        Switch(
-                                            checked = hideJavCompilations,
-                                            onCheckedChange = { viewModel.setJavHideCompilations(it) },
-                                            colors = museSwitchColors(),
-                                            modifier = Modifier.testTag("javstash_toggle_hide_compilations")
-                                        )
-                                    },
-                                    onClick = { viewModel.setJavHideCompilations(!hideJavCompilations) }
+                                    checked = hideJavCompilations,
+                                    onCheckedChange = { viewModel.setJavHideCompilations(it) },
+                                    switchTestTag = "javstash_toggle_hide_compilations",
+                                    textColor = settingsColors.textPrimary
                                 )
                                 SettingsDivider(colors = settingsColors)
-                                SettingsRow(
+                                CompactSortFilterSwitchRow(
                                     title = "Hide VR",
-                                    trailing = {
-                                        Switch(
-                                            checked = hideJavVr,
-                                            onCheckedChange = { viewModel.setJavHideVr(it) },
-                                            colors = museSwitchColors(),
-                                            modifier = Modifier.testTag("javstash_toggle_hide_vr")
-                                        )
-                                    },
-                                    onClick = { viewModel.setJavHideVr(!hideJavVr) }
+                                    checked = hideJavVr,
+                                    onCheckedChange = { viewModel.setJavHideVr(it) },
+                                    switchTestTag = "javstash_toggle_hide_vr",
+                                    textColor = settingsColors.textPrimary
                                 )
                                 hasPrevFilter = true
                             }
 
                             if (!isPornhubMode) {
                                 if (hasPrevFilter) SettingsDivider(colors = settingsColors)
-                                SettingsRow(
+                                CompactSortFilterSwitchRow(
                                     title = "Hide Upcoming",
-                                    trailing = {
-                                        Switch(
-                                            checked = effectiveHideUpcoming,
-                                            onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
-                                            colors = museSwitchColors(),
-                                            modifier = Modifier.testTag("javstash_toggle_hide_upcoming")
-                                        )
-                                    },
-                                    onClick = { viewModel.setHideUpcomingJavScenes(!effectiveHideUpcoming) }
+                                    checked = effectiveHideUpcoming,
+                                    onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                                    switchTestTag = "javstash_toggle_hide_upcoming",
+                                    textColor = settingsColors.textPrimary
                                 )
                             }
                         }
@@ -1401,6 +1391,43 @@ internal fun ActorProfileHeader(
 }
 
 @Composable
+internal fun CompactSortFilterSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String,
+    textColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
+        AppSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(switchTestTag)
+        )
+    }
+}
+
+@Composable
 internal fun ActorSheetToggleRow(
     label: String,
     checked: Boolean,
@@ -1429,16 +1456,10 @@ internal fun ActorSheetToggleRow(
             color = textColor,
             modifier = Modifier.weight(1f)
         )
-        Switch(
+        AppSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = accent,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = trackOffColor,
-                uncheckedBorderColor = borderOffColor
-            )
+            checkedTrackColor = accent
         )
     }
 }

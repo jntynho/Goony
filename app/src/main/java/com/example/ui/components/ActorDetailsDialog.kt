@@ -354,10 +354,9 @@ fun ActorDetailsDialog(
                             subtitle = "Include in Jav Actor filter",
                             iconRole = AppIconRole.ACTOR,
                             trailing = {
-                                Switch(
+                                AppSwitch(
                                     checked = isJavActor,
-                                    onCheckedChange = { isJavActor = it },
-                                    colors = museSwitchColors()
+                                    onCheckedChange = { isJavActor = it }
                                 )
                             },
                             onClick = { isJavActor = !isJavActor },

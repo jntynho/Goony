@@ -2,14 +2,18 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,11 +25,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -38,17 +40,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,16 +67,18 @@ import com.example.ui.ScreenState
 import com.example.ui.components.AppMotion
 import com.example.ui.components.AppTophead
 import com.example.ui.components.NavIconType
+import com.example.ui.components.SettingsColors
 import com.example.ui.components.TopheadSearchActionButton
 import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.topheadBackground
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Unified Directory management screen combining Actors and Studios into a single
@@ -77,7 +88,6 @@ import kotlin.math.roundToInt
 @Composable
 fun ActorStudioScreen(
     viewModel: MainViewModel,
-    onOpenDrawer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
@@ -238,9 +248,7 @@ fun ActorStudioScreen(
             ) {
                 AppTophead(
                     title = "Directory",
-                    navIconType = NavIconType.DRAWER,
-                    onNavClick = onOpenDrawer,
-                    navTestTag = "actor_studio_drawer_button",
+                    navIconType = NavIconType.NONE,
                     searchQuery = activeSearchQuery,
                     onSearchQueryChange = { newValue ->
                         if (activePageTab == ActorStudioTab.ACTORS) {
@@ -356,14 +364,20 @@ fun ActorStudioScreen(
                 ActorStudioSegmentedSwitcher(
                     actorsCount = javFilteredActors.size,
                     studiosCount = studios.size,
-                    pagerProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f),
+                    pagerProgressProvider = {
+                        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    },
+                    isPagerScrollInProgress = pagerState.isScrollInProgress,
                     activeTab = activePageTab,
                     onSelectTab = { targetTab ->
                         viewModel.setActorStudioActiveTab(targetTab)
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(
                                 page = targetTab.ordinal,
-                                animationSpec = tween(durationMillis = 260, easing = AppMotion.SmoothEaseOut)
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 380f
+                                )
                             )
                         }
                     },
@@ -454,59 +468,185 @@ fun ActorStudioScreen(
     }
 }
 
+private val DirectoryElasticSlideSpring = spring<Float>(
+    dampingRatio = 0.64f,
+    stiffness = 410f,
+    visibilityThreshold = 0.001f
+)
+
+private val DirectoryElasticPressSpring = spring<Float>(
+    dampingRatio = 0.76f,
+    stiffness = Spring.StiffnessMedium,
+    visibilityThreshold = 0.001f
+)
+
+private val DirectoryLabelBounceSpring = spring<Float>(
+    dampingRatio = 0.58f,
+    stiffness = 460f
+)
+
 @Composable
 private fun ActorStudioSegmentedSwitcher(
     actorsCount: Int,
     studiosCount: Int,
-    pagerProgress: Float,
+    pagerProgressProvider: () -> Float,
+    isPagerScrollInProgress: Boolean,
     activeTab: ActorStudioTab,
     onSelectTab: (ActorStudioTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
     val haptic = LocalHapticFeedback.current
-    val trackShape = RoundedCornerShape(16.dp)
-    val pillShape = RoundedCornerShape(12.dp)
 
-    BoxWithConstraints(
+    val actorsInteraction = remember { MutableInteractionSource() }
+    val studiosInteraction = remember { MutableInteractionSource() }
+    val isActorsPressed by actorsInteraction.collectIsPressedAsState()
+    val isStudiosPressed by studiosInteraction.collectIsPressedAsState()
+    val isAnyPressed = isActorsPressed || isStudiosPressed
+
+    // Single GPU-driven Animatable for elastic stretch + spring rebound (zero recompositions per frame)
+    val slideProgress = remember { Animatable(activeTab.ordinal.toFloat()) }
+    val pressProgress = remember { Animatable(0f) }
+    var tapTargetTab by remember { mutableStateOf<ActorStudioTab?>(null) }
+
+    val effectiveSelectedTab = tapTargetTab ?: activeTab
+
+    // 1. Instant 0ms elastic stretch + bounce when tapping a segment
+    LaunchedEffect(tapTargetTab) {
+        val targetTab = tapTargetTab ?: return@LaunchedEffect
+        slideProgress.animateTo(
+            targetValue = targetTab.ordinal.toFloat(),
+            animationSpec = DirectoryElasticSlideSpring
+        )
+    }
+
+    // Clear tap lock once the pager finishes scrolling
+    LaunchedEffect(isPagerScrollInProgress, activeTab) {
+        if (!isPagerScrollInProgress && tapTargetTab != null && activeTab == tapTargetTab) {
+            tapTargetTab = null
+        }
+    }
+
+    // 2. Real-time 1:1 finger swipe tracking (when user drags HorizontalPager directly)
+    LaunchedEffect(isPagerScrollInProgress, tapTargetTab) {
+        if (isPagerScrollInProgress && tapTargetTab == null) {
+            snapshotFlow { pagerProgressProvider() }
+                .distinctUntilChanged()
+                .collect { progress ->
+                    slideProgress.snapTo(progress)
+                }
+        }
+    }
+
+    // 3. Elastic settle rebound after manual swipe release or external deep-link change
+    LaunchedEffect(activeTab, isPagerScrollInProgress, tapTargetTab) {
+        if (!isPagerScrollInProgress && tapTargetTab == null) {
+            val target = activeTab.ordinal.toFloat()
+            if (slideProgress.value != target) {
+                slideProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = DirectoryElasticSlideSpring
+                )
+            }
+        }
+    }
+
+    // Subtle silicone press squeeze/stretch while finger is held on a segment
+    LaunchedEffect(isAnyPressed) {
+        pressProgress.animateTo(
+            targetValue = if (isAnyPressed) 1f else 0f,
+            animationSpec = DirectoryElasticPressSpring
+        )
+    }
+
+    // Flat, borderless Settings-language tonal surfaces
+    val trackColor = if (settingsColors.isLight) {
+        settingsColors.buttonContainer
+    } else {
+        settingsColors.cardContainer
+    }
+    val activePillColor = settingsColors.primaryButtonBg
+
+    Box(
         modifier = modifier
             .height(48.dp)
-            .clip(trackShape)
-            .background(palette.cardBg)
-            .border(1.dp, palette.border.copy(alpha = 0.65f), trackShape)
-            .padding(4.dp)
+            .clip(CircleShape)
     ) {
-        val segmentWidth = maxWidth / 2f
+        // GPU-only track + elastic capsule pill (2 drawRoundRect calls per frame, zero allocations)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val trackW = size.width
+            val trackH = size.height
+            val inset = 4.dp.toPx()
+            val innerW = (trackW - inset * 2f).coerceAtLeast(0f)
+            val basePillH = (trackH - inset * 2f).coerceAtLeast(0f)
+            val basePillW = innerW * 0.5f
 
-        // Real-time sliding pill synchronized 1:1 with HorizontalPager swipe progress
-        Box(
-            modifier = Modifier
-                .offset {
-                    IntOffset(
-                        x = (segmentWidth.toPx() * pagerProgress).roundToInt(),
-                        y = 0
-                    )
-                }
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .clip(pillShape)
-                .background(accent.copy(alpha = 0.16f))
-                .border(1.dp, accent.copy(alpha = 0.38f), pillShape)
-        )
+            val p = slideProgress.value
+            val clampedP = p.coerceIn(0f, 1f)
+            val press = pressProgress.value.coerceIn(0f, 1f)
+
+            // Parabolic bell curve peaking at 1.0 mid-travel for organic rubber elongation
+            val midFlight = (4f * clampedP * (1f - clampedP)).coerceIn(0f, 1f)
+
+            // Elastic horizontal stretch + volume-preserving subtle vertical squash
+            val stretchAmount = (midFlight * 0.22f + press * 0.055f) * basePillW
+            val currentPillW = (basePillW + stretchAmount).coerceAtMost(innerW)
+            val squashFactor = (1f - midFlight * 0.085f - press * 0.035f).coerceIn(0.86f, 1f)
+            val currentPillH = basePillH * squashFactor
+
+            // Allow a tiny cushioned rebound past rest position while safely bounded inside capsule
+            val availableTravel = (innerW - currentPillW).coerceAtLeast(0f)
+            val rawLeft = inset + availableTravel * p
+            val minBound = inset * 0.65f
+            val maxBound = (trackW - currentPillW - inset * 0.65f).coerceAtLeast(minBound)
+            val pillLeftLtr = rawLeft.coerceIn(minBound, maxBound)
+            val pillLeft = if (layoutDirection == LayoutDirection.Rtl) {
+                trackW - pillLeftLtr - currentPillW
+            } else {
+                pillLeftLtr
+            }
+            val pillTop = (trackH - currentPillH) * 0.5f
+
+            // Subtle silicone track micro-response during peak travel
+            val trackScaleX = 1f + midFlight * 0.012f
+            val trackScaleY = 1f - midFlight * 0.012f
+
+            scale(scaleX = trackScaleX, scaleY = trackScaleY) {
+                val trackRadius = trackH * 0.5f
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset.Zero,
+                    size = Size(trackW, trackH),
+                    cornerRadius = CornerRadius(trackRadius, trackRadius)
+                )
+
+                val pillRadius = currentPillH * 0.5f
+                drawRoundRect(
+                    color = activePillColor,
+                    topLeft = Offset(pillLeft, pillTop),
+                    size = Size(currentPillW, currentPillH),
+                    cornerRadius = CornerRadius(pillRadius, pillRadius)
+                )
+            }
+        }
 
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DirectorySegmentItem(
                 label = "Actors",
                 count = actorsCount,
                 iconRole = AppIconRole.ACTOR,
-                selected = activeTab == ActorStudioTab.ACTORS,
+                selected = effectiveSelectedTab == ActorStudioTab.ACTORS,
+                settingsColors = settingsColors,
+                interactionSource = actorsInteraction,
                 onClick = {
-                    if (activeTab != ActorStudioTab.ACTORS) {
+                    if (effectiveSelectedTab != ActorStudioTab.ACTORS) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        tapTargetTab = ActorStudioTab.ACTORS
                         onSelectTab(ActorStudioTab.ACTORS)
                     }
                 },
@@ -520,10 +660,13 @@ private fun ActorStudioSegmentedSwitcher(
                 label = "Studios",
                 count = studiosCount,
                 iconRole = AppIconRole.STUDIO,
-                selected = activeTab == ActorStudioTab.STUDIOS,
+                selected = effectiveSelectedTab == ActorStudioTab.STUDIOS,
+                settingsColors = settingsColors,
+                interactionSource = studiosInteraction,
                 onClick = {
-                    if (activeTab != ActorStudioTab.STUDIOS) {
+                    if (effectiveSelectedTab != ActorStudioTab.STUDIOS) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        tapTargetTab = ActorStudioTab.STUDIOS
                         onSelectTab(ActorStudioTab.STUDIOS)
                     }
                 },
@@ -542,37 +685,50 @@ private fun DirectorySegmentItem(
     count: Int,
     iconRole: AppIconRole,
     selected: Boolean,
+    settingsColors: SettingsColors,
+    interactionSource: MutableInteractionSource,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
-
     val contentColor by animateColorAsState(
-        targetValue = if (selected) accent else palette.textSecondary,
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
+        targetValue = if (selected) settingsColors.primaryButtonText else settingsColors.textSecondary,
+        animationSpec = tween(durationMillis = 190, easing = AppMotion.SmoothEaseOut),
         label = "directory_segment_content_color"
     )
     val badgeBg by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.20f) else palette.surface.copy(alpha = 0.7f),
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
+        targetValue = if (selected) {
+            settingsColors.primaryButtonText.copy(alpha = 0.13f)
+        } else {
+            settingsColors.textPrimary.copy(alpha = if (settingsColors.isLight) 0.08f else 0.09f)
+        },
+        animationSpec = tween(durationMillis = 190, easing = AppMotion.SmoothEaseOut),
         label = "directory_segment_badge_bg"
     )
     val badgeTextColor by animateColorAsState(
-        targetValue = if (selected) accent else palette.textMuted,
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
+        targetValue = if (selected) settingsColors.primaryButtonText else settingsColors.textSecondary,
+        animationSpec = tween(durationMillis = 190, easing = AppMotion.SmoothEaseOut),
         label = "directory_segment_badge_text"
+    )
+    val labelScale by animateFloatAsState(
+        targetValue = if (selected) 1.0f else 0.96f,
+        animationSpec = DirectoryLabelBounceSpring,
+        label = "directory_segment_scale"
     )
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(CircleShape)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
+                role = Role.Tab,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp),
+            .graphicsLayer {
+                scaleX = labelScale
+                scaleY = labelScale
+            }
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
     ) {
@@ -580,13 +736,13 @@ private fun DirectorySegmentItem(
             imageVector = appIcon(iconRole, isActive = selected),
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
         Text(
             text = label,
             color = contentColor,
-            fontSize = 13.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -601,7 +757,7 @@ private fun DirectorySegmentItem(
                 text = count.toString(),
                 color = badgeTextColor,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
         }

@@ -45,6 +45,7 @@ import coil.request.ImageRequest
 import com.example.data.local.entity.ActorEntity
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.ui.components.AppSwitch
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PasteTrailingIcon
 import com.example.ui.components.SceneInputField
@@ -807,10 +808,9 @@ internal fun AddActorDialog(
                     subtitle = "Include in Jav Actor filter",
                     iconRole = AppIconRole.ACTOR,
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = isJavActor,
-                            onCheckedChange = { isJavActor = it },
-                            colors = com.example.ui.components.museSwitchColors()
+                            onCheckedChange = { isJavActor = it }
                         )
                     },
                     onClick = { isJavActor = !isJavActor },

@@ -37,8 +37,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnlyhavenScreen(
-    viewModel: MainViewModel,
-    onOpenDrawer: () -> Unit = {}
+    viewModel: MainViewModel
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
@@ -145,8 +144,7 @@ fun OnlyhavenScreen(
         topBar = {
             AppTophead(
                 title = "Onlyhaven",
-                navIconType = NavIconType.DRAWER,
-                onNavClick = onOpenDrawer,
+                navIconType = NavIconType.NONE,
                 searchQuery = searchQuery,
                 onSearchQueryChange = { viewModel.setOnlyhavenSearchQuery(it) },
                 isSearchExpanded = isSearchExpanded,

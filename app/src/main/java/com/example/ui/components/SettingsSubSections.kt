@@ -259,10 +259,9 @@ fun SettingsDisplaySection(
                     title = "Edge Effect",
                     subtitle = "Add a soft, thin edge frame around cards",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = edgeEffectEnabled,
                             onCheckedChange = onEdgeEffectEnabledChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("edge_effect_switch")
                         )
                     },
@@ -275,10 +274,9 @@ fun SettingsDisplaySection(
                     title = stringResource(id = R.string.settings_kanime_catalog_icons_title),
                     subtitle = stringResource(id = R.string.settings_kanime_catalog_icons_subtitle),
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = showKanimeCatalogIcons,
                             onCheckedChange = onShowKanimeCatalogIconsChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("kanime_catalog_icons_switch")
                         )
                     },
@@ -432,10 +430,9 @@ fun SettingsDisplaySection(
                     title = "Cards Layout",
                     subtitle = "Display cards for Actors and Studios management",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = showManagementCards,
                             onCheckedChange = onShowManagementCardsChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("cards_management_switch")
                         )
                     },
@@ -448,10 +445,9 @@ fun SettingsDisplaySection(
                     title = "Adaptive Cover Aspect Ratio",
                     subtitle = "Match cover images' natural dimensions and smoothly transition to 16:9 during video playback",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = adaptiveCoverAspectRatio,
                             onCheckedChange = onAdaptiveCoverAspectRatioChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("adaptive_cover_aspect_ratio_switch")
                         )
                     },
@@ -464,10 +460,9 @@ fun SettingsDisplaySection(
                     title = "Player Gestures",
                     subtitle = "Control volume and brightness via vertical swipes in the video overlay player",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = enableVideoPlayerGestures,
                             onCheckedChange = onEnableVideoPlayerGesturesChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("player_gestures_switch")
                         )
                     },
@@ -480,10 +475,9 @@ fun SettingsDisplaySection(
                     title = "Lock Card Player Orientation",
                     subtitle = "Keep portrait lock during inline card playback while allowing fullscreen landscape",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = lockInlinePlayerPortrait,
                             onCheckedChange = onLockInlinePlayerPortraitChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("lock_inline_player_portrait_switch")
                         )
                     },
@@ -496,10 +490,9 @@ fun SettingsDisplaySection(
                     title = "High Quality JAV Photoset",
                     subtitle = "Load original full-resolution DMM photos directly in Scene Details and Photoset",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = highQualityJavPhotoset,
                             onCheckedChange = onHighQualityJavPhotosetChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("high_quality_jav_photoset_switch")
                         )
                     },
@@ -558,7 +551,7 @@ fun SettingsPrivacySection(
                     title = "App Passcode Lock",
                     imageVector = appIcon(if (isPasscodeEnabled) AppIconRole.LOCK else AppIconRole.LOCK_OPEN),
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = isPasscodeEnabled,
                             onCheckedChange = { enable ->
                                 activeDialogMode = if (enable) {
@@ -567,7 +560,6 @@ fun SettingsPrivacySection(
                                     PasscodeDialogMode.VERIFY_TO_DISABLE
                                 }
                             },
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("app_passcode_switch")
                         )
                     },
@@ -608,10 +600,9 @@ fun SettingsPrivacySection(
                 SettingsRow(
                     title = "Beta Test Privacy",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = betaTestPrivacy,
                             onCheckedChange = onBetaTestPrivacyChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("beta_test_privacy_switch")
                         )
                     },
@@ -714,7 +705,7 @@ fun SettingsNotificationsSection(
                 SettingsRow(
                     title = "Allow notifications",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = hasPermission,
                             onCheckedChange = { wantEnabled ->
                                 if (wantEnabled && !hasPermission) {
@@ -723,7 +714,6 @@ fun SettingsNotificationsSection(
                                     onOpenSystemSettings()
                                 }
                             },
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("settings_allow_notifications_switch")
                         )
                     },
@@ -789,10 +779,9 @@ fun SettingsNotificationsSection(
                 SettingsRow(
                     title = "Smart Power Guard",
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = smartPowerGuardEnabled,
                             onCheckedChange = onSmartPowerGuardChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("settings_smart_power_guard_switch")
                         )
                     },
@@ -941,10 +930,9 @@ fun SettingsCaptionsSection(
                     title = "SubtitleCat",
                     iconRole = AppIconRole.SUBTITLE_CAT,
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = enableSubtitleCat,
                             onCheckedChange = onEnableSubtitleCatChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("subtitlecat_switch")
                         )
                     },
@@ -981,10 +969,9 @@ fun SettingsCaptionsSection(
                     title = "Translate Descriptions",
                     iconRole = AppIconRole.TRANSLATE,
                     trailing = {
-                        Switch(
+                        AppSwitch(
                             checked = translateDescriptions,
                             onCheckedChange = onTranslateDescriptionsChange,
-                            colors = museSwitchColors(),
                             modifier = Modifier.testTag("translate_descriptions_switch")
                         )
                     },

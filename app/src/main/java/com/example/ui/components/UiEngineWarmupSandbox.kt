@@ -387,7 +387,7 @@ fun UiEngineWarmupSandbox(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Switch(checked = stateKey % 2 == 0, onCheckedChange = {})
+                        AppSwitch(checked = stateKey % 2 == 0, onCheckedChange = {})
                         Slider(
                             value = 0.5f,
                             onValueChange = {},

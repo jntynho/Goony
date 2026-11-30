@@ -74,8 +74,8 @@ import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.StudioDetailsDialog
 import com.example.ui.components.StudioLogoBackgroundDialog
 import com.example.ui.components.VaultDialogShape
+import com.example.ui.components.AppSwitch
 import com.example.ui.components.isAppLightTheme
-import com.example.ui.components.museSwitchColors
 import com.example.ui.components.rememberResolvedStudioCircleBackground
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.vaultTopGlow
@@ -1081,7 +1081,7 @@ fun StudioScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = if (effectiveIsJavStash) "JAVSTASH FILTERS" else "RELEASE FILTERS",
                         fontSize = 11.5.sp,
@@ -1091,47 +1091,37 @@ fun StudioScreen(
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )
 
-                    GroupedCard(colors = settingsColors) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(settingsColors.cardContainer)
+                    ) {
                         if (effectiveIsJavStash) {
-                            SettingsRow(
+                            CompactSortFilterSwitchRow(
                                 title = "Hide Compilations",
-                                trailing = {
-                                    Switch(
-                                        checked = hideJavCompilations,
-                                        onCheckedChange = { viewModel.setJavHideCompilations(it) },
-                                        colors = museSwitchColors(),
-                                        modifier = Modifier.testTag("studio_javstash_toggle_hide_compilations")
-                                    )
-                                },
-                                onClick = { viewModel.setJavHideCompilations(!hideJavCompilations) }
+                                checked = hideJavCompilations,
+                                onCheckedChange = { viewModel.setJavHideCompilations(it) },
+                                switchTestTag = "studio_javstash_toggle_hide_compilations",
+                                textColor = settingsColors.textPrimary
                             )
                             SettingsDivider(colors = settingsColors)
-                            SettingsRow(
+                            CompactSortFilterSwitchRow(
                                 title = "Hide VR",
-                                trailing = {
-                                    Switch(
-                                        checked = hideJavVr,
-                                        onCheckedChange = { viewModel.setJavHideVr(it) },
-                                        colors = museSwitchColors(),
-                                        modifier = Modifier.testTag("studio_javstash_toggle_hide_vr")
-                                    )
-                                },
-                                onClick = { viewModel.setJavHideVr(!hideJavVr) }
+                                checked = hideJavVr,
+                                onCheckedChange = { viewModel.setJavHideVr(it) },
+                                switchTestTag = "studio_javstash_toggle_hide_vr",
+                                textColor = settingsColors.textPrimary
                             )
                             SettingsDivider(colors = settingsColors)
                         }
 
-                        SettingsRow(
+                        CompactSortFilterSwitchRow(
                             title = "Hide Upcoming",
-                            trailing = {
-                                Switch(
-                                    checked = effectiveHideUpcoming,
-                                    onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
-                                    colors = museSwitchColors(),
-                                    modifier = Modifier.testTag("studio_javstash_toggle_hide_upcoming")
-                                )
-                            },
-                            onClick = { viewModel.setHideUpcomingJavScenes(!effectiveHideUpcoming) }
+                            checked = effectiveHideUpcoming,
+                            onCheckedChange = { viewModel.setHideUpcomingJavScenes(it) },
+                            switchTestTag = "studio_javstash_toggle_hide_upcoming",
+                            textColor = settingsColors.textPrimary
                         )
                     }
                 }
@@ -1389,16 +1379,10 @@ private fun StudioSheetToggleRow(
             color = textColor,
             modifier = Modifier.weight(1f)
         )
-        Switch(
+        AppSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = accent,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = trackOffColor,
-                uncheckedBorderColor = borderOffColor
-            )
+            checkedTrackColor = accent
         )
     }
 }

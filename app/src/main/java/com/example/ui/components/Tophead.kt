@@ -95,7 +95,6 @@ fun Modifier.topheadBackground(
 enum class NavIconType {
     NONE,
     BACK,
-    DRAWER,
     CLOSE
 }
 
@@ -281,22 +280,6 @@ fun AppTophead(
                         Icon(
                             imageVector = appIcon(AppIconRole.BACK),
                             contentDescription = navContentDescription ?: "Back",
-                            tint = primaryColor,
-                            modifier = Modifier.size(navIconSize)
-                        )
-                    }
-                }
-                navIconType == NavIconType.DRAWER -> {
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNavClick.invoke()
-                        },
-                        modifier = Modifier.testTag("open_drawer_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.MENU),
-                            contentDescription = navContentDescription ?: "Open Drawer",
                             tint = primaryColor,
                             modifier = Modifier.size(navIconSize)
                         )
