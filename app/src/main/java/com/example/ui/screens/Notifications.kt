@@ -6,6 +6,16 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,8 +54,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,10 +67,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -117,6 +134,8 @@ fun NotificationsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = rememberSettingsColors()
     val accent = LocalAccentColor.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
 
     BackHandler(onBack = onBack)
 
@@ -130,6 +149,26 @@ fun NotificationsScreen(
     var selectedTab by rememberSaveable { mutableStateOf(NotificationFilterTab.ALL) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var showClearConfirmSheet by remember { mutableStateOf(false) }
+
+    // Track in-flight row collapse animations so each notification smoothly shrinks before Room removal
+    val deletingIds = remember { mutableStateMapOf<String, Boolean>() }
+
+    LaunchedEffect(notifications) {
+        val currentIds = notifications.map { it.id }.toHashSet()
+        val staleKeys = deletingIds.keys.filter { it !in currentIds }
+        staleKeys.forEach { deletingIds.remove(it) }
+    }
+
+    val requestAnimatedDelete: (String) -> Unit = { notificationId ->
+        if (deletingIds[notificationId] != true) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            deletingIds[notificationId] = true
+            coroutineScope.launch {
+                delay(260L)
+                viewModel.deleteNotification(notificationId)
+            }
+        }
+    }
 
     var hasSystemNotificationPermission by remember {
         mutableStateOf(SceneNotificationHelper.hasNotificationPermission(context))
@@ -631,54 +670,119 @@ fun NotificationsScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
                     ) {
+                        val activeUnreadCount = unreadFiltered.count { deletingIds[it.id] != true }
+                        val activeEarlierCount = earlierFiltered.count { deletingIds[it.id] != true }
+
                         if (unreadFiltered.isNotEmpty()) {
                             item(key = "section_unread") {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(
-                                        text = if (selectedTab == NotificationFilterTab.UNREAD) {
-                                            "Unread (${unreadFiltered.size})"
-                                        } else {
-                                            "New (${unreadFiltered.size})"
-                                        }
-                                    )
-                                    GroupedCard(colors = colors) {
-                                        unreadFiltered.forEachIndexed { index, notification ->
-                                            val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
-                                            val srcIdKey = notification.sourceId.trim().lowercase()
-                                            val srcNameKey = notification.sourceName.trim().lowercase()
-                                            val matchedActor = if (isActor) {
-                                                savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
-                                            } else null
-                                            val matchedStudio = if (!isActor) {
-                                                studiosByLookupKey["id:$srcIdKey"]
-                                                    ?: studiosByLookupKey["stash:$srcIdKey"]
-                                                    ?: studiosByLookupKey["name:$srcNameKey"]
-                                                    ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
-                                                    ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
-                                            } else null
+                                val displayedUnreadCount = if (activeUnreadCount > 0) activeUnreadCount else unreadFiltered.size
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = activeUnreadCount > 0,
+                                    enter = EnterTransition.None,
+                                    exit = shrinkVertically(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = 320f
+                                        ),
+                                        shrinkTowards = Alignment.Top
+                                    ) + fadeOut(
+                                        animationSpec = tween(durationMillis = 170, easing = FastOutLinearInEasing)
+                                    ),
+                                    label = "notifications_unread_section_collapse"
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SettingsSectionHeader(
+                                            text = if (selectedTab == NotificationFilterTab.UNREAD) {
+                                                "Unread ($displayedUnreadCount)"
+                                            } else {
+                                                "New ($displayedUnreadCount)"
+                                            }
+                                        )
+                                        GroupedCard(colors = colors) {
+                                            unreadFiltered.forEachIndexed { index, notification ->
+                                                val isDeleting = deletingIds[notification.id] == true
+                                                val hasActiveBefore = unreadFiltered
+                                                    .take(index)
+                                                    .any { deletingIds[it.id] != true }
 
-                                            NotificationSettingsRow(
-                                                notification = notification,
-                                                matchedActor = matchedActor,
-                                                matchedStudio = matchedStudio,
-                                                stashDbApiKey = settings.stashDbApiKey,
-                                                javstashApiKey = settings.javstashApiKey,
-                                                blurCovers = settings.blurCovers,
-                                                colors = colors,
-                                                accent = accent,
-                                                onBackfillSourceImage = { resolvedUrl ->
-                                                    viewModel.backfillNotificationSourceImage(
-                                                        notification = notification,
-                                                        resolvedImageUrl = resolvedUrl,
-                                                        matchedActor = matchedActor,
-                                                        matchedStudio = matchedStudio
-                                                    )
-                                                },
-                                                onClick = { viewModel.openNotificationScene(notification) },
-                                                onDelete = { viewModel.deleteNotification(notification.id) }
-                                            )
-                                            if (index < unreadFiltered.lastIndex) {
-                                                SettingsDivider(colors = colors)
+                                                key(notification.id) {
+                                                    AnimatedVisibility(
+                                                        visible = !isDeleting,
+                                                        enter = EnterTransition.None,
+                                                        exit = shrinkVertically(
+                                                            animationSpec = tween(
+                                                                durationMillis = 240,
+                                                                easing = FastOutSlowInEasing
+                                                            ),
+                                                            shrinkTowards = Alignment.Top
+                                                        ) + fadeOut(
+                                                            animationSpec = tween(
+                                                                durationMillis = 170,
+                                                                easing = FastOutLinearInEasing
+                                                            )
+                                                        ) + scaleOut(
+                                                            targetScale = 0.96f,
+                                                            animationSpec = tween(
+                                                                durationMillis = 220,
+                                                                easing = FastOutSlowInEasing
+                                                            )
+                                                        ),
+                                                        label = "notification_unread_row_collapse"
+                                                    ) {
+                                                        val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
+                                                        val srcIdKey = notification.sourceId.trim().lowercase()
+                                                        val srcNameKey = notification.sourceName.trim().lowercase()
+                                                        val matchedActor = if (isActor) {
+                                                            savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
+                                                        } else null
+                                                        val matchedStudio = if (!isActor) {
+                                                            studiosByLookupKey["id:$srcIdKey"]
+                                                                ?: studiosByLookupKey["stash:$srcIdKey"]
+                                                                ?: studiosByLookupKey["name:$srcNameKey"]
+                                                                ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
+                                                                ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
+                                                        } else null
+
+                                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                                            AnimatedVisibility(
+                                                                visible = hasActiveBefore,
+                                                                enter = EnterTransition.None,
+                                                                exit = shrinkVertically(
+                                                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                                                ) + fadeOut(
+                                                                    animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
+                                                                ),
+                                                                label = "notification_unread_divider_collapse"
+                                                            ) {
+                                                                SettingsDivider(colors = colors)
+                                                            }
+                                                            NotificationSettingsRow(
+                                                                notification = notification,
+                                                                matchedActor = matchedActor,
+                                                                matchedStudio = matchedStudio,
+                                                                stashDbApiKey = settings.stashDbApiKey,
+                                                                javstashApiKey = settings.javstashApiKey,
+                                                                blurCovers = settings.blurCovers,
+                                                                colors = colors,
+                                                                accent = accent,
+                                                                onBackfillSourceImage = { resolvedUrl ->
+                                                                    viewModel.backfillNotificationSourceImage(
+                                                                        notification = notification,
+                                                                        resolvedImageUrl = resolvedUrl,
+                                                                        matchedActor = matchedActor,
+                                                                        matchedStudio = matchedStudio
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    if (!isDeleting) {
+                                                                        viewModel.openNotificationScene(notification)
+                                                                    }
+                                                                },
+                                                                onDelete = { requestAnimatedDelete(notification.id) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -688,52 +792,114 @@ fun NotificationsScreen(
 
                         if (earlierFiltered.isNotEmpty()) {
                             item(key = "section_earlier") {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(
-                                        text = if (unreadFiltered.isNotEmpty()) {
-                                            "Earlier (${earlierFiltered.size})"
-                                        } else {
-                                            "${selectedTab.label} (${earlierFiltered.size})"
-                                        }
-                                    )
-                                    GroupedCard(colors = colors) {
-                                        earlierFiltered.forEachIndexed { index, notification ->
-                                            val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
-                                            val srcIdKey = notification.sourceId.trim().lowercase()
-                                            val srcNameKey = notification.sourceName.trim().lowercase()
-                                            val matchedActor = if (isActor) {
-                                                savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
-                                            } else null
-                                            val matchedStudio = if (!isActor) {
-                                                studiosByLookupKey["id:$srcIdKey"]
-                                                    ?: studiosByLookupKey["stash:$srcIdKey"]
-                                                    ?: studiosByLookupKey["name:$srcNameKey"]
-                                                    ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
-                                                    ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
-                                            } else null
+                                val displayedEarlierCount = if (activeEarlierCount > 0) activeEarlierCount else earlierFiltered.size
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = activeEarlierCount > 0,
+                                    enter = EnterTransition.None,
+                                    exit = shrinkVertically(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = 320f
+                                        ),
+                                        shrinkTowards = Alignment.Top
+                                    ) + fadeOut(
+                                        animationSpec = tween(durationMillis = 170, easing = FastOutLinearInEasing)
+                                    ),
+                                    label = "notifications_earlier_section_collapse"
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SettingsSectionHeader(
+                                            text = if (activeUnreadCount > 0) {
+                                                "Earlier ($displayedEarlierCount)"
+                                            } else {
+                                                "${selectedTab.label} ($displayedEarlierCount)"
+                                            }
+                                        )
+                                        GroupedCard(colors = colors) {
+                                            earlierFiltered.forEachIndexed { index, notification ->
+                                                val isDeleting = deletingIds[notification.id] == true
+                                                val hasActiveBefore = earlierFiltered
+                                                    .take(index)
+                                                    .any { deletingIds[it.id] != true }
 
-                                            NotificationSettingsRow(
-                                                notification = notification,
-                                                matchedActor = matchedActor,
-                                                matchedStudio = matchedStudio,
-                                                stashDbApiKey = settings.stashDbApiKey,
-                                                javstashApiKey = settings.javstashApiKey,
-                                                blurCovers = settings.blurCovers,
-                                                colors = colors,
-                                                accent = accent,
-                                                onBackfillSourceImage = { resolvedUrl ->
-                                                    viewModel.backfillNotificationSourceImage(
-                                                        notification = notification,
-                                                        resolvedImageUrl = resolvedUrl,
-                                                        matchedActor = matchedActor,
-                                                        matchedStudio = matchedStudio
-                                                    )
-                                                },
-                                                onClick = { viewModel.openNotificationScene(notification) },
-                                                onDelete = { viewModel.deleteNotification(notification.id) }
-                                            )
-                                            if (index < earlierFiltered.lastIndex) {
-                                                SettingsDivider(colors = colors)
+                                                key(notification.id) {
+                                                    AnimatedVisibility(
+                                                        visible = !isDeleting,
+                                                        enter = EnterTransition.None,
+                                                        exit = shrinkVertically(
+                                                            animationSpec = tween(
+                                                                durationMillis = 240,
+                                                                easing = FastOutSlowInEasing
+                                                            ),
+                                                            shrinkTowards = Alignment.Top
+                                                        ) + fadeOut(
+                                                            animationSpec = tween(
+                                                                durationMillis = 170,
+                                                                easing = FastOutLinearInEasing
+                                                            )
+                                                        ) + scaleOut(
+                                                            targetScale = 0.96f,
+                                                            animationSpec = tween(
+                                                                durationMillis = 220,
+                                                                easing = FastOutSlowInEasing
+                                                            )
+                                                        ),
+                                                        label = "notification_earlier_row_collapse"
+                                                    ) {
+                                                        val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
+                                                        val srcIdKey = notification.sourceId.trim().lowercase()
+                                                        val srcNameKey = notification.sourceName.trim().lowercase()
+                                                        val matchedActor = if (isActor) {
+                                                            savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
+                                                        } else null
+                                                        val matchedStudio = if (!isActor) {
+                                                            studiosByLookupKey["id:$srcIdKey"]
+                                                                ?: studiosByLookupKey["stash:$srcIdKey"]
+                                                                ?: studiosByLookupKey["name:$srcNameKey"]
+                                                                ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
+                                                                ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
+                                                        } else null
+
+                                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                                            AnimatedVisibility(
+                                                                visible = hasActiveBefore,
+                                                                enter = EnterTransition.None,
+                                                                exit = shrinkVertically(
+                                                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                                                ) + fadeOut(
+                                                                    animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
+                                                                ),
+                                                                label = "notification_earlier_divider_collapse"
+                                                            ) {
+                                                                SettingsDivider(colors = colors)
+                                                            }
+                                                            NotificationSettingsRow(
+                                                                notification = notification,
+                                                                matchedActor = matchedActor,
+                                                                matchedStudio = matchedStudio,
+                                                                stashDbApiKey = settings.stashDbApiKey,
+                                                                javstashApiKey = settings.javstashApiKey,
+                                                                blurCovers = settings.blurCovers,
+                                                                colors = colors,
+                                                                accent = accent,
+                                                                onBackfillSourceImage = { resolvedUrl ->
+                                                                    viewModel.backfillNotificationSourceImage(
+                                                                        notification = notification,
+                                                                        resolvedImageUrl = resolvedUrl,
+                                                                        matchedActor = matchedActor,
+                                                                        matchedStudio = matchedStudio
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    if (!isDeleting) {
+                                                                        viewModel.openNotificationScene(notification)
+                                                                    }
+                                                                },
+                                                                onDelete = { requestAnimatedDelete(notification.id) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

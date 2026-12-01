@@ -88,7 +88,6 @@ import coil.request.ImageRequest
 import com.example.network.KanimeSortOrder
 import com.example.network.KstreamMediaItem
 import com.example.ui.MainViewModel
-import com.example.ui.components.AppLottieLoadingAnimation
 import com.example.ui.components.AppTophead
 import com.example.ui.components.LocalCardEdgeEffectEnabled
 import com.example.ui.components.NavIconType

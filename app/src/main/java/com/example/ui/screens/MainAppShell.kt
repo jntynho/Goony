@@ -46,7 +46,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppMotion
 import com.example.ui.components.GoPlayer
-import com.example.ui.components.HorizontalBubbleLoadingAnimation
+import com.example.ui.components.AppCircularLoadingIndicator
 import com.example.ui.components.LocalScreenTransitionSettledState
 import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.vaultTopGlow
@@ -70,13 +70,31 @@ data class LandscapeLogoOverlayState(
     val stashDbApiKey: String = "",
     val javstashApiKey: String = "",
     val onRequestEditStudioLandscapeLogo: ((studioName: String, logoUrl: String?, coverUrl: String?, isJavStash: Boolean, cardAspectRatio: Float) -> Unit)? = null,
-    val onRequestSceneCardActions: ((studioId: String?, studioName: String, logoStudioName: String, logoUrl: String?, coverUrl: String?, isJavStash: Boolean, cardAspectRatio: Float) -> Unit)? = null
+    val onRequestSceneCardActions: ((SceneCardQuickActionRequest) -> Unit)? = null
+)
+
+data class SceneCardQuickActionRequest(
+    val scene: com.example.network.StashScene? = null,
+    val studioId: String? = null,
+    val studioName: String = "",
+    val logoStudioName: String = "",
+    val logoUrl: String? = null,
+    val coverUrl: String? = null,
+    val isJavStash: Boolean = false,
+    val cardAspectRatio: Float = 16f / 9f,
+    val catalogId: String? = null,
+    val catalogTitle: String? = null,
+    val onRequestRemoveCatalogue: ((String) -> Unit)? = null
 )
 
 private data class SceneCardActionsTarget(
+    val scene: com.example.network.StashScene?,
     val studioId: String?,
     val studioName: String,
-    val logoStudioItem: CustomizableCatalogStudio
+    val logoStudioItem: CustomizableCatalogStudio,
+    val catalogId: String? = null,
+    val catalogTitle: String? = null,
+    val onRequestRemoveCatalogue: ((String) -> Unit)? = null
 )
 
 val LocalLandscapeLogoState = compositionLocalOf { LandscapeLogoOverlayState() }
@@ -217,20 +235,31 @@ fun MainAppShell(viewModel: MainViewModel) {
                     activeStudioLogoSheetTarget = it
                 }
             },
-            onRequestSceneCardActions = { studioId, studioName, logoStudioName, logoUrl, coverUrl, isJavStash, cardAspectRatio ->
-                val cleanBlockName = studioName.trim().ifEmpty { logoStudioName.trim() }
+            onRequestSceneCardActions = { request ->
+                val cleanBlockName = request.studioName.trim().ifEmpty { request.logoStudioName.trim() }
                 val logoItem = buildLogoItem(
-                    logoStudioName.ifBlank { cleanBlockName },
-                    logoUrl,
-                    coverUrl,
-                    isJavStash,
-                    cardAspectRatio
+                    request.logoStudioName.ifBlank { cleanBlockName },
+                    request.logoUrl,
+                    request.coverUrl,
+                    request.isJavStash,
+                    request.cardAspectRatio
+                ) ?: CustomizableCatalogStudio(
+                    key = "",
+                    name = cleanBlockName,
+                    logoUrl = request.logoUrl,
+                    previewCoverUrl = request.coverUrl,
+                    isJavStash = request.isJavStash,
+                    previewAspectRatio = request.cardAspectRatio
                 )
-                if (cleanBlockName.isNotEmpty() && logoItem != null) {
+                if (request.scene != null || cleanBlockName.isNotEmpty() || !request.catalogId.isNullOrBlank()) {
                     activeSceneActionsTarget = SceneCardActionsTarget(
-                        studioId = studioId,
+                        scene = request.scene,
+                        studioId = request.studioId,
                         studioName = cleanBlockName,
-                        logoStudioItem = logoItem
+                        logoStudioItem = logoItem,
+                        catalogId = request.catalogId,
+                        catalogTitle = request.catalogTitle,
+                        onRequestRemoveCatalogue = request.onRequestRemoveCatalogue
                     )
                 }
             }
@@ -949,10 +978,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                     .size(54.dp)
                                                     .clip(CircleShape)
                                             )
-                                            HorizontalBubbleLoadingAnimation(
-                                                bubbleColor = accent,
-                                                bubbleCount = 4,
-                                                bubbleSize = 11.dp
+                                            AppCircularLoadingIndicator(
+                                                color = accent,
+                                                trackColor = accent.copy(alpha = 0.16f),
+                                                strokeWidth = 3.dp,
+                                                modifier = Modifier.size(32.dp)
                                             )
                                             Text(
                                                 text = statusText,
@@ -1033,6 +1063,17 @@ fun MainAppShell(viewModel: MainViewModel) {
                         }
                         if (!isInPipMode) {
                             activeSceneActionsTarget?.let { target ->
+                                val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
+                                val allSavedLinks by viewModel.allLinks.collectAsStateWithLifecycle()
+                                val isTargetSceneSaved = remember(target.scene, savedCatalogScenes, allSavedLinks) {
+                                    target.scene?.let { sc ->
+                                        com.example.data.util.SceneSavePolicy.isSceneSaved(
+                                            scene = sc,
+                                            savedCatalogScenes = savedCatalogScenes,
+                                            links = allSavedLinks
+                                        )
+                                    } == true
+                                }
                                 val savedCfg = landscapeLogoState.configs[target.logoStudioItem.key]
                                     ?: com.example.data.local.entity.defaultStudioLogoConfigFor(target.logoStudioItem.key)
                                 val isLogoCurrentlyVisibleOnCard = currentSettings.logoOnLandscape && savedCfg.enabled
@@ -1050,6 +1091,56 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     },
                                     isLogoVisibleOnCard = isLogoCurrentlyVisibleOnCard,
                                     isBetaTest = com.example.ui.theme.LocalBetaTestPrivacy.current,
+                                    isSceneSaved = isTargetSceneSaved,
+                                    onToggleSaveScene = target.scene?.let { sc ->
+                                        {
+                                            val wasSaved = isTargetSceneSaved
+                                            viewModel.quickSaveHomeCatalogScene(sc)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                if (wasSaved) "Removed from Saved" else "Added to Saved",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                            activeSceneActionsTarget = null
+                                        }
+                                    },
+                                    onDownloadScene = target.scene?.let { sc ->
+                                        {
+                                            viewModel.enqueueSceneDownload(sc) { outcome ->
+                                                val msg = when (outcome) {
+                                                    MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Added to Downloads"
+                                                    MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Re-queued in Downloads"
+                                                    MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                                                    MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                                                }
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    msg,
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            activeSceneActionsTarget = null
+                                        }
+                                    },
+                                    removableCatalogTitle = target.catalogTitle,
+                                    onRemoveCatalogue = target.catalogId?.takeIf { it.isNotBlank() }?.let { cid ->
+                                        {
+                                            val animatedHandler = target.onRequestRemoveCatalogue
+                                            activeSceneActionsTarget = null
+                                            if (animatedHandler != null) {
+                                                animatedHandler(cid)
+                                            } else {
+                                                viewModel.deleteManagedCatalogue(cid)
+                                            }
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                target.catalogTitle?.takeIf { it.isNotBlank() }?.let {
+                                                    "Removed \"$it\" catalogue"
+                                                } ?: "Catalogue removed",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
                                     onSaveLogoConfig = { updatedConfig ->
                                         val updatedMap = landscapeLogoState.configs.toMutableMap()
                                         val nextLogoOnLandscape = if (updatedConfig.enabled) {

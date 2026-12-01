@@ -412,11 +412,8 @@ fun LazyGridItemScope.OnlyhavenMediaGridItem(
                     .fillMaxSize()
                     .graphicsLayer { alpha = 1f - imageAlpha }
                     .background(palette.cardBg)
-                    .background(shimmerBrush),
-                contentAlignment = Alignment.Center
-            ) {
-                AppLottieLoadingAnimation(modifier = Modifier.size(28.dp))
-            }
+                    .background(shimmerBrush)
+            )
         }
 
         if (isError) {

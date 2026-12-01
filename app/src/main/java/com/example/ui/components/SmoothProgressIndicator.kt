@@ -1,57 +1,30 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.animateLottieCompositionAsState
-import com.airbnb.lottie.compose.rememberLottieComposition
-import com.example.R
+import com.example.ui.theme.LocalAccentColor
 
 /**
- * Modern Lottie Loading Animation (Default loading animation in the app).
- * Plays the smooth 3-dot bouncing wave animation from raw/loading.json.
+ * Unified circular loading indicator used across the app (replaces the legacy 3-dot Lottie loader).
  */
 @Composable
-fun AppLottieLoadingAnimation(
-    modifier: Modifier = Modifier.size(60.dp),
-    iterations: Int = LottieConstants.IterateForever,
-    speed: Float = 1.0f
+fun AppCircularLoadingIndicator(
+    modifier: Modifier = Modifier.size(36.dp),
+    color: Color = LocalAccentColor.current,
+    trackColor: Color = color.copy(alpha = 0.16f),
+    strokeWidth: Dp = 3.dp
 ) {
-    val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.loading))
-    val progress by animateLottieCompositionAsState(
-        composition = composition,
-        iterations = iterations,
-        speed = speed
-    )
-
-    LottieAnimation(
-        composition = composition,
-        progress = { progress },
+    CircularProgressIndicator(
+        color = color,
+        trackColor = trackColor,
+        strokeWidth = strokeWidth,
+        strokeCap = StrokeCap.Round,
         modifier = modifier
     )
 }
-
-/**
- * Horizontal Loading Animation: uses AppLottieLoadingAnimation
- */
-@Composable
-fun HorizontalBubbleLoadingAnimation(
-    modifier: Modifier = Modifier,
-    bubbleColor: Color = MaterialTheme.colorScheme.primary,
-    bubbleCount: Int = 4,
-    bubbleSize: Dp = 13.dp,
-    durationMillis: Int = 1100
-) {
-    AppLottieLoadingAnimation(
-        modifier = modifier.size(64.dp)
-    )
-}
-

@@ -863,11 +863,14 @@ fun CoreMediaPlayer(
             )
         }
 
-        // Buffering Animation - Prominent centered Lottie loader
+        // Buffering Animation - Clean centered circular loader
         if (isBuffering && errorMessage == null) {
-            AppLottieLoadingAnimation(
+            AppCircularLoadingIndicator(
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.22f),
+                strokeWidth = 3.dp,
                 modifier = Modifier
-                    .size(if (isFullscreen) 92.dp else 70.dp)
+                    .size(if (isFullscreen) 46.dp else 38.dp)
                     .align(Alignment.Center)
             )
         }
@@ -950,7 +953,12 @@ fun CoreMediaPlayer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    AppLottieLoadingAnimation(modifier = Modifier.size(16.dp))
+                    AppCircularLoadingIndicator(
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = 0.24f),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
                         text = switchingNotice ?: "",
                         color = Color.White,

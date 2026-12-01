@@ -51,7 +51,6 @@ import com.example.network.OnlyhavenDisplayMode
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenScraper
 import com.example.ui.MainViewModel
-import com.example.ui.components.AppLottieLoadingAnimation
 import com.example.ui.components.AppTophead
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
@@ -610,8 +609,35 @@ fun CreatorDetailsScreen(
                         .weight(1f)
                 ) {
                     if (isLoading && mediaItems.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            AppLottieLoadingAnimation(modifier = Modifier.size(64.dp))
+                        val skeletonShimmer = ShimmerBrush(targetValue = 900f)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            userScrollEnabled = false,
+                            contentPadding = PaddingValues(
+                                start = 2.dp,
+                                end = 2.dp,
+                                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp,
+                                top = 0.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("creator_details_skeleton_grid")
+                        ) {
+                            items(
+                                count = 12,
+                                key = { index -> "creator_media_initial_skeleton_$index" }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(4f / 5f)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(palette.cardBg)
+                                        .background(skeletonShimmer)
+                                )
+                            }
                         }
                     } else if (errorMessage != null && mediaItems.isEmpty()) {
                         Box(
@@ -678,15 +704,20 @@ fun CreatorDetailsScreen(
                             }
 
                             if (isLoadingMore) {
-                                item {
+                                items(
+                                    count = 3,
+                                    key = { idx -> "creator_media_load_more_skeleton_$idx" }
+                                ) {
+                                    val loadMoreShimmer = ShimmerBrush(targetValue = 900f)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(12.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AppLottieLoadingAnimation(modifier = Modifier.size(36.dp))
-                                    }
+                                            .aspectRatio(4f / 5f)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(palette.cardBg)
+                                            .background(loadMoreShimmer)
+                                            .testTag("creator_details_load_more_skeleton")
+                                    )
                                 }
                             }
                         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -368,6 +369,7 @@ fun ActorStudioScreen(
                         (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
                     },
                     isPagerScrollInProgress = pagerState.isScrollInProgress,
+                    pagerInteractionSource = pagerState.interactionSource,
                     activeTab = activePageTab,
                     onSelectTab = { targetTab ->
                         viewModel.setActorStudioActiveTab(targetTab)
@@ -376,7 +378,7 @@ fun ActorStudioScreen(
                                 page = targetTab.ordinal,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = 380f
+                                    stiffness = 430f
                                 )
                             )
                         }
@@ -468,21 +470,22 @@ fun ActorStudioScreen(
     }
 }
 
+// Matched directly to AppSwitch elastic spring constants for unified tactile stretch & rebound
 private val DirectoryElasticSlideSpring = spring<Float>(
-    dampingRatio = 0.64f,
-    stiffness = 410f,
+    dampingRatio = 0.68f,
+    stiffness = 430f,
     visibilityThreshold = 0.001f
 )
 
 private val DirectoryElasticPressSpring = spring<Float>(
-    dampingRatio = 0.76f,
+    dampingRatio = 0.78f,
     stiffness = Spring.StiffnessMedium,
     visibilityThreshold = 0.001f
 )
 
 private val DirectoryLabelBounceSpring = spring<Float>(
-    dampingRatio = 0.58f,
-    stiffness = 460f
+    dampingRatio = 0.68f,
+    stiffness = 430f
 )
 
 @Composable
@@ -491,6 +494,7 @@ private fun ActorStudioSegmentedSwitcher(
     studiosCount: Int,
     pagerProgressProvider: () -> Float,
     isPagerScrollInProgress: Boolean,
+    pagerInteractionSource: androidx.compose.foundation.interaction.InteractionSource,
     activeTab: ActorStudioTab,
     onSelectTab: (ActorStudioTab) -> Unit,
     modifier: Modifier = Modifier
@@ -503,15 +507,23 @@ private fun ActorStudioSegmentedSwitcher(
     val isActorsPressed by actorsInteraction.collectIsPressedAsState()
     val isStudiosPressed by studiosInteraction.collectIsPressedAsState()
     val isAnyPressed = isActorsPressed || isStudiosPressed
+    val isUserDraggingPager by pagerInteractionSource.collectIsDraggedAsState()
 
-    // Single GPU-driven Animatable for elastic stretch + spring rebound (zero recompositions per frame)
+    // Single GPU-driven Animatable matching AppSwitch elastic stretch & rebound physics
     val slideProgress = remember { Animatable(activeTab.ordinal.toFloat()) }
     val pressProgress = remember { Animatable(0f) }
     var tapTargetTab by remember { mutableStateOf<ActorStudioTab?>(null) }
 
     val effectiveSelectedTab = tapTargetTab ?: activeTab
 
-    // 1. Instant 0ms elastic stretch + bounce when tapping a segment
+    // If the user starts manually dragging the pager mid-tap, hand control cleanly to finger tracking
+    LaunchedEffect(isUserDraggingPager) {
+        if (isUserDraggingPager && tapTargetTab != null) {
+            tapTargetTab = null
+        }
+    }
+
+    // 1. Instant 0ms elastic stretch + rebound when tapping a segment (identical spring to AppSwitch)
     LaunchedEffect(tapTargetTab) {
         val targetTab = tapTargetTab ?: return@LaunchedEffect
         slideProgress.animateTo(
@@ -520,16 +532,16 @@ private fun ActorStudioSegmentedSwitcher(
         )
     }
 
-    // Clear tap lock once the pager finishes scrolling
+    // Clear tap lock once pager settles on target
     LaunchedEffect(isPagerScrollInProgress, activeTab) {
         if (!isPagerScrollInProgress && tapTargetTab != null && activeTab == tapTargetTab) {
             tapTargetTab = null
         }
     }
 
-    // 2. Real-time 1:1 finger swipe tracking (when user drags HorizontalPager directly)
-    LaunchedEffect(isPagerScrollInProgress, tapTargetTab) {
-        if (isPagerScrollInProgress && tapTargetTab == null) {
+    // 2. Real-time 1:1 finger swipe tracking (strictly during manual pager drag)
+    LaunchedEffect(isUserDraggingPager, tapTargetTab) {
+        if (isUserDraggingPager && tapTargetTab == null) {
             snapshotFlow { pagerProgressProvider() }
                 .distinctUntilChanged()
                 .collect { progress ->
@@ -538,11 +550,11 @@ private fun ActorStudioSegmentedSwitcher(
         }
     }
 
-    // 3. Elastic settle rebound after manual swipe release or external deep-link change
-    LaunchedEffect(activeTab, isPagerScrollInProgress, tapTargetTab) {
-        if (!isPagerScrollInProgress && tapTargetTab == null) {
+    // 3. Elastic settle rebound after manual swipe release or external tab change
+    LaunchedEffect(activeTab, isUserDraggingPager, tapTargetTab) {
+        if (!isUserDraggingPager && tapTargetTab == null) {
             val target = activeTab.ordinal.toFloat()
-            if (slideProgress.value != target) {
+            if (kotlin.math.abs(slideProgress.value - target) > 0.001f) {
                 slideProgress.animateTo(
                     targetValue = target,
                     animationSpec = DirectoryElasticSlideSpring
@@ -551,7 +563,7 @@ private fun ActorStudioSegmentedSwitcher(
         }
     }
 
-    // Subtle silicone press squeeze/stretch while finger is held on a segment
+    // Subtle silicone press squeeze/stretch while finger is held on a segment (same spring as AppSwitch)
     LaunchedEffect(isAnyPressed) {
         pressProgress.animateTo(
             targetValue = if (isAnyPressed) 1f else 0f,
@@ -572,7 +584,7 @@ private fun ActorStudioSegmentedSwitcher(
             .height(48.dp)
             .clip(CircleShape)
     ) {
-        // GPU-only track + elastic capsule pill (2 drawRoundRect calls per frame, zero allocations)
+        // GPU-only track + elastic capsule pill (2 drawRoundRect calls per frame, matching AppSwitch math)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val trackW = size.width
             val trackH = size.height
@@ -580,25 +592,26 @@ private fun ActorStudioSegmentedSwitcher(
             val innerW = (trackW - inset * 2f).coerceAtLeast(0f)
             val basePillH = (trackH - inset * 2f).coerceAtLeast(0f)
             val basePillW = innerW * 0.5f
+            val maxTravel = (innerW - basePillW).coerceAtLeast(0f)
 
             val p = slideProgress.value
             val clampedP = p.coerceIn(0f, 1f)
             val press = pressProgress.value.coerceIn(0f, 1f)
 
-            // Parabolic bell curve peaking at 1.0 mid-travel for organic rubber elongation
+            // Smooth parabolic bell curve peaking at 1f mid-flight, 0f at both rest ends (same as AppSwitch)
             val midFlight = (4f * clampedP * (1f - clampedP)).coerceIn(0f, 1f)
 
-            // Elastic horizontal stretch + volume-preserving subtle vertical squash
-            val stretchAmount = (midFlight * 0.22f + press * 0.055f) * basePillW
+            // Elastic horizontal elongation + volume-preserving vertical squash matched to AppSwitch
+            val stretchAmount = (midFlight * 0.34f + press * 0.10f) * maxTravel
             val currentPillW = (basePillW + stretchAmount).coerceAtMost(innerW)
-            val squashFactor = (1f - midFlight * 0.085f - press * 0.035f).coerceIn(0.86f, 1f)
+            val squashFactor = (1f - midFlight * 0.09f - press * 0.04f).coerceIn(0.84f, 1f)
             val currentPillH = basePillH * squashFactor
 
-            // Allow a tiny cushioned rebound past rest position while safely bounded inside capsule
+            // Position pill with gentle elastic rebound safely bounded inside the capsule (same as AppSwitch)
             val availableTravel = (innerW - currentPillW).coerceAtLeast(0f)
             val rawLeft = inset + availableTravel * p
-            val minBound = inset * 0.65f
-            val maxBound = (trackW - currentPillW - inset * 0.65f).coerceAtLeast(minBound)
+            val minBound = inset * 0.7f
+            val maxBound = (trackW - currentPillW - inset * 0.7f).coerceAtLeast(minBound)
             val pillLeftLtr = rawLeft.coerceIn(minBound, maxBound)
             val pillLeft = if (layoutDirection == LayoutDirection.Rtl) {
                 trackW - pillLeftLtr - currentPillW
@@ -607,9 +620,9 @@ private fun ActorStudioSegmentedSwitcher(
             }
             val pillTop = (trackH - currentPillH) * 0.5f
 
-            // Subtle silicone track micro-response during peak travel
-            val trackScaleX = 1f + midFlight * 0.012f
-            val trackScaleY = 1f - midFlight * 0.012f
+            // Subtle silicone track micro-stretch during peak elastic travel (same feel as AppSwitch)
+            val trackScaleX = 1f + midFlight * 0.018f
+            val trackScaleY = 1f - midFlight * 0.016f
 
             scale(scaleX = trackScaleX, scaleY = trackScaleY) {
                 val trackRadius = trackH * 0.5f

@@ -249,10 +249,6 @@ fun AdvancedCatalogLinkCardSkeleton(
             else -> 80.dp
         }
     }
-    val borderColor = remember(palette.border, isLight) {
-        palette.border.copy(alpha = if (isLight) 0.42f else 0.24f)
-    }
-
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -261,7 +257,6 @@ fun AdvancedCatalogLinkCardSkeleton(
                 .clip(cardShape)
                 .background(palette.cardBg)
                 .background(effectiveShimmerBrush)
-                .border(width = 0.75.dp, color = borderColor, shape = cardShape)
         )
 
         Spacer(modifier = Modifier.height(7.dp))

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -593,13 +594,28 @@ fun HomeScreen(
                     !hasStartedInitialSavedCatalogsSync
                 val homeSkeletonWavePhase = rememberHomeSkeletonWavePhase(active = isAnyHomeSkeletonVisible)
 
+                val homeRemoveScope = rememberCoroutineScope()
+                val removingCatalogIds = remember { mutableStateMapOf<String, Boolean>() }
+                val requestAnimatedRemoveCatalog: (String) -> Unit = { targetCatalogId ->
+                    if (targetCatalogId.isNotBlank() && removingCatalogIds[targetCatalogId] != true) {
+                        activeOverlayCardId = null
+                        removingCatalogIds[targetCatalogId] = true
+                        homeRemoveScope.launch {
+                            delay(270L)
+                            viewModel.deleteManagedCatalogue(targetCatalogId)
+                            delay(180L)
+                            removingCatalogIds.remove(targetCatalogId)
+                        }
+                    }
+                }
+
                 LazyColumn(
                     state = verticalListState,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("home_catalog_list"),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 116.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isHomeCatalogMetadataHydrated) 0.dp else 24.dp)
                 ) {
                     if (!isHomeCatalogMetadataHydrated) {
                         itemsIndexed(
@@ -621,9 +637,37 @@ fun HomeScreen(
                             contentType = { _, _ -> "home_catalog_carousel_row" }
                         ) { rowIndex, catalogId ->
                             val blueprintSlot = blueprintById[catalogId]
+                            val isRemovingCatalog = removingCatalogIds[catalogId] == true
+                            val hasActiveAfter = activeCatalogIds
+                                .drop(rowIndex + 1)
+                                .any { removingCatalogIds[it] != true }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !isRemovingCatalog,
+                                enter = EnterTransition.None,
+                                exit = shrinkVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = 300f
+                                    ),
+                                    shrinkTowards = Alignment.Top
+                                ) + fadeOut(
+                                    animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)
+                                ) + scaleOut(
+                                    targetScale = 0.97f,
+                                    animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f))
+                                ),
+                                label = "home_catalog_remove_collapse_$catalogId"
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = if (hasActiveAfter) 24.dp else 0.dp)
+                                ) {
                             when {
                                 catalogId == "STASHDB_TRENDING" -> {
                                     HomeCatalogCarouselSection(
+                                        catalogId = catalogId,
+                                        onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                         title = "StashDB",
                                         subtitle = "Trending",
                                         sectionTag = "home_section_stashdb",
@@ -671,6 +715,8 @@ fun HomeScreen(
                                 }
                                 catalogId == "JAVSTASH_TRENDING" -> {
                                     HomeCatalogCarouselSection(
+                                        catalogId = catalogId,
+                                        onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                         title = "JAVStash",
                                         subtitle = "trending",
                                         sectionTag = "home_section_javstash",
@@ -718,6 +764,8 @@ fun HomeScreen(
                                 }
                                 catalogId == "SEXMEX_LATEST" -> {
                                     HomeCatalogCarouselSection(
+                                        catalogId = catalogId,
+                                        onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                         title = "SexMex",
                                         subtitle = "Latest",
                                         sectionTag = "home_section_sexmex",
@@ -797,6 +845,8 @@ fun HomeScreen(
                                             previousBlueprintIsJav = blueprintSlot?.isJavRatio
                                         )
                                         HomeCatalogCarouselSection(
+                                            catalogId = catalogId,
+                                            onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                             title = actorDisplayTitle,
                                             subtitle = actorSortLabel,
                                             sectionTag = sectionTag,
@@ -895,6 +945,8 @@ fun HomeScreen(
                                             previousBlueprintIsJav = blueprintSlot?.isJavRatio
                                         )
                                         HomeCatalogCarouselSection(
+                                            catalogId = catalogId,
+                                            onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                             title = studio.name,
                                             subtitle = studioSortLabel,
                                             sectionTag = sectionTag,
@@ -957,6 +1009,8 @@ fun HomeScreen(
                                         val phError = customPornhubCatalogErrors[phCat.id]
                                         val sectionTag = "home_custom_ph_${phCat.id.hashCode()}"
                                         HomeCatalogCarouselSection(
+                                            catalogId = catalogId,
+                                            onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                             title = phCat.modelName,
                                             subtitle = "Latest",
                                             separator = " • ",
@@ -1012,6 +1066,8 @@ fun HomeScreen(
                                         val xhError = customXhamsterCatalogErrors[xhCat.id]
                                         val sectionTag = "home_custom_xh_${xhCat.id.hashCode()}"
                                         HomeCatalogCarouselSection(
+                                            catalogId = catalogId,
+                                            onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
                                             title = xhCat.modelName,
                                             subtitle = "Latest",
                                             separator = " • ",
@@ -1058,6 +1114,8 @@ fun HomeScreen(
                                             onSaveScroll = { idx, off -> viewModel.saveScrollPosition("home_row_$sectionTag", idx, off) }
                                         )
                                     }
+                                }
+                            }
                                 }
                             }
                         }
@@ -1248,7 +1306,10 @@ fun HomeScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    AppLottieLoadingAnimation(modifier = Modifier.size(72.dp))
+                                    AppCircularLoadingIndicator(
+                                        modifier = Modifier.size(36.dp),
+                                        strokeWidth = 3.dp
+                                    )
                                     Text(
                                         text = "Searching $activeProviderLabel for \"$displaySearchQuery\"...",
                                         color = palette.textSecondary,
@@ -1731,6 +1792,8 @@ fun HomeScreen(
 
 @Composable
 private fun HomeCatalogCarouselSection(
+    catalogId: String? = null,
+    onRequestRemoveCatalogue: ((String) -> Unit)? = null,
     title: String,
     subtitle: String,
     sectionTag: String,
@@ -2003,6 +2066,9 @@ private fun HomeCatalogCarouselSection(
                                 onActorClick = { perf -> onActorClick(scene, perf) },
                                 onStudioClick = { onStudioClick(scene) },
                                 onCardClick = onSceneClick?.let { onClick -> { onClick(scene) } },
+                                quickActionCatalogId = catalogId,
+                                quickActionCatalogTitle = title,
+                                onRequestRemoveCatalogue = onRequestRemoveCatalogue,
                                 modifier = Modifier.width(CompactLinkCardWidth)
                             )
                         }
@@ -2111,6 +2177,9 @@ fun CompactCatalogLinkCard(
     isSwipeTrailerActive: Boolean = false,
     onStartSwipeTrailer: (() -> Unit)? = null,
     onStopSwipeTrailer: (() -> Unit)? = null,
+    quickActionCatalogId: String? = null,
+    quickActionCatalogTitle: String? = null,
+    onRequestRemoveCatalogue: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2368,8 +2437,8 @@ fun CompactCatalogLinkCard(
         mutableStateOf<String?>(null)
     }
 
-    val canEditStudioLandscapeLogo = rawStudioName.isNotBlank() &&
-        (landscapeLogoState.onRequestSceneCardActions != null || landscapeLogoState.onRequestEditStudioLandscapeLogo != null)
+    val canOpenQuickActions = landscapeLogoState.onRequestSceneCardActions != null ||
+        (rawStudioName.isNotBlank() && landscapeLogoState.onRequestEditStudioLandscapeLogo != null)
     val triggerStudioLogoLongPress: () -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         if (isActiveCard) {
@@ -2387,15 +2456,21 @@ fun CompactCatalogLinkCard(
         val actionsCallback = landscapeLogoState.onRequestSceneCardActions
         if (actionsCallback != null) {
             actionsCallback.invoke(
-                scene.studioId,
-                rawStudioName,
-                targetStudioName,
-                logoForEdit,
-                coverUrl.ifBlank { null },
-                scene.isJavStash,
-                cardAspectRatio
+                SceneCardQuickActionRequest(
+                    scene = scene,
+                    studioId = scene.studioId,
+                    studioName = rawStudioName,
+                    logoStudioName = targetStudioName,
+                    logoUrl = logoForEdit,
+                    coverUrl = coverUrl.ifBlank { null },
+                    isJavStash = scene.isJavStash,
+                    cardAspectRatio = cardAspectRatio,
+                    catalogId = quickActionCatalogId,
+                    catalogTitle = quickActionCatalogTitle,
+                    onRequestRemoveCatalogue = onRequestRemoveCatalogue
+                )
             )
-        } else {
+        } else if (targetStudioName.isNotBlank()) {
             landscapeLogoState.onRequestEditStudioLandscapeLogo?.invoke(
                 targetStudioName,
                 logoForEdit,
@@ -2414,7 +2489,7 @@ fun CompactCatalogLinkCard(
                 onLongPressOverride()
             }
         }
-        canEditStudioLandscapeLogo -> triggerStudioLogoLongPress
+        canOpenQuickActions -> triggerStudioLogoLongPress
         else -> null
     }
 

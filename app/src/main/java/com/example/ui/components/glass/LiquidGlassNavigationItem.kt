@@ -122,20 +122,27 @@ fun LiquidGlassNavigationItem(
         ) {
             val brandRes = item.brandIconRes
             val role = item.iconRole
-            if (brandRes != null) {
-                Icon(
-                    painter = painterResource(id = brandRes),
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(iconSize)
-                )
-            } else if (role != null) {
-                Icon(
-                    imageVector = appIcon(role, isActive = isSelected || proximity > 0.5f),
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(iconSize)
-                )
+            val calibratedWidth = iconSize * item.iconOpticalWidthScale
+            val calibratedHeight = iconSize * item.iconOpticalHeightScale
+            Box(
+                modifier = Modifier.size(iconSize),
+                contentAlignment = Alignment.Center
+            ) {
+                if (brandRes != null) {
+                    Icon(
+                        painter = painterResource(id = brandRes),
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(width = calibratedWidth, height = calibratedHeight)
+                    )
+                } else if (role != null) {
+                    Icon(
+                        imageVector = appIcon(role, isActive = isSelected || proximity > 0.5f),
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(width = calibratedWidth, height = calibratedHeight)
+                    )
+                }
             }
             if (!isHighFontScale) {
                 Spacer(modifier = Modifier.height(2.dp))

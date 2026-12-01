@@ -23,7 +23,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -37,37 +36,34 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,9 +84,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -98,11 +97,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.entity.DownloadEntity
-import com.example.ui.components.GroupedCard
-import com.example.ui.components.SettingsBottomSheetOptionRow
-import com.example.ui.components.SettingsDivider
-import com.example.ui.components.SettingsModalBottomSheet
-import com.example.ui.components.rememberSettingsColors
 import com.example.data.local.entity.DownloadSourceType
 import com.example.data.local.entity.DownloadStatus
 import com.example.data.local.entity.defaultStudioLogoConfigFor
@@ -115,12 +109,19 @@ import com.example.network.StashDbApiService
 import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
-import com.example.ui.components.AppTophead
-import com.example.ui.components.NavIconType
-import com.example.ui.components.VaultDialogShape
+import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsCapsuleTextField
+import com.example.ui.components.SettingsCircleIconButton
+import com.example.ui.components.SettingsColors
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.SettingsSectionHeader
+import com.example.ui.components.SettingsTokens
+import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
@@ -388,7 +389,7 @@ fun DownloadsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val isBetaTest = LocalBetaTestPrivacy.current
     val focusManager = LocalFocusManager.current
@@ -442,6 +443,15 @@ fun DownloadsScreen(
         }
     }
 
+    val groupByStatus = currentSort == DownloadSortOption.QUEUE_ACTIVE_FIRST ||
+        currentSort == DownloadSortOption.JAV_ONLY
+    val activeAndQueueItems = remember(visibleDownloads, groupByStatus) {
+        if (groupByStatus) visibleDownloads.filter { it.status != DownloadStatus.COMPLETED } else emptyList()
+    }
+    val completedItems = remember(visibleDownloads, groupByStatus) {
+        if (groupByStatus) visibleDownloads.filter { it.status == DownloadStatus.COMPLETED } else emptyList()
+    }
+
     // Always display Private Storage with total formatted size below Downloads in the header
     val headerSubtitle = remember(totalOfflineBytes) {
         "Private Storage • ${DownloadStorage.formatBytes(totalOfflineBytes)}"
@@ -449,7 +459,6 @@ fun DownloadsScreen(
 
     val hasActiveOrQueued = activeCount > 0 || queuedCount > 0
     val hasQueueToggleControl = hasActiveOrQueued || pausedCount > 0
-    val clearDoneRed = Color(0xFFEF4444)
 
     val scrollKey = "downloads_main_list"
     val listState = com.example.ui.components.rememberRestorableLazyListState(
@@ -483,219 +492,388 @@ fun DownloadsScreen(
         }
     }
 
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+    val openOrManageItem: (DownloadEntity) -> Unit = { item ->
+        if (item.status == DownloadStatus.COMPLETED) {
+            viewModel.playDownloadedScene(item) {
+                Toast.makeText(
+                    context,
+                    "Offline file missing — re-queueing download",
+                    Toast.LENGTH_SHORT
+                ).show()
+                viewModel.retryDownload(item.id)
+            }
+        } else {
+            activeActionItem = item
+        }
+    }
+
+    val handleProgressCircleClick: (DownloadEntity) -> Unit = { item ->
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        when (item.status) {
+            DownloadStatus.COMPLETED -> {
+                viewModel.playDownloadedScene(item) {
+                    Toast.makeText(
+                        context,
+                        "Offline file missing — re-queueing download",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    viewModel.retryDownload(item.id)
+                }
+            }
+            DownloadStatus.DOWNLOADING,
+            DownloadStatus.RESOLVING_SOURCE,
+            DownloadStatus.RESOLVING_DEBRID,
+            DownloadStatus.QUEUED -> {
+                viewModel.pauseDownload(item.id)
+            }
+            DownloadStatus.PAUSED -> {
+                viewModel.resumeDownload(item.id)
+            }
+            DownloadStatus.FAILED -> {
+                viewModel.retryDownload(item.id)
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .testTag("downloads_screen"),
-        containerColor = palette.bg,
-        contentWindowInsets = WindowInsets.statusBars,
+        containerColor = settingsColors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            AppTophead(
-                title = "Downloads",
+            DownloadsSettingsTopBar(
                 subtitle = headerSubtitle,
-                navIconType = NavIconType.BACK,
-                onNavClick = onBack,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
+                statusBarTopPadding = statusBarTopPadding,
+                isSortActive = currentSort != DownloadSortOption.QUEUE_ACTIVE_FIRST,
                 isSearchExpanded = isSearchExpanded,
-                onSearchExpandedChange = { isSearchExpanded = it },
-                searchPlaceholder = "Search title, code, actress...",
-                searchTestTag = "downloads_search_input",
-                enableBackHandler = false,
-                actions = {
-                    // 1. Clear Done (Red Trash Icon)
-                    AnimatedVisibility(
-                        visible = completedCount > 0,
-                        enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.84f),
-                        exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.84f)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showClearCompletedDialog = true
-                            },
-                            modifier = Modifier.testTag("downloads_clear_completed_chip")
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.DELETE),
-                                contentDescription = "Clear Done",
-                                tint = clearDoneRed,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                onBack = onBack,
+                onOpenSort = { showSortSheet = true },
+                onToggleSearch = {
+                    if (isSearchExpanded) {
+                        isSearchExpanded = false
+                        searchQuery = ""
+                        focusManager.clearFocus()
+                    } else {
+                        isSearchExpanded = true
                     }
-
-                    // 2. Smooth Morphing Pause All / Resume All Icon Button (Neutral tint, no accent interaction)
-                    AnimatedVisibility(
-                        visible = hasQueueToggleControl,
-                        enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.84f),
-                        exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.84f)
-                    ) {
-                        val isPauseAllMode = hasActiveOrQueued
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (isPauseAllMode) {
-                                    viewModel.pauseAllDownloads()
-                                } else {
-                                    viewModel.resumeAllDownloads()
-                                }
-                            },
-                            modifier = Modifier.testTag(
-                                if (isPauseAllMode) "downloads_pause_all_chip" else "downloads_resume_all_chip"
-                            )
-                        ) {
-                            AnimatedContent(
-                                targetState = isPauseAllMode,
-                                transitionSpec = {
-                                    (fadeIn(
-                                        animationSpec = tween(
-                                            durationMillis = 240,
-                                            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                                        )
-                                    ) + scaleIn(
-                                        initialScale = 0.78f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    )) togetherWith (fadeOut(
-                                        animationSpec = tween(durationMillis = 150)
-                                    ) + scaleOut(
-                                        targetScale = 0.78f,
-                                        animationSpec = tween(durationMillis = 150)
-                                    ))
-                                },
-                                label = "downloads_header_pause_resume_morph"
-                            ) { pauseMode ->
-                                Icon(
-                                    imageVector = appIcon(
-                                        if (pauseMode) AppIconRole.PAUSE else AppIconRole.PLAY,
-                                        isActive = false
-                                    ),
-                                    contentDescription = if (pauseMode) "Pause All" else "Resume All",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. Sort Button (Strictly neutral palette.textPrimary, no accent color interaction)
-                    IconButton(
-                        onClick = { showSortSheet = true },
-                        modifier = Modifier.testTag("downloads_sort_button")
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SORT, isActive = false),
-                            contentDescription = "Sort Downloads",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    com.example.ui.components.TopheadSearchActionButton(
-                        isExpanded = isSearchExpanded,
-                        onToggle = {
-                            if (isSearchExpanded) {
-                                isSearchExpanded = false
-                                searchQuery = ""
-                            } else {
-                                isSearchExpanded = true
-                            }
-                        },
-                        contentDescription = "Search Downloads",
-                        iconSize = 22.dp,
-                        testTag = "downloads_search_button"
-                    )
-                }
+                },
+                colors = settingsColors,
+                accent = accent
             )
         }
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
+                .padding(top = paddingValues.calculateTopPadding())
         ) {
+            // Smooth expandable capsule search field in Settings design language
+            SettingsExpandableVisibility(
+                visible = isSearchExpanded,
+                label = "downloads_search_bar"
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = SettingsTokens.PageGutter,
+                            end = SettingsTokens.PageGutter,
+                            top = 4.dp,
+                            bottom = 10.dp
+                        )
+                ) {
+                    SettingsCapsuleTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Search",
+                        colors = settingsColors,
+                        containerColor = settingsColors.cardContainer,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SEARCH),
+                                contentDescription = null,
+                                tint = settingsColors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                        contentDescription = "Clear search",
+                                        tint = settingsColors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { focusManager.clearFocus() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("downloads_search_input")
+                    )
+                }
+            }
+
+            // Sleek matte quick-control capsule strip (Pause/Resume All & Clear Done)
+            SettingsExpandableVisibility(
+                visible = hasQueueToggleControl || completedCount > 0,
+                label = "downloads_quick_controls_bar"
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = SettingsTokens.PageGutter,
+                            end = SettingsTokens.PageGutter,
+                            top = 2.dp,
+                            bottom = 10.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (hasQueueToggleControl) {
+                        val isPauseAllMode = hasActiveOrQueued
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(settingsColors.cardContainer)
+                                .clickable(role = Role.Button) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (isPauseAllMode) {
+                                        viewModel.pauseAllDownloads()
+                                    } else {
+                                        viewModel.resumeAllDownloads()
+                                    }
+                                }
+                                .testTag(
+                                    if (isPauseAllMode) "downloads_pause_all_chip" else "downloads_resume_all_chip"
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedContent(
+                                targetState = isPauseAllMode,
+                                transitionSpec = {
+                                    (fadeIn(
+                                        animationSpec = tween(
+                                            durationMillis = 220,
+                                            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                                        )
+                                    ) + scaleIn(
+                                        initialScale = 0.90f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        )
+                                    )) togetherWith (fadeOut(
+                                        animationSpec = tween(durationMillis = 140)
+                                    ) + scaleOut(
+                                        targetScale = 0.90f,
+                                        animationSpec = tween(durationMillis = 140)
+                                    ))
+                                },
+                                label = "downloads_pill_pause_resume_morph"
+                            ) { pauseMode ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(
+                                            if (pauseMode) AppIconRole.PAUSE else AppIconRole.PLAY,
+                                            isActive = false
+                                        ),
+                                        contentDescription = if (pauseMode) "Pause All" else "Resume All",
+                                        tint = settingsColors.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (pauseMode) "Pause All" else "Resume All",
+                                        color = settingsColors.textPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (completedCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(settingsColors.danger.copy(alpha = if (settingsColors.isLight) 0.11f else 0.15f))
+                                .clickable(role = Role.Button) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showClearCompletedDialog = true
+                                }
+                                .testTag("downloads_clear_completed_chip"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.DELETE),
+                                    contentDescription = "Clear Done",
+                                    tint = settingsColors.danger,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Clear Done ($completedCount)",
+                                    color = settingsColors.danger,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (visibleDownloads.isEmpty()) {
                 DownloadsEmptyState(
                     hasAnyDownloads = allDownloads.isNotEmpty(),
                     searchQuery = searchQuery,
                     sortOption = currentSort,
+                    colors = settingsColors,
                     onClearFilters = {
                         searchQuery = ""
                         currentSort = DownloadSortOption.QUEUE_ACTIVE_FIRST
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
                 )
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .weight(1f)
                         .testTag("downloads_list"),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 12.dp,
-                        bottom = 112.dp
+                        start = SettingsTokens.PageGutter,
+                        end = SettingsTokens.PageGutter,
+                        top = 6.dp,
+                        bottom = 116.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
                 ) {
-                    items(
-                        items = visibleDownloads,
-                        key = { it.id }
-                    ) { item ->
-                        DownloadSceneRowCard(
-                            item = item,
-                            queuePosition = queueIndexById[item.id],
-                            isBetaTest = isBetaTest,
-                            onCardClick = {
-                                if (item.status == DownloadStatus.COMPLETED) {
-                                    viewModel.playDownloadedScene(item) {
-                                        Toast.makeText(
-                                            context,
-                                            "Offline file missing — re-queueing download",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        viewModel.retryDownload(item.id)
-                                    }
-                                } else {
-                                    activeActionItem = item
-                                }
-                            },
-                            onCardLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                activeActionItem = item
-                            },
-                            onProgressCircleClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                when (item.status) {
-                                    DownloadStatus.COMPLETED -> {
-                                        viewModel.playDownloadedScene(item) {
-                                            Toast.makeText(
-                                                context,
-                                                "Offline file missing — re-queueing download",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            viewModel.retryDownload(item.id)
+                    if (groupByStatus) {
+                        if (activeAndQueueItems.isNotEmpty()) {
+                            item(key = "downloads_section_active") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    SettingsSectionHeader(
+                                        text = "Active & Queue (${activeAndQueueItems.size})"
+                                    )
+                                    GroupedCard(colors = settingsColors) {
+                                        activeAndQueueItems.forEachIndexed { index, item ->
+                                            key(item.id) {
+                                                DownloadSceneRowCard(
+                                                    item = item,
+                                                    queuePosition = queueIndexById[item.id],
+                                                    isBetaTest = isBetaTest,
+                                                    colors = settingsColors,
+                                                    onCardClick = { openOrManageItem(item) },
+                                                    onCardLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        activeActionItem = item
+                                                    },
+                                                    onProgressCircleClick = { handleProgressCircleClick(item) }
+                                                )
+                                                if (index < activeAndQueueItems.lastIndex) {
+                                                    SettingsDivider(colors = settingsColors)
+                                                }
+                                            }
                                         }
-                                    }
-                                    DownloadStatus.DOWNLOADING,
-                                    DownloadStatus.RESOLVING_SOURCE,
-                                    DownloadStatus.RESOLVING_DEBRID,
-                                    DownloadStatus.QUEUED -> {
-                                        viewModel.pauseDownload(item.id)
-                                    }
-                                    DownloadStatus.PAUSED -> {
-                                        viewModel.resumeDownload(item.id)
-                                    }
-                                    DownloadStatus.FAILED -> {
-                                        viewModel.retryDownload(item.id)
                                     }
                                 }
                             }
-                        )
+                        }
+
+                        if (completedItems.isNotEmpty()) {
+                            item(key = "downloads_section_completed") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    SettingsSectionHeader(
+                                        text = "Completed (${completedItems.size})"
+                                    )
+                                    GroupedCard(colors = settingsColors) {
+                                        completedItems.forEachIndexed { index, item ->
+                                            key(item.id) {
+                                                DownloadSceneRowCard(
+                                                    item = item,
+                                                    queuePosition = queueIndexById[item.id],
+                                                    isBetaTest = isBetaTest,
+                                                    colors = settingsColors,
+                                                    onCardClick = { openOrManageItem(item) },
+                                                    onCardLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        activeActionItem = item
+                                                    },
+                                                    onProgressCircleClick = { handleProgressCircleClick(item) }
+                                                )
+                                                if (index < completedItems.lastIndex) {
+                                                    SettingsDivider(colors = settingsColors)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "downloads_section_sorted") {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                SettingsSectionHeader(
+                                    text = "${currentSort.displayName} (${visibleDownloads.size})"
+                                )
+                                GroupedCard(colors = settingsColors) {
+                                    visibleDownloads.forEachIndexed { index, item ->
+                                        key(item.id) {
+                                            DownloadSceneRowCard(
+                                                item = item,
+                                                queuePosition = queueIndexById[item.id],
+                                                isBetaTest = isBetaTest,
+                                                colors = settingsColors,
+                                                onCardClick = { openOrManageItem(item) },
+                                                onCardLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    activeActionItem = item
+                                                },
+                                                onProgressCircleClick = { handleProgressCircleClick(item) }
+                                            )
+                                            if (index < visibleDownloads.lastIndex) {
+                                                SettingsDivider(colors = settingsColors)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -955,18 +1133,124 @@ fun DownloadsScreen(
     }
 }
 
+@Composable
+private fun DownloadsSettingsTopBar(
+    subtitle: String,
+    statusBarTopPadding: Dp,
+    isSortActive: Boolean,
+    isSearchExpanded: Boolean,
+    onBack: () -> Unit,
+    onOpenSort: () -> Unit,
+    onToggleSearch: () -> Unit,
+    colors: SettingsColors,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .background(colors.background)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusBarTopPadding)
+                .height(SettingsTokens.TopBarHeight)
+                .padding(horizontal = 12.dp)
+        ) {
+            SettingsCircleIconButton(
+                icon = appIcon(AppIconRole.BACK),
+                contentDescription = "Back",
+                onClick = onBack,
+                colors = colors,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .testTag("back_button")
+            )
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 96.dp)
+            ) {
+                Text(
+                    text = "Downloads",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        lineHeight = 21.sp
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box {
+                    SettingsCircleIconButton(
+                        icon = appIcon(AppIconRole.SORT, isActive = false),
+                        contentDescription = "Sort Downloads",
+                        onClick = onOpenSort,
+                        colors = colors,
+                        modifier = Modifier.testTag("downloads_sort_button")
+                    )
+                    if (isSortActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                                .border(1.5.dp, colors.background, CircleShape)
+                        )
+                    }
+                }
+
+                SettingsCircleIconButton(
+                    icon = appIcon(if (isSearchExpanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
+                    contentDescription = if (isSearchExpanded) "Close Search" else "Search Downloads",
+                    onClick = onToggleSearch,
+                    colors = colors,
+                    modifier = Modifier.testTag("downloads_search_button")
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadSceneRowCard(
     item: DownloadEntity,
     queuePosition: Int?,
     isBetaTest: Boolean,
+    colors: SettingsColors,
     onCardClick: () -> Unit,
     onCardLongClick: () -> Unit,
     onProgressCircleClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val palette = LocalVaultPalette.current
     val landscapeLogoState = LocalLandscapeLogoState.current
 
     val isJav = item.isJavStash
@@ -977,7 +1261,7 @@ private fun DownloadSceneRowCard(
     }
     // Unified cover width so JAVStash and 16:9 cards align identically along the left column,
     // while each preserves its authentic cover aspect ratio (545:366 for JAVStash vs 16:9).
-    val thumbnailWidth = 138.dp
+    val thumbnailWidth = 132.dp
     val thumbnailHeight = if (isJav) {
         thumbnailWidth * (366f / 545f)
     } else {
@@ -1205,25 +1489,24 @@ private fun DownloadSceneRowCard(
     val statusColor = when (item.status) {
         DownloadStatus.DOWNLOADING,
         DownloadStatus.RESOLVING_DEBRID,
-        DownloadStatus.RESOLVING_SOURCE -> palette.textPrimary.copy(alpha = 0.84f)
-        DownloadStatus.COMPLETED -> palette.textSecondary.copy(alpha = 0.88f)
-        DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
-        else -> palette.textSecondary.copy(alpha = 0.78f)
+        DownloadStatus.RESOLVING_SOURCE -> colors.textPrimary.copy(alpha = 0.88f)
+        DownloadStatus.COMPLETED -> colors.textSecondary
+        DownloadStatus.FAILED -> colors.danger
+        else -> colors.textSecondary.copy(alpha = 0.85f)
     }
 
     val isCompleted = item.status == DownloadStatus.COMPLETED
     val showInlineQuality = !strictQualityBadge.isNullOrBlank() && item.status != DownloadStatus.FAILED
 
-    // Frameless scene row: NO outer card background or border around the item
+    // Grouped Settings row layout inside GroupedCard (flat matte aesthetic, zero outer border)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(thumbnailHeight)
-            .clip(RoundedCornerShape(10.dp))
             .combinedClickable(
                 onClick = onCardClick,
                 onLongClick = onCardLongClick
             )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag("download_item_card_${item.sceneId}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1234,12 +1517,7 @@ private fun DownloadSceneRowCard(
                 .height(thumbnailHeight)
                 .aspectRatio(coverAspectRatio)
                 .clip(RoundedCornerShape(10.dp))
-                .background(palette.surface)
-                .border(
-                    width = 0.8.dp,
-                    color = palette.border.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(10.dp)
-                )
+                .background(colors.buttonContainer)
         ) {
             val primaryUrl = item.coverUrl.trim()
             val fallbackUrl = item.fallbackCoverUrl.trim()
@@ -1262,7 +1540,7 @@ private fun DownloadSceneRowCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = 1f - coverImageAlpha }
-                        .background(palette.cardBg)
+                        .background(colors.buttonContainer)
                         .background(shimmerBrush)
                 )
             }
@@ -1312,7 +1590,7 @@ private fun DownloadSceneRowCard(
                     Icon(
                         imageVector = appIcon(AppIconRole.MOVIE),
                         contentDescription = null,
-                        tint = palette.textSecondary.copy(alpha = 0.5f),
+                        tint = colors.textSecondary.copy(alpha = 0.55f),
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -1382,9 +1660,9 @@ private fun DownloadSceneRowCard(
         ) {
             Text(
                 text = displayTitle,
-                color = palette.textPrimary,
+                color = colors.textPrimary,
                 fontSize = if (isJav) 14.5.sp else 13.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 lineHeight = if (isJav) 18.5.sp else 16.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1401,10 +1679,10 @@ private fun DownloadSceneRowCard(
                 ) {
                     Text(
                         text = performerInfo.primaryName,
-                        color = palette.textSecondary.copy(alpha = 0.92f),
+                        color = colors.textSecondary,
                         fontSize = if (isJav) 12.5.sp else 11.5.sp,
                         lineHeight = if (isJav) 15.sp else 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -1415,7 +1693,7 @@ private fun DownloadSceneRowCard(
                     if (performerInfo.remainingCount > 0) {
                         Text(
                             text = "+${performerInfo.remainingCount}",
-                            color = palette.textSecondary.copy(alpha = 0.85f),
+                            color = colors.textSecondary.copy(alpha = 0.85f),
                             fontSize = if (isJav) 12.sp else 11.sp,
                             lineHeight = if (isJav) 14.sp else 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -1449,14 +1727,14 @@ private fun DownloadSceneRowCard(
                 if (showInlineQuality) {
                     Text(
                         text = " • ",
-                        color = palette.textSecondary.copy(alpha = 0.6f),
+                        color = colors.textSecondary.copy(alpha = 0.6f),
                         fontSize = if (isJav) 12.sp else 11.sp,
                         lineHeight = if (isJav) 15.sp else 14.sp,
                         maxLines = 1
                     )
                     Text(
                         text = strictQualityBadge.orEmpty(),
-                        color = palette.textPrimary.copy(alpha = 0.80f),
+                        color = colors.textPrimary.copy(alpha = 0.82f),
                         fontSize = if (isJav) 12.sp else 11.sp,
                         lineHeight = if (isJav) 15.sp else 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1496,11 +1774,12 @@ private fun DownloadSceneRowCard(
             )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 DownloadProgressRingBadge(
                     status = item.status,
                     progressPercent = item.progressPercent,
                     queuePosition = queuePosition,
+                    colors = colors,
                     onClick = onProgressCircleClick,
                     modifier = Modifier.testTag("download_item_progress_${item.sceneId}")
                 )
@@ -1510,19 +1789,17 @@ private fun DownloadSceneRowCard(
 }
 
 /**
- * Simple, calm, non-glowing circular download progress & pause/resume button.
+ * Simple, calm, non-glowing circular download progress & pause/resume button styled in SettingsColors.
  */
 @Composable
 private fun DownloadProgressRingBadge(
     status: String,
     progressPercent: Int,
     queuePosition: Int?,
+    colors: SettingsColors,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
-    val errorColor = MaterialTheme.colorScheme.error
-
     val animatedProgress by animateFloatAsState(
         targetValue = when (status) {
             DownloadStatus.COMPLETED -> 1f
@@ -1549,15 +1826,15 @@ private fun DownloadProgressRingBadge(
         label = "download_spin_angle"
     )
 
-    val surfaceFill = palette.surface.copy(alpha = 0.90f)
-    val trackColor = palette.border.copy(alpha = 0.55f)
+    val surfaceFill = colors.buttonContainer
+    val trackColor = colors.divider
     val progressColor = when (status) {
         DownloadStatus.DOWNLOADING,
         DownloadStatus.RESOLVING_DEBRID,
-        DownloadStatus.RESOLVING_SOURCE -> palette.textPrimary.copy(alpha = 0.78f)
-        DownloadStatus.PAUSED -> palette.textSecondary.copy(alpha = 0.52f)
-        DownloadStatus.FAILED -> errorColor.copy(alpha = 0.82f)
-        else -> palette.textSecondary.copy(alpha = 0.42f)
+        DownloadStatus.RESOLVING_SOURCE -> colors.textPrimary.copy(alpha = 0.85f)
+        DownloadStatus.PAUSED -> colors.textSecondary.copy(alpha = 0.60f)
+        DownloadStatus.FAILED -> colors.danger
+        else -> colors.textSecondary.copy(alpha = 0.45f)
     }
 
     Box(
@@ -1575,14 +1852,12 @@ private fun DownloadProgressRingBadge(
             val arcTopLeft = Offset(inset, inset)
             val arcSize = Size(arcDiameter, arcDiameter)
 
-            // Soft, flat circular base (no radial glow or pulsing halos)
             drawCircle(
                 color = surfaceFill,
                 radius = (size.minDimension / 2f) - inset,
                 center = centerOffset
             )
 
-            // Subtle circular track
             drawArc(
                 color = trackColor,
                 startAngle = 0f,
@@ -1616,7 +1891,6 @@ private fun DownloadProgressRingBadge(
             }
         }
 
-        // Clean center icon/state with gentle morph transition
         AnimatedContent(
             targetState = status,
             transitionSpec = {
@@ -1630,7 +1904,7 @@ private fun DownloadProgressRingBadge(
                     Icon(
                         imageVector = appIcon(AppIconRole.PAUSE, isActive = false),
                         contentDescription = "Pause Download",
-                        tint = palette.textPrimary.copy(alpha = 0.88f),
+                        tint = colors.textPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1640,7 +1914,7 @@ private fun DownloadProgressRingBadge(
                     Icon(
                         imageVector = appIcon(AppIconRole.PAUSE, isActive = false),
                         contentDescription = "Pause Download",
-                        tint = palette.textSecondary.copy(alpha = 0.82f),
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -1648,7 +1922,7 @@ private fun DownloadProgressRingBadge(
                 DownloadStatus.QUEUED -> {
                     Text(
                         text = queuePosition?.let { "#$it" } ?: "Q",
-                        color = palette.textSecondary,
+                        color = colors.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1660,7 +1934,7 @@ private fun DownloadProgressRingBadge(
                     Icon(
                         imageVector = appIcon(AppIconRole.PLAY, isActive = true),
                         contentDescription = "Resume Download",
-                        tint = palette.textPrimary.copy(alpha = 0.88f),
+                        tint = colors.textPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1669,7 +1943,7 @@ private fun DownloadProgressRingBadge(
                     Icon(
                         imageVector = appIcon(AppIconRole.REFRESH),
                         contentDescription = "Retry Download",
-                        tint = errorColor.copy(alpha = 0.88f),
+                        tint = colors.danger,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1679,108 +1953,86 @@ private fun DownloadProgressRingBadge(
 }
 
 @Composable
-private fun DownloadActionSheetRow(
-    label: String,
-    iconRole: AppIconRole,
-    tint: Color,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Icon(
-            imageVector = appIcon(iconRole),
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
-        Text(
-            text = label,
-            color = tint,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
 private fun DownloadsEmptyState(
     hasAnyDownloads: Boolean,
     searchQuery: String,
     sortOption: DownloadSortOption,
+    colors: SettingsColors,
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
-    val accent = LocalAccentColor.current
-
     Box(
-        modifier = modifier.padding(horizontal = 32.dp),
+        modifier = modifier
+            .padding(horizontal = 24.dp, vertical = 24.dp)
+            .padding(bottom = 84.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        GroupedCard(
+            colors = colors,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(palette.cardBg)
-                    .border(1.dp, palette.border, CircleShape),
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = appIcon(AppIconRole.DOWNLOAD),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-
-            Text(
-                text = if (hasAnyDownloads) "No matching downloads" else "No Downloads Yet",
-                color = palette.textPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = if (hasAnyDownloads) {
-                    if (searchQuery.isNotBlank()) {
-                        "No downloads matched \"$searchQuery\"."
-                    } else {
-                        "No downloads found under ${sortOption.displayName}."
-                    }
-                } else {
-                    "Tap the download icon in any Scene Details header to queue scenes. Debrid links are extracted fresh one-by-one in the background."
-                },
-                color = palette.textSecondary,
-                fontSize = 13.5.sp,
-                lineHeight = 19.sp,
-                textAlign = TextAlign.Center
-            )
-
-            if (hasAnyDownloads) {
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedButton(
-                    onClick = onClearFilters,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(colors.buttonContainer),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Reset Filter", fontWeight = FontWeight.SemiBold)
+                    Icon(
+                        imageVector = appIcon(AppIconRole.DOWNLOAD),
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = if (hasAnyDownloads) "No Matching Downloads" else "No Downloads Yet",
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = if (hasAnyDownloads) {
+                        if (searchQuery.isNotBlank()) {
+                            "No downloads matched \"$searchQuery\"."
+                        } else {
+                            "No downloads found under ${sortOption.displayName}."
+                        }
+                    } else {
+                        "Tap the download icon in any Scene Details header to queue scenes. Debrid links are extracted fresh one-by-one in the background."
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                if (hasAnyDownloads) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onClearFilters,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primaryButtonBg,
+                            contentColor = colors.primaryButtonText
+                        ),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = "Reset Filter",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         }

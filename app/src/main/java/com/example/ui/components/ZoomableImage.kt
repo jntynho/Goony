@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.privacyImageBlur
 import kotlinx.coroutines.joinAll
@@ -463,23 +464,15 @@ fun ZoomableImage(
         }
 
         if (!isImageLoaded && !isImageError) {
-            if (useSimpleWhiteSpinner) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.16f),
-                    strokeWidth = 2.5.dp,
-                    strokeCap = StrokeCap.Round,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .align(Alignment.Center)
-                )
-            } else {
-                AppLottieLoadingAnimation(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .align(Alignment.Center)
-                )
-            }
+            CircularProgressIndicator(
+                color = if (useSimpleWhiteSpinner) Color.White else LocalAccentColor.current,
+                trackColor = if (useSimpleWhiteSpinner) Color.White.copy(alpha = 0.16f) else LocalAccentColor.current.copy(alpha = 0.16f),
+                strokeWidth = 2.5.dp,
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .size(34.dp)
+                    .align(Alignment.Center)
+            )
         }
     }
 }

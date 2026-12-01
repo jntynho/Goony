@@ -744,59 +744,35 @@ private fun SettingsApiKeyField(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        OutlinedTextField(
+        com.example.ui.components.SettingsCapsuleTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = {
-                Text(
-                    text = placeholder,
-                    fontSize = 14.sp,
-                    color = colors.textSecondary
-                )
-            },
-            textStyle = LocalTextStyle.current.copy(
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = colors.textPrimary
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.fieldContainer,
-                unfocusedContainerColor = colors.fieldContainer,
-                focusedBorderColor = colors.textPrimary.copy(alpha = 0.42f),
-                unfocusedBorderColor = Color.Transparent,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                cursorColor = colors.textPrimary
-            ),
+            placeholder = placeholder,
+            colors = colors,
             leadingIcon = {
                 Icon(
                     imageVector = appIcon(AppIconRole.KEY),
                     contentDescription = null,
                     tint = colors.textSecondary,
-                    modifier = Modifier
-                        .padding(start = 12.dp)
-                        .size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             },
             trailingIcon = {
                 IconButton(
                     onClick = onToggleVisibility,
-                    modifier = Modifier.padding(end = 4.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = appIcon(if (isVisible) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY),
                         contentDescription = if (isVisible) "Hide API Key" else "Show API Key",
-                        tint = colors.textSecondary
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             },
             visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            singleLine = true,
-            maxLines = 1,
-            shape = RoundedCornerShape(SettingsTokens.FieldRadius),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
                 .testTag(testTag)
         )
 
@@ -804,7 +780,7 @@ private fun SettingsApiKeyField(
             text = helperText,
             fontSize = 12.sp,
             color = colors.textSecondary,
-            modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+            modifier = Modifier.padding(start = 6.dp, top = 7.dp)
         )
     }
 }

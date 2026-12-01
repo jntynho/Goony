@@ -55,15 +55,15 @@ open class GoonyThemePalette(
 
     object Light : GoonyThemePalette(
         name = "Light",
-        bg = Color(0xFFF3F4F6),
-        surface = Color(0xFFF3F4F6),
-        cardBg = Color(0xFFFFFFFF),
-        textPrimary = Color(0xFF0F172A),
-        textSecondary = Color(0xFF64748B),
-        textMuted = Color(0xFF94A3B8),
-        border = Color(0x140F172A),
-        skeletonBg = Color(0xFFE5E7EB),
-        dialogBg = Color(0xFFFFFFFF)
+        bg = Color(0xFFF2F2F7),
+        surface = Color(0xFFF2F2F7),
+        cardBg = Color(0xFFFCFCFE),
+        textPrimary = Color(0xFF1C1C1E),
+        textSecondary = Color(0xFF636366),
+        textMuted = Color(0xFF8E8E93),
+        border = Color(0x1A3C3C43),
+        skeletonBg = Color(0xFFE5E5EA),
+        dialogBg = Color(0xFFFCFCFE)
     )
 
     companion object {

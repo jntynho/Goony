@@ -88,6 +88,16 @@ import coil.request.ImageRequest
 import com.example.ui.SettingsSection
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 
@@ -204,17 +214,17 @@ fun rememberSettingsColors(): SettingsColors {
         when {
             isLight -> SettingsColors(
                 isLight = true,
-                background = Color(0xFFF3F4F6),
-                cardContainer = Color(0xFFFFFFFF),
-                buttonContainer = Color(0xFFE5E7EB),
-                fieldContainer = Color(0xFFF3F4F6),
-                primaryButtonBg = Color(0xFF0F172A),
+                background = Color(0xFFF2F2F7),
+                cardContainer = Color(0xFFFCFCFE),
+                buttonContainer = Color(0xFFE6E6EC),
+                fieldContainer = Color(0xFFEFEFF4),
+                primaryButtonBg = Color(0xFF1C1C1E),
                 primaryButtonText = Color(0xFFFFFFFF),
-                divider = Color(0xFF0F172A).copy(alpha = 0.08f),
-                textPrimary = Color(0xFF0F172A),
-                textSecondary = Color(0xFF64748B),
-                chevron = Color(0xFF94A3B8),
-                danger = Color(0xFFD32F2F)
+                divider = Color(0xFF3C3C43).copy(alpha = 0.10f),
+                textPrimary = Color(0xFF1C1C1E),
+                textSecondary = Color(0xFF636366),
+                chevron = Color(0xFFAEAEB2),
+                danger = Color(0xFFD93830)
             )
             isAmoled -> SettingsColors(
                 isLight = false,
@@ -353,28 +363,18 @@ fun SettingsTopBar(
                 },
                 label = "settings_topbar_title",
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(
-                        start = if (isRootMenu) 4.dp else 56.dp,
-                        end = if (onAddCatalogue != null || onRestoreHistory != null) 56.dp else 4.dp
-                    )
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp)
             ) { sec ->
-                val isRoot = sec == SettingsSection.MAIN_MENU
                 Text(
                     text = sec.title(),
-                    style = if (isRoot) {
-                        MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp
-                        )
-                    } else {
-                        MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            lineHeight = 22.sp
-                        )
-                    },
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        lineHeight = 22.sp
+                    ),
                     color = colors.textPrimary,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -857,3 +857,109 @@ fun SettingsSection.title(): String = when (this) {
     SettingsSection.SAMPLE_DATA -> "Sample Dataset"
     SettingsSection.CATALOGUES_MANAGEMENT -> "Catalogues Management"
 }
+
+/**
+ * Shared 50.dp circular capsule input field used across Account, Integrations,
+ * Add From Pornhub / xHamster sheets, and Downloads search:
+ * - Optically balanced horizontal insets (18.dp leading icon margin from left curve,
+ *   12.dp icon-to-text gap, 8.dp trailing margin so 36.dp trailing slots sit centered in the right cap)
+ * - Exact vertical centerline alignment for icons, single-line text, and placeholders
+ */
+@Composable
+fun SettingsCapsuleTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier,
+    containerColor: Color = colors.fieldContainer,
+    isError: Boolean = false,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isError -> colors.danger.copy(alpha = 0.72f)
+            isFocused -> colors.textPrimary.copy(alpha = 0.42f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing),
+        label = "settings_capsule_field_border"
+    )
+
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = colors.textPrimary,
+            fontSize = 14.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        cursorBrush = SolidColor(colors.textPrimary),
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        modifier = modifier
+            .height(50.dp)
+            .clip(CircleShape)
+            .background(containerColor)
+            .border(width = 1.2.dp, color = borderColor, shape = CircleShape)
+            .onFocusChanged { isFocused = it.isFocused },
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (leadingIcon != null) 18.dp else 20.dp,
+                        end = if (trailingIcon != null) 8.dp else 20.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (leadingIcon != null) {
+                    Box(
+                        modifier = Modifier.size(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        leadingIcon()
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            fontSize = 14.5.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    innerTextField()
+                }
+
+                if (trailingIcon != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier.size(36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        trailingIcon()
+                    }
+                }
+            }
+        }
+    )
+}
+

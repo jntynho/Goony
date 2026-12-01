@@ -2032,86 +2032,19 @@ private fun AccountCapsuleTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isError -> colors.danger.copy(alpha = 0.72f)
-            isFocused -> colors.textPrimary.copy(alpha = 0.42f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing),
-        label = "account_capsule_field_border"
-    )
-
-    BasicTextField(
+    SettingsCapsuleTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(
-            color = colors.textPrimary,
-            fontSize = 14.5.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium
-        ),
-        cursorBrush = SolidColor(colors.textPrimary),
+        placeholder = placeholder,
+        colors = colors,
+        modifier = modifier,
+        containerColor = containerColor,
+        isError = isError,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        modifier = modifier
-            .height(50.dp)
-            .clip(CircleShape)
-            .background(containerColor)
-            .border(width = 1.2.dp, color = borderColor, shape = CircleShape)
-            .onFocusChanged { isFocused = it.isFocused },
-        decorationBox = { innerTextField ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = if (leadingIcon != null) 18.dp else 20.dp,
-                        end = if (trailingIcon != null) 8.dp else 20.dp
-                    ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (leadingIcon != null) {
-                    Box(
-                        modifier = Modifier.size(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        leadingIcon()
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            fontSize = 14.5.sp,
-                            lineHeight = 18.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    innerTextField()
-                }
-
-                if (trailingIcon != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier.size(36.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        trailingIcon()
-                    }
-                }
-            }
-        }
+        keyboardActions = keyboardActions
     )
 }
 

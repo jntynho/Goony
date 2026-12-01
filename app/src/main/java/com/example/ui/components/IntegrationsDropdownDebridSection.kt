@@ -190,57 +190,37 @@ fun IntegrationsDropdownDebridSection(
                     color = settingsColors.textPrimary
                 )
 
-                OutlinedTextField(
+                SettingsCapsuleTextField(
                     value = activeKey,
                     onValueChange = onActiveKeyChange,
-                    placeholder = {
-                        Text(
-                            text = "Paste ${selectedService.title} API token...",
-                            fontSize = 14.sp,
-                            color = settingsColors.textSecondary
-                        )
-                    },
-                    textStyle = LocalTextStyle.current.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        color = settingsColors.textPrimary
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = settingsColors.fieldContainer,
-                        unfocusedContainerColor = settingsColors.fieldContainer,
-                        focusedBorderColor = settingsColors.textPrimary.copy(alpha = 0.45f),
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = settingsColors.textPrimary,
-                        unfocusedTextColor = settingsColors.textPrimary,
-                        cursorColor = settingsColors.textPrimary
-                    ),
+                    placeholder = "Paste ${selectedService.title} API token...",
+                    colors = settingsColors,
                     leadingIcon = {
                         Icon(
                             imageVector = appIcon(AppIconRole.KEY),
                             contentDescription = null,
                             tint = settingsColors.textSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     },
                     trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                        IconButton(
+                            onClick = { showApiKey = !showApiKey },
+                            modifier = Modifier.size(36.dp)
+                        ) {
                             Icon(
                                 imageVector = appIcon(
                                     if (showApiKey) AppIconRole.VISIBILITY_OFF else AppIconRole.VISIBILITY
                                 ),
                                 contentDescription = if (showApiKey) "Hide API Key" else "Show API Key",
                                 tint = settingsColors.textSecondary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     },
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    maxLines = 1,
-                    shape = RoundedCornerShape(SettingsTokens.FieldRadius),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
                         .testTag("debrid_api_key_input")
                 )
 

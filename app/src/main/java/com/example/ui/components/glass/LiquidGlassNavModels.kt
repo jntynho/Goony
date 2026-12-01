@@ -15,6 +15,8 @@ data class LiquidGlassNavItem(
     @param:StringRes val titleRes: Int = 0,
     val iconRole: AppIconRole? = null,
     @param:DrawableRes val brandIconRes: Int? = null,
+    val iconOpticalWidthScale: Float = 1f,
+    val iconOpticalHeightScale: Float = 1f,
     val targetScreen: ScreenState
 ) {
     companion object {
@@ -25,6 +27,10 @@ data class LiquidGlassNavItem(
          * 3. Onlyhaven
          * 4. Kanime
          * 5. Settings
+         *
+         * Optical width/height scales calibrate the full-bleed custom brand vectors
+         * (Onlyhaven 3:2 wide ratio and Kanime edge-to-edge 64x64) to match the
+         * ~20dp optical glyph bounds of the Iconsax Home, Directory, and Settings icons.
          */
         val defaultNavItems = listOf(
             LiquidGlassNavItem(
@@ -32,6 +38,8 @@ data class LiquidGlassNavItem(
                 title = "Home",
                 titleRes = R.string.nav_home,
                 iconRole = AppIconRole.HOME,
+                iconOpticalWidthScale = 1.0f,
+                iconOpticalHeightScale = 1.0f,
                 targetScreen = ScreenState.Home
             ),
             LiquidGlassNavItem(
@@ -39,6 +47,8 @@ data class LiquidGlassNavItem(
                 title = "Directory",
                 titleRes = R.string.nav_directory,
                 iconRole = AppIconRole.DIRECTORY,
+                iconOpticalWidthScale = 1.0f,
+                iconOpticalHeightScale = 1.0f,
                 targetScreen = ScreenState.ActorStudio
             ),
             LiquidGlassNavItem(
@@ -46,6 +56,8 @@ data class LiquidGlassNavItem(
                 title = "Onlyhaven",
                 titleRes = R.string.nav_onlyhaven,
                 brandIconRes = R.drawable.ic_onlyhaven,
+                iconOpticalWidthScale = 1.14f,
+                iconOpticalHeightScale = 0.80f,
                 targetScreen = ScreenState.Onlyhaven
             ),
             LiquidGlassNavItem(
@@ -53,6 +65,8 @@ data class LiquidGlassNavItem(
                 title = "Kanime",
                 titleRes = R.string.nav_kanime,
                 brandIconRes = R.drawable.ic_kanime,
+                iconOpticalWidthScale = 0.86f,
+                iconOpticalHeightScale = 0.86f,
                 targetScreen = ScreenState.Kanime
             ),
             LiquidGlassNavItem(
@@ -60,6 +74,8 @@ data class LiquidGlassNavItem(
                 title = "Settings",
                 titleRes = R.string.nav_settings,
                 iconRole = AppIconRole.SETTINGS,
+                iconOpticalWidthScale = 1.0f,
+                iconOpticalHeightScale = 1.0f,
                 targetScreen = ScreenState.Settings
             )
         )

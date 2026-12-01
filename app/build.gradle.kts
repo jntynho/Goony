@@ -131,7 +131,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   // implementation(libs.androidx.palette.ktx)
   // implementation(libs.compose.icons.feather)
-  implementation(libs.lottie.compose)
+  // implementation(libs.lottie.compose)
   implementation(libs.coil.compose)
   implementation(libs.coil.svg)
   implementation(libs.haze)

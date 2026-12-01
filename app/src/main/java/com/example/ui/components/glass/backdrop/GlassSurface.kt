@@ -176,7 +176,7 @@ fun GlassSurface(
                     color = if (isDark) {
                         Color(0xFF10121A).copy(alpha = tintAlpha)
                     } else {
-                        Color.White.copy(alpha = tintAlpha)
+                        Color(0xFFFAFAFC).copy(alpha = tintAlpha)
                     }
                 ),
                 blurRadius = blurRadius,
@@ -209,10 +209,10 @@ fun GlassSurface(
                     )
                 } else {
                     listOf(
-                        Color.White.copy(alpha = tintAlpha),
-                        Color(0xFFF3F5FA).copy(alpha = tintAlpha),
-                        accentColor.copy(alpha = 0.04f),
-                        Color(0xFFE8ECF4).copy(alpha = tintAlpha)
+                        Color(0xFFFCFCFE).copy(alpha = tintAlpha),
+                        Color(0xFFF4F4F8).copy(alpha = tintAlpha),
+                        accentColor.copy(alpha = 0.03f),
+                        Color(0xFFECECF1).copy(alpha = tintAlpha)
                     )
                 }
             )

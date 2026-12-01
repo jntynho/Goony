@@ -241,9 +241,12 @@ fun Miniplayer(
 
         // Buffering loader
         if (isBuffering && errorMessage == null) {
-            AppLottieLoadingAnimation(
+            AppCircularLoadingIndicator(
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.22f),
+                strokeWidth = 2.5.dp,
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(32.dp)
                     .align(Alignment.Center)
             )
         }

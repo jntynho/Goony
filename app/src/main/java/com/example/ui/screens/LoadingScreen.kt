@@ -7,11 +7,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.example.ui.components.AppLottieLoadingAnimation
+import com.example.ui.components.AppCircularLoadingIndicator
 import kotlinx.coroutines.delay
 
 /**
@@ -40,9 +39,9 @@ fun LoadingScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
-        AppLottieLoadingAnimation(
-            modifier = Modifier.size(96.dp)
+        AppCircularLoadingIndicator(
+            modifier = Modifier.size(40.dp),
+            strokeWidth = 3.dp
         )
     }
 }
-

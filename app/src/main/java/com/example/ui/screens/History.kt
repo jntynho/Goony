@@ -3,28 +3,33 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,13 +39,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,22 +65,28 @@ import com.example.network.StashScene
 import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
-import com.example.ui.components.AppTophead
 import com.example.ui.components.GroupedCard
-import com.example.ui.components.NavIconType
 import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsCapsuleTextField
+import com.example.ui.components.SettingsCircleIconButton
+import com.example.ui.components.SettingsColors
+import com.example.ui.components.SettingsConfirmBottomSheet
 import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.SettingsSectionHeader
+import com.example.ui.components.SettingsTokens
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSceneCoverRevealAlpha
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val HistoryModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
@@ -80,7 +96,7 @@ enum class HistorySceneSortOption(
     val iconRole: AppIconRole
 ) {
     RECENTLY_WATCHED("Recently Watched", "Most recently played scenes first", AppIconRole.HISTORY),
-    JAV_ONLY("Jav Only", "Show only watched JAV scenes", AppIconRole.SUBTITLE_CAT),
+    JAV_ONLY("JAV Only", "Show only watched JAV scenes", AppIconRole.SUBTITLE_CAT),
     RELEASE_DATE_NEWEST("Release Date (Newest)", "Newest release date first", AppIconRole.CALENDAR),
     RELEASE_DATE_OLDEST("Release Date (Oldest)", "Oldest release date first", AppIconRole.CALENDAR),
     TITLE_AZ("Title (A - Z)", "Alphabetical order from A to Z", AppIconRole.SORT),
@@ -89,8 +105,11 @@ enum class HistorySceneSortOption(
 }
 
 /**
- * Dedicated Watch History screen navigated from the History icon in the Home top bar or Navigation Drawer.
- * Displays watched scenes in a frameless Downloads-style vertical list with quick per-item removal.
+ * Dedicated Watch History screen redesigned in the flat matte Settings language:
+ * - Centered header with circular flat controls and expandable capsule search
+ * - Virtualized grouped-card layout with smooth shrink-and-fade collapse on delete
+ * - Borderless scene covers with responsive height (no text clipping at larger font scales)
+ * - Long-press Quick Actions integration (Save, Download, Studio Logo, Block Studio)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,11 +118,13 @@ fun HistoryScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val isBetaTest = LocalBetaTestPrivacy.current
+    val coroutineScope = rememberCoroutineScope()
 
     val historyScenes by viewModel.historyScenes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -113,6 +134,26 @@ fun HistoryScreen(
     var currentSort by rememberSaveable { mutableStateOf(HistorySceneSortOption.RECENTLY_WATCHED) }
     var showSortSheet by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+
+    // Track in-flight delete collapses so each row shrinks cleanly before Room removal
+    val deletingIds = remember { mutableStateMapOf<String, Boolean>() }
+
+    LaunchedEffect(historyScenes) {
+        val existingIds = historyScenes.map { it.id }.toHashSet()
+        val staleKeys = deletingIds.keys.filter { it !in existingIds }
+        staleKeys.forEach { deletingIds.remove(it) }
+    }
+
+    val requestAnimatedDelete: (String) -> Unit = { sceneId ->
+        if (deletingIds[sceneId] != true) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            deletingIds[sceneId] = true
+            coroutineScope.launch {
+                delay(245L)
+                viewModel.removeSceneFromHistory(sceneId)
+            }
+        }
+    }
 
     val searchFilteredScenes = remember(historyScenes, searchQuery, settings.blockMalePerformers) {
         val q = searchQuery.trim().lowercase()
@@ -138,6 +179,18 @@ fun HistoryScreen(
         return SavedSceneSortEngine.isStrictJavScene(scene)
     }
 
+    val activeTotalCount = remember(historyScenes, deletingIds.size) {
+        historyScenes.count { deletingIds[it.id] != true }
+    }
+
+    val headerSubtitle = remember(activeTotalCount, currentSort) {
+        val countLabel = "$activeTotalCount ${if (activeTotalCount == 1) "scene" else "scenes"}"
+        when (currentSort) {
+            HistorySceneSortOption.RECENTLY_WATCHED -> countLabel
+            else -> "${currentSort.displayName} • $countLabel"
+        }
+    }
+
     val scrollKey = "history_scenes_list"
     val listState = rememberRestorableLazyListState(
         scrollKey = scrollKey,
@@ -156,6 +209,7 @@ fun HistoryScreen(
                     searchQuery = ""
                 } else {
                     isSearchExpanded = false
+                    focusManager.clearFocus()
                 }
             }
             else -> onBack()
@@ -168,8 +222,10 @@ fun HistoryScreen(
         }
     }
 
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     if (showClearConfirmDialog) {
-        com.example.ui.components.SettingsConfirmBottomSheet(
+        SettingsConfirmBottomSheet(
             title = "Clear Watch History?",
             subtitle = "Saved Vault scenes stay untouched",
             message = "This will remove all watched scenes from your History list. Saved scenes in your Vault will not be affected.",
@@ -180,6 +236,7 @@ fun HistoryScreen(
             cancelTestTag = "cancel_clear_history_button",
             confirmTestTag = "confirm_clear_history_button",
             onConfirm = {
+                deletingIds.clear()
                 viewModel.clearWatchHistory()
                 showClearConfirmDialog = false
                 Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show()
@@ -192,223 +249,278 @@ fun HistoryScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("history_screen"),
-        containerColor = palette.bg,
-        contentWindowInsets = WindowInsets.statusBars,
+        containerColor = settingsColors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            AppTophead(
-                title = "History",
-                subtitle = when (currentSort) {
-                    HistorySceneSortOption.JAV_ONLY -> "Jav Only"
-                    else -> null
-                },
-                navIconType = NavIconType.BACK,
-                onNavClick = {
+            HistorySettingsTopBar(
+                subtitle = headerSubtitle,
+                statusBarTopPadding = statusBarTopPadding,
+                isSortActive = currentSort != HistorySceneSortOption.RECENTLY_WATCHED,
+                isSearchExpanded = isSearchExpanded,
+                onBack = {
                     if (isSearchExpanded) {
                         if (searchQuery.isNotEmpty()) {
                             searchQuery = ""
                         }
                         isSearchExpanded = false
+                        focusManager.clearFocus()
                     } else {
                         onBack()
                     }
                 },
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                isSearchExpanded = isSearchExpanded,
-                onSearchExpandedChange = { isSearchExpanded = it },
-                searchPlaceholder = "Search watch history, actors, studios...",
-                searchTestTag = "history_screen_search_input",
-                onSearchSubmit = {
-                    focusManager.clearFocus()
+                onOpenSort = { showSortSheet = true },
+                onToggleSearch = {
+                    if (isSearchExpanded) {
+                        isSearchExpanded = false
+                        searchQuery = ""
+                        focusManager.clearFocus()
+                    } else {
+                        isSearchExpanded = true
+                    }
                 },
-                showBorder = false,
-                actions = {
-                    // Clear History Button
-                    if (historyScenes.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showClearConfirmDialog = true },
-                            modifier = Modifier.testTag("history_screen_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.DELETE),
-                                contentDescription = "Clear Watch History",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    // Sort Button -> Opens ModalBottomSheet
-                    IconButton(
-                        onClick = { showSortSheet = true },
-                        modifier = Modifier.testTag("history_screen_sort_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort Watch History",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            if (currentSort != HistorySceneSortOption.RECENTLY_WATCHED) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 2.dp, y = (-2).dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(accent)
-                                        .border(1.dp, palette.surface, CircleShape)
-                                )
-                            }
-                        }
-                    }
-
-                    com.example.ui.components.TopheadSearchActionButton(
-                        isExpanded = isSearchExpanded,
-                        onToggle = {
-                            if (isSearchExpanded) {
-                                isSearchExpanded = false
-                                searchQuery = ""
-                            } else {
-                                isSearchExpanded = true
-                            }
-                        },
-                        contentDescription = "Search Watch History",
-                        iconSize = 22.dp,
-                        testTag = "history_screen_search_button"
-                    )
-                }
+                colors = settingsColors,
+                accent = accent
             )
         }
     ) { paddingValues ->
-        AnimatedContent(
-            targetState = currentSort,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
-            transitionSpec = {
-                (
-                    fadeIn(animationSpec = tween(durationMillis = 280, easing = HistoryModeTransitionEasing)) +
-                        scaleIn(
-                            initialScale = 0.975f,
-                            animationSpec = tween(durationMillis = 300, easing = HistoryModeTransitionEasing)
+                .padding(top = paddingValues.calculateTopPadding())
+        ) {
+            // Smooth expandable capsule search field in Settings design language
+            SettingsExpandableVisibility(
+                visible = isSearchExpanded,
+                label = "history_search_bar"
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = SettingsTokens.PageGutter,
+                            end = SettingsTokens.PageGutter,
+                            top = 4.dp,
+                            bottom = 10.dp
                         )
-                    ) togetherWith (
-                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)) +
-                        scaleOut(
-                            targetScale = 0.985f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
-                        )
-                    ) using SizeTransform(clip = false)
-            },
-            label = "history_scenes_mode_transition"
-        ) { activeSortMode ->
-            val modeScenes = remember(searchFilteredScenes, activeSortMode) {
-                when (activeSortMode) {
-                    HistorySceneSortOption.RECENTLY_WATCHED -> searchFilteredScenes
-                    HistorySceneSortOption.JAV_ONLY -> searchFilteredScenes.filter { scene -> isSceneJav(scene) }
-                    HistorySceneSortOption.RELEASE_DATE_NEWEST -> searchFilteredScenes.sortedByDescending {
-                        StashDbApiService.parseDateToMillis(it.date) ?: 0L
-                    }
-                    HistorySceneSortOption.RELEASE_DATE_OLDEST -> searchFilteredScenes.sortedBy {
-                        StashDbApiService.parseDateToMillis(it.date) ?: Long.MAX_VALUE
-                    }
-                    HistorySceneSortOption.TITLE_AZ -> searchFilteredScenes.sortedBy { it.title.lowercase() }
-                    HistorySceneSortOption.TITLE_ZA -> searchFilteredScenes.sortedByDescending { it.title.lowercase() }
-                    HistorySceneSortOption.DURATION -> searchFilteredScenes.sortedByDescending { it.durationSeconds ?: 0 }
+                ) {
+                    SettingsCapsuleTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Search",
+                        colors = settingsColors,
+                        containerColor = settingsColors.cardContainer,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SEARCH),
+                                contentDescription = null,
+                                tint = settingsColors.textSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                        contentDescription = "Clear search",
+                                        tint = settingsColors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { focusManager.clearFocus() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("history_screen_search_input")
+                    )
                 }
             }
 
-            if (modeScenes.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = appIcon(
-                                when (activeSortMode) {
-                                    HistorySceneSortOption.JAV_ONLY -> AppIconRole.SUBTITLE_CAT
-                                    else -> AppIconRole.HISTORY
-                                }
-                            ),
-                            contentDescription = null,
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Text(
-                            text = when {
-                                searchQuery.isNotBlank() -> "No watched scenes found for \"$searchQuery\""
-                                activeSortMode == HistorySceneSortOption.JAV_ONLY -> "No watched JAV scenes yet"
-                                else -> "No watch history yet"
-                            },
-                            color = palette.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-                        when {
-                            searchQuery.isNotBlank() -> {
-                                TextButton(onClick = { searchQuery = "" }) {
-                                    Text("Clear Search", color = accent, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            activeSortMode != HistorySceneSortOption.RECENTLY_WATCHED -> {
-                                TextButton(onClick = { currentSort = HistorySceneSortOption.RECENTLY_WATCHED }) {
-                                    Text("Show All Watched Scenes", color = accent, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            else -> {
-                                Text(
-                                    text = "Play any scene from Home, Catalog, or JAV and it will automatically appear here.",
-                                    color = palette.textMuted,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
+            AnimatedContent(
+                targetState = currentSort,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                transitionSpec = {
+                    (
+                        fadeIn(animationSpec = tween(durationMillis = 260, easing = HistoryModeTransitionEasing)) +
+                            scaleIn(
+                                initialScale = 0.98f,
+                                animationSpec = tween(durationMillis = 280, easing = HistoryModeTransitionEasing)
+                            )
+                        ) togetherWith (
+                        fadeOut(animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing)) +
+                            scaleOut(
+                                targetScale = 0.985f,
+                                animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing)
+                            )
+                        ) using SizeTransform(clip = false)
+                },
+                label = "history_scenes_mode_transition"
+            ) { activeSortMode ->
+                val modeScenes = remember(searchFilteredScenes, activeSortMode) {
+                    when (activeSortMode) {
+                        HistorySceneSortOption.RECENTLY_WATCHED -> searchFilteredScenes
+                        HistorySceneSortOption.JAV_ONLY -> searchFilteredScenes.filter { scene -> isSceneJav(scene) }
+                        HistorySceneSortOption.RELEASE_DATE_NEWEST -> searchFilteredScenes.sortedByDescending {
+                            StashDbApiService.parseDateToMillis(it.date) ?: 0L
                         }
+                        HistorySceneSortOption.RELEASE_DATE_OLDEST -> searchFilteredScenes.sortedBy {
+                            StashDbApiService.parseDateToMillis(it.date) ?: Long.MAX_VALUE
+                        }
+                        HistorySceneSortOption.TITLE_AZ -> searchFilteredScenes.sortedBy { it.title.lowercase() }
+                        HistorySceneSortOption.TITLE_ZA -> searchFilteredScenes.sortedByDescending { it.title.lowercase() }
+                        HistorySceneSortOption.DURATION -> searchFilteredScenes.sortedByDescending { it.durationSeconds ?: 0 }
                     }
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("history_scenes_list"),
-                    contentPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 120.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(modeScenes, key = { it.id }) { scene ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(
-                                    fadeInSpec = tween(durationMillis = 220),
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    ),
-                                    fadeOutSpec = tween(durationMillis = 160)
+
+                val visibleModeScenes = modeScenes.filter { deletingIds[it.id] != true }
+                val firstVisibleId = visibleModeScenes.firstOrNull()?.id
+                val lastVisibleId = visibleModeScenes.lastOrNull()?.id
+
+                if (modeScenes.isEmpty()) {
+                    HistoryEmptyStateCard(
+                        searchQuery = searchQuery,
+                        activeSortMode = activeSortMode,
+                        colors = settingsColors,
+                        onClearSearch = { searchQuery = "" },
+                        onResetSort = { currentSort = HistorySceneSortOption.RECENTLY_WATCHED }
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("history_scenes_list"),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp)
+                    ) {
+                        item(key = "history_section_header_${activeSortMode.name}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = SettingsTokens.PageGutter),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                SettingsSectionHeader(
+                                    text = "${activeSortMode.displayName} (${visibleModeScenes.size})",
+                                    modifier = Modifier.weight(1f)
                                 )
-                        ) {
-                            HistorySceneListRow(
-                                scene = scene,
-                                isJav = isSceneJav(scene),
-                                blockMalePerformers = settings.blockMalePerformers,
-                                isBetaTest = isBetaTest,
-                                onClick = {
-                                    viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
-                                },
-                                onRemoveClick = {
-                                    viewModel.removeSceneFromHistory(scene.id)
+
+                                if (historyScenes.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(bottom = 4.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClick = { showClearConfirmDialog = true }
+                                            )
+                                            .testTag("history_screen_clear_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(settingsColors.cardContainer)
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.DELETE),
+                                                contentDescription = "Clear Watch History",
+                                                tint = settingsColors.danger,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Clear All",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = settingsColors.danger,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+                        }
+
+                        itemsIndexed(
+                            items = modeScenes,
+                            key = { _, scene -> scene.id }
+                        ) { index, scene ->
+                            val isRowVisible = deletingIds[scene.id] != true
+                            val isFirstVisible = scene.id == firstVisibleId || (firstVisibleId == null && index == 0)
+                            val isLastVisible = scene.id == lastVisibleId || (lastVisibleId == null && index == modeScenes.lastIndex)
+
+                            val topCornerRadius by animateDpAsState(
+                                targetValue = if (isFirstVisible) SettingsTokens.CardRadius else 0.dp,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "history_card_top_radius_${scene.id}"
                             )
+                            val bottomCornerRadius by animateDpAsState(
+                                targetValue = if (isLastVisible) SettingsTokens.CardRadius else 0.dp,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "history_card_bottom_radius_${scene.id}"
+                            )
+
+                            val rowShape = RoundedCornerShape(
+                                topStart = topCornerRadius,
+                                topEnd = topCornerRadius,
+                                bottomStart = bottomCornerRadius,
+                                bottomEnd = bottomCornerRadius
+                            )
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isRowVisible,
+                                enter = EnterTransition.None,
+                                exit = shrinkVertically(
+                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    shrinkTowards = Alignment.Top
+                                ) + fadeOut(
+                                    animationSpec = tween(durationMillis = 165, easing = FastOutLinearInEasing)
+                                ) + scaleOut(
+                                    targetScale = 0.96f,
+                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                                ),
+                                label = "history_row_collapse_${scene.id}"
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = SettingsTokens.PageGutter)
+                                        .clip(rowShape)
+                                        .background(settingsColors.cardContainer)
+                                ) {
+                                    if (!isFirstVisible) {
+                                        SettingsDivider(colors = settingsColors)
+                                    }
+
+                                    HistorySceneListRow(
+                                        scene = scene,
+                                        isJav = isSceneJav(scene),
+                                        blockMalePerformers = settings.blockMalePerformers,
+                                        isBetaTest = isBetaTest,
+                                        colors = settingsColors,
+                                        onClick = {
+                                            viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                        },
+                                        onRemoveClick = {
+                                            requestAnimatedDelete(scene.id)
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -418,7 +530,6 @@ fun HistoryScreen(
 
     if (showSortSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val settingsColors = rememberSettingsColors()
         SettingsModalBottomSheet(
             title = "Sort & Filter History",
             onDismissRequest = { showSortSheet = false },
@@ -483,16 +594,230 @@ fun HistoryScreen(
 }
 
 @Composable
+private fun HistorySettingsTopBar(
+    subtitle: String,
+    statusBarTopPadding: Dp,
+    isSortActive: Boolean,
+    isSearchExpanded: Boolean,
+    onBack: () -> Unit,
+    onOpenSort: () -> Unit,
+    onToggleSearch: () -> Unit,
+    colors: SettingsColors,
+    accent: Color
+) {
+    val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .background(colors.background)
+            .padding(top = statusBarTopPadding)
+            .padding(horizontal = 12.dp)
+    ) {
+        // Left: Back circular button
+        SettingsCircleIconButton(
+            icon = appIcon(AppIconRole.BACK),
+            contentDescription = "Back",
+            onClick = onBack,
+            colors = colors,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .testTag("back_button")
+        )
+
+        // Center: Balanced title + live count / active filter subtitle
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 96.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "History",
+                fontSize = 19.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Right: Sort & Search circular controls
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.SORT),
+                    contentDescription = "Sort Watch History",
+                    onClick = onOpenSort,
+                    colors = colors,
+                    modifier = Modifier.testTag("history_screen_sort_button")
+                )
+                if (isSortActive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 7.dp, end = 7.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                            .border(1.5.dp, colors.background, CircleShape)
+                    )
+                }
+            }
+
+            SettingsCircleIconButton(
+                icon = appIcon(if (isSearchExpanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
+                contentDescription = if (isSearchExpanded) "Close Search" else "Search Watch History",
+                onClick = onToggleSearch,
+                colors = colors,
+                modifier = Modifier.testTag("history_screen_search_button")
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryEmptyStateCard(
+    searchQuery: String,
+    activeSortMode: HistorySceneSortOption,
+    colors: SettingsColors,
+    onClearSearch: () -> Unit,
+    onResetSort: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = SettingsTokens.PageGutter, vertical = 20.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        GroupedCard(
+            colors = colors,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(colors.buttonContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(
+                            when (activeSortMode) {
+                                HistorySceneSortOption.JAV_ONLY -> AppIconRole.SUBTITLE_CAT
+                                else -> AppIconRole.HISTORY
+                            }
+                        ),
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = when {
+                        searchQuery.isNotBlank() -> "No matches for \"$searchQuery\""
+                        activeSortMode == HistorySceneSortOption.JAV_ONLY -> "No watched JAV scenes yet"
+                        else -> "No watch history yet"
+                    },
+                    color = colors.textPrimary,
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = when {
+                        searchQuery.isNotBlank() -> "Try another scene title, actor name, studio, or JAV code."
+                        activeSortMode == HistorySceneSortOption.JAV_ONLY -> "Watched JAV scenes will appear here once played."
+                        else -> "Play any scene from Home, Catalog, or JAV and it will automatically appear here."
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                when {
+                    searchQuery.isNotBlank() -> {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Button(
+                            onClick = onClearSearch,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primaryButtonBg,
+                                contentColor = colors.primaryButtonText
+                            ),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Clear Search",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    activeSortMode != HistorySceneSortOption.RECENTLY_WATCHED -> {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Button(
+                            onClick = onResetSort,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primaryButtonBg,
+                                contentColor = colors.primaryButtonText
+                            ),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Show All Watched Scenes",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun HistorySceneListRow(
     scene: StashScene,
     isJav: Boolean,
     blockMalePerformers: Boolean,
     isBetaTest: Boolean,
+    colors: SettingsColors,
     onClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val palette = LocalVaultPalette.current
+    val haptic = LocalHapticFeedback.current
     val landscapeLogoState = LocalLandscapeLogoState.current
 
     val coverAspectRatio = if (isJav) {
@@ -500,8 +825,7 @@ private fun HistorySceneListRow(
     } else {
         16f / 9f
     }
-    // Matches Downloads row geometry so JAVStash (545:366) and standard 16:9 covers align along the left column.
-    val thumbnailWidth = 138.dp
+    val thumbnailWidth = 134.dp
     val thumbnailHeight = if (isJav) {
         thumbnailWidth * (366f / 545f)
     } else {
@@ -596,6 +920,7 @@ private fun HistorySceneListRow(
     var fetchedStudioLogoUrl by remember(rawStudioName, immediateLogoUrl) {
         mutableStateOf<String?>(null)
     }
+    val effectiveLogoUrl = immediateLogoUrl ?: fetchedStudioLogoUrl
 
     val metadataText = remember(rawStudioName, scene.durationSeconds, scene.date) {
         val parts = mutableListOf<String>()
@@ -632,29 +957,48 @@ private fun HistorySceneListRow(
         scene.fallbackCoverUrl?.trim()?.replace("http://", "https://").orEmpty()
     }
 
-    // Frameless scene row matching Downloads list aesthetic
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(thumbnailHeight)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .heightIn(min = thumbnailHeight + 24.dp)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    val actionHandler = landscapeLogoState.onRequestSceneCardActions
+                    if (actionHandler != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val targetStudioName = if (isParentCustomized && parentStudioName.isNotBlank()) {
+                            parentStudioName
+                        } else {
+                            rawStudioName
+                        }
+                        actionHandler.invoke(
+                            SceneCardQuickActionRequest(
+                                scene = scene,
+                                studioId = scene.studioId,
+                                studioName = rawStudioName,
+                                logoStudioName = targetStudioName,
+                                logoUrl = effectiveLogoUrl,
+                                coverUrl = primaryCoverUrl.ifBlank { null },
+                                isJavStash = isJav,
+                                cardAspectRatio = coverAspectRatio
+                            )
+                        )
+                    }
+                }
+            )
+            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
             .testTag("history_item_row_${scene.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // LEFT: Scene Cover Card with exact aspect ratio & unified zero-scale skeleton reveal
+        // LEFT: Clean borderless Scene Cover with exact aspect ratio & smooth shimmer reveal
         Box(
             modifier = Modifier
                 .width(thumbnailWidth)
                 .height(thumbnailHeight)
                 .aspectRatio(coverAspectRatio)
                 .clip(RoundedCornerShape(10.dp))
-                .background(palette.surface)
-                .border(
-                    width = 0.8.dp,
-                    color = palette.border.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(10.dp)
-                )
+                .background(colors.fieldContainer)
         ) {
             var useFallback by remember(scene.id, primaryCoverUrl, fallbackCoverUrl) { mutableStateOf(false) }
             val effectiveUrl = if (useFallback && fallbackCoverUrl.isNotEmpty()) {
@@ -679,7 +1023,7 @@ private fun HistorySceneListRow(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = 1f - coverImageAlpha }
-                        .background(palette.cardBg)
+                        .background(colors.fieldContainer)
                         .background(shimmerBrush)
                 )
             }
@@ -729,7 +1073,7 @@ private fun HistorySceneListRow(
                     Icon(
                         imageVector = appIcon(AppIconRole.MOVIE),
                         contentDescription = null,
-                        tint = palette.textSecondary.copy(alpha = 0.5f),
+                        tint = colors.textSecondary.copy(alpha = 0.55f),
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -758,7 +1102,6 @@ private fun HistorySceneListRow(
                     }
                 }
 
-                val effectiveLogoUrl = immediateLogoUrl ?: fetchedStudioLogoUrl
                 val fallbackRes = if (effectiveLogoUrl.isNullOrBlank() && rawStudioName.equals("SexMex", ignoreCase = true)) {
                     R.drawable.ic_sexmex
                 } else {
@@ -783,20 +1126,19 @@ private fun HistorySceneListRow(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // MIDDLE: Title + Primary Performer (+N) + Studio • Duration/Date
+        // MIDDLE: Responsive metadata stack (never clips at larger font scales)
         Column(
             modifier = Modifier
                 .weight(1f)
-                .height(thumbnailHeight)
-                .padding(vertical = if (isJav) 4.dp else 1.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .heightIn(min = thumbnailHeight),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
         ) {
             Text(
                 text = displayTitle,
-                color = palette.textPrimary,
+                color = colors.textPrimary,
                 fontSize = if (isJav) 14.5.sp else 13.5.sp,
                 fontWeight = FontWeight.Bold,
-                lineHeight = if (isJav) 18.5.sp else 16.5.sp,
+                lineHeight = if (isJav) 18.5.sp else 17.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -812,9 +1154,9 @@ private fun HistorySceneListRow(
                 ) {
                     Text(
                         text = primaryPerformer,
-                        color = palette.textSecondary.copy(alpha = 0.92f),
-                        fontSize = if (isJav) 12.5.sp else 11.5.sp,
-                        lineHeight = if (isJav) 15.sp else 14.sp,
+                        color = colors.textSecondary,
+                        fontSize = if (isJav) 12.5.sp else 12.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -826,9 +1168,9 @@ private fun HistorySceneListRow(
                     if (remainingPerformersCount > 0) {
                         Text(
                             text = "+$remainingPerformersCount",
-                            color = palette.textSecondary.copy(alpha = 0.85f),
-                            fontSize = if (isJav) 12.sp else 11.sp,
-                            lineHeight = if (isJav) 14.sp else 13.sp,
+                            color = colors.textSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -839,9 +1181,9 @@ private fun HistorySceneListRow(
             if (metadataText.isNotEmpty()) {
                 Text(
                     text = metadataText,
-                    color = palette.textSecondary.copy(alpha = 0.82f),
-                    fontSize = if (isJav) 12.sp else 11.sp,
-                    lineHeight = if (isJav) 15.sp else 14.sp,
+                    color = colors.textSecondary.copy(alpha = 0.86f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -852,19 +1194,31 @@ private fun HistorySceneListRow(
             }
         }
 
-        // FAR RIGHT: Quick single-item delete button (48.dp minimum touch target)
-        IconButton(
-            onClick = onRemoveClick,
+        // FAR RIGHT: Matte circular quick-remove button (48.dp minimum touch target)
+        Box(
             modifier = Modifier
                 .size(48.dp)
-                .testTag("history_remove_item_${scene.id}")
+                .clickable(
+                    role = Role.Button,
+                    onClick = onRemoveClick
+                )
+                .testTag("history_remove_item_${scene.id}"),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = appIcon(AppIconRole.DELETE),
-                contentDescription = "Remove from Watch History",
-                tint = palette.textSecondary.copy(alpha = 0.82f),
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(colors.buttonContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = appIcon(AppIconRole.DELETE),
+                    contentDescription = "Remove from Watch History",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

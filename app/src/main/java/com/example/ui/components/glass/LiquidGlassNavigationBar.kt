@@ -106,7 +106,7 @@ fun LiquidGlassNavigationBar(
     val unselectedItemColor = if (isDark) {
         Color.White.copy(alpha = 0.70f)
     } else {
-        Color(0xFF3C404E).copy(alpha = 0.80f)
+        Color(0xFF3C3C43).copy(alpha = 0.74f)
     }
 
     val clampedTransparency = transparency.coerceIn(0f, 1f)
@@ -128,17 +128,17 @@ fun LiquidGlassNavigationBar(
                 .fillMaxWidth()
                 .height(barHeight)
                 .shadow(
-                    elevation = if (isDark) 14.dp else 18.dp,
+                    elevation = if (isDark) 14.dp else 14.dp,
                     shape = barShape,
                     ambientColor = if (isDark) {
                         Color.Black.copy(alpha = 0.40f * shadowVisibilityFactor)
                     } else {
-                        Color(0xFF1E2235).copy(alpha = 0.14f * shadowVisibilityFactor)
+                        Color(0xFF1C1C1E).copy(alpha = 0.10f * shadowVisibilityFactor)
                     },
                     spotColor = if (isDark) {
                         accent.copy(alpha = 0.22f * shadowVisibilityFactor)
                     } else {
-                        Color.Black.copy(alpha = 0.12f * shadowVisibilityFactor)
+                        Color(0xFF1C1C1E).copy(alpha = 0.08f * shadowVisibilityFactor)
                     }
                 )
         ) {

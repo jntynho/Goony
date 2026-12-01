@@ -4,10 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -25,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -103,8 +108,11 @@ import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import com.example.network.StashScene
 import com.example.ui.theme.privacyImageBlur
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class ManageableCatalogItem(
@@ -592,10 +600,10 @@ fun CataloguesManagementSection(
 
     // Touch zone constants:
     // - Rightmost 58.dp is the 3-line drag handle (immediate drag)
-    // - Preceding 78.dp (or 126.dp when Delete button is visible for custom Pornhub rows) is excluded from drag gestures so Switch & Delete clicks are 100% responsive
+    // - Preceding 78.dp is the visibility Switch (excluded from drag gestures so toggles are 100% responsive)
     val handleZoneWidthPx = with(density) { 58.dp.toPx() }
     val switchAndHandleZoneWidthPx = with(density) { 136.dp.toPx() }
-    val deleteSwitchAndHandleZoneWidthPx = with(density) { 184.dp.toPx() }
+    val swipeScope = rememberCoroutineScope()
     var pendingDeleteCatalogue by remember { mutableStateOf<ManageableCatalogItem?>(null) }
     val settingsColors = rememberSettingsColors()
     val outerCardShape = RoundedCornerShape(SettingsTokens.CardRadius)
@@ -646,11 +654,11 @@ fun CataloguesManagementSection(
                                 } ?: return@awaitEachGesture
 
                                 val key = hitItem.key as? String ?: return@awaitEachGesture
-                                val excludedControlsWidthPx = deleteSwitchAndHandleZoneWidthPx
+                                val excludedControlsWidthPx = switchAndHandleZoneWidthPx
                                 val isTouchOnDragHandle = down.position.x >= (size.width - handleZoneWidthPx)
                                 val isTouchOnRightControls = !isTouchOnDragHandle && down.position.x >= (size.width - excludedControlsWidthPx)
 
-                                // Never intercept touches on Switch or Delete so clicks/toggles work effortlessly
+                                // Never intercept touches on Switch so clicks/toggles work effortlessly
                                 if (isTouchOnRightControls) return@awaitEachGesture
 
                                 val startPoint = if (isTouchOnDragHandle) {
@@ -685,6 +693,70 @@ fun CataloguesManagementSection(
                         val isBeingDragged = draggedItemKey == item.id
                         val isLast = index == catalogList.lastIndex
                         val isVisible = !disabledSet.contains(item.id)
+                        val rank = index + 1
+
+                        // Bidirectional horizontal swipe-to-delete state (strictly disabled during vertical drag reorder)
+                        val swipeOffsetX = remember(item.id) { Animatable(0f) }
+                        var rowWidthPx by remember(item.id) { mutableFloatStateOf(0f) }
+                        var armedForDelete by remember(item.id) { mutableStateOf(false) }
+
+                        LaunchedEffect(isBeingDragged) {
+                            if (isBeingDragged && swipeOffsetX.value != 0f) {
+                                armedForDelete = false
+                                swipeOffsetX.snapTo(0f)
+                            }
+                        }
+
+                        val minThresholdPx = with(density) { 88.dp.toPx() }
+                        val maxThresholdPx = with(density) { 132.dp.toPx() }
+                        val swipeThresholdPx = if (rowWidthPx > 0f) {
+                            (rowWidthPx * 0.30f).coerceIn(minThresholdPx, maxThresholdPx)
+                        } else {
+                            minThresholdPx
+                        }
+                        val maxSwipePx = if (rowWidthPx > 0f) {
+                            (rowWidthPx * 0.44f).coerceAtLeast(swipeThresholdPx + 24f)
+                        } else {
+                            maxThresholdPx + 32f
+                        }
+
+                        val currentSwipeX = swipeOffsetX.value
+                        val absSwipeX = abs(currentSwipeX)
+                        val revealProgress = (absSwipeX / swipeThresholdPx).coerceIn(0f, 1f)
+                        val isArmedNow = absSwipeX >= swipeThresholdPx
+                        val deleteIconScale by animateFloatAsState(
+                            targetValue = when {
+                                isArmedNow -> 1.14f
+                                revealProgress > 0.15f -> 0.84f + (0.16f * revealProgress)
+                                else -> 0.78f
+                            },
+                            animationSpec = spring(
+                                dampingRatio = 0.62f,
+                                stiffness = 480f
+                            ),
+                            label = "catalog_swipe_delete_icon_scale"
+                        )
+
+                        val rankBadgeBg by animateColorAsState(
+                            targetValue = if (isBeingDragged) {
+                                accent
+                            } else {
+                                settingsColors.buttonContainer
+                            },
+                            animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
+                            label = "catalog_rank_badge_bg"
+                        )
+                        val rankBadgeTextColor by animateColorAsState(
+                            targetValue = if (isBeingDragged) {
+                                Color.White
+                            } else if (isVisible) {
+                                settingsColors.textPrimary
+                            } else {
+                                settingsColors.textSecondary
+                            },
+                            animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
+                            label = "catalog_rank_badge_text"
+                        )
 
                         val placementModifier = if (isBeingDragged) {
                             Modifier.zIndex(10f)
@@ -706,6 +778,7 @@ fun CataloguesManagementSection(
                         Box(
                             modifier = placementModifier
                                 .fillMaxWidth()
+                                .onSizeChanged { rowWidthPx = it.width.toFloat() }
                                 .graphicsLayer {
                                     if (isBeingDragged) {
                                         val currentInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.id }
@@ -728,20 +801,182 @@ fun CataloguesManagementSection(
                                     clip = true
                                 }
                                 .background(color = opaqueCardRowBg, shape = RectangleShape)
+                                .pointerInput(item.id, draggedItemKey == null, rowWidthPx, switchAndHandleZoneWidthPx) {
+                                    if (draggedItemKey != null) return@pointerInput
+                                    var allowHorizontalSwipe = true
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { startOffset ->
+                                            // Ignore drags starting on right switch/handle controls
+                                            allowHorizontalSwipe = draggedItemKey == null &&
+                                                startOffset.x < (size.width - switchAndHandleZoneWidthPx)
+                                            armedForDelete = false
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            if (!allowHorizontalSwipe || draggedItemKey != null) return@detectHorizontalDragGestures
+                                            change.consume()
+                                            val current = swipeOffsetX.value
+                                            val resistance = if (abs(current) > swipeThresholdPx) 0.35f else 1f
+                                            val target = (current + dragAmount * resistance)
+                                                .coerceIn(-maxSwipePx, maxSwipePx)
+                                            val crossedNow = abs(target) >= swipeThresholdPx
+                                            if (crossedNow && !armedForDelete) {
+                                                armedForDelete = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (!crossedNow && armedForDelete) {
+                                                armedForDelete = false
+                                            }
+                                            swipeScope.launch {
+                                                swipeOffsetX.snapTo(target)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (!allowHorizontalSwipe) return@detectHorizontalDragGestures
+                                            val shouldConfirmDelete = abs(swipeOffsetX.value) >= swipeThresholdPx
+                                            armedForDelete = false
+                                            swipeScope.launch {
+                                                swipeOffsetX.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = 420f
+                                                    )
+                                                )
+                                            }
+                                            if (shouldConfirmDelete) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                pendingDeleteCatalogue = item
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            armedForDelete = false
+                                            swipeScope.launch {
+                                                swipeOffsetX.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = 420f
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                                .testTag("catalog_manage_row_${item.id}")
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            // Predictive Swipe-to-Delete reveal backdrop (supports both Left & Right swipe)
+                            if (absSwipeX > 0.5f && !isBeingDragged) {
+                                val swipingRight = currentSwipeX > 0f
+                                val dangerBgAlpha = (0.14f + 0.78f * revealProgress).coerceIn(0f, 0.94f)
+                                val foregroundContentColor = if (revealProgress > 0.55f) {
+                                    Color.White
+                                } else {
+                                    settingsColors.danger
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(settingsColors.danger.copy(alpha = dangerBgAlpha))
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = if (swipingRight) Alignment.CenterStart else Alignment.CenterEnd
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = deleteIconScale
+                                            scaleY = deleteIconScale
+                                            alpha = (revealProgress * 1.25f).coerceIn(0f, 1f)
+                                        }
+                                    ) {
+                                        if (!swipingRight) {
+                                            Text(
+                                                text = if (isArmedNow) "Release to Delete" else "Delete",
+                                                color = foregroundContentColor,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.DELETE),
+                                            contentDescription = "Delete ${item.title}",
+                                            tint = foregroundContentColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        if (swipingRight) {
+                                            Text(
+                                                text = if (isArmedNow) "Release to Delete" else "Delete",
+                                                color = foregroundContentColor,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Foreground Catalogue Row (slides smoothly on GPU during horizontal swipe)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        translationX = if (isBeingDragged) 0f else currentSwipeX
+                                    }
+                                    .background(opaqueCardRowBg)
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+                                        .padding(start = 16.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    // Left Column: Title + Source | Type
+                                    // Left Circular Rank Indicator (1, 2, 3...) with smooth animated rank transitions during drag
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .graphicsLayer { alpha = if (isVisible || isBeingDragged) 1f else 0.62f }
+                                            .clip(CircleShape)
+                                            .background(rankBadgeBg)
+                                            .testTag("catalog_rank_badge_${item.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = rank,
+                                            transitionSpec = {
+                                                val movingDown = targetState > initialState
+                                                val enter = slideInVertically(
+                                                    animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing)
+                                                ) { h -> if (movingDown) h / 2 else -h / 2 } + fadeIn(
+                                                    animationSpec = tween(durationMillis = 130)
+                                                )
+                                                val exit = slideOutVertically(
+                                                    animationSpec = tween(durationMillis = 110)
+                                                ) { h -> if (movingDown) -h / 2 else h / 2 } + fadeOut(
+                                                    animationSpec = tween(durationMillis = 90)
+                                                )
+                                                (enter togetherWith exit) using SizeTransform(clip = false)
+                                            },
+                                            label = "catalog_rank_number_transition"
+                                        ) { displayedRank ->
+                                            Text(
+                                                text = displayedRank.toString(),
+                                                color = rankBadgeTextColor,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    // Middle Column: Title + Source | Type (expanded breathing room after removing delete button)
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .padding(end = 16.dp)
+                                            .padding(end = 14.dp)
                                     ) {
                                         Text(
                                             text = item.title,
@@ -764,31 +999,11 @@ fun CataloguesManagementSection(
                                         )
                                     }
 
-                                    // Right Controls: Delete Button (for all catalogues) + App Toggle Switch + 3-bar Drag Handle
+                                    // Right Controls: App Toggle Switch + 3-bar Drag Handle
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(settingsColors.buttonContainer)
-                                                .clickable {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    pendingDeleteCatalogue = item
-                                                }
-                                                .testTag("delete_catalog_button_${item.id}"),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.DELETE),
-                                                contentDescription = "Delete ${item.title}",
-                                                tint = settingsColors.danger,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-
                                         AppSwitch(
                                             checked = isVisible,
                                             onCheckedChange = { checked ->
@@ -1311,6 +1526,11 @@ fun SceneCardStudioActionsBottomSheet(
     stashDbApiKey: String,
     isLogoVisibleOnCard: Boolean,
     isBetaTest: Boolean = false,
+    isSceneSaved: Boolean = false,
+    onToggleSaveScene: (() -> Unit)? = null,
+    onDownloadScene: (() -> Unit)? = null,
+    removableCatalogTitle: String? = null,
+    onRemoveCatalogue: (() -> Unit)? = null,
     onSaveLogoConfig: (StudioLogoConfig) -> Unit = {},
     onConfirmBlockStudio: () -> Unit,
     onDismiss: () -> Unit
@@ -1368,60 +1588,125 @@ fun SceneCardStudioActionsBottomSheet(
                     SceneCardActionsStep.MENU -> {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             SettingsBottomSheetHeader(
-                                title = "Studio Actions",
-                                subtitle = studioName,
-                                leadingAction = {
-                                    StudioSmallLogoPreview(
-                                        studioItem = logoStudioItem,
-                                        stashDbApiKey = stashDbApiKey,
-                                        isEnabled = true,
-                                        asCircle = true,
-                                        circleSize = 44.dp
-                                    )
+                                title = "Quick Actions",
+                                subtitle = studioName.takeIf { it.isNotBlank() },
+                                leadingAction = if (studioName.isNotBlank()) {
+                                    {
+                                        StudioSmallLogoPreview(
+                                            studioItem = logoStudioItem,
+                                            stashDbApiKey = stashDbApiKey,
+                                            isEnabled = true,
+                                            asCircle = true,
+                                            circleSize = 44.dp
+                                        )
+                                    }
+                                } else {
+                                    null
                                 },
                                 onClose = onDismiss,
                                 colors = sheetColors
                             )
 
                             GroupedCard(colors = sheetColors) {
-                                SettingsBottomSheetOptionRow(
-                                    title = "Logo On Landscape",
-                                    subtitle = if (isLogoVisibleOnCard) "Visible on cards" else "Hidden on cards",
-                                    iconRole = AppIconRole.IMAGE,
-                                    trailing = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isLogoVisibleOnCard) "On" else "Off",
-                                                color = if (isLogoVisibleOnCard) accent else sheetColors.textSecondary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            SettingsNavigationChevron()
+                                if (onToggleSaveScene != null) {
+                                    SettingsBottomSheetOptionRow(
+                                        title = if (isSceneSaved) "Remove from Saved" else "Add to Saved",
+                                        subtitle = if (isSceneSaved) "Saved in your Vault" else "Save this scene to your Vault",
+                                        iconRole = AppIconRole.BOOKMARK,
+                                        trailing = if (isSceneSaved) {
+                                            {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.CHECK_CIRCLE, isActive = true),
+                                                    contentDescription = "Saved",
+                                                    tint = accent,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = onToggleSaveScene,
+                                        colors = sheetColors,
+                                        modifier = Modifier.testTag("scene_actions_toggle_save")
+                                    )
+                                    SettingsDivider(colors = sheetColors)
+                                }
+
+                                if (onDownloadScene != null) {
+                                    SettingsBottomSheetOptionRow(
+                                        title = "Download",
+                                        subtitle = "Add scene to offline downloads",
+                                        iconRole = AppIconRole.DOWNLOAD,
+                                        onClick = onDownloadScene,
+                                        colors = sheetColors,
+                                        modifier = Modifier.testTag("scene_actions_download")
+                                    )
+                                    if (studioName.isNotBlank()) {
+                                        SettingsDivider(colors = sheetColors)
+                                    }
+                                }
+
+                                if (studioName.isNotBlank()) {
+                                    SettingsBottomSheetOptionRow(
+                                        title = "Logo On Landscape",
+                                        subtitle = if (isLogoVisibleOnCard) "Visible on cards" else "Hidden on cards",
+                                        iconRole = AppIconRole.IMAGE,
+                                        trailing = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isLogoVisibleOnCard) "On" else "Off",
+                                                    color = if (isLogoVisibleOnCard) accent else sheetColors.textSecondary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                SettingsNavigationChevron()
+                                            }
+                                        },
+                                        onClick = { currentStep = SceneCardActionsStep.LOGO_CUSTOMIZER },
+                                        colors = sheetColors,
+                                        modifier = Modifier.testTag("scene_actions_logo_on_landscape")
+                                    )
+                                }
+                            }
+
+                            if (onRemoveCatalogue != null || studioName.isNotBlank()) {
+                                GroupedCard(colors = sheetColors) {
+                                    if (onRemoveCatalogue != null) {
+                                        SettingsBottomSheetOptionRow(
+                                            title = "Remove This Catalogue",
+                                            subtitle = removableCatalogTitle?.takeIf { it.isNotBlank() }?.let {
+                                                "Remove \"$it\" from Home"
+                                            } ?: "Remove this catalogue from Home",
+                                            iconRole = AppIconRole.DELETE,
+                                            danger = true,
+                                            onClick = onRemoveCatalogue,
+                                            colors = sheetColors,
+                                            modifier = Modifier.testTag("scene_actions_remove_catalogue")
+                                        )
+                                        if (studioName.isNotBlank()) {
+                                            SettingsDivider(colors = sheetColors)
                                         }
-                                    },
-                                    onClick = { currentStep = SceneCardActionsStep.LOGO_CUSTOMIZER },
-                                    colors = sheetColors,
-                                    modifier = Modifier.testTag("scene_actions_logo_on_landscape")
-                                )
+                                    }
 
-                                SettingsDivider(colors = sheetColors)
-
-                                SettingsBottomSheetOptionRow(
-                                    title = "Block Studio",
-                                    subtitle = "Hide all scenes from this studio",
-                                    iconRole = AppIconRole.SETTINGS_FILTER,
-                                    danger = true,
-                                    showChevron = true,
-                                    onClick = { currentStep = SceneCardActionsStep.CONFIRM_BLOCK },
-                                    colors = sheetColors,
-                                    modifier = Modifier.testTag("scene_actions_block_studio")
-                                )
+                                    if (studioName.isNotBlank()) {
+                                        SettingsBottomSheetOptionRow(
+                                            title = "Block Studio",
+                                            subtitle = "Hide all scenes from this studio",
+                                            iconRole = AppIconRole.SETTINGS_FILTER,
+                                            danger = true,
+                                            showChevron = true,
+                                            onClick = { currentStep = SceneCardActionsStep.CONFIRM_BLOCK },
+                                            colors = sheetColors,
+                                            modifier = Modifier.testTag("scene_actions_block_studio")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2504,13 +2789,25 @@ private fun AddCatalogueBottomSheet(
                             title = "Add From Pornhub",
                             subtitle = "Search models, pornstars & channels",
                             leadingContent = {
-                                SettingsStudioCircleLogo(
-                                    logoUrl = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
-                                    studioName = "Pornhub",
-                                    size = 44.dp,
-                                    innerPadding = 7.dp,
-                                    colors = settingsColors
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.95f))
+                                        .border(1.dp, settingsColors.divider, CircleShape)
+                                        .padding(7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "Pornhub Logo",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             },
                             showChevron = true,
                             onClick = {
@@ -2559,41 +2856,28 @@ private fun AddCatalogueBottomSheet(
                 }
 
                 AddCatalogueSource.PORNHUB -> {
-                    // Expanded Pornhub Search Mode
+                    // Expanded Pornhub Search Mode (clean title-only header + unified capsule search field)
                     SettingsBottomSheetHeader(
                         title = "Add From Pornhub",
-                        subtitle = "Search models or paste a profile URL",
+                        subtitle = null,
                         leadingAction = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(settingsColors.buttonContainer)
+                                    .clickable {
+                                        expandedSource = AddCatalogueSource.NONE
+                                        viewModel.resetPornhubPerformerSearch()
+                                    }
+                                    .testTag("add_catalogue_back_button"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(settingsColors.buttonContainer)
-                                        .clickable {
-                                            expandedSource = AddCatalogueSource.NONE
-                                            viewModel.resetPornhubPerformerSearch()
-                                        }
-                                        .testTag("add_catalogue_back_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.BACK),
-                                        contentDescription = "Back",
-                                        tint = settingsColors.textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                SettingsStudioCircleLogo(
-                                    logoUrl = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
-                                    studioName = "Pornhub",
-                                    size = 38.dp,
-                                    innerPadding = 6.dp,
-                                    colors = settingsColors
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.BACK),
+                                    contentDescription = "Back",
+                                    tint = settingsColors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         },
@@ -2603,41 +2887,39 @@ private fun AddCatalogueBottomSheet(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    OutlinedTextField(
+                    com.example.ui.components.SettingsCapsuleTextField(
                         value = phSearchQuery,
                         onValueChange = { next ->
                             viewModel.updatePornhubPerformerSearchQuery(next, immediate = false)
                         },
-                        placeholder = {
-                            Text(
-                                text = "Search model name or paste profile URL...",
-                                color = palette.textMuted,
-                                fontSize = 14.sp
-                            )
-                        },
+                        placeholder = "Search",
+                        colors = settingsColors,
+                        containerColor = settingsColors.cardContainer,
                         leadingIcon = {
                             Icon(
                                 imageVector = appIcon(AppIconRole.SEARCH),
                                 contentDescription = null,
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(20.dp)
+                                tint = settingsColors.textSecondary,
+                                modifier = Modifier.size(19.dp)
                             )
                         },
-                        trailingIcon = {
-                            if (phSearchQuery.isNotEmpty()) {
+                        trailingIcon = if (phSearchQuery.isNotEmpty()) {
+                            {
                                 IconButton(
-                                    onClick = { viewModel.resetPornhubPerformerSearch() }
+                                    onClick = { viewModel.resetPornhubPerformerSearch() },
+                                    modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                                         contentDescription = "Clear search",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = settingsColors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
+                        } else {
+                            null
                         },
-                        singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
@@ -2646,34 +2928,12 @@ private fun AddCatalogueBottomSheet(
                                 }
                             }
                         ),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accent,
-                            unfocusedBorderColor = palette.border,
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.cardBg,
-                            focusedTextColor = palette.textPrimary,
-                            unfocusedTextColor = palette.textPrimary,
-                            cursorColor = accent
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("pornhub_model_search_input")
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "Tip: Paste a direct URL like pornhub.com/model/name if needed",
-                        color = palette.textMuted,
-                        fontSize = 11.5.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
-                            .testTag("pornhub_direct_url_hint")
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     if (isPhSearching && phSearchResults.isNotEmpty()) {
                         LinearProgressIndicator(
@@ -2815,54 +3075,29 @@ private fun AddCatalogueBottomSheet(
                 }
 
                 AddCatalogueSource.XHAMSTER -> {
-                    // Expanded xHamster Live Search Mode (Pornstars, Creators & Channels)
+                    // Expanded xHamster Live Search Mode (clean title-only header + unified capsule search field)
                     SettingsBottomSheetHeader(
                         title = "Add From xHamster",
-                        subtitle = "Search pornstars, creators or channels",
+                        subtitle = null,
                         leadingAction = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(settingsColors.buttonContainer)
+                                    .clickable {
+                                        expandedSource = AddCatalogueSource.NONE
+                                        viewModel.resetXhamsterPerformerSearch()
+                                    }
+                                    .testTag("add_xhamster_catalogue_back_button"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(settingsColors.buttonContainer)
-                                        .clickable {
-                                            expandedSource = AddCatalogueSource.NONE
-                                            viewModel.resetXhamsterPerformerSearch()
-                                        }
-                                        .testTag("add_xhamster_catalogue_back_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.BACK),
-                                        contentDescription = "Back",
-                                        tint = settingsColors.textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.95f))
-                                        .border(1.dp, settingsColors.divider, CircleShape)
-                                        .padding(6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(XhamsterCatalogScraper.XHAMSTER_LOGO_URL)
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = "xHamster",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.BACK),
+                                    contentDescription = "Back",
+                                    tint = settingsColors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         },
                         onClose = onDismiss,
@@ -2871,41 +3106,39 @@ private fun AddCatalogueBottomSheet(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    OutlinedTextField(
+                    com.example.ui.components.SettingsCapsuleTextField(
                         value = xhSearchQuery,
                         onValueChange = { next ->
                             viewModel.updateXhamsterPerformerSearchQuery(next, immediate = false)
                         },
-                        placeholder = {
-                            Text(
-                                text = "Search pornstar, creator, channel or URL...",
-                                color = palette.textMuted,
-                                fontSize = 14.sp
-                            )
-                        },
+                        placeholder = "Search",
+                        colors = settingsColors,
+                        containerColor = settingsColors.cardContainer,
                         leadingIcon = {
                             Icon(
                                 imageVector = appIcon(AppIconRole.SEARCH),
                                 contentDescription = null,
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(20.dp)
+                                tint = settingsColors.textSecondary,
+                                modifier = Modifier.size(19.dp)
                             )
                         },
-                        trailingIcon = {
-                            if (xhSearchQuery.isNotEmpty()) {
+                        trailingIcon = if (xhSearchQuery.isNotEmpty()) {
+                            {
                                 IconButton(
-                                    onClick = { viewModel.resetXhamsterPerformerSearch() }
+                                    onClick = { viewModel.resetXhamsterPerformerSearch() },
+                                    modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                                         contentDescription = "Clear search",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = settingsColors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
+                        } else {
+                            null
                         },
-                        singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
@@ -2914,34 +3147,12 @@ private fun AddCatalogueBottomSheet(
                                 }
                             }
                         ),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accent,
-                            unfocusedBorderColor = palette.border,
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.cardBg,
-                            focusedTextColor = palette.textPrimary,
-                            unfocusedTextColor = palette.textPrimary,
-                            cursorColor = accent
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("xhamster_model_search_input")
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "Tip: Paste a direct URL like xhamster.com/pornstars/name or /creators/ or /channels/",
-                        color = palette.textMuted,
-                        fontSize = 11.5.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
-                            .testTag("xhamster_direct_url_hint")
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     if (isXhSearching && xhSearchResults.isNotEmpty()) {
                         LinearProgressIndicator(
