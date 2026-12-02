@@ -2531,11 +2531,12 @@ object StashDbApiService {
         isJavStash: Boolean = false,
         hideCompilations: Boolean = false,
         hideVr: Boolean = false,
-        lightweight: Boolean = false
+        lightweight: Boolean = false,
+        bypassCache: Boolean = false
     ): Result<StashSceneQueryResult> {
         val useCache = page == 1 && !hideCompilations && !hideVr && sortMode == StashSceneSortMode.RELEASE_DATE
         val cacheKey = "perf_sc:$isJavStash:$performerId:$perPage:$blockMalePerformers:$lightweight"
-        if (useCache) {
+        if (useCache && !bypassCache) {
             getCachedSearchValue(performerScenesPreviewCache, cacheKey)?.let { cached ->
                 return Result.success(cached)
             }
@@ -2803,14 +2804,15 @@ object StashDbApiService {
         blockMalePerformers: Boolean = true,
         sortMode: StashSceneSortMode = StashSceneSortMode.RELEASE_DATE,
         isJavStash: Boolean = false,
-        lightweight: Boolean = false
+        lightweight: Boolean = false,
+        bypassCache: Boolean = false
     ): Result<StashSceneQueryResult> {
         val providerLabel = if (isJavStash) "JAVStash.org" else "StashDB"
         if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("$providerLabel API Key is required"))
 
         val useCache = page == 1 && sortMode == StashSceneSortMode.RELEASE_DATE
         val cacheKey = "studio_sc:$isJavStash:$studioId:$perPage:$blockMalePerformers:$lightweight"
-        if (useCache) {
+        if (useCache && !bypassCache) {
             getCachedSearchValue(studioScenesPreviewCache, cacheKey)?.let { cached ->
                 return Result.success(cached)
             }

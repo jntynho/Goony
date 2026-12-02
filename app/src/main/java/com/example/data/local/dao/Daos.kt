@@ -93,6 +93,9 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications ORDER BY createdAt DESC")
     fun getAllNotifications(): Flow<List<NotificationEntity>>
 
+    @Query("SELECT * FROM notifications ORDER BY createdAt DESC")
+    suspend fun getAllNotificationsOnce(): List<NotificationEntity>
+
     @Query("SELECT COUNT(*) FROM notifications WHERE isRead = 0")
     fun getUnreadCount(): Flow<Int>
 
@@ -102,11 +105,17 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications WHERE sceneId = :sceneId ORDER BY createdAt DESC LIMIT 1")
     suspend fun getNotificationBySceneId(sceneId: String): NotificationEntity?
 
+    @Query("SELECT * FROM notifications WHERE sceneId = :sceneId ORDER BY createdAt DESC")
+    suspend fun getNotificationsBySceneId(sceneId: String): List<NotificationEntity>
+
     @Query("SELECT id FROM notifications WHERE sceneId = :sceneId")
     suspend fun getNotificationIdsForScene(sceneId: String): List<String>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNotification(notification: NotificationEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotification(notification: NotificationEntity): Long
 
     @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
     suspend fun markAsRead(id: String)
@@ -122,6 +131,9 @@ interface NotificationDao {
 
     @Query("DELETE FROM notifications WHERE id = :id")
     suspend fun deleteNotificationById(id: String)
+
+    @Query("DELETE FROM notifications WHERE id IN (:ids)")
+    suspend fun deleteNotificationsByIds(ids: List<String>)
 
     @Query("DELETE FROM notifications")
     suspend fun clearAllNotifications()

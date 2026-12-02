@@ -118,7 +118,8 @@ enum class NotificationFilterTab(val label: String) {
     ALL("All"),
     UNREAD("Unread"),
     ACTORS("Actors"),
-    STUDIOS("Studios")
+    STUDIOS("Studios"),
+    CATALOGUES("Catalogues")
 }
 
 private val failedNotificationBackfillKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -145,6 +146,9 @@ fun NotificationsScreen(
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
+    val customXhamsterCatalogues by viewModel.customXhamsterCatalogues.collectAsStateWithLifecycle()
+    val deletedCatalogIds by viewModel.deletedCatalogIds.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(NotificationFilterTab.ALL) }
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -229,6 +233,36 @@ fun NotificationsScreen(
     val studioCount = remember(notifications) {
         notifications.count { it.sourceType.equals("STUDIO", ignoreCase = true) }
     }
+    val catalogueCount = remember(notifications) {
+        notifications.count { it.sourceType.equals("CATALOGUE", ignoreCase = true) }
+    }
+    val monitoredCataloguesCount = remember(
+        settings.disabledCatalogIds,
+        deletedCatalogIds,
+        customPornhubCatalogues,
+        customXhamsterCatalogues
+    ) {
+        val disabled = settings.disabledCatalogIds.map { it.trim().lowercase() }.toSet()
+        val deleted = deletedCatalogIds.map { it.trim().lowercase() }.toSet()
+        fun isEnabled(id: String): Boolean {
+            val key = id.trim().lowercase()
+            return key !in disabled && key !in deleted
+        }
+        val sexMex = if (isEnabled(com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID)) 1 else 0
+        val phCount = customPornhubCatalogues.count { isEnabled(it.id) }
+        val xhCount = customXhamsterCatalogues.count { isEnabled(it.id) }
+        sexMex + phCount + xhCount
+    }
+    val customCatalogueAvatarById = remember(customPornhubCatalogues, customXhamsterCatalogues) {
+        buildMap<String, String> {
+            customPornhubCatalogues.forEach { cat ->
+                if (cat.avatarUrl.isNotBlank()) put(cat.id.trim().lowercase(), cat.avatarUrl.trim())
+            }
+            customXhamsterCatalogues.forEach { cat ->
+                if (cat.avatarUrl.isNotBlank()) put(cat.id.trim().lowercase(), cat.avatarUrl.trim())
+            }
+        }
+    }
 
     val filteredNotifications = remember(notifications, selectedTab) {
         when (selectedTab) {
@@ -236,6 +270,7 @@ fun NotificationsScreen(
             NotificationFilterTab.UNREAD -> notifications.filter { !it.isRead }
             NotificationFilterTab.ACTORS -> notifications.filter { it.sourceType.equals("ACTOR", ignoreCase = true) }
             NotificationFilterTab.STUDIOS -> notifications.filter { it.sourceType.equals("STUDIO", ignoreCase = true) }
+            NotificationFilterTab.CATALOGUES -> notifications.filter { it.sourceType.equals("CATALOGUE", ignoreCase = true) }
         }
     }
 
@@ -282,21 +317,24 @@ fun NotificationsScreen(
                         NotificationFilterTab.UNREAD -> unreadCount
                         NotificationFilterTab.ACTORS -> actorCount
                         NotificationFilterTab.STUDIOS -> studioCount
+                        NotificationFilterTab.CATALOGUES -> catalogueCount
                     }
                     val iconRole = when (tab) {
                         NotificationFilterTab.ALL -> AppIconRole.NOTIFICATION
                         NotificationFilterTab.UNREAD -> AppIconRole.NOTIFICATION
                         NotificationFilterTab.ACTORS -> AppIconRole.ACTOR
                         NotificationFilterTab.STUDIOS -> AppIconRole.STUDIO
+                        NotificationFilterTab.CATALOGUES -> AppIconRole.VIDEO_LIBRARY
                     }
                     val isSelected = selectedTab == tab
                     SettingsBottomSheetOptionRow(
                         title = tab.label,
                         subtitle = when (tab) {
-                            NotificationFilterTab.ALL -> "Show all actor and studio release updates"
+                            NotificationFilterTab.ALL -> "Show all actor, studio, and catalogue updates"
                             NotificationFilterTab.UNREAD -> "Only updates you haven't opened yet"
                             NotificationFilterTab.ACTORS -> "New scenes from saved actors"
                             NotificationFilterTab.STUDIOS -> "New scenes from saved studios"
+                            NotificationFilterTab.CATALOGUES -> "New scenes from SexMex, PornHub & xHamster"
                         },
                         iconRole = iconRole,
                         selected = isSelected,
@@ -411,7 +449,11 @@ fun NotificationsScreen(
         selectedTab != NotificationFilterTab.ALL -> "${selectedTab.label} · ${filteredNotifications.size} item${if (filteredNotifications.size == 1) "" else "s"}"
         unreadCount > 0 -> "All · $unreadCount unread"
         notifications.isNotEmpty() -> "All · ${notifications.size} total"
-        else -> "${allActors.size} actors · ${allStudios.size} studios"
+        else -> buildList {
+            if (allActors.isNotEmpty()) add("${allActors.size} actor${if (allActors.size == 1) "" else "s"}")
+            if (allStudios.isNotEmpty()) add("${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}")
+            if (monitoredCataloguesCount > 0) add("$monitoredCataloguesCount catalogue${if (monitoredCataloguesCount == 1) "" else "s"}")
+        }.joinToString(" · ").ifEmpty { "0 sources monitored" }
     }
 
     Scaffold(
@@ -574,6 +616,7 @@ fun NotificationsScreen(
                                                 when (selectedTab) {
                                                     NotificationFilterTab.ACTORS -> AppIconRole.ACTOR
                                                     NotificationFilterTab.STUDIOS -> AppIconRole.STUDIO
+                                                    NotificationFilterTab.CATALOGUES -> AppIconRole.VIDEO_LIBRARY
                                                     else -> AppIconRole.NOTIFICATION
                                                 }
                                             ),
@@ -587,6 +630,7 @@ fun NotificationsScreen(
                                             NotificationFilterTab.UNREAD -> "No Unread Notifications"
                                             NotificationFilterTab.ACTORS -> "No Actor Notifications Yet"
                                             NotificationFilterTab.STUDIOS -> "No Studio Notifications Yet"
+                                            NotificationFilterTab.CATALOGUES -> "No Catalogue Notifications Yet"
                                             NotificationFilterTab.ALL -> "No Notifications Yet"
                                         },
                                         color = colors.textPrimary,
@@ -598,7 +642,7 @@ fun NotificationsScreen(
                                         text = if (selectedTab != NotificationFilterTab.ALL && notifications.isNotEmpty()) {
                                             "There are no notifications matching \"${selectedTab.label}\". Switch back to All or check for new releases."
                                         } else {
-                                            "Monitoring ${allActors.size} saved actor${if (allActors.size == 1) "" else "s"} and ${allStudios.size} saved studio${if (allStudios.size == 1) "" else "s"}. New scene releases will appear here automatically."
+                                            "Monitoring ${allActors.size} actor${if (allActors.size == 1) "" else "s"}, ${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}, and $monitoredCataloguesCount enabled catalogue${if (monitoredCataloguesCount == 1) "" else "s"}. Today's new releases will appear here automatically."
                                         },
                                         color = colors.textSecondary,
                                         fontSize = 13.5.sp,
@@ -730,18 +774,24 @@ fun NotificationsScreen(
                                                         label = "notification_unread_row_collapse"
                                                     ) {
                                                         val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
+                                                        val isStudio = notification.sourceType.equals("STUDIO", ignoreCase = true)
                                                         val srcIdKey = notification.sourceId.trim().lowercase()
                                                         val srcNameKey = notification.sourceName.trim().lowercase()
                                                         val matchedActor = if (isActor) {
                                                             savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
+                                                                ?: savedActorIndex.find(
+                                                                    id = notification.sourceId,
+                                                                    name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(notification.sourceName)
+                                                                )
                                                         } else null
-                                                        val matchedStudio = if (!isActor) {
+                                                        val matchedStudio = if (isStudio) {
                                                             studiosByLookupKey["id:$srcIdKey"]
                                                                 ?: studiosByLookupKey["stash:$srcIdKey"]
                                                                 ?: studiosByLookupKey["name:$srcNameKey"]
                                                                 ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
                                                                 ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
                                                         } else null
+                                                        val matchedCatalogueAvatar = customCatalogueAvatarById[srcIdKey]
 
                                                         Column(modifier = Modifier.fillMaxWidth()) {
                                                             AnimatedVisibility(
@@ -760,6 +810,7 @@ fun NotificationsScreen(
                                                                 notification = notification,
                                                                 matchedActor = matchedActor,
                                                                 matchedStudio = matchedStudio,
+                                                                customCatalogueAvatarUrl = matchedCatalogueAvatar,
                                                                 stashDbApiKey = settings.stashDbApiKey,
                                                                 javstashApiKey = settings.javstashApiKey,
                                                                 blurCovers = settings.blurCovers,
@@ -847,18 +898,24 @@ fun NotificationsScreen(
                                                         label = "notification_earlier_row_collapse"
                                                     ) {
                                                         val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
+                                                        val isStudio = notification.sourceType.equals("STUDIO", ignoreCase = true)
                                                         val srcIdKey = notification.sourceId.trim().lowercase()
                                                         val srcNameKey = notification.sourceName.trim().lowercase()
                                                         val matchedActor = if (isActor) {
                                                             savedActorIndex.find(id = notification.sourceId, name = notification.sourceName)
+                                                                ?: savedActorIndex.find(
+                                                                    id = notification.sourceId,
+                                                                    name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(notification.sourceName)
+                                                                )
                                                         } else null
-                                                        val matchedStudio = if (!isActor) {
+                                                        val matchedStudio = if (isStudio) {
                                                             studiosByLookupKey["id:$srcIdKey"]
                                                                 ?: studiosByLookupKey["stash:$srcIdKey"]
                                                                 ?: studiosByLookupKey["name:$srcNameKey"]
                                                                 ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
                                                                 ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
                                                         } else null
+                                                        val matchedCatalogueAvatar = customCatalogueAvatarById[srcIdKey]
 
                                                         Column(modifier = Modifier.fillMaxWidth()) {
                                                             AnimatedVisibility(
@@ -877,6 +934,7 @@ fun NotificationsScreen(
                                                                 notification = notification,
                                                                 matchedActor = matchedActor,
                                                                 matchedStudio = matchedStudio,
+                                                                customCatalogueAvatarUrl = matchedCatalogueAvatar,
                                                                 stashDbApiKey = settings.stashDbApiKey,
                                                                 javstashApiKey = settings.javstashApiKey,
                                                                 blurCovers = settings.blurCovers,
@@ -1010,6 +1068,7 @@ private fun NotificationSettingsRow(
     notification: NotificationEntity,
     matchedActor: ActorEntity?,
     matchedStudio: StudioEntity?,
+    customCatalogueAvatarUrl: String? = null,
     stashDbApiKey: String,
     javstashApiKey: String,
     blurCovers: Boolean,
@@ -1023,20 +1082,33 @@ private fun NotificationSettingsRow(
     val isBetaPrivacy = LocalBetaTestPrivacy.current
     val isUnread = !notification.isRead
     val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
-    val isStudioSource = !isActorSource
-    val isPortraitAvatar = isActorSource
+    val isCatalogueSource = notification.sourceType.equals("CATALOGUE", ignoreCase = true)
+    val isStudioSource = !isActorSource && !isCatalogueSource
+    val isPornhubCatalogue = isCatalogueSource &&
+        notification.sourceId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
+    val isXhamsterCatalogue = isCatalogueSource &&
+        notification.sourceId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
+    val isSexMexCatalogue = isCatalogueSource &&
+        notification.sourceId.equals(com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true)
+    val isPortraitAvatar = isActorSource || isPornhubCatalogue || isXhamsterCatalogue
 
-    val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isActorSource, notification.sourceId, notification.sourceName) {
+    val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isPortraitAvatar, notification.sourceId, notification.sourceName) {
         extractFallbackImageFromSceneJson(
             sceneJson = notification.sceneJson,
-            isActorSource = isActorSource,
+            isActorSource = isPortraitAvatar,
             sourceId = notification.sourceId,
             sourceName = notification.sourceName
         )
     }
 
-    val initialActorImageUrl = remember(matchedActor?.imageUrl, notification.sourceImageUrl, sceneJsonFallbackImage) {
+    val initialActorImageUrl = remember(
+        matchedActor?.imageUrl,
+        customCatalogueAvatarUrl,
+        notification.sourceImageUrl,
+        sceneJsonFallbackImage
+    ) {
         (matchedActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: customCatalogueAvatarUrl?.trim()?.takeIf { it.isNotEmpty() }
             ?: notification.sourceImageUrl.trim().takeIf { it.isNotEmpty() }
             ?: sceneJsonFallbackImage)
             ?.replace("http://", "https://")
@@ -1071,13 +1143,18 @@ private fun NotificationSettingsRow(
         fetchedLiveImageUrl
     }
 
-    val isSexMexStudio = isStudioSource && (
-        notification.sourceName.equals("SexMex", ignoreCase = true) ||
+    val isSexMexStudio = (isStudioSource || isSexMexCatalogue) && (
+        isSexMexCatalogue ||
+            notification.sourceName.equals("SexMex", ignoreCase = true) ||
             notification.studioName.equals("SexMex", ignoreCase = true)
         )
 
     LaunchedEffect(notification.id, primaryImageUrl, isImageLoadError) {
-        if ((primaryImageUrl.isNullOrBlank() || isImageLoadError) && fetchedLiveImageUrl == null && !isSexMexStudio) {
+        if ((primaryImageUrl.isNullOrBlank() || isImageLoadError) &&
+            fetchedLiveImageUrl == null &&
+            !isSexMexStudio &&
+            !isCatalogueSource
+        ) {
             val isJav = notification.isJavStash || matchedActor?.isJavStash == true || matchedStudio?.isJavStash == true
             val lookupName = if (isActorSource) {
                 cleanPerformerName(notification.sourceName).ifBlank { notification.sourceName.trim() }
@@ -1275,8 +1352,8 @@ private fun NotificationSettingsRow(
                 lineHeight = 19.sp
             )
 
-            val singleStudioPerformerName = remember(notification.id, notification.sceneJson, isStudioSource) {
-                if (isStudioSource) {
+            val singleStudioPerformerName = remember(notification.id, notification.sceneJson, isStudioSource, isSexMexCatalogue) {
+                if (isStudioSource || isSexMexCatalogue) {
                     extractFirstPerformerNameFromSceneJson(notification.sceneJson)
                 } else null
             }
@@ -1286,7 +1363,10 @@ private fun NotificationSettingsRow(
                 notification.sceneDate,
                 singleStudioPerformerName,
                 isActorSource,
-                isStudioSource
+                isStudioSource,
+                isPornhubCatalogue,
+                isXhamsterCatalogue,
+                isSexMexCatalogue
             ) {
                 buildList {
                     when {
@@ -1298,7 +1378,28 @@ private fun NotificationSettingsRow(
                                 add(notification.sceneDate)
                             }
                         }
-                        isStudioSource -> {
+                        isPornhubCatalogue -> {
+                            add("PornHub")
+                            if (!notification.sceneDate.isNullOrBlank()) {
+                                add(notification.sceneDate)
+                            }
+                        }
+                        isXhamsterCatalogue -> {
+                            add("xHamster")
+                            if (!notification.sceneDate.isNullOrBlank()) {
+                                add(notification.sceneDate)
+                            }
+                        }
+                        isSexMexCatalogue -> {
+                            if (!singleStudioPerformerName.isNullOrBlank()) {
+                                add(singleStudioPerformerName)
+                            }
+                            add("SexMex")
+                            if (!notification.sceneDate.isNullOrBlank()) {
+                                add(notification.sceneDate)
+                            }
+                        }
+                        else -> {
                             if (!singleStudioPerformerName.isNullOrBlank()) {
                                 add(singleStudioPerformerName)
                             }

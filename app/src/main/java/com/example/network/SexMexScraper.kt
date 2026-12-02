@@ -121,6 +121,28 @@ object SexMexScraper {
         }
     }
 
+    /**
+     * Canonicalizes a SexMex scene URL into a stable, deterministic identifier:
+     * forces https://sexmex.xxx host, strips query params/fragments, and trims trailing slashes.
+     */
+    fun canonicalizeSceneUrl(rawUrl: String?): String? {
+        val normalized = normalizeUrl(rawUrl) ?: return null
+        val noFragment = normalized.substringBefore("#").substringBefore("?").trim()
+        val httpsUrl = when {
+            noFragment.startsWith("http://", ignoreCase = true) -> "https://" + noFragment.substring(7)
+            noFragment.startsWith("https://", ignoreCase = true) -> "https://" + noFragment.substring(8)
+            else -> noFragment
+        }
+        val withoutScheme = httpsUrl.removePrefix("https://")
+        val slashIdx = withoutScheme.indexOf('/')
+        val rawHost = (if (slashIdx >= 0) withoutScheme.substring(0, slashIdx) else withoutScheme)
+            .lowercase()
+            .removePrefix("www.")
+        val rawPath = if (slashIdx >= 0) withoutScheme.substring(slashIdx) else ""
+        val cleanPath = rawPath.replace(Regex("/{2,}"), "/").trimEnd('/')
+        return if (rawHost.isNotBlank()) "https://$rawHost$cleanPath" else httpsUrl.trimEnd('/')
+    }
+
     private fun monthNameToNumber(monthName: String): String? {
         return when (monthName.take(3).lowercase()) {
             "jan" -> "01"
@@ -370,9 +392,14 @@ object SexMexScraper {
             ?: normalizedCandidates.firstOrNull()
     }
 
-    suspend fun scrapeSexMexPageWithPagination(pageUrl: String): SexMexScenesPage {
-        scenesPageCache[pageUrl]?.takeIf { it.isValid() }?.let {
-            return it.data
+    suspend fun scrapeSexMexPageWithPagination(
+        pageUrl: String,
+        forceRefresh: Boolean = false
+    ): SexMexScenesPage {
+        if (!forceRefresh) {
+            scenesPageCache[pageUrl]?.takeIf { it.isValid() }?.let {
+                return it.data
+            }
         }
 
         val scenes = mutableListOf<StashScene>()
@@ -463,7 +490,8 @@ object SexMexScraper {
 
     suspend fun scrapePerformerScenes(
         performerName: String,
-        rawPerformerId: String? = null
+        rawPerformerId: String? = null,
+        forceRefresh: Boolean = false
     ): SexMexScenesPage {
         val cleanName = normalizePerformerName(performerName).ifBlank { performerName.trim() }
         if (cleanName.isBlank()) return SexMexScenesPage(emptyList(), null, null)
@@ -475,13 +503,15 @@ object SexMexScraper {
             }
 
         val cacheKey = "${cleanName.lowercase()}|${directUrlCandidate.orEmpty().lowercase()}"
-        performerScenesCache[cacheKey]?.takeIf { it.isValid() }?.let {
-            return it.data
+        if (!forceRefresh) {
+            performerScenesCache[cacheKey]?.takeIf { it.isValid() }?.let {
+                return it.data
+            }
         }
 
         // 1. Direct SexMex performer profile URL if already known
         if (!directUrlCandidate.isNullOrBlank()) {
-            val directPage = scrapeSexMexPageWithPagination(directUrlCandidate)
+            val directPage = scrapeSexMexPageWithPagination(directUrlCandidate, forceRefresh = forceRefresh)
             if (directPage.scenes.isNotEmpty()) {
                 val result = SexMexScenesPage(
                     scenes = ensurePerformerPresentOnScenes(directPage.scenes, cleanName),
@@ -505,7 +535,7 @@ object SexMexScraper {
             if (html.isNotEmpty()) {
                 val matchedModelUrl = resolveBestModelUrlFromSearchHtml(html, searchUrl, cleanName)
                 if (!matchedModelUrl.isNullOrBlank()) {
-                    val modelPage = scrapeSexMexPageWithPagination(matchedModelUrl)
+                    val modelPage = scrapeSexMexPageWithPagination(matchedModelUrl, forceRefresh = forceRefresh)
                     if (modelPage.scenes.isNotEmpty()) {
                         val result = SexMexScenesPage(
                             scenes = ensurePerformerPresentOnScenes(modelPage.scenes, cleanName),
@@ -536,7 +566,7 @@ object SexMexScraper {
         }
 
         for (candidateUrl in candidateModelUrls) {
-            val page = scrapeSexMexPageWithPagination(candidateUrl)
+            val page = scrapeSexMexPageWithPagination(candidateUrl, forceRefresh = forceRefresh)
             if (page.scenes.isNotEmpty()) {
                 val result = SexMexScenesPage(
                     scenes = ensurePerformerPresentOnScenes(page.scenes, cleanName),
@@ -737,9 +767,11 @@ object SexMexScraper {
         return result
     }
 
-    suspend fun getSexMexScenesWithPagination(): SexMexScenesPage {
-        latestScenesPageCache?.takeIf { it.isValid(5 * 60 * 1000L) }?.let {
-            return it.data
+    suspend fun getSexMexScenesWithPagination(forceRefresh: Boolean = false): SexMexScenesPage {
+        if (!forceRefresh) {
+            latestScenesPageCache?.takeIf { it.isValid(5 * 60 * 1000L) }?.let {
+                return it.data
+            }
         }
 
         val scenes = mutableListOf<StashScene>()
@@ -774,8 +806,8 @@ object SexMexScraper {
         return pageResult
     }
 
-    suspend fun getLatestSexMexScenes(): List<StashScene> {
-        return getSexMexScenesWithPagination().scenes
+    suspend fun getLatestSexMexScenes(forceRefresh: Boolean = false): List<StashScene> {
+        return getSexMexScenesWithPagination(forceRefresh = forceRefresh).scenes
     }
 
     private fun parseScenesFromHtml(doc: org.jsoup.nodes.Document, sourceUrl: String): List<StashScene> {
@@ -810,7 +842,7 @@ object SexMexScraper {
 
         for (link in updateLinks) {
             val rawHref = link.attr("abs:href").ifEmpty { link.attr("href") }
-            val sceneUrl = normalizeUrl(rawHref) ?: continue
+            val sceneUrl = canonicalizeSceneUrl(rawHref) ?: continue
             if (sceneUrl.isBlank() || seenUrls.contains(sceneUrl)) continue
 
             // Resolve the card container first so split image/title <a href="/updates/..."> links share full card metadata

@@ -212,7 +212,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: VaultRepository
 
-    // App Initial Resource & UI Engine Pre-Warmup States
+    // App Initial Resource, 5-Tab Draw-Pass & UI Engine Pre-Warmup States
+    data class StartupWarmupUiState(
+        val progress: Float = 0.08f,
+        val stageLabel: String = "Preparing workspace…",
+        val isBackendReady: Boolean = false,
+        val isTabDrawPassActive: Boolean = false,
+        val isUiEngineReady: Boolean = false,
+        val isLoadingOverlayVisible: Boolean = true,
+        val isRevealFinished: Boolean = false
+    )
+
+    private val _startupWarmupState = MutableStateFlow(StartupWarmupUiState())
+    val startupWarmupState: StateFlow<StartupWarmupUiState> = _startupWarmupState.asStateFlow()
+
     private val _isAppResourcesLoading = MutableStateFlow(true)
     val isAppResourcesLoading: StateFlow<Boolean> = _isAppResourcesLoading.asStateFlow()
 
@@ -220,12 +233,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isBackendWarmupReady: StateFlow<Boolean> = _isBackendWarmupReady.asStateFlow()
 
     private val _isUiEngineWarmupReady = MutableStateFlow(false)
+    private val _isTabDrawPassComplete = MutableStateFlow(false)
 
-    @Suppress("UNUSED_PARAMETER")
-    fun updateWarmupStatus(status: String) {}
+    @Volatile
+    private var postLaunchIdleWarmupJob: Job? = null
+
+    fun updateWarmupProgress(progress: Float, stageLabel: String) {
+        val clamped = progress.coerceIn(0.05f, 0.99f)
+        _startupWarmupState.update { cur ->
+            val nextProgress = maxOf(cur.progress, clamped)
+            val nextLabel = if (stageLabel.isNotBlank()) stageLabel else cur.stageLabel
+            if (nextProgress == cur.progress && nextLabel == cur.stageLabel) cur
+            else cur.copy(progress = nextProgress, stageLabel = nextLabel)
+        }
+    }
+
+    fun updateWarmupStatus(status: String) {
+        if (status.isBlank()) return
+        _startupWarmupState.update { cur ->
+            if (cur.stageLabel == status) cur else cur.copy(stageLabel = status)
+        }
+    }
 
     fun markUiEngineWarmupComplete() {
         _isUiEngineWarmupReady.value = true
+        _startupWarmupState.update { cur ->
+            cur.copy(
+                progress = maxOf(cur.progress, 0.94f),
+                isUiEngineReady = true
+            )
+        }
+    }
+
+    fun markTabDrawPassComplete() {
+        if (_isTabDrawPassComplete.value) return
+        _isTabDrawPassComplete.value = true
+        _startupWarmupState.update { cur ->
+            cur.copy(
+                progress = maxOf(cur.progress, 0.88f),
+                isTabDrawPassActive = false
+            )
+        }
     }
 
     // Saved Onlyhaven Creators
@@ -312,26 +360,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository = VaultRepository(db)
     }
 
+    private fun loadCachedStartupSettingsSync(): SettingsEntity {
+        return runCatching {
+            val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("startup_theme_snapshot_saved", false)) {
+                return@runCatching SettingsEntity()
+            }
+            SettingsEntity(
+                currentTheme = prefs.getString("startup_theme_name", "Dark") ?: "Dark",
+                accentColorHex = prefs.getString("startup_accent_hex", "solarized_dark") ?: "solarized_dark",
+                iconStyle = prefs.getString("startup_icon_style", "OUTLINE") ?: "OUTLINE",
+                betaTestPrivacy = prefs.getBoolean("startup_beta_privacy", false),
+                edgeEffectEnabled = prefs.getBoolean("startup_edge_effect", false),
+                navBarHeightDp = prefs.getInt("startup_nav_height_dp", 70),
+                navBarTransparency = prefs.getFloat("startup_nav_transparency", 0.65f),
+                navBarBlurDp = prefs.getInt("startup_nav_blur_dp", 24),
+                navBarActiveTabBlurDp = prefs.getInt("startup_nav_active_blur_dp", 16),
+                navBarActiveTabIntensity = prefs.getFloat("startup_nav_active_intensity", 0.6f)
+            )
+        }.getOrElse { SettingsEntity() }
+    }
+
+    private fun persistStartupSettingsSnapshot(sett: SettingsEntity) {
+        runCatching {
+            val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean("startup_theme_snapshot_saved", true)
+                .putString("startup_theme_name", sett.currentTheme)
+                .putString("startup_accent_hex", sett.accentColorHex)
+                .putString("startup_icon_style", sett.iconStyle)
+                .putBoolean("startup_beta_privacy", sett.betaTestPrivacy)
+                .putBoolean("startup_edge_effect", sett.edgeEffectEnabled)
+                .putInt("startup_nav_height_dp", sett.navBarHeightDp)
+                .putFloat("startup_nav_transparency", sett.navBarTransparency)
+                .putInt("startup_nav_blur_dp", sett.navBarBlurDp)
+                .putInt("startup_nav_active_blur_dp", sett.navBarActiveTabBlurDp)
+                .putFloat("startup_nav_active_intensity", sett.navBarActiveTabIntensity)
+                .apply()
+        }
+    }
+
     private fun seedInitialDataIfEmpty() {
         viewModelScope.launch(Dispatchers.IO) {
+            val startupStartMs = android.os.SystemClock.elapsedRealtime()
             _isAppResourcesLoading.value = true
             _isBackendWarmupReady.value = false
             _isUiEngineWarmupReady.value = false
-            delay(350L)
+            _isTabDrawPassComplete.value = false
+            _startupWarmupState.value = StartupWarmupUiState(
+                progress = 0.08f,
+                stageLabel = "Preparing workspace…",
+                isBackendReady = false,
+                isTabDrawPassActive = false,
+                isUiEngineReady = false,
+                isLoadingOverlayVisible = true,
+                isRevealFinished = false
+            )
+
+            var activeSettings = SettingsEntity()
+            var linksSnapshot: List<LinkEntity> = emptyList()
+            var actorsSnapshot: List<ActorEntity> = emptyList()
+            var studiosSnapshot: List<StudioEntity> = emptyList()
 
             try {
-                val existingLinks = repository.allLinks.first()
+                // Single parallel Room snapshot instead of redundant sequential .first() queries
+                val (loadedSettings, existingLinks, existingActors, existingStudios) = coroutineScope {
+                    val settingsDeferred = async { repository.settings.first() ?: SettingsEntity() }
+                    val linksDeferred = async { repository.allLinks.first() }
+                    val actorsDeferred = async { repository.allActors.first() }
+                    val studiosDeferred = async { repository.allStudios.first() }
+                    Quadruple(
+                        settingsDeferred.await(),
+                        linksDeferred.await(),
+                        actorsDeferred.await(),
+                        studiosDeferred.await()
+                    )
+                }
+
+                activeSettings = loadedSettings
+                linksSnapshot = existingLinks
+                actorsSnapshot = existingActors
+                studiosSnapshot = existingStudios
 
                 // Clean obsolete test & demo scenes
                 val demoLinksToDelete = existingLinks.filter {
                     it.id.startsWith("demo_") || it.id.startsWith("test_scene_") || it.id.startsWith("scene_raissa_")
                 }
-                demoLinksToDelete.forEach { repository.deleteLinkById(it.id) }
+                if (demoLinksToDelete.isNotEmpty()) {
+                    demoLinksToDelete.forEach { repository.deleteLinkById(it.id) }
+                    val deletedIds = demoLinksToDelete.mapTo(HashSet()) { it.id }
+                    linksSnapshot = existingLinks.filterNot { it.id in deletedIds }
+                }
 
                 // Seed default API Keys ONLY ONCE on first install using defaultKeysSeeded flag (and seed javstashApiKey on upgrade)
-                val currentSett = repository.settings.first() ?: SettingsEntity()
-                if (!currentSett.defaultKeysSeeded || currentSett.javstashApiKey.isBlank()) {
-                    var updatedSett = currentSett.copy(defaultKeysSeeded = true)
+                if (!activeSettings.defaultKeysSeeded || activeSettings.javstashApiKey.isBlank()) {
+                    var updatedSett = activeSettings.copy(defaultKeysSeeded = true)
                     if (updatedSett.realDebridApiKey.isBlank()) {
                         updatedSett = updatedSett.copy(realDebridApiKey = com.example.data.TestDefaults.RD_KEY)
                     }
@@ -342,18 +465,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         updatedSett = updatedSett.copy(javstashApiKey = com.example.data.TestDefaults.JAVSTASH_KEY)
                     }
                     repository.updateSettings(updatedSett)
+                    activeSettings = updatedSett
                 }
 
-                val existingActors = repository.allActors.first()
-                val existingStudios = repository.allStudios.first()
+                // Persist startup theme/navbar snapshot so the next cold start matches Frame 0 with zero flash
+                persistStartupSettingsSnapshot(activeSettings)
+
                 val vaultPrefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
                 val sampleSeededOnce = vaultPrefs.getBoolean("sample_dataset_seeded_once", false)
-                val hasAnyRealData = existingLinks.any { it.id !in com.example.data.util.SampleTestDataset.sampleSceneIds } ||
-                    existingActors.any { it.id !in com.example.data.util.SampleTestDataset.sampleActorIds } ||
-                    existingStudios.any { it.id !in com.example.data.util.SampleTestDataset.sampleStudioIds }
+                val hasAnyRealData = linksSnapshot.any { it.id !in com.example.data.util.SampleTestDataset.sampleSceneIds } ||
+                    actorsSnapshot.any { it.id !in com.example.data.util.SampleTestDataset.sampleActorIds } ||
+                    studiosSnapshot.any { it.id !in com.example.data.util.SampleTestDataset.sampleStudioIds }
 
                 if (!sampleSeededOnce && !hasAnyRealData &&
-                    existingLinks.isEmpty() && existingActors.isEmpty() && existingStudios.isEmpty()
+                    linksSnapshot.isEmpty() && actorsSnapshot.isEmpty() && studiosSnapshot.isEmpty()
                 ) {
                     // Seed sample dataset strictly ONCE on a fresh empty database
                     repository.runInTransaction {
@@ -361,14 +486,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         repository.insertStudios(com.example.data.util.SampleTestDataset.sampleStudios)
                         repository.insertLinks(com.example.data.util.SampleTestDataset.sampleScenes)
                     }
-                    vaultPrefs.edit().putBoolean("sample_dataset_seeded_once", true).commit()
+                    linksSnapshot = com.example.data.util.SampleTestDataset.sampleScenes
+                    actorsSnapshot = com.example.data.util.SampleTestDataset.sampleActors
+                    studiosSnapshot = com.example.data.util.SampleTestDataset.sampleStudios
+                    vaultPrefs.edit().putBoolean("sample_dataset_seeded_once", true).apply()
                 } else {
                     if (!sampleSeededOnce) {
-                        vaultPrefs.edit().putBoolean("sample_dataset_seeded_once", true).commit()
+                        vaultPrefs.edit().putBoolean("sample_dataset_seeded_once", true).apply()
                     }
-                    // Auto-repair any previously saved concatenated or all-caps SexMex actor names (e.g. HILARYRHODES -> Hilary Rhodes)
-                    if (existingActors.isNotEmpty()) {
-                        val repairedActors = existingActors.mapNotNull { actor ->
+                    // Auto-repair any previously saved concatenated or all-caps SexMex actor names
+                    if (actorsSnapshot.isNotEmpty()) {
+                        val repairedActors = actorsSnapshot.mapNotNull { actor ->
                             val raw = actor.name.trim()
                             if (!raw.contains(" ") || raw == raw.uppercase()) {
                                 val normalized = com.example.network.SexMexScraper.normalizePerformerName(raw)
@@ -389,7 +517,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 initialSeedReadySignal.complete(Unit)
             }
 
-            // 1. Background ExoPlayer & MediaCodec Pre-Warming
+            // 1. Security Gate: Verify passcode status BEFORE mounting MainAppShell or starting Home feeds
+            val lockedNow = activeSettings.isPasscodeEnabled &&
+                activeSettings.passcodeHash.isNotBlank() &&
+                !_hasUnlockedThisSession
+            if (lockedNow) {
+                _isAppLocked.value = true
+                _isTabDrawPassComplete.value = true
+            }
+
+            // 2. Signal backend & security gate verified so MainAppShell mounts underneath the opaque curtain
+            //    and executes the real 5-tab draw-pass while LoadingScreen runs the GPU/Animation warmup sandbox.
+            _isBackendWarmupReady.value = true
+            _startupWarmupState.update { cur ->
+                cur.copy(
+                    progress = maxOf(cur.progress, 0.24f),
+                    stageLabel = if (lockedNow) "Preparing security check…" else "Warming navigation & shaders…",
+                    isBackendReady = true,
+                    isTabDrawPassActive = !lockedNow
+                )
+            }
+
+            // 3. Background ExoPlayer & MediaCodec Decoder Registry Pre-Warming (H.264 / H.265 / AAC + SimpleCache)
             launch {
                 try {
                     com.example.ui.components.PlayerFactory.prewarmPlayerPipeline(getApplication())
@@ -398,13 +547,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 2. Silent Debrid Handshake & TLS Connection Pre-Warming (Real-Debrid, TorBox, StashDB, JAVStash)
+            // 4. Silent TLS & Debrid Handshake Pre-Warming (StashDB, JAVStash, Real-Debrid, TorBox)
             launch {
                 try {
                     com.example.network.StashDbApiService.prewarmConnections()
                     com.example.network.Vipercrape.prewarmConnection()
-                    val activeSett = repository.settings.first() ?: SettingsEntity()
-                    val rdKey = activeSett.realDebridApiKey.trim()
+                    val rdKey = activeSettings.realDebridApiKey.trim()
                     if (rdKey.isNotEmpty()) {
                         val pingReq = okhttp3.Request.Builder()
                             .url("https://api.real-debrid.com/rest/1.0/user")
@@ -417,7 +565,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         })
                     }
-                    val tbKey = activeSett.torboxApiKey.trim()
+                    val tbKey = activeSettings.torboxApiKey.trim()
                     if (tbKey.isNotEmpty()) {
                         val tbPingReq = okhttp3.Request.Builder()
                             .url("https://api.torbox.app/v1/api/user/me")
@@ -435,38 +583,159 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 2.5. Proactive Onlyhaven Page 1 Data & Avatar Warmup during Startup
-            val onlyhavenWarmupJob = launch {
-                try {
-                    if (_onlyhavenCreators.value.isEmpty() && !_isOnlyhavenLoading.value) {
-                        loadOnlyhavenCreators(
-                            query = _onlyhavenSearchQuery.value,
-                            sort = _onlyhavenSortMode.value.apiValue,
-                            page = 1,
-                            append = false
-                        )
+            // 5. Early Home-Only Catalog Pre-Fetch (starts immediately on launch; Onlyhaven/Kanime stay on-demand)
+            if (!lockedNow) {
+                launch {
+                    runCatching {
+                        loadHomeCatalogIfNeeded(forceRefresh = false)
                     }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                 }
             }
 
-            // 3. Priority Exact-Size Bitmap Pre-Decoding into Coil Memory Cache & Studio Contrast Color Warmup
-            try {
-                val context = getApplication<Application>()
-                val imageLoader = coil.Coil.imageLoader(context)
-                val allLinksSample = repository.allLinks.first()
-                val allActorsSample = repository.allActors.first()
-                val allStudiosSample = repository.allStudios.first()
+            // 6. Priority Home Cover Pre-Decoding into Coil Memory Cache (only top 12 covers during startup;
+            //    Actors, Studios, Saved, History, Notifications & contrast colors warm progressively during idle)
+            launch {
+                runCatching {
+                    val context = getApplication<Application>()
+                    val imageLoader = coil.Coil.imageLoader(context)
+                    linksSnapshot.take(12).forEach { link ->
+                        val cover = link.coverImage.trim()
+                        if (cover.isNotEmpty()) {
+                            val isJav = link.aspectRatio.equals("JAV", ignoreCase = true)
+                            val req = coil.request.ImageRequest.Builder(context)
+                                .data(cover)
+                                .size(960, if (isJav) 645 else 540)
+                                .precision(coil.size.Precision.INEXACT)
+                                .allowHardware(true)
+                                .memoryCacheKey(cover)
+                                .diskCacheKey(cover)
+                                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                .build()
+                            imageLoader.enqueue(req)
+                        }
+                    }
+                }
+            }
 
-                // Warm up Home / Saved scene covers at exact CompactCatalogLinkCard dimensions (960x540 / 960x645)
-                allLinksSample.take(16).forEach { link ->
-                    val cover = link.coverImage.trim()
-                    if (cover.isNotEmpty()) {
-                        val isJav = link.aspectRatio.equals("JAV", ignoreCase = true)
+            // 7. Silent Orphaned Temp Cache Cleanup
+            launch {
+                runCatching {
+                    val cacheDir = getApplication<Application>().cacheDir
+                    val now = System.currentTimeMillis()
+                    cacheDir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.name.startsWith("temp_") && (now - file.lastModified() > 24 * 3600 * 1000L)) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
+
+            // 8. Adaptive Frame-Driven Warmup Budget (0.8s min floor for calm visual pacing, 1.8s hard cap)
+            val hardCapMs = 1_800L
+            val minDurationMs = 800L
+            val remainingBudgetMs = (hardCapMs - (android.os.SystemClock.elapsedRealtime() - startupStartMs))
+                .coerceAtLeast(120L)
+
+            withTimeoutOrNull(remainingBudgetMs) {
+                coroutineScope {
+                    val uiJob = async { _isUiEngineWarmupReady.first { it } }
+                    val tabsJob = async {
+                        if (!lockedNow) {
+                            _isTabDrawPassComplete.first { it }
+                        }
+                    }
+                    uiJob.await()
+                    tabsJob.await()
+                }
+            }
+
+            // Ensure smooth, non-jarring minimum display floor (800ms total from launch)
+            val elapsedMs = android.os.SystemClock.elapsedRealtime() - startupStartMs
+            if (elapsedMs < minDurationMs) {
+                delay(minDurationMs - elapsedMs)
+            }
+
+            _startupWarmupState.update { cur ->
+                cur.copy(
+                    progress = 1f,
+                    stageLabel = "Ready",
+                    isTabDrawPassActive = false,
+                    isUiEngineReady = true
+                )
+            }
+            delay(65L)
+
+            // 9. Trigger synchronized exit reveal (LoadingScreen fade+scaleOut, MainAppShell scale+alpha reveal)
+            _startupWarmupState.update { cur ->
+                cur.copy(isLoadingOverlayVisible = false)
+            }
+            _isAppResourcesLoading.value = false
+
+            // Wait for the 320ms reveal transition to complete, then kick off memory-guarded idle warmup
+            delay(340L)
+            _startupWarmupState.update { cur ->
+                cur.copy(isRevealFinished = true)
+            }
+            if (!_isAppLocked.value) {
+                startPostLaunchIdleWarmup(
+                    actorsSnapshot = actorsSnapshot,
+                    studiosSnapshot = studiosSnapshot
+                )
+            }
+        }
+    }
+
+    /**
+     * Progressive Post-Launch Idle Warmup:
+     * Runs silently after the reveal transition settles, pre-decoding secondary screen artwork
+     * (Saved scenes, Watch History, Notifications, Actor avatars, Studio logos + WCAG contrast colors)
+     * in small throttled batches. Automatically pauses whenever [com.example.AppMemoryGuard]
+     * detects memory pressure or the app moves to the background.
+     */
+    private fun startPostLaunchIdleWarmup(
+        actorsSnapshot: List<ActorEntity>? = null,
+        studiosSnapshot: List<StudioEntity>? = null
+    ) {
+        if (postLaunchIdleWarmupJob?.isActive == true) return
+        postLaunchIdleWarmupJob = viewModelScope.launch(Dispatchers.IO) {
+            // Give Home's first interactive frames breathing room before starting background decodes
+            delay(450L)
+
+            val context = getApplication<Application>()
+            val imageLoader = coil.Coil.imageLoader(context)
+
+            suspend fun waitUntilIdleAndHealthy(): Boolean {
+                if (com.example.AppMemoryGuard.isMemoryConstrained.value) return false
+                if (!_isAppInForeground.value) {
+                    _isAppInForeground.first { it }
+                }
+                return !com.example.AppMemoryGuard.isMemoryConstrained.value
+            }
+
+            // Wait briefly for Saved/History hydration signals (non-blocking if already done)
+            withTimeoutOrNull(1500L) { savedCatalogHydratedSignal.await() }
+            withTimeoutOrNull(1500L) { historyHydratedSignal.await() }
+
+            // Batch 1: Saved Catalog + Watch History covers (960x540)
+            val secondaryCovers = buildList {
+                _savedCatalogScenes.value.take(10).forEach { scene ->
+                    val img = scene.coverUrl?.trim().orEmpty()
+                    if (img.isNotEmpty()) add(img)
+                }
+                _historyScenes.value.take(10).forEach { scene ->
+                    val img = scene.coverUrl?.trim().orEmpty()
+                    if (img.isNotEmpty()) add(img)
+                }
+            }.distinct()
+
+            secondaryCovers.chunked(3).forEach { batch ->
+                if (!waitUntilIdleAndHealthy()) return@launch
+                batch.forEach { cover ->
+                    runCatching {
                         val req = coil.request.ImageRequest.Builder(context)
                             .data(cover)
-                            .size(960, if (isJav) 645 else 540)
+                            .size(960, 540)
                             .precision(coil.size.Precision.INEXACT)
                             .allowHardware(true)
                             .memoryCacheKey(cover)
@@ -477,115 +746,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         imageLoader.enqueue(req)
                     }
                 }
+                delay(180L)
+            }
 
-                // Warm up Actors Management circular avatars at exact 200x200 size
-                allActorsSample.take(24).forEach { actor ->
-                    val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
-                    if (framing.imageUrl.isNotEmpty()) {
-                        val req = coil.request.ImageRequest.Builder(context)
-                            .data(framing.imageUrl)
-                            .size(200, 200)
-                            .memoryCacheKey("${framing.imageUrl}_200")
-                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                            .build()
-                        imageLoader.enqueue(req)
+            // Batch 2: Recent Notification covers & source avatars
+            val recentNotifications = runCatching { allNotifications.value.take(12) }.getOrDefault(emptyList())
+            recentNotifications.chunked(4).forEach { batch ->
+                if (!waitUntilIdleAndHealthy()) return@launch
+                batch.forEach { notif ->
+                    val cover = notif.sceneCoverUrl.trim()
+                    if (cover.isNotEmpty()) {
+                        runCatching {
+                            imageLoader.enqueue(
+                                coil.request.ImageRequest.Builder(context)
+                                    .data(cover)
+                                    .size(480, 270)
+                                    .precision(coil.size.Precision.INEXACT)
+                                    .allowHardware(true)
+                                    .memoryCacheKey(cover)
+                                    .diskCacheKey(cover)
+                                    .build()
+                            )
+                        }
+                    }
+                    val avatar = notif.sourceImageUrl.trim()
+                    if (avatar.isNotEmpty()) {
+                        runCatching {
+                            imageLoader.enqueue(
+                                coil.request.ImageRequest.Builder(context)
+                                    .data(avatar)
+                                    .size(200, 200)
+                                    .memoryCacheKey("${avatar}_200")
+                                    .build()
+                            )
+                        }
                     }
                 }
+                delay(180L)
+            }
 
-                // Warm up Studios Management circular logos at exact 200x200 size + pre-calculate WCAG contrast circle background
-                allStudiosSample.take(24).forEach { studio ->
+            // Batch 3: Actor Directory avatars (200x200)
+            val actors = actorsSnapshot ?: runCatching { repository.allActors.first() }.getOrDefault(emptyList())
+            actors.take(24).chunked(4).forEach { batch ->
+                if (!waitUntilIdleAndHealthy()) return@launch
+                batch.forEach { actor ->
+                    val framing = com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
+                    if (framing.imageUrl.isNotEmpty()) {
+                        runCatching {
+                            imageLoader.enqueue(
+                                coil.request.ImageRequest.Builder(context)
+                                    .data(framing.imageUrl)
+                                    .size(200, 200)
+                                    .memoryCacheKey("${framing.imageUrl}_200")
+                                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                    .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                    .build()
+                            )
+                        }
+                    }
+                }
+                delay(180L)
+            }
+
+            // Batch 4: Studio Directory logos (200x200) + WCAG contrast background calculation
+            val studios = studiosSnapshot ?: runCatching { repository.allStudios.first() }.getOrDefault(emptyList())
+            studios.take(24).chunked(4).forEach { batch ->
+                if (!waitUntilIdleAndHealthy()) return@launch
+                batch.forEach { studio ->
                     val effectiveLogo = studio.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
                         ?: studio.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
                         ?: if (studio.name.trim().equals("SexMex", ignoreCase = true)) {
                             com.example.network.SexMexScraper.SEXMEX_LOGO_URL
                         } else null
                     if (!effectiveLogo.isNullOrEmpty()) {
-                        val req = coil.request.ImageRequest.Builder(context)
-                            .data(effectiveLogo)
-                            .size(200, 200)
-                            .memoryCacheKey("${effectiveLogo}_200")
-                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                            .build()
-                        imageLoader.enqueue(req)
-                        if (studio.logoBgColor.isNullOrBlank()) {
-                            launch(Dispatchers.IO) {
-                                runCatching {
-                                    com.example.ui.components.StudioLogoContrastAnalyzer.resolveForUrl(context, effectiveLogo)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Also warm up Onlyhaven avatars as soon as page 1 arrives
-                launch(Dispatchers.IO) {
-                    runCatching {
-                        onlyhavenWarmupJob.join()
-                        val loadedCreators = _onlyhavenCreators.first { it.isNotEmpty() || !_isOnlyhavenLoading.value }
-                        loadedCreators.take(18).forEach { creator ->
-                            val avatar = creator.avatarUrl.trim()
-                            if (avatar.isNotEmpty()) {
-                                val req = coil.request.ImageRequest.Builder(context)
-                                    .data(avatar)
+                        runCatching {
+                            imageLoader.enqueue(
+                                coil.request.ImageRequest.Builder(context)
+                                    .data(effectiveLogo)
                                     .size(200, 200)
-                                    .memoryCacheKey("${avatar}_200")
+                                    .memoryCacheKey("${effectiveLogo}_200")
                                     .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                                     .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                                     .build()
-                                imageLoader.enqueue(req)
+                            )
+                        }
+                        if (studio.logoBgColor.isNullOrBlank()) {
+                            runCatching {
+                                com.example.ui.components.StudioLogoContrastAnalyzer.resolveForUrl(context, effectiveLogo)
                             }
                         }
                     }
                 }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                delay(200L)
             }
-
-            // 4. Silent Orphaned Cache Cleanup
-            launch {
-                try {
-                    val context = getApplication<Application>()
-                    val cacheDir = context.cacheDir
-                    val now = System.currentTimeMillis()
-                    cacheDir.listFiles()?.forEach { file ->
-                        if (file.isFile && file.name.startsWith("temp_") && (now - file.lastModified() > 24 * 3600 * 1000L)) {
-                            file.delete()
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                }
-            }
-
-            // 5. Security Gate: Verify passcode status BEFORE pre-composing or dismissing loading screen to prevent any UI leakage
-            try {
-                val latestSettings = repository.settings.first() ?: SettingsEntity()
-                if (latestSettings.isPasscodeEnabled && latestSettings.passcodeHash.isNotBlank()) {
-                    if (!_hasUnlockedThisSession) {
-                        _isAppLocked.value = true
-                    }
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-            }
-
-            // 6. Signal that backend & security gate are verified so MainActivity can pre-compose
-            // the target screen (MainAppShell with all 5 bottom navigation tabs) underneath the opaque LoadingScreen curtain.
-            _isBackendWarmupReady.value = true
-
-            // 7. Wait for the UI, JIT, & 5-Tab Pre-Composition Warm-up inside LoadingScreen to finish
-            kotlinx.coroutines.withTimeoutOrNull(3500L) {
-                _isUiEngineWarmupReady.first { it }
-            }
-
-            // 8. Allow the pre-composed MainAppShell (and all 5 persistent tabs) underneath the curtain to settle
-            // their initial layout and GPU render passes before fading out the LoadingScreen.
-            delay(280L)
-            _isAppResourcesLoading.value = false
         }
     }
+
+    private data class Quadruple<A, B, C, D>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D
+    )
 
     // Navigation Stack / Current Screen & Direction
     enum class NavigationDirection { FORWARD, BACK }
@@ -620,12 +882,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!currentSettings.isPasscodeEnabled || currentSettings.passcodeHash.isBlank()) {
             _isAppLocked.value = false
             _hasUnlockedThisSession = true
+            loadHomeCatalogIfNeeded(forceRefresh = false)
+            startPostLaunchIdleWarmup()
             return true
         }
         val isValid = com.example.util.PasscodeManager.verifyPasscode(enteredPin, currentSettings.passcodeHash)
         if (isValid) {
             _hasUnlockedThisSession = true
             _isAppLocked.value = false
+            loadHomeCatalogIfNeeded(forceRefresh = false)
+            startPostLaunchIdleWarmup()
         }
         return isValid
     }
@@ -2222,7 +2488,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<SettingsEntity> = repository.settings
         .map { it ?: SettingsEntity() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsEntity())
+        .onEach { persistStartupSettingsSnapshot(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, loadCachedStartupSettingsSync())
 
     val isHomeCatalogMetadataHydrated: StateFlow<Boolean> = combine(
         repository.settings.map { true },
@@ -3240,6 +3507,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             com.example.network.debrid.DebridManager.clearAllCaches()
         }
+        persistStartupSettingsSnapshot(newSettings)
         viewModelScope.launch { repository.updateSettings(newSettings) }
         scheduleAutoCloudSync()
         val studioFilterChanged = prev.enableStudioFilter != newSettings.enableStudioFilter ||
@@ -7382,6 +7650,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 disabledCatalogIds = currentSett.disabledCatalogIds.filterNot { it.equals(catalogueId, ignoreCase = true) }
             )
             repository.updateSettings(nextSettings)
+            val baselineKey = NotificationSyncEngine.catalogueBaselineKey(catalogueId)
+            runCatching { repository.deleteBaselineByKey(baselineKey) }
+            runCatching { repository.deletePendingUpcomingBySourceKey(baselineKey) }
             scheduleAutoCloudSync()
         }
     }
@@ -7463,6 +7734,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     persistUiPreferencesToDisk()
+                }
+                if (pageData.items.isNotEmpty()) {
+                    val resolvedCatalogue = if (catalogue.avatarUrl.isBlank() && fetchedAvatar.isNotBlank()) {
+                        catalogue.copy(avatarUrl = fetchedAvatar)
+                    } else {
+                        catalogue
+                    }
+                    runCatching {
+                        NotificationSyncEngine.syncCustomPornhubCatalogue(
+                            context = getApplication(),
+                            catalogue = resolvedCatalogue,
+                            fetchedItemsOverride = pageData.items
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -7668,6 +7953,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 disabledCatalogIds = currentSett.disabledCatalogIds.filterNot { it.equals(catalogueId, ignoreCase = true) }
             )
             repository.updateSettings(nextSettings)
+            val baselineKey = NotificationSyncEngine.catalogueBaselineKey(catalogueId)
+            runCatching { repository.deleteBaselineByKey(baselineKey) }
+            runCatching { repository.deletePendingUpcomingBySourceKey(baselineKey) }
             scheduleAutoCloudSync()
         }
     }
@@ -7704,6 +7992,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             disabledCatalogIds = updatedDisabled
                         )
                     )
+                    if (cleanId.equals(NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true)) {
+                        val baselineKey = NotificationSyncEngine.catalogueBaselineKey(cleanId)
+                        runCatching { repository.deleteBaselineByKey(baselineKey) }
+                        runCatching { repository.deletePendingUpcomingBySourceKey(baselineKey) }
+                    }
                     scheduleAutoCloudSync()
                 }
             }
@@ -7786,6 +8079,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     persistUiPreferencesToDisk()
+                }
+                if (pageData.items.isNotEmpty()) {
+                    val resolvedCatalogue = if (catalogue.avatarUrl.isBlank() && fetchedAvatar.isNotBlank()) {
+                        catalogue.copy(avatarUrl = fetchedAvatar)
+                    } else {
+                        catalogue
+                    }
+                    runCatching {
+                        NotificationSyncEngine.syncCustomXhamsterCatalogue(
+                            context = getApplication(),
+                            catalogue = resolvedCatalogue,
+                            fetchedItemsOverride = pageData.items
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -9336,20 +9643,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncSavedCatalogsOnStartup(forceCheckAll: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
+            NotificationSyncEngine.deduplicateExistingNotificationsIfNeeded(getApplication(), repository)
             val actors = repository.allActors.first()
             val studios = repository.allStudios.first()
-            if (actors.isNotEmpty() || studios.isNotEmpty()) {
+            val disabled = settings.value.disabledCatalogIds.map { it.trim().lowercase() }.toSet()
+            val deleted = _deletedCatalogIds.value.map { it.trim().lowercase() }.toSet()
+            val hasMonitored = actors.isNotEmpty() ||
+                studios.isNotEmpty() ||
+                _customPornhubCatalogues.value.any { it.id.lowercase() !in disabled && it.id.lowercase() !in deleted } ||
+                _customXhamsterCatalogues.value.any { it.id.lowercase() !in disabled && it.id.lowercase() !in deleted } ||
+                (NotificationSyncEngine.SEXMEX_CATALOG_ID.lowercase() !in disabled && NotificationSyncEngine.SEXMEX_CATALOG_ID.lowercase() !in deleted)
+
+            if (hasMonitored) {
                 NotificationSyncEngine.markRecentSyncActivity()
             }
-            val syncJobs = buildList {
+
+            val totalStartupNew = java.util.concurrent.atomic.AtomicInteger(0)
+
+            // Phase 1 (Actor-First): sync saved actors before studios so shared scenes belong to the actress
+            val actorJobs = buildList {
                 actors.forEach { actor ->
                     if (forceCheckAll || !_savedActorCatalogs.value.containsKey(actor.name)) {
-                        add(launch { fetchAndSyncSavedActorInternal(actor) })
+                        add(launch {
+                            totalStartupNew.addAndGet(fetchAndSyncSavedActorInternal(actor))
+                        })
                     }
                 }
+            }
+            actorJobs.forEach { it.join() }
+
+            // Phase 2: sync saved studios & enabled custom PornHub / xHamster catalogues
+            val secondaryJobs = buildList {
                 studios.forEach { studio ->
                     if (forceCheckAll || !_savedStudioCatalogs.value.containsKey(studio.name)) {
-                        add(launch { fetchAndSyncSavedStudioInternal(studio) })
+                        add(launch {
+                            totalStartupNew.addAndGet(fetchAndSyncSavedStudioInternal(studio))
+                        })
                     }
                 }
             }
@@ -9363,15 +9692,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     loadScenesForCustomXhamsterCatalogue(xhCat, forceRefresh = forceCheckAll)
                 }
             }
-            syncJobs.forEach { it.join() }
+            secondaryJobs.forEach { it.join() }
+
             _hasStartedInitialSavedCatalogsSync.value = true
-            if (actors.isNotEmpty() || studios.isNotEmpty()) {
+            if (hasMonitored) {
                 val now = System.currentTimeMillis()
                 NotificationSyncEngine.markRecentSyncActivity(now)
                 NotificationSyncMetadata.recordSyncCompleted(
                     context = getApplication(),
                     source = "STARTUP",
-                    newCount = 0,
+                    newCount = totalStartupNew.get(),
                     success = true,
                     timestampMs = now
                 )
@@ -9394,9 +9724,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onSourceFinished = { name -> _loadingCatalogIds.update { it - name } }
                 )
                 totalNewFound = result.newNotificationsCount
+                val latestSettings = settings.value
                 if (result.actorCatalogUpdates.isNotEmpty()) {
                     _rawSavedActorCatalogs.update { it + result.actorCatalogUpdates }
-                    val latestSettings = settings.value
                     val filteredActors = result.actorCatalogUpdates.mapValues { (_, list) ->
                         applyHomeFeedFiltersAndOrder(list, latestSettings, isLatestSorted = true)
                     }
@@ -9404,11 +9734,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (result.studioCatalogUpdates.isNotEmpty()) {
                     _rawSavedStudioCatalogs.update { it + result.studioCatalogUpdates }
-                    val latestSettings = settings.value
                     val filteredStudios = result.studioCatalogUpdates.mapValues { (_, list) ->
                         applyHomeFeedFiltersAndOrder(list, latestSettings, isLatestSorted = true)
                     }
                     _savedStudioCatalogs.update { it + filteredStudios }
+                }
+                if (result.sexMexCatalogScenes.isNotEmpty()) {
+                    val distinctSexMex = result.sexMexCatalogScenes.distinctBy { it.id }
+                    _rawHomeSexMexScenes.value = distinctSexMex
+                    _homeSexMexLatestScenes.value = applyHomeFeedFiltersAndOrder(
+                        distinctSexMex,
+                        latestSettings,
+                        isLatestSorted = false
+                    )
+                    _homeSexMexError.value = null
+                }
+                if (result.pornhubCatalogUpdates.isNotEmpty()) {
+                    _customPornhubCatalogScenes.update { it + result.pornhubCatalogUpdates }
+                    _customPornhubCatalogErrors.update { it - result.pornhubCatalogUpdates.keys }
+                }
+                if (result.xhamsterCatalogUpdates.isNotEmpty()) {
+                    _customXhamsterCatalogScenes.update { it + result.xhamsterCatalogUpdates }
+                    _customXhamsterCatalogErrors.update { it - result.xhamsterCatalogUpdates.keys }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -9974,6 +10321,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val enriched = StashDbApiService.enrichScenesPerformersFromStashDb(distinct, apiKey)
                     _rawHomeSexMexScenes.value = enriched
                     _homeSexMexLatestScenes.value = applyHomeFeedFiltersAndOrder(enriched, settings.value, isLatestSorted = false)
+                    runCatching {
+                        NotificationSyncEngine.syncBuiltInSexMexCatalogue(
+                            context = getApplication(),
+                            fetchedScenesOverride = enriched
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

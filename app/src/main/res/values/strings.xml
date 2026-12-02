@@ -15,4 +15,7 @@
     <string name="icon_style_outline">Outline</string>
     <string name="icon_style_broken">Broken</string>
     <string name="icon_style_solid">Solid</string>
+    <string name="loading_logo_content_description">Goony application icon</string>
+    <string name="loading_stage_preparing">Preparing workspace…</string>
+    <string name="loading_stage_ready">Ready</string>
 </resources>

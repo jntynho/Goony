@@ -113,6 +113,7 @@ fun MainAppShell(viewModel: MainViewModel) {
     val navDirection by viewModel.navDirection.collectAsStateWithLifecycle()
     val activeVideo by viewModel.activeVideo.collectAsStateWithLifecycle()
     val resolvingStatus by viewModel.resolvingVideoStatus.collectAsStateWithLifecycle()
+    val startupWarmupState by viewModel.startupWarmupState.collectAsStateWithLifecycle()
     val resolvingCardId by viewModel.resolvingCardId.collectAsStateWithLifecycle()
     val videoResolutionError by viewModel.videoResolutionError.collectAsStateWithLifecycle()
     val currentSettings by viewModel.settings.collectAsStateWithLifecycle()
@@ -463,6 +464,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 activeTab = lastActivePrimaryTab,
                                 isForegroundTabLayer = isPrimaryBottomTab,
                                 isLayerPlaced = activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN,
+                                isTabDrawPassActive = startupWarmupState.isTabDrawPassActive,
+                                onTabDrawPassComplete = viewModel::markTabDrawPassComplete,
                                 onTabTransitionRunningChange = { isTabCrossfading = it },
                                 backgroundColor = palette.bg,
                                 modifier = Modifier
@@ -1241,6 +1244,7 @@ private enum class TabSlotRole {
     IDLE_ACTIVE,
     INCOMING,
     OUTGOING,
+    WARMUP_PRIMING,
     HIDDEN
 }
 
@@ -1263,6 +1267,8 @@ private fun PersistentFiveTabHost(
     activeTab: ScreenState,
     isForegroundTabLayer: Boolean,
     isLayerPlaced: Boolean,
+    isTabDrawPassActive: Boolean,
+    onTabDrawPassComplete: () -> Unit,
     onTabTransitionRunningChange: (Boolean) -> Unit,
     backgroundColor: Color,
     modifier: Modifier = Modifier
@@ -1274,6 +1280,26 @@ private fun PersistentFiveTabHost(
     var tabAnimatedToken by remember { mutableIntStateOf(0) }
     val tabProgress = remember { Animatable(1f) }
     var wasForeground by remember { mutableStateOf(isForegroundTabLayer) }
+
+    // Frame-driven GPU draw-pass priming for hidden tabs (1..4) behind the opaque LoadingScreen curtain.
+    // Because hidden tabs normally skip placeRelative(), priming each tab for 2 VSYNC frames guarantees
+    // every tab builds its RenderNode & compiles Skia/Vulkan shaders before the user ever taps it.
+    var primingTabIndex by remember { mutableIntStateOf(-1) }
+    val latestOnTabDrawPassComplete by rememberUpdatedState(onTabDrawPassComplete)
+    LaunchedEffect(isTabDrawPassActive) {
+        if (!isTabDrawPassActive) {
+            primingTabIndex = -1
+            return@LaunchedEffect
+        }
+        // Let Home (tab 0) complete its first real draw pass
+        repeat(2) { withFrameNanos { } }
+        for (tabIndex in 1..4) {
+            primingTabIndex = tabIndex
+            repeat(2) { withFrameNanos { } }
+        }
+        primingTabIndex = -1
+        latestOnTabDrawPassComplete()
+    }
 
     if (activeTab != displayedTab) {
         if (isForegroundTabLayer && wasForeground) {
@@ -1320,13 +1346,14 @@ private fun PersistentFiveTabHost(
         }
     }
 
-    fun resolveRole(matchesDisplayed: Boolean, matchesOutgoing: Boolean): TabSlotRole {
+    fun resolveRole(slotIndex: Int, matchesDisplayed: Boolean, matchesOutgoing: Boolean): TabSlotRole {
         if (!isLayerPlaced) return TabSlotRole.HIDDEN
         val isTransitioning = outgoingTab != null
         return when {
             !isTransitioning && matchesDisplayed -> TabSlotRole.IDLE_ACTIVE
             isTransitioning && matchesDisplayed -> TabSlotRole.INCOMING
             isTransitioning && matchesOutgoing -> TabSlotRole.OUTGOING
+            !isTransitioning && isTabDrawPassActive && primingTabIndex == slotIndex -> TabSlotRole.WARMUP_PRIMING
             else -> TabSlotRole.HIDDEN
         }
     }
@@ -1344,6 +1371,7 @@ private fun PersistentFiveTabHost(
     ) {
         PersistentTabLayerSlot(
             role = resolveRole(
+                slotIndex = 0,
                 matchesDisplayed = displayedTab is ScreenState.Home,
                 matchesOutgoing = outgoingTab is ScreenState.Home
             ),
@@ -1359,6 +1387,7 @@ private fun PersistentFiveTabHost(
 
         PersistentTabLayerSlot(
             role = resolveRole(
+                slotIndex = 1,
                 matchesDisplayed = displayedTab is ScreenState.ActorStudio ||
                     displayedTab is ScreenState.Actors ||
                     displayedTab is ScreenState.ActorScenes ||
@@ -1381,6 +1410,7 @@ private fun PersistentFiveTabHost(
 
         PersistentTabLayerSlot(
             role = resolveRole(
+                slotIndex = 2,
                 matchesDisplayed = displayedTab is ScreenState.Onlyhaven,
                 matchesOutgoing = outgoingTab is ScreenState.Onlyhaven
             ),
@@ -1395,6 +1425,7 @@ private fun PersistentFiveTabHost(
 
         PersistentTabLayerSlot(
             role = resolveRole(
+                slotIndex = 3,
                 matchesDisplayed = displayedTab is ScreenState.Kanime,
                 matchesOutgoing = outgoingTab is ScreenState.Kanime
             ),
@@ -1409,6 +1440,7 @@ private fun PersistentFiveTabHost(
 
         PersistentTabLayerSlot(
             role = resolveRole(
+                slotIndex = 4,
                 matchesDisplayed = displayedTab is ScreenState.Settings,
                 matchesOutgoing = outgoingTab is ScreenState.Settings
             ),
@@ -1434,6 +1466,7 @@ private fun PersistentTabLayerSlot(
         TabSlotRole.IDLE_ACTIVE -> 1f
         TabSlotRole.INCOMING -> 2f
         TabSlotRole.OUTGOING -> 0f
+        TabSlotRole.WARMUP_PRIMING -> -1f
         TabSlotRole.HIDDEN -> 0f
     }
 
@@ -1452,13 +1485,23 @@ private fun PersistentTabLayerSlot(
             }
             .fillMaxSize()
             .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Auto
+                compositingStrategy = if (role == TabSlotRole.WARMUP_PRIMING) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
                 when (role) {
                     TabSlotRole.IDLE_ACTIVE, TabSlotRole.HIDDEN -> {
                         translationX = 0f
                         scaleX = 1f
                         scaleY = 1f
                         alpha = 1f
+                    }
+                    TabSlotRole.WARMUP_PRIMING -> {
+                        translationX = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        alpha = 0.005f
                     }
                     TabSlotRole.INCOMING -> {
                         val rawT = readProgress()

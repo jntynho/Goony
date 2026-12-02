@@ -45,15 +45,34 @@ object PlayerFactory {
     }
 
     /**
-     * Pre-warms the MediaCodec renderers, decoder fallback pipelines, and
-     * local media cache provider in background during app launch to eliminate startup lag.
+     * Pre-warms the MediaCodec decoder registry (H.264, H.265/HEVC, AAC),
+     * renderer factory metadata, and local media cache provider on a background
+     * thread during app launch to eliminate first-playback MediaCodec lookup stalls.
      */
     fun prewarmPlayerPipeline(context: Context) {
         try {
-            DefaultRenderersFactory(context.applicationContext)
-                .setEnableDecoderFallback(true)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             getCache(context)
+            runCatching {
+                androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(
+                    MimeTypes.VIDEO_H264,
+                    /* secure = */ false,
+                    /* tunneling = */ false
+                )
+            }
+            runCatching {
+                androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(
+                    MimeTypes.VIDEO_H265,
+                    /* secure = */ false,
+                    /* tunneling = */ false
+                )
+            }
+            runCatching {
+                androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(
+                    MimeTypes.AUDIO_AAC,
+                    /* secure = */ false,
+                    /* tunneling = */ false
+                )
+            }
         } catch (_: Exception) {}
     }
 

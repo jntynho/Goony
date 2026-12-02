@@ -1,8 +1,6 @@
 package com.example.notifications
 
 import android.content.Context
-import android.content.SharedPreferences
-import android.net.Uri
 import android.util.Log
 import com.example.data.TestDefaults
 import com.example.data.local.AppDatabase
@@ -17,10 +15,22 @@ import com.example.data.util.PendingSystemNotification
 import com.example.data.util.SceneNotificationHelper
 import com.example.data.util.SceneReleasePolicy
 import com.example.network.BatchProbeSourceRequest
+import com.example.network.CustomPornhubCatalogue
+import com.example.network.CustomXhamsterCatalogue
+import com.example.network.PornhubProfileSort
+import com.example.network.PornhubScraper
+import com.example.network.PornhubVideoItem
 import com.example.network.SceneProbeEntry
 import com.example.network.SceneProbeResult
+import com.example.network.SexMexScraper
 import com.example.network.StashDbApiService
+import com.example.network.StashPerformer
 import com.example.network.StashScene
+import com.example.network.StashSceneLink
+import com.example.network.XhamsterCatalogScraper
+import com.example.network.XhamsterProfileSort
+import com.example.network.XhamsterQualityFilter
+import com.example.network.XhamsterVideoItem
 import com.example.ui.screens.cleanPerformerName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,33 +43,52 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Collections
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 data class FullNotificationSyncResult(
     val newNotificationsCount: Int,
     val actorCatalogUpdates: Map<String, List<StashScene>>,
     val studioCatalogUpdates: Map<String, List<StashScene>>,
+    val sexMexCatalogScenes: List<StashScene> = emptyList(),
+    val pornhubCatalogUpdates: Map<String, List<StashScene>> = emptyMap(),
+    val xhamsterCatalogUpdates: Map<String, List<StashScene>> = emptyMap(),
     val timestampMs: Long,
     val success: Boolean
 )
 
 /**
  * Headless, process-safe notification sync coordinator shared between Android WorkManager
- * background jobs and the foreground ViewModel. All persistence is read directly from Room
- * and SharedPreferences so it works reliably even when the UI process is closed.
+ * background jobs and the foreground ViewModel.
+ *
+ * Guarantees:
+ * - Strict Same-Day Release Gate: only scenes whose exact calendar release date matches today
+ *   generate alerts; historical/backfilled/undated scenes are silently enrolled in baselines.
+ * - Priority-Ordered Actor-First Deduplication: Saved Actors -> Enabled Pornhub/xHamster Catalogues
+ *   -> Saved Studios & Enabled SexMex Catalogue. Duplicate scene IDs collapse to a single alert
+ *   preferring the Saved Actress.
+ * - Verified Same-Day Promotion: queued pre-release scenes promote only on their exact release day
+ *   and only when their source sync succeeded.
  */
 object NotificationSyncEngine {
     private const val TAG = "NotificationSyncEngine"
     private const val MIN_SYNC_COOLDOWN_MS = 20_000L
+    private const val MICRO_PROBE_PER_PAGE = 15
     internal const val MAX_STORED_NOTIFICATIONS = 250
+    const val SEXMEX_CATALOG_ID = "SEXMEX_LATEST"
+    private const val VAULT_PREFS_NAME = "vault_prefs"
+    private const val DEDUP_PREFS_NAME = "background_notif_sync_prefs"
+    private const val KEY_INBOX_DEDUP_V1_DONE = "inbox_dedup_v1_done"
 
     private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val WHITESPACE_REGEX = Regex("\\s+")
 
     private val fullSyncMutex = Mutex()
+    private val sceneDedupMutex = Mutex()
     private val sourceMutexes = ConcurrentHashMap<String, Mutex>()
 
     private fun sourceMutexFor(sourceKey: String): Mutex =
@@ -79,8 +108,8 @@ object NotificationSyncEngine {
         "ACTOR:${cleanPerformerName(actorName).ifBlank { actorName.trim() }.lowercase()}"
 
     fun actorBaselineKey(actor: ActorEntity): String {
-        return if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
-            val stripped = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+        return if (SexMexScraper.isSexMexActorId(actor.stashDbId)) {
+            val stripped = SexMexScraper.stripSexMexCatalogSuffix(actor.name)
             val clean = cleanPerformerName(stripped).ifBlank { stripped.trim() }.lowercase()
             "SEXMEX_ACTOR:$clean"
         } else {
@@ -91,25 +120,290 @@ object NotificationSyncEngine {
     fun studioBaselineKey(studioName: String): String =
         "STUDIO:${studioName.trim().lowercase()}"
 
+    fun catalogueBaselineKey(catalogId: String): String =
+        "CATALOGUE:${catalogId.trim().lowercase()}"
+
+    internal fun canonicalSceneId(rawId: String): String {
+        val trimmed = rawId.trim()
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.contains("sexmex.xxx", ignoreCase = true) ||
+            trimmed.startsWith("/tour/updates/", ignoreCase = true)
+        ) {
+            SexMexScraper.canonicalizeSceneUrl(trimmed) ?: trimmed
+        } else {
+            trimmed
+        }
+    }
+
+    internal fun sourcePriorityRank(sourceType: String, sourceId: String): Int {
+        return when {
+            sourceType.equals("ACTOR", ignoreCase = true) -> 3
+            sourceType.equals("CATALOGUE", ignoreCase = true) && (
+                sourceId.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) ||
+                    sourceId.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
+                ) -> 2
+            else -> 1
+        }
+    }
+
+    internal fun isEligibleForSameDayNotification(
+        scene: StashScene,
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+    ): Boolean {
+        val dateKey = SceneReleasePolicy.parseDateKey(scene.date) ?: return false
+        return dateKey == todayDateKey
+    }
+
+    private fun readDeletedCatalogIds(context: Context): Set<String> {
+        return runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString("deleted_catalog_ids_json", null).orEmpty()
+            if (raw.isBlank()) return@runCatching emptySet()
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotEmpty()) add(id)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    private fun readCustomPornhubCatalogues(context: Context): List<CustomPornhubCatalogue> {
+        return runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString("custom_pornhub_catalogues_json", null).orEmpty()
+            if (raw.isBlank()) return@runCatching emptyList()
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("modelName").trim()
+                    val url = obj.optString("profileUrl").trim()
+                    if (id.isNotEmpty() && name.isNotEmpty() && url.isNotEmpty()) {
+                        add(
+                            CustomPornhubCatalogue(
+                                id = id,
+                                modelName = name,
+                                profileUrl = url,
+                                avatarUrl = obj.optString("avatarUrl").trim(),
+                                badgeType = obj.optString("badgeType", "Pornstar").ifBlank { "Pornstar" },
+                                addedAt = obj.optLong("addedAt", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun readCustomXhamsterCatalogues(context: Context): List<CustomXhamsterCatalogue> {
+        return runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString("custom_xhamster_catalogues_json", null).orEmpty()
+            if (raw.isBlank()) return@runCatching emptyList()
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("modelName").trim()
+                    val url = obj.optString("profileUrl").trim()
+                    if (id.isNotEmpty() && name.isNotEmpty() && url.isNotEmpty()) {
+                        add(
+                            CustomXhamsterCatalogue(
+                                id = id,
+                                modelName = name,
+                                profileUrl = url,
+                                avatarUrl = obj.optString("avatarUrl").trim(),
+                                badgeType = obj.optString("badgeType", "Pornstar").ifBlank { "Pornstar" },
+                                addedAt = obj.optLong("addedAt", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun isCatalogEnabledOnHome(
+        catalogId: String,
+        settings: SettingsEntity,
+        deletedCatalogIds: Set<String>
+    ): Boolean {
+        val clean = catalogId.trim()
+        if (clean.isEmpty()) return false
+        val isDisabled = settings.disabledCatalogIds.any { it.equals(clean, ignoreCase = true) }
+        val isDeleted = deletedCatalogIds.any { it.equals(clean, ignoreCase = true) }
+        return !isDisabled && !isDeleted
+    }
+
+    private fun formatEpochMillisToLocalIsoDate(millis: Long?): String? {
+        if (millis == null || millis <= 0L) return null
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getDefault()
+            }.format(Date(millis))
+        }.getOrNull()
+    }
+
+    private fun resolveVerifiedDateIsoFromMillisOrLabel(
+        uploadDateMillis: Long?,
+        formattedDate: String?,
+        rawRelativeText: String? = null
+    ): String? {
+        formatEpochMillisToLocalIsoDate(uploadDateMillis)?.let { return it }
+        val formattedClean = formattedDate?.trim().orEmpty()
+        if (formattedClean.isNotEmpty()) {
+            val key = SceneReleasePolicy.parseDateKey(formattedClean)
+            if (key != null) {
+                val y = key / 10_000
+                val m = (key / 100) % 100
+                val d = key % 100
+                return String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
+            }
+        }
+        val rel = rawRelativeText?.trim()?.lowercase().orEmpty()
+        if (rel.isNotEmpty()) {
+            val parsedMillis = PornhubScraper.formatRawPornhubDate(rel).first
+            formatEpochMillisToLocalIsoDate(parsedMillis)?.let { return it }
+            if (rel == "today" || rel.contains("just now")) {
+                return formatEpochMillisToLocalIsoDate(System.currentTimeMillis())
+            }
+        }
+        return null
+    }
+
+    private fun mapPornhubItemForNotification(
+        item: PornhubVideoItem,
+        catalogue: CustomPornhubCatalogue
+    ): StashScene {
+        val sceneId = if (item.id.startsWith("ph_", ignoreCase = true)) item.id.trim() else "ph_${item.id.trim()}"
+        val verifiedDate = resolveVerifiedDateIsoFromMillisOrLabel(
+            uploadDateMillis = item.uploadDateMillis,
+            formattedDate = item.formattedDate,
+            rawRelativeText = item.uploadDateText
+        )
+        val parsedDur = item.duration.split(":").mapNotNull { it.trim().toIntOrNull() }.let { parts ->
+            when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> null
+            }
+        }
+        val upgradedCover = PornhubScraper.upgradeThumbnailToHighRes(item.coverUrl).ifBlank { item.coverUrl }
+        val fallbackCover = item.fallbackCoverUrl?.takeIf { it.isNotBlank() && it != upgradedCover }
+            ?: item.coverUrl.takeIf { it.isNotBlank() && it != upgradedCover }
+
+        val performers = if (item.performers.isNotEmpty()) {
+            item.performers.map { chip ->
+                StashPerformer(
+                    id = chip.profileUrl?.takeIf { it.isNotBlank() }?.let {
+                        PornhubScraper.buildActorProfilePerformerId(it)
+                    } ?: "ph_performer_${chip.name.lowercase()}",
+                    name = chip.name,
+                    gender = "FEMALE",
+                    imageUrl = chip.avatarUrl?.takeIf { it.isNotBlank() }
+                        ?: if (chip.name.equals(catalogue.modelName, ignoreCase = true)) catalogue.avatarUrl.takeIf { it.isNotBlank() } else null
+                )
+            }
+        } else {
+            listOf(
+                StashPerformer(
+                    id = PornhubScraper.buildActorProfilePerformerId(catalogue.profileUrl),
+                    name = catalogue.modelName,
+                    gender = "FEMALE",
+                    imageUrl = catalogue.avatarUrl.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+
+        return StashScene(
+            id = sceneId,
+            title = item.title,
+            date = verifiedDate,
+            coverUrl = upgradedCover,
+            fallbackCoverUrl = fallbackCover,
+            studioId = "pornhub",
+            studioName = "PornHub",
+            studioLogo = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
+            femalePerformers = performers,
+            allPerformers = performers,
+            durationSeconds = parsedDur,
+            studioUrl = item.uploaderUrl?.takeIf { it.isNotBlank() } ?: catalogue.profileUrl,
+            sceneUrls = listOf(StashSceneLink(url = item.videoUrl, type = "PornHub")),
+            previewVideoUrl = item.previewVideoUrl
+        )
+    }
+
+    private fun mapXhamsterItemForNotification(
+        item: XhamsterVideoItem,
+        catalogue: CustomXhamsterCatalogue
+    ): StashScene {
+        val sceneId = if (item.id.startsWith("xh_", ignoreCase = true)) item.id.trim() else "xh_${item.id.trim()}"
+        val verifiedDate = resolveVerifiedDateIsoFromMillisOrLabel(
+            uploadDateMillis = item.uploadDateMillis,
+            formattedDate = item.formattedDate
+        )
+        val performers = if (item.performers.isNotEmpty()) {
+            item.performers.map { chip ->
+                StashPerformer(
+                    id = chip.profileUrl?.takeIf { it.isNotBlank() }?.let {
+                        XhamsterCatalogScraper.buildActorProfilePerformerId(it)
+                    } ?: "xh_performer_${chip.name.lowercase()}",
+                    name = chip.name,
+                    gender = "FEMALE",
+                    imageUrl = chip.avatarUrl?.takeIf { it.isNotBlank() }
+                        ?: if (chip.name.equals(catalogue.modelName, ignoreCase = true)) catalogue.avatarUrl.takeIf { it.isNotBlank() } else null
+                )
+            }
+        } else {
+            listOf(
+                StashPerformer(
+                    id = XhamsterCatalogScraper.buildActorProfilePerformerId(catalogue.profileUrl),
+                    name = catalogue.modelName,
+                    gender = "FEMALE",
+                    imageUrl = catalogue.avatarUrl.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+
+        return StashScene(
+            id = sceneId,
+            title = item.title,
+            date = verifiedDate,
+            coverUrl = item.coverUrl,
+            fallbackCoverUrl = item.fallbackCoverUrl?.takeIf { it.isNotBlank() && it != item.coverUrl },
+            studioId = "xhamster",
+            studioName = "xHamster",
+            studioLogo = XhamsterCatalogScraper.XHAMSTER_LOGO_URL,
+            femalePerformers = performers,
+            allPerformers = performers,
+            durationSeconds = item.durationSeconds ?: XhamsterCatalogScraper.parseDurationToSeconds(item.duration),
+            studioUrl = item.uploaderUrl?.takeIf { it.isNotBlank() } ?: catalogue.profileUrl,
+            sceneUrls = listOf(StashSceneLink(url = item.videoUrl, type = "xHamster")),
+            previewVideoUrl = item.previewVideoUrl
+        )
+    }
+
     internal fun hasUnseenProbeIds(
         probeIds: List<String>,
         existingBaseline: SavedCatalogBaselineEntity?,
         pendingUpcomingSceneIds: Set<String> = emptySet()
     ): Boolean {
         if (existingBaseline == null || !existingBaseline.isBaselineInitialized) return true
-        val cleanProbe = probeIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val cleanProbe = probeIds.asSequence().map { canonicalSceneId(it) }.filter { it.isNotEmpty() }.toList()
         if (cleanProbe.isEmpty()) return false
-        val knownSet = existingBaseline.knownSceneIds.asSequence().map { it.trim() }.toHashSet()
+        val knownSet = existingBaseline.knownSceneIds.asSequence().map { canonicalSceneId(it) }.toHashSet()
         return cleanProbe.any { it !in knownSet && it !in pendingUpcomingSceneIds }
     }
 
     /**
      * Date-aware probe evaluator:
-     * - Detects brand-new scene IDs not yet in [existingBaseline] or [existingPending].
-     * - Detects release date shifts or advancements on existing queued [PendingUpcomingReleaseEntity] items
-     *   (e.g. a pre-release scene moved forward to today or rescheduled to a different date).
-     * - Returns `0` when nothing changed, or the optimal Phase-2 delta `perPage` hydration count (`2..10`)
-     *   so we only fetch the new/changed window instead of a full 10-20 scene page.
+     * - Detects unseen scenes whose release date is today or in the future (skipping known-old backfills).
+     * - Detects release date shifts or same-day maturity on existing queued [PendingUpcomingReleaseEntity] items.
+     * - Returns `0` when nothing actionable changed, or the optimal Phase-2 delta `perPage` hydration count (`4..20`).
      */
     internal fun evaluateProbeEntriesForDeltaHydration(
         entries: List<SceneProbeEntry>,
@@ -119,32 +413,35 @@ object NotificationSyncEngine {
     ): Int {
         if (existingBaseline == null || !existingBaseline.isBaselineInitialized) return 20
         if (entries.isEmpty()) return 0
-        val knownSet = existingBaseline.knownSceneIds.asSequence().map { it.trim() }.toHashSet()
-        val pendingById = existingPending.associateBy { it.sceneId.trim() }
+        val knownSet = existingBaseline.knownSceneIds.asSequence().map { canonicalSceneId(it) }.toHashSet()
+        val pendingById = existingPending.associateBy { canonicalSceneId(it.sceneId) }
 
         var highestChangedIndex = -1
         entries.forEachIndexed { index, entry ->
-            val cleanId = entry.id.trim()
+            val cleanId = canonicalSceneId(entry.id)
             if (cleanId.isEmpty()) return@forEachIndexed
+            val probedDateKey = SceneReleasePolicy.parseDateKey(entry.date)
             val existingPendingItem = pendingById[cleanId]
-            val isChangedOrUnseen = when {
+            val isActionableChange = when {
                 existingPendingItem != null -> {
-                    val probedDateKey = SceneReleasePolicy.parseDateKey(entry.date)
                     (probedDateKey != null && probedDateKey != existingPendingItem.releaseDateKey) ||
-                        (probedDateKey != null && probedDateKey <= todayDateKey) ||
+                        (probedDateKey != null && probedDateKey == todayDateKey) ||
                         existingPendingItem.releaseDateKey <= todayDateKey
                 }
-                cleanId !in knownSet -> true
+                cleanId !in knownSet -> {
+                    // Only hydrate unseen items that are released today or upcoming pre-releases
+                    probedDateKey != null && probedDateKey >= todayDateKey
+                }
                 else -> false
             }
-            if (isChangedOrUnseen) {
+            if (isActionableChange) {
                 highestChangedIndex = index
             }
         }
         return if (highestChangedIndex < 0) {
             0
         } else {
-            (highestChangedIndex + 2).coerceIn(2, 10)
+            (highestChangedIndex + 2).coerceIn(4, 20)
         }
     }
 
@@ -155,10 +452,12 @@ object NotificationSyncEngine {
             clean.startsWith("studio_", ignoreCase = true) ||
             clean.startsWith("sexmex", ignoreCase = true) ||
             clean.startsWith("pornhub", ignoreCase = true) ||
+            clean.startsWith("ph_", ignoreCase = true) ||
+            clean.startsWith("xhamster", ignoreCase = true) ||
+            clean.startsWith("xh_", ignoreCase = true) ||
             clean.startsWith("http", ignoreCase = true)
         ) return false
-        return clean.matches(UUID_REGEX) ||
-            clean.length >= 32
+        return clean.matches(UUID_REGEX) || clean.length >= 32
     }
 
     fun isStudioBlocked(
@@ -179,10 +478,77 @@ object NotificationSyncEngine {
     }
 
     suspend fun hasAnyMonitoredSources(context: Context): Boolean {
-        val db = AppDatabase.getInstance(context.applicationContext)
+        val appContext = context.applicationContext
+        val db = AppDatabase.getInstance(appContext)
         val repository = GoonyRepository(db)
         if (repository.allActors.first().isNotEmpty()) return true
-        return repository.allStudios.first().isNotEmpty()
+        if (repository.allStudios.first().isNotEmpty()) return true
+
+        val settings = repository.getSettingsOnce()
+        val deletedIds = readDeletedCatalogIds(appContext)
+        if (isCatalogEnabledOnHome(SEXMEX_CATALOG_ID, settings, deletedIds)) return true
+        val enabledPh = readCustomPornhubCatalogues(appContext).any {
+            isCatalogEnabledOnHome(it.id, settings, deletedIds)
+        }
+        if (enabledPh) return true
+        return readCustomXhamsterCatalogues(appContext).any {
+            isCatalogEnabledOnHome(it.id, settings, deletedIds)
+        }
+    }
+
+    /**
+     * One-time idempotent cleanup for existing inbox duplicates:
+     * Collapses duplicate rows sharing the same canonical sceneId, keeping the single highest-priority
+     * row (Actor > Pornhub/xHamster Model Catalogue > Studio/General Catalogue) while preserving all
+     * unique existing notifications untouched.
+     */
+    suspend fun deduplicateExistingNotificationsIfNeeded(
+        context: Context,
+        repository: GoonyRepository
+    ) {
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_INBOX_DEDUP_V1_DONE, false)) return
+
+        sceneDedupMutex.withLock {
+            if (prefs.getBoolean(KEY_INBOX_DEDUP_V1_DONE, false)) return@withLock
+            runCatching {
+                val all = repository.getAllNotificationsOnce()
+                if (all.size > 1) {
+                    val grouped = all.groupBy { canonicalSceneId(it.sceneId) }
+                    val idsToDelete = mutableListOf<String>()
+                    val toUpgradeReadState = mutableListOf<NotificationEntity>()
+
+                    for ((_, group) in grouped) {
+                        if (group.size <= 1) continue
+                        val sorted = group.sortedWith(
+                            compareByDescending<NotificationEntity> { sourcePriorityRank(it.sourceType, it.sourceId) }
+                                .thenByDescending { it.sourceImageUrl.isNotBlank() }
+                                .thenByDescending { it.createdAt }
+                        )
+                        val winner = sorted.first()
+                        val losers = sorted.drop(1)
+                        idsToDelete.addAll(losers.map { it.id })
+
+                        val allWereRead = group.all { it.isRead }
+                        if (allWereRead && !winner.isRead) {
+                            toUpgradeReadState.add(winner.copy(isRead = true))
+                        }
+                    }
+
+                    if (idsToDelete.isNotEmpty()) {
+                        repository.deleteNotificationsByIds(idsToDelete)
+                        SceneNotificationHelper.cancelSystemNotifications(appContext, idsToDelete)
+                    }
+                    toUpgradeReadState.forEach { entity ->
+                        repository.upsertNotification(entity)
+                    }
+                }
+                prefs.edit().putBoolean(KEY_INBOX_DEDUP_V1_DONE, true).apply()
+            }.onFailure { err ->
+                Log.w(TAG, "One-time inbox deduplication failed", err)
+            }
+        }
     }
 
     suspend fun runFullSync(
@@ -210,21 +576,33 @@ object NotificationSyncEngine {
 
         val db = AppDatabase.getInstance(appContext)
         val repository = GoonyRepository(db)
+
+        // Ensure any historical cross-source duplicates already in the inbox are cleaned up once
+        deduplicateExistingNotificationsIfNeeded(appContext, repository)
+
         val settings = repository.getSettingsOnce()
+        val deletedCatalogIds = readDeletedCatalogIds(appContext)
         val actors = repository.allActors.first()
         val studios = repository.allStudios.first()
+        val isSexMexEnabled = isCatalogEnabledOnHome(SEXMEX_CATALOG_ID, settings, deletedCatalogIds)
+        val enabledPornhubCatalogues = readCustomPornhubCatalogues(appContext).filter {
+            isCatalogEnabledOnHome(it.id, settings, deletedCatalogIds)
+        }
+        val enabledXhamsterCatalogues = readCustomXhamsterCatalogues(appContext).filter {
+            isCatalogEnabledOnHome(it.id, settings, deletedCatalogIds)
+        }
 
         val pendingSystemNotifications = Collections.synchronizedList(mutableListOf<PendingSystemNotification>())
+        val failedSourceKeys = Collections.synchronizedSet(mutableSetOf<String>())
         val semaphore = Semaphore(4)
         val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
 
-        // Phase 1 Pre-Pass: Batched Multi-Source GraphQL Alias Micro-Probe
-        // Collapses separate performer/studio probe requests per provider into 1-2 batched requests.
+        // Phase 1 Pre-Pass: Batched Multi-Source GraphQL Alias Micro-Probe (expanded 15-scene window)
         val stashBatchRequests = mutableListOf<BatchProbeSourceRequest>()
         val javBatchRequests = mutableListOf<BatchProbeSourceRequest>()
 
         for (actor in actors) {
-            if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) continue
+            if (SexMexScraper.isSexMexActorId(actor.stashDbId)) continue
             val targetId = actor.stashDbId?.trim()?.takeIf { isStashUuidFormat(it) } ?: continue
             val sourceKey = actorBaselineKey(actor)
             val baseline = repository.getBaselineByKey(sourceKey)
@@ -259,7 +637,7 @@ object NotificationSyncEngine {
                     StashDbApiService.probeSceneIdsBatch(
                         requests = stashBatchRequests,
                         apiKey = stashApiKey,
-                        perPage = 5,
+                        perPage = MICRO_PROBE_PER_PAGE,
                         isJavStash = false
                     )
                 } else emptyMap()
@@ -269,7 +647,7 @@ object NotificationSyncEngine {
                     StashDbApiService.probeSceneIdsBatch(
                         requests = javBatchRequests,
                         apiKey = javApiKey,
-                        perPage = 5,
+                        perPage = MICRO_PROBE_PER_PAGE,
                         isJavStash = true
                     )
                 } else emptyMap()
@@ -277,13 +655,14 @@ object NotificationSyncEngine {
             stashDeferred.await() + javDeferred.await()
         }
 
-        val (actorResults, studioResults) = coroutineScope {
-            val actorJobs = actors.map { actor ->
+        // Priority 1: Saved Actors FIRST (so Actress always claims shared scenes before Studios/Catalogues)
+        val actorResults = coroutineScope {
+            actors.map { actor ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         onSourceStarted?.invoke(actor.name)
+                        val sourceKey = actorBaselineKey(actor)
                         try {
-                            val sourceKey = actorBaselineKey(actor)
                             val res = syncSavedActorInternal(
                                 context = appContext,
                                 repository = repository,
@@ -291,21 +670,76 @@ object NotificationSyncEngine {
                                 settings = settings,
                                 useMicroProbe = true,
                                 preFetchedProbe = preFetchedProbes[sourceKey],
-                                pendingAlertsOut = pendingSystemNotifications
+                                pendingAlertsOut = pendingSystemNotifications,
+                                todayDateKey = todayDateKey
                             )
+                            if (res.first < 0) failedSourceKeys.add(sourceKey)
                             actor.name to res
                         } finally {
                             onSourceFinished?.invoke(actor.name)
                         }
                     }
                 }
+            }.awaitAll()
+        }
+
+        // Priority 2: Enabled Pornhub & xHamster Model Catalogues
+        val (pornhubResults, xhamsterResults) = coroutineScope {
+            val phJobs = enabledPornhubCatalogues.map { cat ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        onSourceStarted?.invoke(cat.id)
+                        val sourceKey = catalogueBaselineKey(cat.id)
+                        try {
+                            val res = syncCustomPornhubCatalogueInternal(
+                                context = appContext,
+                                repository = repository,
+                                catalogue = cat,
+                                settings = settings,
+                                pendingAlertsOut = pendingSystemNotifications,
+                                todayDateKey = todayDateKey
+                            )
+                            if (res.first < 0) failedSourceKeys.add(sourceKey)
+                            cat.id to res
+                        } finally {
+                            onSourceFinished?.invoke(cat.id)
+                        }
+                    }
+                }
             }
+            val xhJobs = enabledXhamsterCatalogues.map { cat ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        onSourceStarted?.invoke(cat.id)
+                        val sourceKey = catalogueBaselineKey(cat.id)
+                        try {
+                            val res = syncCustomXhamsterCatalogueInternal(
+                                context = appContext,
+                                repository = repository,
+                                catalogue = cat,
+                                settings = settings,
+                                pendingAlertsOut = pendingSystemNotifications,
+                                todayDateKey = todayDateKey
+                            )
+                            if (res.first < 0) failedSourceKeys.add(sourceKey)
+                            cat.id to res
+                        } finally {
+                            onSourceFinished?.invoke(cat.id)
+                        }
+                    }
+                }
+            }
+            phJobs.awaitAll() to xhJobs.awaitAll()
+        }
+
+        // Priority 3: Saved Studios + Enabled Built-in SexMex Catalogue
+        val (studioResults, sexMexResult) = coroutineScope {
             val studioJobs = studios.map { studio ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         onSourceStarted?.invoke(studio.name)
+                        val sourceKey = studioBaselineKey(studio.name)
                         try {
-                            val sourceKey = studioBaselineKey(studio.name)
                             val res = syncSavedStudioInternal(
                                 context = appContext,
                                 repository = repository,
@@ -313,8 +747,10 @@ object NotificationSyncEngine {
                                 settings = settings,
                                 useMicroProbe = true,
                                 preFetchedProbe = preFetchedProbes[sourceKey],
-                                pendingAlertsOut = pendingSystemNotifications
+                                pendingAlertsOut = pendingSystemNotifications,
+                                todayDateKey = todayDateKey
                             )
+                            if (res.first < 0) failedSourceKeys.add(sourceKey)
                             studio.name to res
                         } finally {
                             onSourceFinished?.invoke(studio.name)
@@ -322,35 +758,84 @@ object NotificationSyncEngine {
                     }
                 }
             }
-            actorJobs.awaitAll() to studioJobs.awaitAll()
+            val sexMexJob = async(Dispatchers.IO) {
+                if (isSexMexEnabled) {
+                    semaphore.withPermit {
+                        onSourceStarted?.invoke(SEXMEX_CATALOG_ID)
+                        val sourceKey = catalogueBaselineKey(SEXMEX_CATALOG_ID)
+                        try {
+                            val res = syncBuiltInSexMexCatalogueInternal(
+                                context = appContext,
+                                repository = repository,
+                                settings = settings,
+                                pendingAlertsOut = pendingSystemNotifications,
+                                todayDateKey = todayDateKey
+                            )
+                            if (res.first < 0) failedSourceKeys.add(sourceKey)
+                            res
+                        } finally {
+                            onSourceFinished?.invoke(SEXMEX_CATALOG_ID)
+                        }
+                    }
+                } else {
+                    0 to emptyList()
+                }
+            }
+            studioJobs.awaitAll() to sexMexJob.await()
         }
 
         var totalNew = 0
-        var anyStepSucceeded = actors.isEmpty() && studios.isEmpty()
+        val hasAnySources = actors.isNotEmpty() ||
+            studios.isNotEmpty() ||
+            isSexMexEnabled ||
+            enabledPornhubCatalogues.isNotEmpty() ||
+            enabledXhamsterCatalogues.isNotEmpty()
+        var anyStepSucceeded = !hasAnySources
+
         val actorCatalogUpdates = mutableMapOf<String, List<StashScene>>()
         for ((name, res) in actorResults) {
             val (delta, fetchedScenes) = res
             if (delta >= 0) anyStepSucceeded = true
             if (delta > 0) totalNew += delta
-            if (fetchedScenes.isNotEmpty()) {
-                actorCatalogUpdates[name] = fetchedScenes
-            }
+            if (fetchedScenes.isNotEmpty()) actorCatalogUpdates[name] = fetchedScenes
         }
+
+        val pornhubCatalogUpdates = mutableMapOf<String, List<StashScene>>()
+        for ((catId, res) in pornhubResults) {
+            val (delta, fetchedScenes) = res
+            if (delta >= 0) anyStepSucceeded = true
+            if (delta > 0) totalNew += delta
+            if (fetchedScenes.isNotEmpty()) pornhubCatalogUpdates[catId] = fetchedScenes
+        }
+
+        val xhamsterCatalogUpdates = mutableMapOf<String, List<StashScene>>()
+        for ((catId, res) in xhamsterResults) {
+            val (delta, fetchedScenes) = res
+            if (delta >= 0) anyStepSucceeded = true
+            if (delta > 0) totalNew += delta
+            if (fetchedScenes.isNotEmpty()) xhamsterCatalogUpdates[catId] = fetchedScenes
+        }
+
         val studioCatalogUpdates = mutableMapOf<String, List<StashScene>>()
         for ((name, res) in studioResults) {
             val (delta, fetchedScenes) = res
             if (delta >= 0) anyStepSucceeded = true
             if (delta > 0) totalNew += delta
-            if (fetchedScenes.isNotEmpty()) {
-                studioCatalogUpdates[name] = fetchedScenes
-            }
+            if (fetchedScenes.isNotEmpty()) studioCatalogUpdates[name] = fetchedScenes
         }
 
+        if (isSexMexEnabled) {
+            if (sexMexResult.first >= 0) anyStepSucceeded = true
+            if (sexMexResult.first > 0) totalNew += sexMexResult.first
+        }
+
+        // Verified Same-Day Promotion for queued upcoming pre-releases
         val promotedUpcomingCount = promoteDueUpcomingReleases(
             context = appContext,
             repository = repository,
             settings = settings,
             todayDateKey = todayDateKey,
+            failedSourceKeys = failedSourceKeys,
             pendingAlertsOut = pendingSystemNotifications
         )
         totalNew += promotedUpcomingCount
@@ -360,17 +845,25 @@ object NotificationSyncEngine {
         }
 
         if (pendingSystemNotifications.isNotEmpty()) {
+            // Final cross-batch OS notification deduplication preferring highest priority per canonical sceneId
+            val deduplicatedAlerts = pendingSystemNotifications
+                .toList()
+                .groupBy { canonicalSceneId(it.notification.sceneId) }
+                .values
+                .map { group ->
+                    group.maxByOrNull { sourcePriorityRank(it.notification.sourceType, it.notification.sourceId) }
+                        ?: group.first()
+                }
             val hidePreview = settings.blurCovers || settings.betaTestPrivacy
             SceneNotificationHelper.postNotificationBatch(
                 context = appContext,
-                items = pendingSystemNotifications.toList(),
+                items = deduplicatedAlerts,
                 hidePreviewImage = hidePreview,
                 redactLockScreen = shouldRedactLockScreen(settings)
             )
         }
 
         val completedAt = System.currentTimeMillis()
-        val hasAnySources = actors.isNotEmpty() || studios.isNotEmpty()
         val overallSuccess = anyStepSucceeded || !hasAnySources
         if (overallSuccess) {
             lastCompletedFullSyncMs = completedAt
@@ -387,6 +880,9 @@ object NotificationSyncEngine {
             newNotificationsCount = totalNew,
             actorCatalogUpdates = actorCatalogUpdates,
             studioCatalogUpdates = studioCatalogUpdates,
+            sexMexCatalogScenes = sexMexResult.second,
+            pornhubCatalogUpdates = pornhubCatalogUpdates,
+            xhamsterCatalogUpdates = xhamsterCatalogUpdates,
             timestampMs = completedAt,
             success = overallSuccess
         )
@@ -399,8 +895,10 @@ object NotificationSyncEngine {
         val appContext = context.applicationContext
         StashDbApiService.initialize(appContext)
         val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        deduplicateExistingNotificationsIfNeeded(appContext, repository)
         val settings = repository.getSettingsOnce()
         val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val sourceKey = actorBaselineKey(actor)
         val (delta, scenes) = syncSavedActorInternal(
             context = appContext,
             repository = repository,
@@ -409,11 +907,13 @@ object NotificationSyncEngine {
             useMicroProbe = false,
             pendingAlertsOut = pendingAlerts
         )
+        val failedKeys = if (delta < 0) setOf(sourceKey) else emptySet()
         val promoted = promoteDueUpcomingReleases(
             context = appContext,
             repository = repository,
             settings = settings,
-            sourceKeyFilter = actorBaselineKey(actor),
+            sourceKeyFilter = sourceKey,
+            failedSourceKeys = failedKeys,
             pendingAlertsOut = pendingAlerts
         )
         val totalInserted = maxOf(0, delta) + promoted
@@ -438,8 +938,10 @@ object NotificationSyncEngine {
         val appContext = context.applicationContext
         StashDbApiService.initialize(appContext)
         val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        deduplicateExistingNotificationsIfNeeded(appContext, repository)
         val settings = repository.getSettingsOnce()
         val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val sourceKey = studioBaselineKey(studio.name)
         val (delta, scenes) = syncSavedStudioInternal(
             context = appContext,
             repository = repository,
@@ -448,11 +950,13 @@ object NotificationSyncEngine {
             useMicroProbe = false,
             pendingAlertsOut = pendingAlerts
         )
+        val failedKeys = if (delta < 0) setOf(sourceKey) else emptySet()
         val promoted = promoteDueUpcomingReleases(
             context = appContext,
             repository = repository,
             settings = settings,
-            sourceKeyFilter = studioBaselineKey(studio.name),
+            sourceKeyFilter = sourceKey,
+            failedSourceKeys = failedKeys,
             pendingAlertsOut = pendingAlerts
         )
         val totalInserted = maxOf(0, delta) + promoted
@@ -470,6 +974,269 @@ object NotificationSyncEngine {
         return totalInserted to scenes
     }
 
+    suspend fun syncBuiltInSexMexCatalogue(
+        context: Context,
+        fetchedScenesOverride: List<StashScene>? = null
+    ): Pair<Int, List<StashScene>> {
+        val appContext = context.applicationContext
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        val deletedIds = readDeletedCatalogIds(appContext)
+        if (!isCatalogEnabledOnHome(SEXMEX_CATALOG_ID, settings, deletedIds)) {
+            return 0 to emptyList()
+        }
+        val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val result = syncBuiltInSexMexCatalogueInternal(
+            context = appContext,
+            repository = repository,
+            settings = settings,
+            fetchedScenesOverride = fetchedScenesOverride,
+            pendingAlertsOut = pendingAlerts
+        )
+        if (result.first > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
+        if (pendingAlerts.isNotEmpty()) {
+            SceneNotificationHelper.postNotificationBatch(
+                context = appContext,
+                items = pendingAlerts,
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
+                redactLockScreen = shouldRedactLockScreen(settings)
+            )
+        }
+        return result
+    }
+
+    suspend fun syncCustomPornhubCatalogue(
+        context: Context,
+        catalogue: CustomPornhubCatalogue,
+        fetchedItemsOverride: List<PornhubVideoItem>? = null
+    ): Pair<Int, List<StashScene>> {
+        val appContext = context.applicationContext
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        val deletedIds = readDeletedCatalogIds(appContext)
+        if (!isCatalogEnabledOnHome(catalogue.id, settings, deletedIds)) {
+            return 0 to emptyList()
+        }
+        val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val result = syncCustomPornhubCatalogueInternal(
+            context = appContext,
+            repository = repository,
+            catalogue = catalogue,
+            settings = settings,
+            fetchedItemsOverride = fetchedItemsOverride,
+            pendingAlertsOut = pendingAlerts
+        )
+        if (result.first > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
+        if (pendingAlerts.isNotEmpty()) {
+            SceneNotificationHelper.postNotificationBatch(
+                context = appContext,
+                items = pendingAlerts,
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
+                redactLockScreen = shouldRedactLockScreen(settings)
+            )
+        }
+        return result
+    }
+
+    suspend fun syncCustomXhamsterCatalogue(
+        context: Context,
+        catalogue: CustomXhamsterCatalogue,
+        fetchedItemsOverride: List<XhamsterVideoItem>? = null
+    ): Pair<Int, List<StashScene>> {
+        val appContext = context.applicationContext
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
+        val deletedIds = readDeletedCatalogIds(appContext)
+        if (!isCatalogEnabledOnHome(catalogue.id, settings, deletedIds)) {
+            return 0 to emptyList()
+        }
+        val pendingAlerts = mutableListOf<PendingSystemNotification>()
+        val result = syncCustomXhamsterCatalogueInternal(
+            context = appContext,
+            repository = repository,
+            catalogue = catalogue,
+            settings = settings,
+            fetchedItemsOverride = fetchedItemsOverride,
+            pendingAlertsOut = pendingAlerts
+        )
+        if (result.first > 0) {
+            runCatching { repository.pruneOldNotifications(MAX_STORED_NOTIFICATIONS) }
+        }
+        if (pendingAlerts.isNotEmpty()) {
+            SceneNotificationHelper.postNotificationBatch(
+                context = appContext,
+                items = pendingAlerts,
+                hidePreviewImage = settings.blurCovers || settings.betaTestPrivacy,
+                redactLockScreen = shouldRedactLockScreen(settings)
+            )
+        }
+        return result
+    }
+
+    private suspend fun syncBuiltInSexMexCatalogueInternal(
+        context: Context,
+        repository: GoonyRepository,
+        settings: SettingsEntity,
+        fetchedScenesOverride: List<StashScene>? = null,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+    ): Pair<Int, List<StashScene>> {
+        return try {
+            val rawScenes = fetchedScenesOverride ?: SexMexScraper.getLatestSexMexScenes(forceRefresh = true)
+            val fetched = rawScenes
+                .filterNot { scene ->
+                    isStudioBlocked(scene.studioId, scene.studioName, settings) ||
+                        isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                }
+                .map { scene ->
+                    val canonicalId = canonicalSceneId(scene.id)
+                    StashDbApiService.applyBlockMalePerformersToScene(
+                        scene.copy(id = canonicalId),
+                        settings.blockMalePerformers
+                    )
+                }
+            if (fetched.isEmpty()) return 0 to emptyList()
+
+            val inserted = processFetchedScenesForSavedSource(
+                context = context,
+                repository = repository,
+                settings = settings,
+                sourceKey = catalogueBaselineKey(SEXMEX_CATALOG_ID),
+                sourceType = "CATALOGUE",
+                sourceId = SEXMEX_CATALOG_ID,
+                sourceName = "SexMex",
+                sourceImageUrl = SexMexScraper.SEXMEX_LOGO_URL,
+                isJavStash = false,
+                fetchedScenes = fetched,
+                studioBgColorHex = "#000000",
+                pendingAlertsOut = pendingAlertsOut,
+                todayDateKey = todayDateKey
+            )
+            inserted to fetched
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "Built-in SexMex catalogue sync error", e)
+            -1 to emptyList()
+        }
+    }
+
+    private suspend fun syncCustomPornhubCatalogueInternal(
+        context: Context,
+        repository: GoonyRepository,
+        catalogue: CustomPornhubCatalogue,
+        settings: SettingsEntity,
+        fetchedItemsOverride: List<PornhubVideoItem>? = null,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+    ): Pair<Int, List<StashScene>> {
+        return try {
+            if (isStudioBlocked("pornhub", "PornHub", settings)) return 0 to emptyList()
+            val pageData = if (fetchedItemsOverride != null) {
+                null
+            } else {
+                PornhubScraper.fetchProfileVideos(
+                    profileName = catalogue.modelName,
+                    profileUrl = catalogue.profileUrl,
+                    sort = PornhubProfileSort.MOST_RECENT,
+                    page = 1
+                )
+            }
+            val rawItems = fetchedItemsOverride ?: pageData?.items.orEmpty()
+            if (rawItems.isEmpty()) return 0 to emptyList()
+
+            val resolvedAvatar = catalogue.avatarUrl.trim()
+                .ifBlank { pageData?.profileDetails?.avatarUrl?.trim().orEmpty() }
+                .ifBlank { PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL }
+
+            val mapped = rawItems.map { item ->
+                mapPornhubItemForNotification(
+                    item = item,
+                    catalogue = catalogue.copy(avatarUrl = resolvedAvatar)
+                )
+            }
+            val inserted = processFetchedScenesForSavedSource(
+                context = context,
+                repository = repository,
+                settings = settings,
+                sourceKey = catalogueBaselineKey(catalogue.id),
+                sourceType = "CATALOGUE",
+                sourceId = catalogue.id,
+                sourceName = catalogue.modelName,
+                sourceImageUrl = resolvedAvatar,
+                isJavStash = false,
+                fetchedScenes = mapped,
+                pendingAlertsOut = pendingAlertsOut,
+                todayDateKey = todayDateKey
+            )
+            inserted to mapped
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "Pornhub catalogue sync error for ${catalogue.modelName}", e)
+            -1 to emptyList()
+        }
+    }
+
+    private suspend fun syncCustomXhamsterCatalogueInternal(
+        context: Context,
+        repository: GoonyRepository,
+        catalogue: CustomXhamsterCatalogue,
+        settings: SettingsEntity,
+        fetchedItemsOverride: List<XhamsterVideoItem>? = null,
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+    ): Pair<Int, List<StashScene>> {
+        return try {
+            if (isStudioBlocked("xhamster", "xHamster", settings)) return 0 to emptyList()
+            val pageData = if (fetchedItemsOverride != null) {
+                null
+            } else {
+                XhamsterCatalogScraper.fetchProfileVideos(
+                    profileName = catalogue.modelName,
+                    profileUrl = catalogue.profileUrl,
+                    sort = XhamsterProfileSort.NEWEST,
+                    quality = XhamsterQualityFilter.ALL,
+                    page = 1
+                )
+            }
+            val rawItems = fetchedItemsOverride ?: pageData?.items.orEmpty()
+            if (rawItems.isEmpty()) return 0 to emptyList()
+
+            val resolvedAvatar = catalogue.avatarUrl.trim()
+                .ifBlank { pageData?.profileDetails?.avatarUrl?.trim().orEmpty() }
+                .ifBlank { XhamsterCatalogScraper.XHAMSTER_LOGO_URL }
+
+            val mapped = rawItems.map { item ->
+                mapXhamsterItemForNotification(
+                    item = item,
+                    catalogue = catalogue.copy(avatarUrl = resolvedAvatar)
+                )
+            }
+            val inserted = processFetchedScenesForSavedSource(
+                context = context,
+                repository = repository,
+                settings = settings,
+                sourceKey = catalogueBaselineKey(catalogue.id),
+                sourceType = "CATALOGUE",
+                sourceId = catalogue.id,
+                sourceName = catalogue.modelName,
+                sourceImageUrl = resolvedAvatar,
+                isJavStash = false,
+                fetchedScenes = mapped,
+                pendingAlertsOut = pendingAlertsOut,
+                todayDateKey = todayDateKey
+            )
+            inserted to mapped
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "xHamster catalogue sync error for ${catalogue.modelName}", e)
+            -1 to emptyList()
+        }
+    }
+
     private suspend fun syncSavedActorInternal(
         context: Context,
         repository: GoonyRepository,
@@ -477,17 +1244,19 @@ object NotificationSyncEngine {
         settings: SettingsEntity,
         useMicroProbe: Boolean = false,
         preFetchedProbe: SceneProbeResult? = null,
-        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
     ): Pair<Int, List<StashScene>> {
-        if (com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)) {
+        if (SexMexScraper.isSexMexActorId(actor.stashDbId)) {
             return try {
-                val strippedName = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name)
-                val cleanName = com.example.network.SexMexScraper.normalizePerformerName(strippedName)
+                val strippedName = SexMexScraper.stripSexMexCatalogSuffix(actor.name)
+                val cleanName = SexMexScraper.normalizePerformerName(strippedName)
                     .ifBlank { cleanPerformerName(strippedName).ifBlank { strippedName } }
-                val rawRef = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
-                val page = com.example.network.SexMexScraper.scrapePerformerScenes(
+                val rawRef = SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                val page = SexMexScraper.scrapePerformerScenes(
                     performerName = cleanName,
-                    rawPerformerId = rawRef
+                    rawPerformerId = rawRef,
+                    forceRefresh = true
                 )
                 val fetched = page.scenes
                     .filterNot { scene ->
@@ -495,12 +1264,16 @@ object NotificationSyncEngine {
                             isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
                     }
                     .map { scene ->
-                        StashDbApiService.applyBlockMalePerformersToScene(scene, settings.blockMalePerformers)
+                        val canonicalId = canonicalSceneId(scene.id)
+                        StashDbApiService.applyBlockMalePerformersToScene(
+                            scene.copy(id = canonicalId),
+                            settings.blockMalePerformers
+                        )
                     }
 
                 var resolvedImageUrl = actor.imageUrl.trim()
                 val updatedSexMexId = page.resolvedUrl?.takeIf { it.isNotBlank() }?.let { resolvedUrl ->
-                    com.example.network.SexMexScraper.buildSexMexActorId(resolvedUrl, cleanName)
+                    SexMexScraper.buildSexMexActorId(resolvedUrl, cleanName)
                 } ?: actor.stashDbId
                 if (resolvedImageUrl.isBlank() && cleanName.isNotBlank()) {
                     val stashApiKey = settings.stashDbApiKey.ifBlank { TestDefaults.STASHDB_KEY }
@@ -538,7 +1311,8 @@ object NotificationSyncEngine {
                         actorPositionX = actor.imagePositionX,
                         actorPositionY = actor.imagePositionY,
                         actorZoom = actor.imageZoom,
-                        pendingAlertsOut = pendingAlertsOut
+                        pendingAlertsOut = pendingAlertsOut,
+                        todayDateKey = todayDateKey
                     )
                     inserted to fetched
                 } else {
@@ -589,18 +1363,15 @@ object NotificationSyncEngine {
             if (targetId.isNotBlank()) {
                 val sourceKey = actorBaselineKey(actor)
                 val existingBaseline = repository.getBaselineByKey(sourceKey)
-                val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
                 val existingPending = repository.getPendingUpcomingBySourceKey(sourceKey)
                 val hasDuePending = existingPending.any { it.releaseDateKey <= todayDateKey }
 
-                // Phase 1: Ultra-lightweight ID & Date micro-probe (batched or single),
-                // detecting both unseen scene IDs and release-date changes on queued upcoming scenes.
-                var deltaHydratePerPage = if (existingBaseline?.isBaselineInitialized == true) 10 else 20
+                var deltaHydratePerPage = if (existingBaseline?.isBaselineInitialized == true) 15 else 20
                 if (useMicroProbe && !hasDuePending && existingBaseline != null && existingBaseline.isBaselineInitialized) {
                     val probeData = preFetchedProbe ?: StashDbApiService.probePerformerSceneIds(
                         performerId = targetId,
                         apiKey = apiKey,
-                        perPage = 5,
+                        perPage = MICRO_PROBE_PER_PAGE,
                         isJavStash = isJav
                     ).getOrNull() ?: return -1 to emptyList()
                     val requiredWindow = evaluateProbeEntriesForDeltaHydration(
@@ -615,15 +1386,17 @@ object NotificationSyncEngine {
                     deltaHydratePerPage = requiredWindow
                 }
 
-                // Phase 2: Hydrate only the required delta window (or full initial baseline page)
+                // Always bypass preview cache during notification sync so updates are fresh
                 val res = StashDbApiService.queryPerformerScenes(
                     performerId = targetId,
                     apiKey = apiKey,
                     page = 1,
                     perPage = if (useMicroProbe) deltaHydratePerPage else 20,
                     blockMalePerformers = settings.blockMalePerformers,
-                    isJavStash = isJav
+                    isJavStash = isJav,
+                    bypassCache = true
                 ).getOrNull() ?: return -1 to emptyList()
+
                 val fetched = res.scenes.filterNot { scene ->
                     isStudioBlocked(scene.studioId, scene.studioName, settings) ||
                         isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
@@ -667,7 +1440,8 @@ object NotificationSyncEngine {
                         actorPositionX = actor.imagePositionX,
                         actorPositionY = actor.imagePositionY,
                         actorZoom = actor.imageZoom,
-                        pendingAlertsOut = pendingAlertsOut
+                        pendingAlertsOut = pendingAlertsOut,
+                        todayDateKey = todayDateKey
                     )
                     return inserted to fetched
                 }
@@ -687,7 +1461,8 @@ object NotificationSyncEngine {
         settings: SettingsEntity,
         useMicroProbe: Boolean = false,
         preFetchedProbe: SceneProbeResult? = null,
-        pendingAlertsOut: MutableList<PendingSystemNotification>? = null
+        pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
     ): Pair<Int, List<StashScene>> {
         val isJav = studio.isJavStash
         val apiKey = if (isJav) {
@@ -725,18 +1500,15 @@ object NotificationSyncEngine {
             if (targetId.isNotBlank()) {
                 val sourceKey = studioBaselineKey(studio.name)
                 val existingBaseline = repository.getBaselineByKey(sourceKey)
-                val todayDateKey = SceneReleasePolicy.currentLocalDateKey()
                 val existingPending = repository.getPendingUpcomingBySourceKey(sourceKey)
                 val hasDuePending = existingPending.any { it.releaseDateKey <= todayDateKey }
 
-                // Phase 1: Ultra-lightweight ID & Date micro-probe (batched or single),
-                // detecting both unseen scene IDs and release-date changes on queued upcoming scenes.
-                var deltaHydratePerPage = if (existingBaseline?.isBaselineInitialized == true) 10 else 20
+                var deltaHydratePerPage = if (existingBaseline?.isBaselineInitialized == true) 15 else 20
                 if (useMicroProbe && !hasDuePending && existingBaseline != null && existingBaseline.isBaselineInitialized) {
                     val probeData = preFetchedProbe ?: StashDbApiService.probeStudioSceneIds(
                         studioId = targetId,
                         apiKey = apiKey,
-                        perPage = 5,
+                        perPage = MICRO_PROBE_PER_PAGE,
                         providedChildIds = childIds,
                         isJavStash = isJav
                     ).getOrNull() ?: return -1 to emptyList()
@@ -752,7 +1524,6 @@ object NotificationSyncEngine {
                     deltaHydratePerPage = requiredWindow
                 }
 
-                // Phase 2: Hydrate only the required delta window directly via queryStudioScenes
                 val res = StashDbApiService.queryStudioScenes(
                     studioId = targetId,
                     apiKey = apiKey,
@@ -760,7 +1531,8 @@ object NotificationSyncEngine {
                     perPage = if (useMicroProbe) deltaHydratePerPage else 20,
                     providedChildIds = childIds,
                     blockMalePerformers = settings.blockMalePerformers,
-                    isJavStash = isJav
+                    isJavStash = isJav,
+                    bypassCache = true
                 ).getOrNull() ?: return -1 to emptyList()
 
                 val fetched = res.scenes.filterNot { scene ->
@@ -803,7 +1575,8 @@ object NotificationSyncEngine {
                         isJavStash = isJav,
                         fetchedScenes = fetched,
                         studioBgColorHex = studio.logoBgColor,
-                        pendingAlertsOut = pendingAlertsOut
+                        pendingAlertsOut = pendingAlertsOut,
+                        todayDateKey = todayDateKey
                     )
                     return inserted to fetched
                 }
@@ -814,6 +1587,43 @@ object NotificationSyncEngine {
             Log.w(TAG, "Studio sync error for ${studio.name}", e)
             -1 to emptyList()
         }
+    }
+
+    /**
+     * Atomically inserts or upgrades a notification with strict Actor-First cross-source deduplication:
+     * - If an equal-or-higher-priority notification already exists for [entity.sceneId], skips insertion.
+     * - If only lower-priority notifications exist (e.g., Studio/General Catalogue exists and a Saved Actress
+     *   now claims the same scene), replaces them in-place preserving read state.
+     * Returns true if a new unread OS alert should be dispatched.
+     */
+    private suspend fun insertOrUpgradeNotificationWithDeduplication(
+        context: Context,
+        repository: GoonyRepository,
+        entity: NotificationEntity
+    ): Pair<Boolean, NotificationEntity> = sceneDedupMutex.withLock {
+        val canonicalId = canonicalSceneId(entity.sceneId)
+        val normalizedEntity = if (canonicalId != entity.sceneId) entity.copy(sceneId = canonicalId) else entity
+        val existingForScene = repository.getNotificationsBySceneId(canonicalId)
+        val incomingPriority = sourcePriorityRank(normalizedEntity.sourceType, normalizedEntity.sourceId)
+
+        if (existingForScene.isNotEmpty()) {
+            val highestExistingPriority = existingForScene.maxOf { sourcePriorityRank(it.sourceType, it.sourceId) }
+            if (highestExistingPriority >= incomingPriority) {
+                return@withLock false to normalizedEntity
+            }
+
+            // Upgrade lower-priority studio/catalogue alert to Actor/Model alert in-place
+            val preserveRead = existingForScene.any { it.isRead }
+            val upgraded = normalizedEntity.copy(isRead = preserveRead)
+            val loserIds = existingForScene.map { it.id }
+            repository.deleteNotificationsByIds(loserIds)
+            SceneNotificationHelper.cancelSystemNotifications(context, loserIds)
+            repository.upsertNotification(upgraded)
+            return@withLock (!preserveRead) to upgraded
+        }
+
+        val rowId = repository.insertNotification(normalizedEntity)
+        (rowId != -1L) to normalizedEntity
     }
 
     internal suspend fun processFetchedScenesForSavedSource(
@@ -837,15 +1647,21 @@ object NotificationSyncEngine {
         if (fetchedScenes.isEmpty()) return@withLock 0
 
         fun resolveSourceImageForScene(scene: StashScene): String {
-            val sceneFallbackImageUrl = if (sourceType == "ACTOR") {
-                val cleanTargetName = cleanPerformerName(sourceName)
-                (scene.allPerformers + scene.femalePerformers).firstOrNull { perf ->
-                    perf.id == sourceId ||
-                        perf.name.equals(sourceName, ignoreCase = true) ||
-                        cleanPerformerName(perf.name).equals(cleanTargetName, ignoreCase = true)
-                }?.imageUrl.orEmpty()
-            } else {
-                scene.studioLogo ?: StashDbApiService.getCachedStudioLogo(sourceName).orEmpty()
+            val sceneFallbackImageUrl = when {
+                sourceType.equals("ACTOR", ignoreCase = true) -> {
+                    val cleanTargetName = cleanPerformerName(sourceName)
+                    (scene.allPerformers + scene.femalePerformers).firstOrNull { perf ->
+                        perf.id == sourceId ||
+                            perf.name.equals(sourceName, ignoreCase = true) ||
+                            cleanPerformerName(perf.name).equals(cleanTargetName, ignoreCase = true)
+                    }?.imageUrl.orEmpty()
+                }
+                sourceType.equals("STUDIO", ignoreCase = true) -> {
+                    scene.studioLogo ?: StashDbApiService.getCachedStudioLogo(sourceName).orEmpty()
+                }
+                else -> {
+                    scene.studioLogo.orEmpty()
+                }
             }
             return sourceImageUrl.ifBlank { sceneFallbackImageUrl }
         }
@@ -857,7 +1673,7 @@ object NotificationSyncEngine {
             releaseDateKey: Int,
             existingDiscoveredAt: Long? = null
         ): PendingUpcomingReleaseEntity {
-            val sceneIdClean = scene.id.trim()
+            val sceneIdClean = canonicalSceneId(scene.id)
             val finalSourceImageUrl = resolveSourceImageForScene(scene)
             val nowMs = System.currentTimeMillis()
             return PendingUpcomingReleaseEntity(
@@ -884,7 +1700,7 @@ object NotificationSyncEngine {
                 studioBgColorHex = studioBgColorHex,
                 discoveredAt = existingDiscoveredAt ?: nowMs,
                 updatedAt = nowMs,
-                sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene)
+                sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene.copy(id = sceneIdClean))
             )
         }
 
@@ -893,7 +1709,7 @@ object NotificationSyncEngine {
             val releasedIds = mutableListOf<String>()
             val upcomingToQueue = mutableListOf<PendingUpcomingReleaseEntity>()
             for (scene in fetchedScenes) {
-                val sceneIdClean = scene.id.trim()
+                val sceneIdClean = canonicalSceneId(scene.id)
                 if (sceneIdClean.isEmpty()) continue
                 val releaseKey = SceneReleasePolicy.parseDateKey(scene.date)
                 if (releaseKey != null && releaseKey > todayDateKey) {
@@ -919,18 +1735,22 @@ object NotificationSyncEngine {
         }
 
         val existingPendingBySceneId = repository.getPendingUpcomingBySourceKey(sourceKey)
-            .associateBy { it.sceneId.trim() }
+            .associateBy { canonicalSceneId(it.sceneId) }
 
-        val knownSet = existingBaseline.knownSceneIds.map { it.trim() }.toHashSet()
-        // Evaluate all unseen scenes in the fetched window so 5+ leading future pre-release scenes
-        // never obscure a newly released scene positioned after them.
+        val knownSet = existingBaseline.knownSceneIds
+            .asSequence()
+            .map { canonicalSceneId(it) }
+            .filter { it.isNotEmpty() }
+            .toHashSet()
+
         val newlyDiscovered = fetchedScenes
-            .filter { it.id.trim() !in knownSet }
-            .distinctBy { it.id.trim() }
+            .filter { canonicalSceneId(it.id) !in knownSet }
+            .distinctBy { canonicalSceneId(it.id) }
 
-        // Keep any existing queued upcoming scene updated if its metadata or release date changed
+        // Keep any existing queued upcoming scene updated if its metadata or release date changed,
+        // and clean up any previously queued scene whose date moved into the past (< today).
         val pendingUpdates = mutableListOf<PendingUpcomingReleaseEntity>()
-        val fetchedById = fetchedScenes.associateBy { it.id.trim() }
+        val fetchedById = fetchedScenes.associateBy { canonicalSceneId(it.id) }
         for ((sceneIdClean, pendingItem) in existingPendingBySceneId) {
             val freshScene = fetchedById[sceneIdClean] ?: continue
             val freshKey = SceneReleasePolicy.parseDateKey(freshScene.date)
@@ -942,25 +1762,40 @@ object NotificationSyncEngine {
                         existingDiscoveredAt = pendingItem.discoveredAt
                     )
                 )
+            } else if (freshKey == null || freshKey < todayDateKey) {
+                repository.deletePendingUpcomingById(pendingItem.id)
             }
         }
 
+        // Strict Same-Day Release Gate:
+        // - dateKey > todayDateKey  -> Queue as upcoming pre-release
+        // - dateKey == todayDateKey -> Ready to notify today
+        // - dateKey < todayDateKey or null -> Silently enroll in knownSceneIds (NEVER notify)
         val readyToNotify = mutableListOf<StashScene>()
         for (scene in newlyDiscovered) {
-            val sceneIdClean = scene.id.trim()
+            val sceneIdClean = canonicalSceneId(scene.id)
             if (sceneIdClean.isEmpty()) continue
             val dateKey = SceneReleasePolicy.parseDateKey(scene.date)
-            if (dateKey != null && dateKey > todayDateKey) {
-                val existingPending = existingPendingBySceneId[sceneIdClean]
-                pendingUpdates.add(
-                    buildPendingEntity(
-                        scene = scene,
-                        releaseDateKey = dateKey,
-                        existingDiscoveredAt = existingPending?.discoveredAt
+            when {
+                dateKey != null && dateKey > todayDateKey -> {
+                    val existingPending = existingPendingBySceneId[sceneIdClean]
+                    pendingUpdates.add(
+                        buildPendingEntity(
+                            scene = scene,
+                            releaseDateKey = dateKey,
+                            existingDiscoveredAt = existingPending?.discoveredAt
+                        )
                     )
-                )
-            } else {
-                readyToNotify.add(scene)
+                }
+                dateKey != null && dateKey == todayDateKey -> {
+                    readyToNotify.add(scene.copy(id = sceneIdClean))
+                }
+                else -> {
+                    // Historical, backfilled, or undated scene: silently skip alert
+                    existingPendingBySceneId[sceneIdClean]?.let {
+                        repository.deletePendingUpcomingById(it.id)
+                    }
+                }
             }
         }
 
@@ -971,8 +1806,8 @@ object NotificationSyncEngine {
         // Never enroll future pre-release scenes into knownSceneIds before their release day arrives
         val releasedOrUnknownFetchedIds = fetchedScenes
             .filterNot { SceneReleasePolicy.isUpcomingScene(it, todayDateKey) }
-            .map { it.id.trim() }
-        val updatedKnownIds = (releasedOrUnknownFetchedIds + existingBaseline.knownSceneIds)
+            .map { canonicalSceneId(it.id) }
+        val updatedKnownIds = (releasedOrUnknownFetchedIds + existingBaseline.knownSceneIds.map { canonicalSceneId(it) })
             .filter { it.isNotEmpty() }
             .distinct()
             .take(300)
@@ -992,13 +1827,13 @@ object NotificationSyncEngine {
         val hidePreview = settings.blurCovers || settings.betaTestPrivacy
         val redactLockScreen = shouldRedactLockScreen(settings)
         for (scene in readyToNotify.reversed()) {
-            val sceneIdClean = scene.id.trim()
+            val sceneIdClean = canonicalSceneId(scene.id)
             val notificationId = "${sourceType}_${cleanSourceKey}_$sceneIdClean"
             val finalSourceImageUrl = resolveSourceImageForScene(scene)
 
-            // Clean up any matching entry in pending_upcoming_releases now that it is released
-            if (existingPendingBySceneId.containsKey(sceneIdClean)) {
-                repository.deletePendingUpcomingById(notificationId)
+            // Clean up any matching entry in pending_upcoming_releases now that it is released today
+            existingPendingBySceneId[sceneIdClean]?.let { pendingItem ->
+                repository.deletePendingUpcomingById(pendingItem.id)
             }
 
             val entity = NotificationEntity(
@@ -1021,11 +1856,15 @@ object NotificationSyncEngine {
                 createdAt = System.currentTimeMillis(),
                 sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene)
             )
-            val rowId = repository.insertNotification(entity)
-            if (rowId != -1L) {
+            val (shouldAlert, finalEntity) = insertOrUpgradeNotificationWithDeduplication(
+                context = context,
+                repository = repository,
+                entity = entity
+            )
+            if (shouldAlert) {
                 insertedCount++
                 val pending = PendingSystemNotification(
-                    notification = entity,
+                    notification = finalEntity,
                     actorPositionX = actorPositionX,
                     actorPositionY = actorPositionY,
                     actorZoom = actorZoom,
@@ -1055,6 +1894,7 @@ object NotificationSyncEngine {
         settings: SettingsEntity,
         todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey(),
         sourceKeyFilter: String? = null,
+        failedSourceKeys: Set<String> = emptySet(),
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null
     ): Int {
         val dueItems = repository.getDueUpcomingReleases(todayDateKey).let { allDue ->
@@ -1066,7 +1906,7 @@ object NotificationSyncEngine {
         val activeActorsByKey = buildMap<String, ActorEntity> {
             for (savedActor in allSavedActors) {
                 put(actorBaselineKey(savedActor), savedActor)
-                if (!com.example.network.SexMexScraper.isSexMexActorId(savedActor.stashDbId)) {
+                if (!SexMexScraper.isSexMexActorId(savedActor.stashDbId)) {
                     put(actorBaselineKey(savedActor.name), savedActor)
                 }
             }
@@ -1074,13 +1914,24 @@ object NotificationSyncEngine {
         val activeStudiosByKey = repository.allStudios.first()
             .associateBy { studioBaselineKey(it.name) }
 
+        // Sort Actor promotions before Studio promotions so Actor claims shared scenes first
+        val prioritizedDueItems = dueItems.sortedByDescending {
+            sourcePriorityRank(it.sourceType, it.sourceId)
+        }
+
         var promotedCount = 0
         val hidePreview = settings.blurCovers || settings.betaTestPrivacy
         val redactLockScreen = shouldRedactLockScreen(settings)
         val localBatch = mutableListOf<PendingSystemNotification>()
 
-        for (item in dueItems) {
+        for (item in prioritizedDueItems) {
             sourceMutexFor(item.sourceKey).withLock {
+                // If this source failed network verification this cycle, do NOT blindly promote
+                // (prevents false alerts for delayed or rescheduled pre-releases).
+                if (item.sourceKey in failedSourceKeys) {
+                    return@withLock
+                }
+
                 val isActorSource = item.sourceType.equals("ACTOR", ignoreCase = true)
                 val isStudioSource = item.sourceType.equals("STUDIO", ignoreCase = true)
                 val latestActor = if (isActorSource) activeActorsByKey[item.sourceKey] else null
@@ -1096,6 +1947,32 @@ object NotificationSyncEngine {
                 }
 
                 if (isStudioBlocked(item.studioId, item.studioName, settings)) {
+                    repository.deletePendingUpcomingById(item.id)
+                    return@withLock
+                }
+
+                val canonicalId = canonicalSceneId(item.sceneId)
+
+                // Mark scene as known in baseline now that its date is <= today
+                val baseline = repository.getBaselineByKey(item.sourceKey)
+                if (baseline != null) {
+                    val updatedKnown = (listOf(canonicalId) + baseline.knownSceneIds.map { canonicalSceneId(it) })
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(300)
+                    if (updatedKnown != baseline.knownSceneIds) {
+                        repository.upsertBaseline(
+                            baseline.copy(
+                                knownSceneIds = updatedKnown,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+
+                // Strict Same-Day Gate: if release date is strictly in the past (< todayDateKey),
+                // prune quietly without firing a late/stale notification!
+                if (item.releaseDateKey < todayDateKey) {
                     repository.deletePendingUpcomingById(item.id)
                     return@withLock
                 }
@@ -1120,7 +1997,7 @@ object NotificationSyncEngine {
 
                 val notificationEntity = NotificationEntity(
                     id = item.id,
-                    sceneId = item.sceneId,
+                    sceneId = canonicalId,
                     sceneTitle = item.sceneTitle,
                     sceneCode = item.sceneCode,
                     sceneCoverUrl = item.sceneCoverUrl,
@@ -1139,30 +2016,17 @@ object NotificationSyncEngine {
                     sceneJson = item.sceneJson
                 )
 
-                val rowId = repository.insertNotification(notificationEntity)
                 repository.deletePendingUpcomingById(item.id)
+                val (shouldAlert, finalEntity) = insertOrUpgradeNotificationWithDeduplication(
+                    context = context,
+                    repository = repository,
+                    entity = notificationEntity
+                )
 
-                // Mark scene as known in baseline now that its release day has arrived
-                val baseline = repository.getBaselineByKey(item.sourceKey)
-                if (baseline != null) {
-                    val updatedKnown = (listOf(item.sceneId) + baseline.knownSceneIds)
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .take(300)
-                    if (updatedKnown != baseline.knownSceneIds) {
-                        repository.upsertBaseline(
-                            baseline.copy(
-                                knownSceneIds = updatedKnown,
-                                updatedAt = System.currentTimeMillis()
-                            )
-                        )
-                    }
-                }
-
-                if (rowId != -1L) {
+                if (shouldAlert) {
                     promotedCount++
                     val pending = PendingSystemNotification(
-                        notification = notificationEntity,
+                        notification = finalEntity,
                         actorPositionX = if (isActorSource) (latestActor?.imagePositionX ?: item.actorPositionX) else item.actorPositionX,
                         actorPositionY = if (isActorSource) (latestActor?.imagePositionY ?: item.actorPositionY) else item.actorPositionY,
                         actorZoom = if (isActorSource) (latestActor?.imageZoom ?: item.actorZoom) else item.actorZoom,

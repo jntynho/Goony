@@ -44,16 +44,22 @@ class GoonyRepository(private val db: AppDatabase) {
     // Notifications & Saved Catalog Baselines
     val allNotifications: Flow<List<NotificationEntity>> = db.notificationDao().getAllNotifications()
     val unreadNotificationsCount: Flow<Int> = db.notificationDao().getUnreadCount()
+    suspend fun getAllNotificationsOnce(): List<NotificationEntity> = db.notificationDao().getAllNotificationsOnce()
     suspend fun getNotificationById(id: String): NotificationEntity? = db.notificationDao().getNotificationById(id)
     suspend fun getNotificationBySceneId(sceneId: String): NotificationEntity? = db.notificationDao().getNotificationBySceneId(sceneId)
+    suspend fun getNotificationsBySceneId(sceneId: String): List<NotificationEntity> = db.notificationDao().getNotificationsBySceneId(sceneId)
     suspend fun getNotificationIdsForScene(sceneId: String): List<String> = db.notificationDao().getNotificationIdsForScene(sceneId)
     suspend fun insertNotification(notification: NotificationEntity): Long = db.notificationDao().insertNotification(notification)
+    suspend fun upsertNotification(notification: NotificationEntity): Long = db.notificationDao().upsertNotification(notification)
     suspend fun markNotificationAsRead(id: String) = db.notificationDao().markAsRead(id)
     suspend fun markSceneNotificationsAsRead(sceneId: String) = db.notificationDao().markSceneNotificationsAsRead(sceneId)
     suspend fun markAllNotificationsAsRead() = db.notificationDao().markAllAsRead()
     suspend fun updateNotificationSourceImageUrl(id: String, imageUrl: String) =
         db.notificationDao().updateSourceImageUrl(id, imageUrl)
     suspend fun deleteNotificationById(id: String) = db.notificationDao().deleteNotificationById(id)
+    suspend fun deleteNotificationsByIds(ids: List<String>) {
+        if (ids.isNotEmpty()) db.notificationDao().deleteNotificationsByIds(ids)
+    }
     suspend fun clearAllNotifications() = db.notificationDao().clearAllNotifications()
     suspend fun pruneOldNotifications(keepCount: Int) = db.notificationDao().pruneOldNotifications(keepCount)
 

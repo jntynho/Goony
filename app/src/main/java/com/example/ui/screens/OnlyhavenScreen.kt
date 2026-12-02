@@ -67,9 +67,18 @@ fun OnlyhavenScreen(
         resetKey = currentSort
     )
 
-    LaunchedEffect(Unit) {
-        if (creators.isEmpty() && !isCreatorsLoading) {
-            viewModel.loadOnlyhavenCreators(query = searchQuery, page = 1)
+    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
+    val isOnlyhavenScreenActive = currentScreen is ScreenState.Onlyhaven
+    val isSearchMode = searchQuery.trim().isNotEmpty()
+    val transitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
+
+    // Lazy-load Onlyhaven creators only on first actual visit so startup stays focused on Home feeds
+    LaunchedEffect(isOnlyhavenScreenActive) {
+        if (isOnlyhavenScreenActive && creators.isEmpty() && !isCreatorsLoading) {
+            com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
+            if (creators.isEmpty() && !isCreatorsLoading) {
+                viewModel.loadOnlyhavenCreators(query = searchQuery, page = 1)
+            }
         }
     }
 
@@ -115,10 +124,6 @@ fun OnlyhavenScreen(
             )
         }
     }
-
-    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
-    val isOnlyhavenScreenActive = currentScreen is ScreenState.Onlyhaven
-    val isSearchMode = searchQuery.trim().isNotEmpty()
 
     BackHandler(enabled = isOnlyhavenScreenActive && (isSearchExpanded || isSearchMode)) {
         when {

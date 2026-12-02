@@ -340,12 +340,31 @@ fun serializeStashSceneForNotification(scene: com.example.network.StashScene): S
             putIfNotBlank("parentStudioId", scene.parentStudioId)
             putIfNotBlank("parentStudioName", scene.parentStudioName)
             putIfNotBlank("coverUrl", scene.coverUrl)
+            putIfNotBlank("fallbackCoverUrl", scene.fallbackCoverUrl)
+            putIfNotBlank("previewVideoUrl", scene.previewVideoUrl)
             scene.durationSeconds?.takeIf { it > 0 }?.let { put("durationSeconds", it) }
             putIfNotBlank("director", scene.director)
             putIfNotBlank("studioUrl", scene.studioUrl)
             if (scene.isJavStash) put("isJavStash", true)
             if (!scene.rawTitle.isNullOrBlank() && scene.rawTitle.trim() != scene.title.trim()) {
                 put("rawTitle", scene.rawTitle.trim())
+            }
+            if (scene.sceneUrls.isNotEmpty()) {
+                val urlsArray = org.json.JSONArray()
+                scene.sceneUrls
+                    .filter { it.url.isNotBlank() }
+                    .distinctBy { it.url.trim() }
+                    .forEach { link ->
+                        urlsArray.put(
+                            org.json.JSONObject().apply {
+                                put("url", link.url.trim())
+                                putIfNotBlank("type", link.type)
+                            }
+                        )
+                    }
+                if (urlsArray.length() > 0) {
+                    put("sceneUrls", urlsArray)
+                }
             }
             val perfArray = org.json.JSONArray()
             (scene.femalePerformers + scene.allPerformers)
@@ -399,6 +418,22 @@ fun deserializeStashSceneFromNotification(entity: NotificationEntity): com.examp
                 !it.gender.equals("MALE", ignoreCase = true) &&
                     !it.gender.equals("TRANSGENDER_MALE", ignoreCase = true)
             }
+            val urlsArray = obj.optJSONArray("sceneUrls")
+            val sceneUrls = mutableListOf<com.example.network.StashSceneLink>()
+            if (urlsArray != null) {
+                for (i in 0 until urlsArray.length()) {
+                    val u = urlsArray.optJSONObject(i) ?: continue
+                    val linkUrl = u.optString("url").trim()
+                    if (linkUrl.isNotEmpty()) {
+                        sceneUrls.add(
+                            com.example.network.StashSceneLink(
+                                url = linkUrl,
+                                type = u.optString("type").trim().ifBlank { "STUDIO" }
+                            )
+                        )
+                    }
+                }
+            }
             val dur = obj.optInt("durationSeconds", -1).takeIf { it > 0 }
             return com.example.network.StashScene(
                 id = obj.optString("id").ifBlank { entity.sceneId },
@@ -414,13 +449,16 @@ fun deserializeStashSceneFromNotification(entity: NotificationEntity): com.examp
                 parentStudioId = obj.optString("parentStudioId").takeIf { it.isNotBlank() },
                 parentStudioName = obj.optString("parentStudioName").takeIf { it.isNotBlank() },
                 coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() } ?: entity.sceneCoverUrl.takeIf { it.isNotBlank() },
+                fallbackCoverUrl = obj.optString("fallbackCoverUrl").takeIf { it.isNotBlank() },
                 femalePerformers = femalePerfs,
                 allPerformers = performers,
                 durationSeconds = dur ?: entity.durationSeconds,
                 director = obj.optString("director").takeIf { it.isNotBlank() },
                 studioUrl = obj.optString("studioUrl").takeIf { it.isNotBlank() },
+                sceneUrls = sceneUrls,
                 isJavStash = obj.optBoolean("isJavStash", entity.isJavStash),
-                rawTitle = obj.optString("rawTitle").takeIf { it.isNotBlank() }
+                rawTitle = obj.optString("rawTitle").takeIf { it.isNotBlank() },
+                previewVideoUrl = obj.optString("previewVideoUrl").takeIf { it.isNotBlank() }
             )
         } catch (_: Exception) {
             // Fallback below

@@ -59,7 +59,7 @@ object SceneNotificationHelper {
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Alerts when saved Actors or Studios release a new scene"
+                    description = "Alerts when saved Actors, Studios, or Catalogues release a new scene"
                     enableVibration(true)
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
@@ -263,16 +263,25 @@ object SceneNotificationHelper {
         for (item in items) {
             val notification = item.notification
             val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
+            val isCatalogueSource = notification.sourceType.equals("CATALOGUE", ignoreCase = true)
+            val isPornhubCatalogue = isCatalogueSource &&
+                notification.sourceId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
+            val isXhamsterCatalogue = isCatalogueSource &&
+                notification.sourceId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
+            val isSexMexCatalogue = isCatalogueSource &&
+                notification.sourceId.equals(com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true)
+            val usePortraitAvatar = isActorSource || isPornhubCatalogue || isXhamsterCatalogue
+
             val avatarUrl = notification.sourceImageUrl.ifBlank {
-                if (!isActorSource) notification.studioLogo.orEmpty() else ""
+                if (!usePortraitAvatar) notification.studioLogo.orEmpty() else ""
             }
 
-            // Load only the lightweight Actor/Studio thumbnail (never the full 16:9 scene cover)
+            // Load only the lightweight Actor/Studio/Catalogue thumbnail (never the full 16:9 scene cover)
             val avatarBitmap = if (!hidePreviewImage && avatarUrl.isNotBlank()) {
                 loadStyledSourceAvatarBitmap(
                     context = context,
                     url = avatarUrl,
-                    isActor = isActorSource,
+                    isActor = usePortraitAvatar,
                     actorPositionX = item.actorPositionX,
                     actorPositionY = item.actorPositionY,
                     actorZoom = item.actorZoom,
@@ -295,7 +304,14 @@ object SceneNotificationHelper {
                 pendingFlags
             )
 
-            val sourceLabel = if (isActorSource) "Saved Actor" else "Saved Studio"
+            val sourceLabel = when {
+                isActorSource -> "Saved Actor"
+                isSexMexCatalogue -> "SexMex Catalogue"
+                isPornhubCatalogue -> "PornHub Catalogue"
+                isXhamsterCatalogue -> "xHamster Catalogue"
+                isCatalogueSource -> "Catalogue"
+                else -> "Saved Studio"
+            }
             val titleText = "New Scene • ${notification.sourceName}"
             val bodyText = buildString {
                 append(notification.sceneTitle)
