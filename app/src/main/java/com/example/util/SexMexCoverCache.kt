@@ -1,0 +1,248 @@
+package com.example.util
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
+import com.example.network.NetworkClient
+import com.example.network.SexMexScraper
+import com.example.network.StashScene
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * On-device bounded thumbnail cache for SexMex scenes whose remote cover URLs carry
+ * short-lived signed tokens (`contentthumbs` / CDN expiry).
+ *
+ * - Never uploaded to Supabase (kept purely local inside `filesDir/sexmex_cover_cache`).
+ * - Provides instant, zero-flicker offline fallback while a background refresh updates
+ *   any expired remote cover URL via [SexMexScraper.fetchFreshCoverUrl].
+ * - Automatically caps total cached items & disk usage using LRU eviction.
+ */
+object SexMexCoverCache {
+
+    private const val TAG = "SexMexCoverCache"
+    private const val CACHE_DIR_NAME = "sexmex_cover_cache"
+    private const val MAX_WIDTH_PX = 720
+    private const val JPEG_QUALITY = 82
+    private const val MAX_CACHED_FILES = 240
+    private const val MAX_TOTAL_BYTES = 12L * 1024L * 1024L // 12 MB ceiling
+    private const val MIN_VALID_IMAGE_BYTES = 1024
+
+    private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+
+    fun isSexMexScene(scene: StashScene): Boolean {
+        val studioIdLower = scene.studioId?.trim()?.lowercase(Locale.US).orEmpty()
+        if (studioIdLower == "sexmex") return true
+        val studioNameLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        if (studioNameLower == "sexmex") return true
+        val idLower = scene.id.trim().lowercase(Locale.US)
+        if (idLower.contains("sexmex.xxx") || idLower.startsWith("sexmex:")) return true
+        val suLower = scene.studioUrl?.trim()?.lowercase(Locale.US).orEmpty()
+        return suLower.contains("sexmex.xxx")
+    }
+
+    fun isTemporarySexMexCoverUrl(url: String?): Boolean {
+        val lower = url?.trim()?.lowercase(Locale.US).orEmpty()
+        if (lower.isEmpty()) return false
+        return lower.contains("sexmex.xxx") ||
+            lower.contains("contentthumbs") ||
+            lower.contains("sexmex")
+    }
+
+    fun resolveScenePageUrl(scene: StashScene): String? {
+        val idTrim = scene.id.trim()
+        if (idTrim.startsWith("http://", ignoreCase = true) || idTrim.startsWith("https://", ignoreCase = true)) {
+            if (idTrim.contains("sexmex.xxx", ignoreCase = true)) {
+                return SexMexScraper.canonicalizeSceneUrl(idTrim)
+            }
+        }
+        val studioUrl = scene.studioUrl?.trim().orEmpty()
+        if (studioUrl.contains("sexmex.xxx", ignoreCase = true)) {
+            return SexMexScraper.canonicalizeSceneUrl(studioUrl)
+        }
+        val linkUrl = scene.sceneUrls.firstOrNull {
+            it.url.contains("sexmex.xxx", ignoreCase = true)
+        }?.url
+        if (!linkUrl.isNullOrBlank()) {
+            return SexMexScraper.canonicalizeSceneUrl(linkUrl)
+        }
+        if (idTrim.startsWith("sexmex:", ignoreCase = true)) {
+            val slug = idTrim.substringAfter(":").trim().trimStart('/')
+            if (slug.isNotEmpty()) {
+                val path = if (slug.endsWith(".html", ignoreCase = true)) slug else "$slug.html"
+                return "https://sexmex.xxx/tour/updates/$path"
+            }
+        }
+        return null
+    }
+
+    private fun cacheDir(context: Context): File {
+        val dir = File(context.applicationContext.filesDir, CACHE_DIR_NAME)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
+    }
+
+    private fun hashKey(sceneKey: String): String {
+        val canonical = (SexMexScraper.canonicalizeSceneUrl(sceneKey.trim()) ?: sceneKey.trim()).lowercase(Locale.US)
+        val digest = MessageDigest.getInstance("SHA-1").digest(canonical.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format(Locale.US, "%02x", b))
+        }
+        return sb.toString()
+    }
+
+    fun getCachedCoverFile(context: Context, sceneId: String): File? {
+        val trimmed = sceneId.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val file = File(cacheDir(context), "${hashKey(trimmed)}.jpg")
+            if (file.isFile && file.length() >= MIN_VALID_IMAGE_BYTES) {
+                val now = System.currentTimeMillis()
+                if (now - file.lastModified() > 86_400_000L) {
+                    runCatching { file.setLastModified(now) }
+                }
+                file
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun evictCover(context: Context, sceneId: String) {
+        val trimmed = sceneId.trim()
+        if (trimmed.isEmpty()) return
+        try {
+            val file = File(cacheDir(context), "${hashKey(trimmed)}.jpg")
+            if (file.exists()) {
+                file.delete()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun cacheCoverFromUrl(
+        context: Context,
+        sceneId: String,
+        coverUrl: String,
+        forceOverwrite: Boolean = false
+    ): File? = withContext(Dispatchers.IO) {
+        val cleanId = sceneId.trim()
+        val cleanUrl = coverUrl.trim()
+        if (cleanId.isEmpty() || !cleanUrl.startsWith("http", ignoreCase = true)) return@withContext null
+
+        val key = hashKey(cleanId)
+        val dir = cacheDir(context)
+        val targetFile = File(dir, "$key.jpg")
+        if (!forceOverwrite && targetFile.isFile && targetFile.length() >= MIN_VALID_IMAGE_BYTES) {
+            return@withContext targetFile
+        }
+
+        if (!inFlightKeys.add(key)) {
+            return@withContext targetFile.takeIf { it.isFile && it.length() >= MIN_VALID_IMAGE_BYTES }
+        }
+
+        try {
+            val request = Request.Builder()
+                .url(cleanUrl)
+                .header("Referer", "https://sexmex.xxx/")
+                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .build()
+
+            val bytes = NetworkClient.okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val bodyBytes = response.body?.bytes() ?: return@withContext null
+                if (bodyBytes.size < MIN_VALID_IMAGE_BYTES) return@withContext null
+                bodyBytes
+            }
+
+            // Decode with downsampling to keep cached thumbnails lightweight (~35-55 KB each)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@withContext null
+
+            var sampleSize = 1
+            while ((srcW / sampleSize) > MAX_WIDTH_PX * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@withContext null
+
+            val finalBitmap = if (decoded.width > MAX_WIDTH_PX) {
+                val targetH = ((decoded.height.toFloat() / decoded.width.toFloat()) * MAX_WIDTH_PX)
+                    .toInt()
+                    .coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, MAX_WIDTH_PX, targetH, true)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                decoded
+            }
+
+            val tmpFile = File(dir, "$key.tmp")
+            try {
+                FileOutputStream(tmpFile).use { fos ->
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)
+                    fos.flush()
+                }
+            } finally {
+                finalBitmap.recycle()
+            }
+
+            if (tmpFile.length() >= MIN_VALID_IMAGE_BYTES) {
+                if (targetFile.exists()) targetFile.delete()
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                trimCacheIfNeeded(dir)
+                targetFile
+            } else {
+                tmpFile.delete()
+                null
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Failed to cache SexMex cover for $cleanId: ${e.message}")
+            null
+        } finally {
+            inFlightKeys.remove(key)
+        }
+    }
+
+    private fun trimCacheIfNeeded(dir: File) {
+        try {
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") } ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (files.size <= MAX_CACHED_FILES && totalBytes <= MAX_TOTAL_BYTES) return
+
+            val oldestFirst = files.sortedBy { it.lastModified() }
+            var remainingCount = files.size
+            for (file in oldestFirst) {
+                if (remainingCount <= MAX_CACHED_FILES && totalBytes <= MAX_TOTAL_BYTES) break
+                val len = file.length()
+                if (file.delete()) {
+                    remainingCount--
+                    totalBytes -= len
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+}

@@ -9,10 +9,13 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -69,6 +72,11 @@ import java.util.Date
 import java.util.Locale
 
 private val SavedModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+
+private enum class SavedSceneActionStep {
+    MENU,
+    DOWNLOAD_SCENE
+}
 
 enum class SavedSceneSortOption(
     val displayName: String,
@@ -387,8 +395,11 @@ fun SavedScreen(
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedSceneIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var longPressedScene by remember { mutableStateOf<StashScene?>(null) }
-    var downloadTargetScene by remember { mutableStateOf<StashScene?>(null) }
     var pendingDeleteScenes by remember { mutableStateOf<List<StashScene>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        viewModel.hydrateCompactSavedScenesIfNeeded()
+    }
 
     val activeVisibleScenes = remember(
         savedCatalogScenes,
@@ -432,11 +443,10 @@ fun SavedScreen(
     BackHandler {
         when {
             pendingDeleteScenes.isNotEmpty() -> pendingDeleteScenes = emptyList()
-            downloadTargetScene != null -> {
-                downloadTargetScene = null
+            longPressedScene != null -> {
+                longPressedScene = null
                 viewModel.cancelDownloadPreparation()
             }
-            longPressedScene != null -> longPressedScene = null
             showSortSheet -> showSortSheet = false
             isSelectionMode -> {
                 isSelectionMode = false
@@ -644,16 +654,16 @@ fun SavedScreen(
                 .padding(paddingValues),
             transitionSpec = {
                 (
-                    fadeIn(animationSpec = tween(durationMillis = 280, easing = SavedModeTransitionEasing)) +
+                    fadeIn(animationSpec = tween(durationMillis = 350, easing = SavedModeTransitionEasing)) +
                         scaleIn(
                             initialScale = 0.975f,
-                            animationSpec = tween(durationMillis = 300, easing = SavedModeTransitionEasing)
+                            animationSpec = tween(durationMillis = 375, easing = SavedModeTransitionEasing)
                         )
                     ) togetherWith (
-                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)) +
+                    fadeOut(animationSpec = tween(durationMillis = 210, easing = FastOutLinearInEasing)) +
                         scaleOut(
                             targetScale = 0.985f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
+                            animationSpec = tween(durationMillis = 210, easing = FastOutLinearInEasing)
                         )
                     ) using SizeTransform(clip = false)
             },
@@ -816,6 +826,9 @@ fun SavedScreen(
                                 onResolveCatalogueNativeAvatar = { perf ->
                                     viewModel.resolveCatalogueNativePerformerAvatar(scene, perf)
                                 },
+                                onRequestSexMexCoverRefresh = { sexMexScene ->
+                                    viewModel.requestSexMexCoverRefresh(sexMexScene)
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -893,6 +906,7 @@ fun SavedScreen(
     longPressedScene?.let { targetScene ->
         val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val settingsColors = rememberSettingsColors()
+        var sheetStep by remember(targetScene.id) { mutableStateOf(SavedSceneActionStep.MENU) }
         val sceneDisplayTitle = remember(targetScene) {
             SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { "Saved Scene" }
         }
@@ -902,6 +916,12 @@ fun SavedScreen(
                 link.id.trim().lowercase(Locale.US) == targetKey ||
                     link.stashDbId?.trim()?.lowercase(Locale.US) == targetKey
             }
+        }
+        val matchedManualLinkId = remember(targetScene.id, allLinks) {
+            val targetKey = targetScene.id.trim().lowercase(Locale.US)
+            allLinks.firstOrNull { link ->
+                link.stashDbId.isNullOrBlank() && link.id.trim().lowercase(Locale.US) == targetKey
+            }?.id
         }
         val attachedSourceHint = remember(matchedLink) {
             val urls = listOfNotNull(
@@ -918,197 +938,248 @@ fun SavedScreen(
                 else -> null
             }
         }
-        SettingsModalBottomSheet(
-            title = "Scene Actions",
-            subtitle = sceneDisplayTitle,
-            onDismissRequest = { longPressedScene = null },
+        val dismissSheet: () -> Unit = {
+            longPressedScene = null
+            viewModel.cancelDownloadPreparation()
+        }
+        val returnToMenu: () -> Unit = {
+            viewModel.cancelDownloadPreparation()
+            sheetStep = SavedSceneActionStep.MENU
+        }
+
+        BackHandler(enabled = sheetStep != SavedSceneActionStep.MENU) {
+            returnToMenu()
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = dismissSheet,
             sheetState = actionSheetState,
-            colors = settingsColors,
+            containerColor = settingsColors.background,
+            contentColor = settingsColors.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            scrimColor = Color.Black.copy(alpha = if (settingsColors.isLight) 0.40f else 0.65f),
+            dragHandle = { com.example.ui.components.SettingsBottomSheetDragHandle(colors = settingsColors) },
             modifier = Modifier.testTag("saved_scene_actions_bottom_sheet")
         ) {
-            GroupedCard(colors = settingsColors) {
-                SettingsBottomSheetOptionRow(
-                    title = "Download Scene",
-                    iconRole = AppIconRole.DOWNLOAD,
-                    selected = true,
-                    colors = settingsColors,
-                    trailing = {
-                        if (!attachedSourceHint.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(settingsColors.buttonContainer)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = attachedSourceHint,
-                                    color = accent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = com.example.ui.components.SettingsMotion.ExpandSpringIntSize
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = com.example.ui.components.SettingsTokens.PageGutter)
+                    .padding(top = 4.dp, bottom = 22.dp)
+            ) {
+                AnimatedContent(
+                    targetState = sheetStep,
+                    transitionSpec = {
+                        val expanding = targetState != SavedSceneActionStep.MENU
+                        val enter = fadeIn(
+                            tween(280, delayMillis = 45, easing = SavedModeTransitionEasing)
+                        ) + slideInVertically(
+                            tween(300, easing = SavedModeTransitionEasing)
+                        ) {
+                            if (expanding) it / 10 else -it / 10
+                        }
+                        val exit = fadeOut(tween(170)) +
+                            slideOutVertically(tween(185)) {
+                                if (expanding) -it / 12 else it / 12
+                            }
+                        (enter togetherWith exit) using SizeTransform(
+                            clip = false,
+                            sizeAnimationSpec = { _, _ -> com.example.ui.components.SettingsMotion.ExpandSpringIntSize }
+                        )
+                    },
+                    label = "saved_scene_actions_expand_transition"
+                ) { step ->
+                    when (step) {
+                        SavedSceneActionStep.MENU -> {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                com.example.ui.components.SettingsBottomSheetHeader(
+                                    title = "Scene Actions",
+                                    subtitle = sceneDisplayTitle,
+                                    onClose = dismissSheet,
+                                    colors = settingsColors
                                 )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                GroupedCard(colors = settingsColors) {
+                                    SettingsBottomSheetOptionRow(
+                                        title = "Download Scene",
+                                        iconRole = AppIconRole.DOWNLOAD,
+                                        selected = true,
+                                        showChevron = true,
+                                        colors = settingsColors,
+                                        trailing = {
+                                            if (!attachedSourceHint.isNullOrBlank()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(settingsColors.buttonContainer)
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = attachedSourceHint,
+                                                        color = accent,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("saved_sheet_download_scene_option"),
+                                        onClick = {
+                                            viewModel.prepareSceneDownloadOptions(targetScene)
+                                            sheetStep = SavedSceneActionStep.DOWNLOAD_SCENE
+                                        }
+                                    )
+                                    SettingsDivider(colors = settingsColors)
+                                    SettingsBottomSheetOptionRow(
+                                        title = "Select Multiple",
+                                        iconRole = AppIconRole.MULTI_SELECT,
+                                        colors = settingsColors,
+                                        modifier = Modifier.testTag("saved_sheet_multi_select_option"),
+                                        onClick = {
+                                            val chosenId = targetScene.id
+                                            dismissSheet()
+                                            isSearchExpanded = false
+                                            isSelectionMode = true
+                                            selectedSceneIds = setOf(chosenId)
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                GroupedCard(colors = settingsColors) {
+                                    SettingsBottomSheetOptionRow(
+                                        title = "Delete Scene",
+                                        iconRole = AppIconRole.DELETE,
+                                        danger = true,
+                                        colors = settingsColors,
+                                        modifier = Modifier.testTag("saved_sheet_delete_scene_option"),
+                                        onClick = {
+                                            val chosen = targetScene
+                                            dismissSheet()
+                                            pendingDeleteScenes = listOf(chosen)
+                                        }
+                                    )
+                                }
                             }
                         }
-                    },
-                    modifier = Modifier.testTag("saved_sheet_download_scene_option"),
-                    onClick = {
-                        val chosen = targetScene
-                        longPressedScene = null
-                        downloadTargetScene = chosen
-                        viewModel.prepareSceneDownloadOptions(chosen)
-                    }
-                )
-                SettingsDivider(colors = settingsColors)
-                SettingsBottomSheetOptionRow(
-                    title = "Select Multiple",
-                    iconRole = AppIconRole.MULTI_SELECT,
-                    colors = settingsColors,
-                    modifier = Modifier.testTag("saved_sheet_multi_select_option"),
-                    onClick = {
-                        val chosenId = targetScene.id
-                        longPressedScene = null
-                        isSearchExpanded = false
-                        isSelectionMode = true
-                        selectedSceneIds = setOf(chosenId)
-                    }
-                )
-            }
 
-            Spacer(modifier = Modifier.height(12.dp))
+                        SavedSceneActionStep.DOWNLOAD_SCENE -> {
+                            com.example.ui.components.DownloadQualityPickerContent(
+                                sceneTitle = sceneDisplayTitle,
+                                preparationState = downloadPreparationState,
+                                onDismiss = dismissSheet,
+                                onRetry = {
+                                    viewModel.prepareSceneDownloadOptions(targetScene)
+                                },
+                                onOpenStreamLinks = {
+                                    val target = targetScene
+                                    dismissSheet()
+                                    if (!matchedManualLinkId.isNullOrBlank()) {
+                                        viewModel.navigateTo(ScreenState.AddEditLink(linkId = matchedManualLinkId))
+                                    } else {
+                                        viewModel.navigateTo(ScreenState.StashSceneDetails(target))
+                                    }
+                                },
+                                onOpenSettings = {
+                                    dismissSheet()
+                                    viewModel.navigateTo(ScreenState.Settings)
+                                },
+                                onConfirmDownload = { selectedOption, allOptions ->
+                                    val target = targetScene
+                                    dismissSheet()
+                                    viewModel.enqueuePreparedDownload(
+                                        scene = target,
+                                        selectedOption = selectedOption,
+                                        allOptions = allOptions
+                                    ) { outcome ->
+                                        val label = if (!selectedOption.isMagnet && !selectedOption.hosterName.isNullOrBlank()) {
+                                            selectedOption.hosterName
+                                        } else {
+                                            selectedOption.qualityKey
+                                        }
+                                        val msg = when (outcome) {
+                                            MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
+                                            MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
+                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onConfirmAlbumClips = { parentOption, selectedClips ->
+                                    val target = targetScene
+                                    dismissSheet()
+                                    viewModel.enqueueAlbumClipsDownload(
+                                        scene = target,
+                                        parentOption = parentOption,
+                                        selectedClips = selectedClips
+                                    ) { queuedCount, skippedCount ->
+                                        val msg = when {
+                                            queuedCount == 0 -> "Selected clips are already in Downloads"
+                                            queuedCount == 1 && skippedCount == 0 -> "Queued 1 clip for sequential download"
+                                            skippedCount > 0 -> "Queued $queuedCount clip(s) ($skippedCount already in Downloads)"
+                                            else -> "Queued $queuedCount clips sequentially"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                inlineStreamLinksContent = if (matchedManualLinkId.isNullOrBlank()) {
+                                    { onClose ->
+                                        val currentStreams = remember(targetScene, allLinks) {
+                                            viewModel.getEmbeddedStreamsForScene(targetScene)
+                                        }
+                                        var draftMagnetHD by remember(targetScene.id) { mutableStateOf(currentStreams.magnetHD) }
+                                        var draftMagnet4K by remember(targetScene.id) { mutableStateOf(currentStreams.magnet4K) }
+                                        var draftUrlHD by remember(targetScene.id) { mutableStateOf(currentStreams.urlHD) }
+                                        var draftUrl4K by remember(targetScene.id) { mutableStateOf(currentStreams.url4K) }
+                                        var draftMagnetVR by remember(targetScene.id) { mutableStateOf(currentStreams.magnetVR) }
+                                        var draftUrlVR by remember(targetScene.id) { mutableStateOf(currentStreams.urlVR) }
 
-            GroupedCard(colors = settingsColors) {
-                SettingsBottomSheetOptionRow(
-                    title = "Delete Scene",
-                    iconRole = AppIconRole.DELETE,
-                    danger = true,
-                    colors = settingsColors,
-                    modifier = Modifier.testTag("saved_sheet_delete_scene_option"),
-                    onClick = {
-                        val chosen = targetScene
-                        longPressedScene = null
-                        pendingDeleteScenes = listOf(chosen)
-                    }
-                )
-            }
-        }
-    }
-
-    downloadTargetScene?.let { targetScene ->
-        val matchedManualLinkId = remember(targetScene.id, allLinks) {
-            val targetKey = targetScene.id.trim().lowercase(Locale.US)
-            allLinks.firstOrNull { link ->
-                link.stashDbId.isNullOrBlank() && link.id.trim().lowercase(Locale.US) == targetKey
-            }?.id
-        }
-        DownloadQualityPickerSheet(
-            sceneTitle = SavedSceneSortEngine.resolveDisplayedCardTitle(targetScene).ifBlank { targetScene.title },
-            preparationState = downloadPreparationState,
-            onDismiss = {
-                downloadTargetScene = null
-                viewModel.cancelDownloadPreparation()
-            },
-            onRetry = {
-                viewModel.prepareSceneDownloadOptions(targetScene)
-            },
-            onOpenStreamLinks = {
-                val target = targetScene
-                downloadTargetScene = null
-                viewModel.cancelDownloadPreparation()
-                if (!matchedManualLinkId.isNullOrBlank()) {
-                    viewModel.navigateTo(ScreenState.AddEditLink(linkId = matchedManualLinkId))
-                } else {
-                    viewModel.navigateTo(ScreenState.StashSceneDetails(target))
-                }
-            },
-            onOpenSettings = {
-                downloadTargetScene = null
-                viewModel.cancelDownloadPreparation()
-                viewModel.navigateTo(ScreenState.Settings)
-            },
-            onConfirmDownload = { selectedOption, allOptions ->
-                val target = targetScene
-                downloadTargetScene = null
-                viewModel.cancelDownloadPreparation()
-                viewModel.enqueuePreparedDownload(
-                    scene = target,
-                    selectedOption = selectedOption,
-                    allOptions = allOptions
-                ) { outcome ->
-                    val label = if (!selectedOption.isMagnet && !selectedOption.hosterName.isNullOrBlank()) {
-                        selectedOption.hosterName
-                    } else {
-                        selectedOption.qualityKey
-                    }
-                    val msg = when (outcome) {
-                        MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
-                        MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
-                        MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
-                        MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                }
-            },
-            onConfirmAlbumClips = { parentOption, selectedClips ->
-                val target = targetScene
-                downloadTargetScene = null
-                viewModel.cancelDownloadPreparation()
-                viewModel.enqueueAlbumClipsDownload(
-                    scene = target,
-                    parentOption = parentOption,
-                    selectedClips = selectedClips
-                ) { queuedCount, skippedCount ->
-                    val msg = when {
-                        queuedCount == 0 -> "Selected clips are already in Downloads"
-                        queuedCount == 1 && skippedCount == 0 -> "Queued 1 clip for sequential download"
-                        skippedCount > 0 -> "Queued $queuedCount clip(s) ($skippedCount already in Downloads)"
-                        else -> "Queued $queuedCount clips sequentially"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                }
-            },
-            inlineStreamLinksContent = if (matchedManualLinkId.isNullOrBlank()) {
-                { onClose ->
-                    val currentStreams = remember(targetScene, allLinks) {
-                        viewModel.getEmbeddedStreamsForScene(targetScene)
-                    }
-                    var draftMagnetHD by remember(targetScene.id) { mutableStateOf(currentStreams.magnetHD) }
-                    var draftMagnet4K by remember(targetScene.id) { mutableStateOf(currentStreams.magnet4K) }
-                    var draftUrlHD by remember(targetScene.id) { mutableStateOf(currentStreams.urlHD) }
-                    var draftUrl4K by remember(targetScene.id) { mutableStateOf(currentStreams.url4K) }
-                    var draftMagnetVR by remember(targetScene.id) { mutableStateOf(currentStreams.magnetVR) }
-                    var draftUrlVR by remember(targetScene.id) { mutableStateOf(currentStreams.urlVR) }
-
-                    StreamLinksSheetContent(
-                        magnetHD = draftMagnetHD,
-                        onMagnetHDChange = { draftMagnetHD = it },
-                        magnet4K = draftMagnet4K,
-                        onMagnet4KChange = { draftMagnet4K = it },
-                        urlHD = draftUrlHD,
-                        onUrlHDChange = { draftUrlHD = it },
-                        url4K = draftUrl4K,
-                        onUrl4KChange = { draftUrl4K = it },
-                        magnetVR = draftMagnetVR,
-                        onMagnetVRChange = { draftMagnetVR = it },
-                        urlVR = draftUrlVR,
-                        onUrlVRChange = { draftUrlVR = it },
-                        onCancel = onClose,
-                        onSave = {
-                            val updated = com.example.ui.EmbeddedSceneStreams(
-                                magnetHD = draftMagnetHD.trim(),
-                                magnet4K = draftMagnet4K.trim(),
-                                urlHD = draftUrlHD.trim(),
-                                url4K = draftUrl4K.trim(),
-                                magnetVR = draftMagnetVR.trim(),
-                                urlVR = draftUrlVR.trim()
+                                        StreamLinksSheetContent(
+                                            magnetHD = draftMagnetHD,
+                                            onMagnetHDChange = { draftMagnetHD = it },
+                                            magnet4K = draftMagnet4K,
+                                            onMagnet4KChange = { draftMagnet4K = it },
+                                            urlHD = draftUrlHD,
+                                            onUrlHDChange = { draftUrlHD = it },
+                                            url4K = draftUrl4K,
+                                            onUrl4KChange = { draftUrl4K = it },
+                                            magnetVR = draftMagnetVR,
+                                            onMagnetVRChange = { draftMagnetVR = it },
+                                            urlVR = draftUrlVR,
+                                            onUrlVRChange = { draftUrlVR = it },
+                                            onCancel = onClose,
+                                            onSave = {
+                                                val updated = com.example.ui.EmbeddedSceneStreams(
+                                                    magnetHD = draftMagnetHD.trim(),
+                                                    magnet4K = draftMagnet4K.trim(),
+                                                    urlHD = draftUrlHD.trim(),
+                                                    url4K = draftUrl4K.trim(),
+                                                    magnetVR = draftMagnetVR.trim(),
+                                                    urlVR = draftUrlVR.trim()
+                                                )
+                                                viewModel.saveSceneWithEmbeddedStreams(targetScene, updated)
+                                                onClose()
+                                                Toast.makeText(context, "Stream links saved", Toast.LENGTH_SHORT).show()
+                                            },
+                                            applyHorizontalPadding = false
+                                        )
+                                    }
+                                } else null,
+                                onBackToMenu = returnToMenu,
+                                applyHorizontalPadding = false
                             )
-                            viewModel.saveSceneWithEmbeddedStreams(targetScene, updated)
-                            onClose()
-                            Toast.makeText(context, "Stream links saved", Toast.LENGTH_SHORT).show()
                         }
-                    )
+                    }
                 }
-            } else null
-        )
+            }
+        }
     }
 
     if (pendingDeleteScenes.isNotEmpty()) {

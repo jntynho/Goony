@@ -1491,7 +1491,12 @@ object PornhubScraper {
                         pageTitle = effectiveName,
                         profileDetails = extractedProfileDetails
                     )
-                    if (enrichedItems.size >= 6) {
+                    val hasExplicitVerifiedUrl = !profileUrl.isNullOrBlank() &&
+                        (profileUrl.contains("/pornstar/", ignoreCase = true) ||
+                            profileUrl.contains("/model/", ignoreCase = true) ||
+                            profileUrl.contains("/channels/", ignoreCase = true) ||
+                            profileUrl.contains("/users/", ignoreCase = true))
+                    if (enrichedItems.size >= 6 || hasExplicitVerifiedUrl) {
                         return@withContext pageRes
                     }
                     if (bestResult == null || enrichedItems.size > bestResult.items.size) {

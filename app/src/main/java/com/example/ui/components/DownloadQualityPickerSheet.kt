@@ -116,9 +116,69 @@ fun DownloadQualityPickerSheet(
     inlineStreamLinksContent: (@Composable (onClose: () -> Unit) -> Unit)? = null
 ) {
     val settingsColors = rememberSettingsColors()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = settingsColors.background,
+        contentColor = settingsColors.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = if (settingsColors.isLight) 0.40f else 0.65f),
+        dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
+        modifier = Modifier.testTag("download_quality_picker_sheet")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+        ) {
+            DownloadQualityPickerContent(
+                sceneTitle = sceneTitle,
+                preparationState = preparationState,
+                onDismiss = onDismiss,
+                onRetry = onRetry,
+                onOpenStreamLinks = onOpenStreamLinks,
+                onOpenSettings = onOpenSettings,
+                onConfirmDownload = onConfirmDownload,
+                onConfirmAlbumClips = onConfirmAlbumClips,
+                inlineStreamLinksContent = inlineStreamLinksContent,
+                applyHorizontalPadding = true
+            )
+        }
+    }
+}
+
+/**
+ * Reusable inline Download Scene quality picker body.
+ * Used both inside [DownloadQualityPickerSheet] and smoothly expanded in-place
+ * inside Quick Actions / Scene Actions bottom sheets without closing and reopening a modal.
+ */
+@Composable
+fun DownloadQualityPickerContent(
+    sceneTitle: String,
+    preparationState: MainViewModel.DownloadPreparationState,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenStreamLinks: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onConfirmDownload: (
+        selected: MainViewModel.DownloadQualityOption,
+        allOptions: List<MainViewModel.DownloadQualityOption>
+    ) -> Unit,
+    onConfirmAlbumClips: (
+        parentOption: MainViewModel.DownloadQualityOption,
+        selectedClips: List<MainViewModel.DownloadAlbumClip>
+    ) -> Unit = { _, _ -> },
+    inlineStreamLinksContent: (@Composable (onClose: () -> Unit) -> Unit)? = null,
+    onBackToMenu: (() -> Unit)? = null,
+    applyHorizontalPadding: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var sheetMode by remember { mutableStateOf(DownloadSheetMode.PICKER) }
     var activeAlbumOptionId by remember { mutableStateOf<String?>(null) }
@@ -179,249 +239,262 @@ fun DownloadQualityPickerSheet(
         }
     }
     val hasExpiredPlanWarning = !readyState?.accountWarning.isNullOrBlank()
+    val horizontalPad = if (applyHorizontalPadding) SettingsTokens.PageGutter else 0.dp
+    val bottomPad = if (applyHorizontalPadding) 24.dp else 0.dp
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = settingsColors.background,
-        contentColor = settingsColors.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        scrimColor = Color.Black.copy(alpha = if (settingsColors.isLight) 0.40f else 0.65f),
-        dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
-        modifier = Modifier.testTag("download_quality_picker_sheet")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
-        ) {
-            AnimatedContent(
-                targetState = effectiveMode,
-                transitionSpec = {
-                    if (targetState == DownloadSheetMode.STREAM_LINKS) {
-                        (
-                            fadeIn(tween(240, delayMillis = 35, easing = SheetSmoothEaseOut)) +
-                                slideInVertically(tween(260, easing = SheetSmoothEaseOut)) { it / 10 }
-                            ) togetherWith fadeOut(tween(140, easing = FastOutSlowInEasing))
-                    } else {
-                        fadeIn(tween(210, easing = SheetSmoothEaseOut)) togetherWith
-                            fadeOut(tween(130, easing = FastOutSlowInEasing))
-                    }.using(
-                        SizeTransform(
-                            clip = false,
-                            sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
-                        )
+    AnimatedContent(
+        targetState = effectiveMode,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("download_quality_picker_content"),
+        transitionSpec = {
+            if (targetState == DownloadSheetMode.STREAM_LINKS) {
+                (
+                    fadeIn(tween(300, delayMillis = 45, easing = SheetSmoothEaseOut)) +
+                        slideInVertically(tween(325, easing = SheetSmoothEaseOut)) { it / 10 }
+                    ) togetherWith fadeOut(tween(185, easing = FastOutSlowInEasing))
+            } else {
+                fadeIn(tween(265, easing = SheetSmoothEaseOut)) togetherWith
+                    fadeOut(tween(175, easing = FastOutSlowInEasing))
+            }.using(
+                SizeTransform(
+                    clip = false,
+                    sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                )
+            )
+        },
+        label = "download_sheet_mode_transition"
+    ) { mode ->
+        when (mode) {
+            DownloadSheetMode.STREAM_LINKS -> {
+                inlineStreamLinksContent?.invoke(onDismiss)
+            }
+
+            DownloadSheetMode.ALBUM_CLIPS -> {
+                if (activeAlbumOption != null && readyState != null) {
+                    AlbumClipPickerContent(
+                        albumOption = activeAlbumOption,
+                        canNavigateBack = readyState.options.size > 1 || onBackToMenu != null,
+                        selectedClipIds = selectedClipIds,
+                        accent = accent,
+                        colors = settingsColors,
+                        onDismiss = onDismiss,
+                        onBack = {
+                            if (readyState.options.size > 1) {
+                                activeAlbumOptionId = null
+                                sheetMode = DownloadSheetMode.PICKER
+                            } else {
+                                onBackToMenu?.invoke()
+                            }
+                        },
+                        onToggleClip = { clipId ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedClipIds = if (clipId in selectedClipIds) {
+                                selectedClipIds - clipId
+                            } else {
+                                selectedClipIds + clipId
+                            }
+                        },
+                        onToggleSelectAll = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val allIds = activeAlbumOption.albumClips.map { it.clipId }
+                            val allSelected = allIds.isNotEmpty() && allIds.all { it in selectedClipIds }
+                            selectedClipIds = if (allSelected) emptySet() else allIds.toCollection(LinkedHashSet())
+                        },
+                        onConfirmQueue = {
+                            val chosen = activeAlbumOption.albumClips.filter { it.clipId in selectedClipIds }
+                            if (chosen.isNotEmpty()) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onConfirmAlbumClips(activeAlbumOption, chosen)
+                            }
+                        },
+                        horizontalPadding = horizontalPad,
+                        bottomPadding = bottomPad
                     )
-                },
-                label = "download_sheet_mode_transition"
-            ) { mode ->
-                when (mode) {
-                    DownloadSheetMode.STREAM_LINKS -> {
-                        inlineStreamLinksContent?.invoke(onDismiss)
+                }
+            }
+
+            DownloadSheetMode.PICKER -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPad)
+                        .padding(top = if (applyHorizontalPadding) 4.dp else 0.dp, bottom = bottomPad),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SettingsBottomSheetHeader(
+                        title = "Download Scene",
+                        subtitle = sceneTitle.takeIf { it.isNotBlank() },
+                        leadingAction = onBackToMenu?.let { backAction ->
+                            {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable(role = Role.Button, onClick = backAction)
+                                        .testTag("download_sheet_back_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.BACK),
+                                        contentDescription = "Back to Quick Actions",
+                                        tint = settingsColors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClose = onDismiss,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("download_sheet_scene_title")
+                    )
+
+                    // Debrid subscription expiry notice with smooth spring reveal
+                    AnimatedVisibility(
+                        visible = hasExpiredPlanWarning,
+                        enter = fadeIn(tween(275, easing = SheetSmoothEaseOut)) + expandVertically(
+                            animationSpec = SettingsMotion.ExpandSpringIntSize
+                        ),
+                        exit = fadeOut(tween(180)) + shrinkVertically()
+                    ) {
+                        Text(
+                            text = "Your plan is expired !",
+                            color = OfflineRed.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .testTag("download_debrid_expired_text")
+                        )
                     }
 
-                    DownloadSheetMode.ALBUM_CLIPS -> {
-                        if (activeAlbumOption != null && readyState != null) {
-                            AlbumClipPickerContent(
-                                albumOption = activeAlbumOption,
-                                canNavigateBack = readyState.options.size > 1,
-                                selectedClipIds = selectedClipIds,
-                                accent = accent,
-                                colors = settingsColors,
-                                onDismiss = onDismiss,
-                                onBack = {
-                                    activeAlbumOptionId = null
-                                    sheetMode = DownloadSheetMode.PICKER
-                                },
-                                onToggleClip = { clipId ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedClipIds = if (clipId in selectedClipIds) {
-                                        selectedClipIds - clipId
-                                    } else {
-                                        selectedClipIds + clipId
-                                    }
-                                },
-                                onToggleSelectAll = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val allIds = activeAlbumOption.albumClips.map { it.clipId }
-                                    val allSelected = allIds.isNotEmpty() && allIds.all { it in selectedClipIds }
-                                    selectedClipIds = if (allSelected) emptySet() else allIds.toCollection(LinkedHashSet())
-                                },
-                                onConfirmQueue = {
-                                    val chosen = activeAlbumOption.albumClips.filter { it.clipId in selectedClipIds }
-                                    if (chosen.isNotEmpty()) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onConfirmAlbumClips(activeAlbumOption, chosen)
+                    AnimatedContent(
+                        targetState = pickerBodyState,
+                        transitionSpec = {
+                            fadeIn(tween(275, easing = SheetSmoothEaseOut)) togetherWith
+                                fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(
+                                clip = false,
+                                sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                            )
+                        },
+                        label = "download_picker_body_transition"
+                    ) { bodyState ->
+                        when (bodyState) {
+                            PickerBodyState.LOADING -> {
+                                GroupedCard(colors = settingsColors) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 26.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            color = accent,
+                                            trackColor = settingsColors.divider,
+                                            strokeWidth = 2.2.dp
+                                        )
+                                        Spacer(modifier = Modifier.size(12.dp))
+                                        Text(
+                                            text = "Checking available qualities...",
+                                            color = settingsColors.textSecondary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
                                     }
                                 }
-                            )
-                        }
-                    }
-
-                    DownloadSheetMode.PICKER -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = SettingsTokens.PageGutter)
-                                .padding(top = 4.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            SettingsBottomSheetHeader(
-                                title = "Download Scene",
-                                subtitle = sceneTitle.takeIf { it.isNotBlank() },
-                                onClose = onDismiss,
-                                colors = settingsColors,
-                                modifier = Modifier.testTag("download_sheet_scene_title")
-                            )
-
-                            // Debrid subscription expiry notice with smooth spring reveal
-                            AnimatedVisibility(
-                                visible = hasExpiredPlanWarning,
-                                enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)) + expandVertically(
-                                    animationSpec = SettingsMotion.ExpandSpringIntSize
-                                ),
-                                exit = fadeOut(tween(140)) + shrinkVertically()
-                            ) {
-                                Text(
-                                    text = "Your plan is expired !",
-                                    color = OfflineRed.copy(alpha = 0.92f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .testTag("download_debrid_expired_text")
-                                )
                             }
 
-                            AnimatedContent(
-                                targetState = pickerBodyState,
-                                transitionSpec = {
-                                    fadeIn(tween(220, easing = SheetSmoothEaseOut)) togetherWith
-                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) using SizeTransform(
-                                        clip = false,
-                                        sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
-                                    )
-                                },
-                                label = "download_picker_body_transition"
-                            ) { bodyState ->
-                                when (bodyState) {
-                                    PickerBodyState.LOADING -> {
-                                        GroupedCard(colors = settingsColors) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 20.dp, vertical = 26.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(22.dp),
-                                                    color = accent,
-                                                    trackColor = settingsColors.divider,
-                                                    strokeWidth = 2.2.dp
-                                                )
-                                                Spacer(modifier = Modifier.size(12.dp))
-                                                Text(
-                                                    text = "Checking available qualities...",
-                                                    color = settingsColors.textSecondary,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    PickerBodyState.EMPTY -> {
+                            PickerBodyState.EMPTY -> {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    GroupedCard(colors = settingsColors) {
                                         Column(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            GroupedCard(colors = settingsColors) {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "No download sources found",
-                                                        color = settingsColors.textPrimary,
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                    Text(
-                                                        text = "Add a direct magnet or stream link to start downloading.",
-                                                        color = settingsColors.textSecondary,
-                                                        fontSize = 13.sp,
-                                                        lineHeight = 18.sp
-                                                    )
-                                                }
-                                            }
-
-                                            Button(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    if (inlineStreamLinksContent != null) {
-                                                        sheetMode = DownloadSheetMode.STREAM_LINKS
-                                                    } else {
-                                                        onOpenStreamLinks()
-                                                    }
-                                                },
-                                                shape = CircleShape,
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = accent,
-                                                    contentColor = Color.White
-                                                ),
-                                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(50.dp)
-                                                    .testTag("download_quality_add_link_button")
-                                            ) {
-                                                Text(
-                                                    text = "Add Links",
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 14.5.sp
-                                                )
-                                            }
+                                            Text(
+                                                text = "No download sources found",
+                                                color = settingsColors.textPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Add a direct magnet or stream link to start downloading.",
+                                                color = settingsColors.textSecondary,
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp
+                                            )
                                         }
                                     }
 
-                                    PickerBodyState.READY -> {
-                                        val allRawOptions = readyState?.options.orEmpty()
-                                        GroupedCard(colors = settingsColors) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(max = 320.dp)
-                                                    .verticalScroll(rememberScrollState())
-                                            ) {
-                                                deduplicatedEntries.forEachIndexed { index, entry ->
-                                                    if (index > 0) {
-                                                        SettingsDivider(colors = settingsColors)
-                                                    }
-                                                    MinimalQualityOptionRow(
-                                                        entry = entry,
-                                                        colors = settingsColors,
-                                                        onClick = {
-                                                            if (entry.option.isAlbum) {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                activeAlbumOptionId = entry.option.id
-                                                                sheetMode = DownloadSheetMode.ALBUM_CLIPS
-                                                            } else {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                onConfirmDownload(entry.option, allRawOptions)
-                                                            }
-                                                        }
-                                                    )
-                                                }
-
-                                                if (deduplicatedEntries.size == 1) {
-                                                    SettingsDivider(colors = settingsColors)
-                                                    NoOtherQualityFoundRow(colors = settingsColors)
-                                                }
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (inlineStreamLinksContent != null) {
+                                                sheetMode = DownloadSheetMode.STREAM_LINKS
+                                            } else {
+                                                onOpenStreamLinks()
                                             }
+                                        },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = accent,
+                                            contentColor = Color.White
+                                        ),
+                                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("download_quality_add_link_button")
+                                    ) {
+                                        Text(
+                                            text = "Add Links",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.5.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            PickerBodyState.READY -> {
+                                val allRawOptions = readyState?.options.orEmpty()
+                                GroupedCard(colors = settingsColors) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 320.dp)
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        deduplicatedEntries.forEachIndexed { index, entry ->
+                                            if (index > 0) {
+                                                SettingsDivider(colors = settingsColors)
+                                            }
+                                            MinimalQualityOptionRow(
+                                                entry = entry,
+                                                colors = settingsColors,
+                                                onClick = {
+                                                    if (entry.option.isAlbum) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        activeAlbumOptionId = entry.option.id
+                                                        sheetMode = DownloadSheetMode.ALBUM_CLIPS
+                                                    } else {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onConfirmDownload(entry.option, allRawOptions)
+                                                    }
+                                                }
+                                            )
+                                        }
+
+                                        if (deduplicatedEntries.size == 1) {
+                                            SettingsDivider(colors = settingsColors)
+                                            NoOtherQualityFoundRow(colors = settingsColors)
                                         }
                                     }
                                 }
@@ -532,6 +605,7 @@ fun StreamLinksSheetContent(
     onUrlVRChange: (String) -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
+    applyHorizontalPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val settingsColors = rememberSettingsColors()
@@ -541,8 +615,8 @@ fun StreamLinksSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = SettingsTokens.PageGutter)
-            .padding(top = 4.dp, bottom = 24.dp),
+            .padding(horizontal = if (applyHorizontalPadding) SettingsTokens.PageGutter else 0.dp)
+            .padding(top = if (applyHorizontalPadding) 4.dp else 0.dp, bottom = if (applyHorizontalPadding) 24.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SettingsBottomSheetHeader(
@@ -793,7 +867,9 @@ private fun AlbumClipPickerContent(
     onBack: () -> Unit,
     onToggleClip: (String) -> Unit,
     onToggleSelectAll: () -> Unit,
-    onConfirmQueue: () -> Unit
+    onConfirmQueue: () -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = SettingsTokens.PageGutter,
+    bottomPadding: androidx.compose.ui.unit.Dp = 24.dp
 ) {
     val clips = albumOption.albumClips
     val selectedClips = remember(clips, selectedClipIds) {
@@ -808,8 +884,8 @@ private fun AlbumClipPickerContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = SettingsTokens.PageGutter)
-            .padding(top = 4.dp, bottom = 24.dp),
+            .padding(horizontal = horizontalPadding)
+            .padding(top = if (horizontalPadding > 0.dp) 4.dp else 0.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SettingsBottomSheetHeader(

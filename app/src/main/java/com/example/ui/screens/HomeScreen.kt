@@ -2180,6 +2180,7 @@ fun CompactCatalogLinkCard(
     quickActionCatalogId: String? = null,
     quickActionCatalogTitle: String? = null,
     onRequestRemoveCatalogue: ((String) -> Unit)? = null,
+    onRequestSexMexCoverRefresh: ((StashScene) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2188,9 +2189,21 @@ fun CompactCatalogLinkCard(
     val haptic = LocalHapticFeedback.current
     val isBetaTest = LocalBetaTestPrivacy.current
 
+    val isSexMexCard = remember(scene.id, scene.studioId, scene.studioName, scene.studioUrl) {
+        com.example.util.SexMexCoverCache.isSexMexScene(scene)
+    }
+    val localSexMexCoverFile = remember(scene.id, isSexMexCard, scene.coverUrl) {
+        if (isSexMexCard) com.example.util.SexMexCoverCache.getCachedCoverFile(context, scene.id) else null
+    }
     val primaryCoverUrl = scene.coverUrl?.trim().orEmpty()
     val fallbackCoverUrl = scene.fallbackCoverUrl?.trim().orEmpty()
     var useFallbackCover by remember(scene.id, primaryCoverUrl, fallbackCoverUrl) {
+        mutableStateOf(false)
+    }
+    var useLocalSexMexCache by remember(scene.id, primaryCoverUrl) {
+        mutableStateOf(isSexMexCard && primaryCoverUrl.isEmpty() && localSexMexCoverFile != null)
+    }
+    var triggeredSexMexRefreshForUrl by remember(scene.id, primaryCoverUrl) {
         mutableStateOf(false)
     }
     val coverUrl = if (useFallbackCover && fallbackCoverUrl.isNotEmpty()) {
@@ -2198,11 +2211,31 @@ fun CompactCatalogLinkCard(
     } else {
         primaryCoverUrl.ifEmpty { fallbackCoverUrl }
     }
-    var isImageLoaded by remember(coverUrl) { mutableStateOf(false) }
-    var isImageError by remember(coverUrl) { mutableStateOf(false) }
-    var wasMemoryCacheHit by remember(coverUrl) { mutableStateOf(false) }
+    val effectiveCoverData: Any? = when {
+        useLocalSexMexCache && localSexMexCoverFile != null -> localSexMexCoverFile
+        coverUrl.isNotEmpty() -> coverUrl
+        isSexMexCard && localSexMexCoverFile != null -> localSexMexCoverFile
+        else -> null
+    }
+    val effectiveCoverKey = remember(effectiveCoverData, localSexMexCoverFile?.lastModified()) {
+        when (effectiveCoverData) {
+            is java.io.File -> "file:${effectiveCoverData.absolutePath}:${effectiveCoverData.lastModified()}"
+            is String -> effectiveCoverData
+            else -> ""
+        }
+    }
+    var isImageLoaded by remember(effectiveCoverKey) { mutableStateOf(false) }
+    var isImageError by remember(effectiveCoverKey) { mutableStateOf(false) }
+    var wasMemoryCacheHit by remember(effectiveCoverKey) { mutableStateOf(false) }
     var isAnyActionButtonPressed by remember { mutableStateOf(false) }
     var isActorsMenuMode by remember(scene.id) { mutableStateOf(false) }
+
+    LaunchedEffect(scene.id, isSexMexCard, primaryCoverUrl) {
+        if (isSexMexCard && primaryCoverUrl.isEmpty() && onRequestSexMexCoverRefresh != null && !triggeredSexMexRefreshForUrl) {
+            triggeredSexMexRefreshForUrl = true
+            onRequestSexMexCoverRefresh(scene)
+        }
+    }
 
     LaunchedEffect(isActiveCard) {
         if (!isActiveCard) {
@@ -2590,7 +2623,7 @@ fun CompactCatalogLinkCard(
                                 scaleY = coverZoomScale
                             }
                     ) {
-                        if (coverReveal.alpha < 0.99f && coverUrl.isNotEmpty() && !isImageError) {
+                        if (coverReveal.alpha < 0.99f && effectiveCoverData != null && !isImageError) {
                             val shimmerBrush = ShimmerBrush(targetValue = 900f)
                             Box(
                                 modifier = Modifier
@@ -2601,16 +2634,16 @@ fun CompactCatalogLinkCard(
                             )
                         }
 
-                        if (coverUrl.isNotEmpty() && !isImageError) {
-                            val coverImageRequest = remember(context, coverUrl, scene.isJavStash) {
+                        if (effectiveCoverData != null && !isImageError) {
+                            val coverImageRequest = remember(context, effectiveCoverKey, scene.isJavStash) {
                                 ImageRequest.Builder(context)
-                                    .data(coverUrl)
+                                    .data(effectiveCoverData)
                                     .crossfade(false)
                                     .size(960, if (scene.isJavStash) 645 else 540)
                                     .precision(coil.size.Precision.INEXACT)
                                     .allowHardware(true)
-                                    .memoryCacheKey(coverUrl)
-                                    .diskCacheKey(coverUrl)
+                                    .memoryCacheKey(effectiveCoverKey)
+                                    .diskCacheKey(effectiveCoverKey)
                                     .build()
                             }
                             AsyncImage(
@@ -2632,7 +2665,19 @@ fun CompactCatalogLinkCard(
                                         useFallbackCover = true
                                         isImageLoaded = false
                                         isImageError = false
+                                    } else if (isSexMexCard && !useLocalSexMexCache && localSexMexCoverFile != null) {
+                                        useLocalSexMexCache = true
+                                        isImageLoaded = false
+                                        isImageError = false
+                                        if (!triggeredSexMexRefreshForUrl) {
+                                            triggeredSexMexRefreshForUrl = true
+                                            onRequestSexMexCoverRefresh?.invoke(scene)
+                                        }
                                     } else {
+                                        if (isSexMexCard && !triggeredSexMexRefreshForUrl) {
+                                            triggeredSexMexRefreshForUrl = true
+                                            onRequestSexMexCoverRefresh?.invoke(scene)
+                                        }
                                         isImageLoaded = true
                                         isImageError = true
                                     }

@@ -338,6 +338,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                             currentScreen !is ScreenState.Photoset &&
                             currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
                             currentScreen !is ScreenState.OnlyhavenSavedCreators &&
+                            currentScreen !is ScreenState.OnlyhavenAccount &&
                             currentScreen !is ScreenState.KanimeCatalog &&
                             currentScreen !is ScreenState.KanimeEpisodes &&
                             !isSettingsSubScreen
@@ -725,6 +726,10 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 is ScreenState.OnlyhavenSavedCreators -> SavedCreatorsScreen(
                                                     viewModel = viewModel
                                                 )
+                                                is ScreenState.OnlyhavenAccount -> OnlyhavenAccountScreen(
+                                                    viewModel = viewModel,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
                                                 is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
                                                     viewModel = viewModel,
                                                     order = screen.order,
@@ -832,7 +837,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.StudioScenes -> "actor_studio"
                                 is ScreenState.Onlyhaven,
                                 is ScreenState.OnlyhavenCreatorDetails,
-                                is ScreenState.OnlyhavenSavedCreators -> "onlyhaven"
+                                is ScreenState.OnlyhavenSavedCreators,
+                                is ScreenState.OnlyhavenAccount -> "onlyhaven"
                                 is ScreenState.Kanime,
                                 is ScreenState.KanimeCatalog,
                                 is ScreenState.KanimeEpisodes -> "kanime"
@@ -890,7 +896,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         }
                                         "onlyhaven" -> {
                                             if (currentScreen is ScreenState.OnlyhavenCreatorDetails ||
-                                                currentScreen is ScreenState.OnlyhavenSavedCreators
+                                                currentScreen is ScreenState.OnlyhavenSavedCreators ||
+                                                currentScreen is ScreenState.OnlyhavenAccount
                                             ) {
                                                 viewModel.navigateBack()
                                             } else {
@@ -1083,6 +1090,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 val effectiveInitialConfig = savedCfg.copy(
                                     enabled = isLogoCurrentlyVisibleOnCard
                                 )
+                                val downloadPrepState by viewModel.downloadPreparationState.collectAsStateWithLifecycle()
                                 SceneCardStudioActionsBottomSheet(
                                     studioName = target.studioName,
                                     logoStudioItem = target.logoStudioItem,
@@ -1107,22 +1115,134 @@ fun MainAppShell(viewModel: MainViewModel) {
                                             activeSceneActionsTarget = null
                                         }
                                     },
-                                    onDownloadScene = target.scene?.let { sc ->
+                                    onEnterDownloadStep = target.scene?.let { sc ->
                                         {
-                                            viewModel.enqueueSceneDownload(sc) { outcome ->
-                                                val msg = when (outcome) {
-                                                    MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Added to Downloads"
-                                                    MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Re-queued in Downloads"
-                                                    MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
-                                                    MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
-                                                }
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    msg,
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
+                                            viewModel.prepareSceneDownloadOptions(sc)
+                                        }
+                                    },
+                                    onExitDownloadStep = {
+                                        viewModel.cancelDownloadPreparation()
+                                    },
+                                    inlineDownloadContent = target.scene?.let { sc ->
+                                        { onBackToMenu, onClose ->
+                                            val displayTitle = remember(sc) {
+                                                SavedSceneSortEngine.resolveDisplayedCardTitle(sc).ifBlank { sc.title }
                                             }
-                                            activeSceneActionsTarget = null
+                                            com.example.ui.components.DownloadQualityPickerContent(
+                                                sceneTitle = displayTitle,
+                                                preparationState = downloadPrepState,
+                                                onDismiss = {
+                                                    viewModel.cancelDownloadPreparation()
+                                                    onClose()
+                                                },
+                                                onRetry = {
+                                                    viewModel.prepareSceneDownloadOptions(sc)
+                                                },
+                                                onOpenStreamLinks = {
+                                                    viewModel.cancelDownloadPreparation()
+                                                    onClose()
+                                                    viewModel.navigateTo(ScreenState.StashSceneDetails(sc))
+                                                },
+                                                onOpenSettings = {
+                                                    viewModel.cancelDownloadPreparation()
+                                                    onClose()
+                                                    viewModel.navigateTo(ScreenState.Settings)
+                                                },
+                                                onConfirmDownload = { selectedOption, allOptions ->
+                                                    viewModel.cancelDownloadPreparation()
+                                                    onClose()
+                                                    viewModel.enqueuePreparedDownload(
+                                                        scene = sc,
+                                                        selectedOption = selectedOption,
+                                                        allOptions = allOptions
+                                                    ) { outcome ->
+                                                        val label = if (!selectedOption.isMagnet && !selectedOption.hosterName.isNullOrBlank()) {
+                                                            selectedOption.hosterName
+                                                        } else {
+                                                            selectedOption.qualityKey
+                                                        }
+                                                        val msg = when (outcome) {
+                                                            MainViewModel.EnqueueDownloadOutcome.QUEUED -> "Queued $label download"
+                                                            MainViewModel.EnqueueDownloadOutcome.REQUEUED -> "Resumed $label download"
+                                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_IN_QUEUE -> "Already in Downloads queue"
+                                                            MainViewModel.EnqueueDownloadOutcome.ALREADY_COMPLETED -> "Already downloaded offline"
+                                                        }
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            msg,
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                },
+                                                onConfirmAlbumClips = { parentOption, selectedClips ->
+                                                    viewModel.cancelDownloadPreparation()
+                                                    onClose()
+                                                    viewModel.enqueueAlbumClipsDownload(
+                                                        scene = sc,
+                                                        parentOption = parentOption,
+                                                        selectedClips = selectedClips
+                                                    ) { queuedCount, skippedCount ->
+                                                        val msg = when {
+                                                            queuedCount == 0 -> "Selected clips are already in Downloads"
+                                                            queuedCount == 1 && skippedCount == 0 -> "Queued 1 clip for sequential download"
+                                                            skippedCount > 0 -> "Queued $queuedCount clip(s) ($skippedCount already in Downloads)"
+                                                            else -> "Queued $queuedCount clips sequentially"
+                                                        }
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            msg,
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                },
+                                                inlineStreamLinksContent = { onCloseStream ->
+                                                    val currentStreams = remember(sc, allSavedLinks) {
+                                                        viewModel.getEmbeddedStreamsForScene(sc)
+                                                    }
+                                                    var draftMagnetHD by remember(sc.id) { mutableStateOf(currentStreams.magnetHD) }
+                                                    var draftMagnet4K by remember(sc.id) { mutableStateOf(currentStreams.magnet4K) }
+                                                    var draftUrlHD by remember(sc.id) { mutableStateOf(currentStreams.urlHD) }
+                                                    var draftUrl4K by remember(sc.id) { mutableStateOf(currentStreams.url4K) }
+                                                    var draftMagnetVR by remember(sc.id) { mutableStateOf(currentStreams.magnetVR) }
+                                                    var draftUrlVR by remember(sc.id) { mutableStateOf(currentStreams.urlVR) }
+
+                                                    com.example.ui.components.StreamLinksSheetContent(
+                                                        magnetHD = draftMagnetHD,
+                                                        onMagnetHDChange = { draftMagnetHD = it },
+                                                        magnet4K = draftMagnet4K,
+                                                        onMagnet4KChange = { draftMagnet4K = it },
+                                                        urlHD = draftUrlHD,
+                                                        onUrlHDChange = { draftUrlHD = it },
+                                                        url4K = draftUrl4K,
+                                                        onUrl4KChange = { draftUrl4K = it },
+                                                        magnetVR = draftMagnetVR,
+                                                        onMagnetVRChange = { draftMagnetVR = it },
+                                                        urlVR = draftUrlVR,
+                                                        onUrlVRChange = { draftUrlVR = it },
+                                                        onCancel = onCloseStream,
+                                                        onSave = {
+                                                            val updated = com.example.ui.EmbeddedSceneStreams(
+                                                                magnetHD = draftMagnetHD.trim(),
+                                                                magnet4K = draftMagnet4K.trim(),
+                                                                urlHD = draftUrlHD.trim(),
+                                                                url4K = draftUrl4K.trim(),
+                                                                magnetVR = draftMagnetVR.trim(),
+                                                                urlVR = draftUrlVR.trim()
+                                                            )
+                                                            viewModel.saveSceneWithEmbeddedStreams(sc, updated)
+                                                            onCloseStream()
+                                                            android.widget.Toast.makeText(
+                                                                context,
+                                                                "Stream links saved",
+                                                                android.widget.Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        },
+                                                        applyHorizontalPadding = false
+                                                    )
+                                                },
+                                                onBackToMenu = onBackToMenu,
+                                                applyHorizontalPadding = false
+                                            )
                                         }
                                     },
                                     removableCatalogTitle = target.catalogTitle,
@@ -1178,7 +1298,10 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         ).show()
                                         activeSceneActionsTarget = null
                                     },
-                                    onDismiss = { activeSceneActionsTarget = null }
+                                    onDismiss = {
+                                        viewModel.cancelDownloadPreparation()
+                                        activeSceneActionsTarget = null
+                                    }
                                 )
                             }
 

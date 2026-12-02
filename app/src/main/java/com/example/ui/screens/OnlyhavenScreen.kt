@@ -158,6 +158,25 @@ fun OnlyhavenScreen(
                 searchTestTag = "search_models_input",
                 showBorder = false,
                 actions = {
+                    val onlyhavenAccountState by viewModel.onlyhavenAccountState.collectAsStateWithLifecycle()
+
+                    IconButton(
+                        onClick = { viewModel.navigateTo(ScreenState.OnlyhavenAccount) },
+                        modifier = Modifier.testTag("onlyhaven_account_head_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = appIcon(
+                                    AppIconRole.ACTOR,
+                                    isActive = onlyhavenAccountState.isAuthenticated
+                                ),
+                                contentDescription = "Onlyhaven Account",
+                                tint = if (onlyhavenAccountState.isAuthenticated) accent else palette.textPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { viewModel.navigateTo(ScreenState.OnlyhavenSavedCreators) },
                         modifier = Modifier.testTag("saved_models_head_button")

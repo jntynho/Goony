@@ -1027,10 +1027,6 @@ fun CataloguesManagementSection(
                                         }
                                     }
                                 }
-
-                                if (!isLast) {
-                                    SettingsDivider()
-                                }
                             }
                         }
                     }
@@ -1469,12 +1465,9 @@ private fun StudioSmallLogoPreview(
             .padding(7.dp)
     } else {
         Modifier
-            .width(50.dp)
+            .width(52.dp)
             .height(28.dp)
             .graphicsLayer { alpha = if (isEnabled) 1f else 0.45f }
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.35f))
-            .padding(horizontal = 6.dp, vertical = 3.dp)
     }
 
     Box(
@@ -1513,6 +1506,7 @@ private fun StudioSmallLogoPreview(
 
 private enum class SceneCardActionsStep {
     MENU,
+    DOWNLOAD_SCENE,
     LOGO_CUSTOMIZER,
     CONFIRM_BLOCK
 }
@@ -1529,6 +1523,9 @@ fun SceneCardStudioActionsBottomSheet(
     isSceneSaved: Boolean = false,
     onToggleSaveScene: (() -> Unit)? = null,
     onDownloadScene: (() -> Unit)? = null,
+    onEnterDownloadStep: (() -> Unit)? = null,
+    onExitDownloadStep: (() -> Unit)? = null,
+    inlineDownloadContent: (@Composable (onBackToMenu: () -> Unit, onClose: () -> Unit) -> Unit)? = null,
     removableCatalogTitle: String? = null,
     onRemoveCatalogue: (() -> Unit)? = null,
     onSaveLogoConfig: (StudioLogoConfig) -> Unit = {},
@@ -1542,13 +1539,25 @@ fun SceneCardStudioActionsBottomSheet(
         mutableStateOf(SceneCardActionsStep.MENU)
     }
 
-    BackHandler(enabled = currentStep != SceneCardActionsStep.MENU) {
+    val handleBackToMenu: () -> Unit = {
+        if (currentStep == SceneCardActionsStep.DOWNLOAD_SCENE) {
+            onExitDownloadStep?.invoke()
+        }
         currentStep = SceneCardActionsStep.MENU
+    }
+
+    BackHandler(enabled = currentStep != SceneCardActionsStep.MENU) {
+        handleBackToMenu()
     }
 
     val sheetColors = rememberSettingsColors()
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (currentStep == SceneCardActionsStep.DOWNLOAD_SCENE) {
+                onExitDownloadStep?.invoke()
+            }
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = sheetColors.background,
         contentColor = sheetColors.textPrimary,
@@ -1569,12 +1578,12 @@ fun SceneCardStudioActionsBottomSheet(
                 targetState = currentStep,
                 transitionSpec = {
                     val expanding = targetState != SceneCardActionsStep.MENU
-                    val enter = fadeIn(tween(220, delayMillis = 35, easing = LinearOutSlowInEasing)) +
-                        slideInVertically(tween(240, easing = FastOutSlowInEasing)) {
+                    val enter = fadeIn(tween(280, delayMillis = 45, easing = LinearOutSlowInEasing)) +
+                        slideInVertically(tween(300, easing = FastOutSlowInEasing)) {
                             if (expanding) it / 10 else -it / 10
                         }
-                    val exit = fadeOut(tween(120)) +
-                        slideOutVertically(tween(140)) {
+                    val exit = fadeOut(tween(170)) +
+                        slideOutVertically(tween(185)) {
                             if (expanding) -it / 12 else it / 12
                         }
                     (enter togetherWith exit) using SizeTransform(
@@ -1635,12 +1644,20 @@ fun SceneCardStudioActionsBottomSheet(
                                     SettingsDivider(colors = sheetColors)
                                 }
 
-                                if (onDownloadScene != null) {
+                                if (inlineDownloadContent != null || onDownloadScene != null) {
                                     SettingsBottomSheetOptionRow(
                                         title = "Download",
-                                        subtitle = "Add scene to offline downloads",
+                                        subtitle = "Choose quality & add to offline downloads",
                                         iconRole = AppIconRole.DOWNLOAD,
-                                        onClick = onDownloadScene,
+                                        showChevron = inlineDownloadContent != null,
+                                        onClick = {
+                                            if (inlineDownloadContent != null) {
+                                                onEnterDownloadStep?.invoke()
+                                                currentStep = SceneCardActionsStep.DOWNLOAD_SCENE
+                                            } else {
+                                                onDownloadScene?.invoke()
+                                            }
+                                        },
                                         colors = sheetColors,
                                         modifier = Modifier.testTag("scene_actions_download")
                                     )
@@ -1709,6 +1726,10 @@ fun SceneCardStudioActionsBottomSheet(
                                 }
                             }
                         }
+                    }
+
+                    SceneCardActionsStep.DOWNLOAD_SCENE -> {
+                        inlineDownloadContent?.invoke(handleBackToMenu, onDismiss)
                     }
 
                     SceneCardActionsStep.LOGO_CUSTOMIZER -> {

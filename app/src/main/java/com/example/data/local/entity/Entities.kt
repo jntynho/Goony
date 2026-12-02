@@ -492,3 +492,81 @@ fun deserializeStashSceneFromNotification(entity: NotificationEntity): com.examp
     )
 }
 
+fun serializeOnlyhavenCreatorForNotification(
+    creator: com.example.network.OnlyhavenCreator,
+    postId: String = "",
+    postCaption: String? = null,
+    mediaKind: String = "",
+    attachmentsCount: Int = 1
+): String {
+    return try {
+        org.json.JSONObject().apply {
+            put("type", "ONLYHAVEN_CREATOR")
+            put("id", creator.id.trim())
+            put("name", creator.name.trim())
+            put("displayName", creator.displayName.trim().ifBlank { creator.name.trim() })
+            put("service", creator.service.trim().ifBlank { "onlyfans" })
+            put("profileUrl", creator.profileUrl.trim())
+            put("avatarUrl", creator.avatarUrl.trim())
+            put("headerUrl", creator.headerUrl.trim())
+            put("postCount", creator.postCount)
+            put("videoCount", creator.videoCount)
+            put("imageCount", creator.imageCount)
+            if (postId.isNotBlank()) put("postId", postId.trim())
+            if (!postCaption.isNullOrBlank()) put("postCaption", postCaption.trim())
+            if (mediaKind.isNotBlank()) put("mediaKind", mediaKind.trim())
+            put("attachmentsCount", attachmentsCount.coerceAtLeast(1))
+        }.toString()
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+fun deserializeOnlyhavenCreatorFromNotification(entity: NotificationEntity): com.example.network.OnlyhavenCreator {
+    if (entity.sceneJson.isNotBlank()) {
+        try {
+            val obj = org.json.JSONObject(entity.sceneJson)
+            val id = obj.optString("id").trim().ifBlank { entity.sourceId.substringAfter("_", entity.sourceId) }
+            val service = obj.optString("service").trim().ifBlank {
+                entity.sourceId.substringBefore("_", "onlyfans").ifBlank { "onlyfans" }
+            }
+            val name = obj.optString("name").trim().ifBlank { entity.sourceName.trim() }
+            val displayName = obj.optString("displayName").trim().ifBlank { name }
+            val avatarUrl = obj.optString("avatarUrl").trim().ifBlank { entity.sourceImageUrl.trim() }
+            val headerUrl = obj.optString("headerUrl").trim().ifBlank {
+                "https://img.cum.st/creator/$service/$id/header.webp"
+            }
+            val profileUrl = obj.optString("profileUrl").trim().ifBlank {
+                "https://cum.st/creators/$service/$id?display=collages"
+            }
+            return com.example.network.OnlyhavenCreator(
+                id = id,
+                name = name,
+                displayName = displayName,
+                service = service,
+                profileUrl = profileUrl,
+                avatarUrl = avatarUrl,
+                headerUrl = headerUrl,
+                postCount = obj.optInt("postCount", 0),
+                videoCount = obj.optInt("videoCount", 0),
+                imageCount = obj.optInt("imageCount", 0)
+            )
+        } catch (_: Exception) {
+            // Fallback below
+        }
+    }
+    val rawSourceId = entity.sourceId.trim()
+    val service = if (rawSourceId.contains('_')) rawSourceId.substringBefore('_').ifBlank { "onlyfans" } else "onlyfans"
+    val creatorId = if (rawSourceId.contains('_')) rawSourceId.substringAfter('_').ifBlank { rawSourceId } else rawSourceId
+    val name = entity.sourceName.trim()
+    return com.example.network.OnlyhavenCreator(
+        id = creatorId,
+        name = name,
+        displayName = name,
+        service = service,
+        profileUrl = "https://cum.st/creators/$service/$creatorId?display=collages",
+        avatarUrl = entity.sourceImageUrl.trim().ifBlank { "https://img.cum.st/creator/$service/$creatorId/avatar.webp" },
+        headerUrl = "https://img.cum.st/creator/$service/$creatorId/header.webp"
+    )
+}
+

@@ -263,6 +263,7 @@ object SceneNotificationHelper {
         for (item in items) {
             val notification = item.notification
             val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
+            val isOnlyhavenCreatorSource = notification.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)
             val isCatalogueSource = notification.sourceType.equals("CATALOGUE", ignoreCase = true)
             val isPornhubCatalogue = isCatalogueSource &&
                 notification.sourceId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
@@ -270,7 +271,7 @@ object SceneNotificationHelper {
                 notification.sourceId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
             val isSexMexCatalogue = isCatalogueSource &&
                 notification.sourceId.equals(com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true)
-            val usePortraitAvatar = isActorSource || isPornhubCatalogue || isXhamsterCatalogue
+            val usePortraitAvatar = isActorSource || isOnlyhavenCreatorSource || isPornhubCatalogue || isXhamsterCatalogue
 
             val avatarUrl = notification.sourceImageUrl.ifBlank {
                 if (!usePortraitAvatar) notification.studioLogo.orEmpty() else ""
@@ -306,13 +307,18 @@ object SceneNotificationHelper {
 
             val sourceLabel = when {
                 isActorSource -> "Saved Actor"
+                isOnlyhavenCreatorSource -> "Saved Onlyhaven Model"
                 isSexMexCatalogue -> "SexMex Catalogue"
                 isPornhubCatalogue -> "PornHub Catalogue"
                 isXhamsterCatalogue -> "xHamster Catalogue"
                 isCatalogueSource -> "Catalogue"
                 else -> "Saved Studio"
             }
-            val titleText = "New Scene • ${notification.sourceName}"
+            val titleText = if (isOnlyhavenCreatorSource) {
+                "New Post • ${notification.sourceName}"
+            } else {
+                "New Scene • ${notification.sourceName}"
+            }
             val bodyText = buildString {
                 append(notification.sceneTitle)
                 if (!notification.sceneDate.isNullOrBlank()) {

@@ -227,8 +227,13 @@ fun NotificationsScreen(
         }
     }
 
+    val savedOnlyhavenCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
+
     val actorCount = remember(notifications) {
-        notifications.count { it.sourceType.equals("ACTOR", ignoreCase = true) }
+        notifications.count {
+            it.sourceType.equals("ACTOR", ignoreCase = true) ||
+                it.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)
+        }
     }
     val studioCount = remember(notifications) {
         notifications.count { it.sourceType.equals("STUDIO", ignoreCase = true) }
@@ -268,7 +273,10 @@ fun NotificationsScreen(
         when (selectedTab) {
             NotificationFilterTab.ALL -> notifications
             NotificationFilterTab.UNREAD -> notifications.filter { !it.isRead }
-            NotificationFilterTab.ACTORS -> notifications.filter { it.sourceType.equals("ACTOR", ignoreCase = true) }
+            NotificationFilterTab.ACTORS -> notifications.filter {
+                it.sourceType.equals("ACTOR", ignoreCase = true) ||
+                    it.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)
+            }
             NotificationFilterTab.STUDIOS -> notifications.filter { it.sourceType.equals("STUDIO", ignoreCase = true) }
             NotificationFilterTab.CATALOGUES -> notifications.filter { it.sourceType.equals("CATALOGUE", ignoreCase = true) }
         }
@@ -450,7 +458,8 @@ fun NotificationsScreen(
         unreadCount > 0 -> "All · $unreadCount unread"
         notifications.isNotEmpty() -> "All · ${notifications.size} total"
         else -> buildList {
-            if (allActors.isNotEmpty()) add("${allActors.size} actor${if (allActors.size == 1) "" else "s"}")
+            val totalModels = allActors.size + savedOnlyhavenCreators.size
+            if (totalModels > 0) add("$totalModels actor${if (totalModels == 1) "" else "s"}")
             if (allStudios.isNotEmpty()) add("${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}")
             if (monitoredCataloguesCount > 0) add("$monitoredCataloguesCount catalogue${if (monitoredCataloguesCount == 1) "" else "s"}")
         }.joinToString(" · ").ifEmpty { "0 sources monitored" }
@@ -989,29 +998,28 @@ private fun NotificationsSettingsTopBar(
             .height(totalHeight)
             .background(colors.background)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = statusBarTopPadding)
                 .height(SettingsTokens.TopBarHeight)
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             SettingsCircleIconButton(
                 icon = appIcon(AppIconRole.BACK),
                 contentDescription = "Back",
                 onClick = onBack,
                 colors = colors,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .testTag("back_button")
+                modifier = Modifier.testTag("back_button")
             )
 
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 64.dp)
+                    .weight(1f)
+                    .padding(start = 10.dp, end = 8.dp)
             ) {
                 Text(
                     text = "Notifications",
@@ -1037,9 +1045,7 @@ private fun NotificationsSettingsTopBar(
                 )
             }
 
-            Box(
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
+            Box {
                 SettingsCircleIconButton(
                     icon = appIcon(AppIconRole.SETTINGS_FILTER),
                     contentDescription = "Filter Notifications",
@@ -1082,15 +1088,16 @@ private fun NotificationSettingsRow(
     val isBetaPrivacy = LocalBetaTestPrivacy.current
     val isUnread = !notification.isRead
     val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
+    val isOnlyhavenCreatorSource = notification.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)
     val isCatalogueSource = notification.sourceType.equals("CATALOGUE", ignoreCase = true)
-    val isStudioSource = !isActorSource && !isCatalogueSource
+    val isStudioSource = !isActorSource && !isOnlyhavenCreatorSource && !isCatalogueSource
     val isPornhubCatalogue = isCatalogueSource &&
         notification.sourceId.startsWith(com.example.network.PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
     val isXhamsterCatalogue = isCatalogueSource &&
         notification.sourceId.startsWith(com.example.network.XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
     val isSexMexCatalogue = isCatalogueSource &&
         notification.sourceId.equals(com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true)
-    val isPortraitAvatar = isActorSource || isPornhubCatalogue || isXhamsterCatalogue
+    val isPortraitAvatar = isActorSource || isOnlyhavenCreatorSource || isPornhubCatalogue || isXhamsterCatalogue
 
     val sceneJsonFallbackImage = remember(notification.id, notification.sceneJson, isPortraitAvatar, notification.sourceId, notification.sourceName) {
         extractFallbackImageFromSceneJson(
@@ -1153,7 +1160,8 @@ private fun NotificationSettingsRow(
         if ((primaryImageUrl.isNullOrBlank() || isImageLoadError) &&
             fetchedLiveImageUrl == null &&
             !isSexMexStudio &&
-            !isCatalogueSource
+            !isCatalogueSource &&
+            !isOnlyhavenCreatorSource
         ) {
             val isJav = notification.isJavStash || matchedActor?.isJavStash == true || matchedStudio?.isJavStash == true
             val lookupName = if (isActorSource) {
@@ -1363,6 +1371,7 @@ private fun NotificationSettingsRow(
                 notification.sceneDate,
                 singleStudioPerformerName,
                 isActorSource,
+                isOnlyhavenCreatorSource,
                 isStudioSource,
                 isPornhubCatalogue,
                 isXhamsterCatalogue,
@@ -1370,6 +1379,12 @@ private fun NotificationSettingsRow(
             ) {
                 buildList {
                     when {
+                        isOnlyhavenCreatorSource -> {
+                            add("Onlyhaven")
+                            if (!notification.sceneDate.isNullOrBlank()) {
+                                add(notification.sceneDate)
+                            }
+                        }
                         isActorSource -> {
                             if (!notification.studioName.isNullOrBlank()) {
                                 add(notification.studioName)

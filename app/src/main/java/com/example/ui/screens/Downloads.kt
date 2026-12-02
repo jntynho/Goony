@@ -547,6 +547,16 @@ fun DownloadsScreen(
             DownloadsSettingsTopBar(
                 subtitle = headerSubtitle,
                 statusBarTopPadding = statusBarTopPadding,
+                showQueueToggle = hasQueueToggleControl,
+                isPauseAllMode = hasActiveOrQueued,
+                onToggleQueuePauseResume = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (hasActiveOrQueued) {
+                        viewModel.pauseAllDownloads()
+                    } else {
+                        viewModel.resumeAllDownloads()
+                    }
+                },
                 isSortActive = currentSort != DownloadSortOption.QUEUE_ACTIVE_FIRST,
                 isSearchExpanded = isSearchExpanded,
                 onBack = onBack,
@@ -627,9 +637,9 @@ fun DownloadsScreen(
                 }
             }
 
-            // Sleek matte quick-control capsule strip (Pause/Resume All & Clear Done)
+            // Quick-control strip for clearing completed downloads when present
             SettingsExpandableVisibility(
-                visible = hasQueueToggleControl || completedCount > 0,
+                visible = completedCount > 0,
                 label = "downloads_quick_controls_bar"
             ) {
                 Row(
@@ -644,111 +654,38 @@ fun DownloadsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (hasQueueToggleControl) {
-                        val isPauseAllMode = hasActiveOrQueued
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(CircleShape)
-                                .background(settingsColors.cardContainer)
-                                .clickable(role = Role.Button) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isPauseAllMode) {
-                                        viewModel.pauseAllDownloads()
-                                    } else {
-                                        viewModel.resumeAllDownloads()
-                                    }
-                                }
-                                .testTag(
-                                    if (isPauseAllMode) "downloads_pause_all_chip" else "downloads_resume_all_chip"
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AnimatedContent(
-                                targetState = isPauseAllMode,
-                                transitionSpec = {
-                                    (fadeIn(
-                                        animationSpec = tween(
-                                            durationMillis = 220,
-                                            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                                        )
-                                    ) + scaleIn(
-                                        initialScale = 0.90f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    )) togetherWith (fadeOut(
-                                        animationSpec = tween(durationMillis = 140)
-                                    ) + scaleOut(
-                                        targetScale = 0.90f,
-                                        animationSpec = tween(durationMillis = 140)
-                                    ))
-                                },
-                                label = "downloads_pill_pause_resume_morph"
-                            ) { pauseMode ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(
-                                            if (pauseMode) AppIconRole.PAUSE else AppIconRole.PLAY,
-                                            isActive = false
-                                        ),
-                                        contentDescription = if (pauseMode) "Pause All" else "Resume All",
-                                        tint = settingsColors.textPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (pauseMode) "Pause All" else "Resume All",
-                                        color = settingsColors.textPrimary,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(settingsColors.danger.copy(alpha = if (settingsColors.isLight) 0.11f else 0.15f))
+                            .clickable(role = Role.Button) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showClearCompletedDialog = true
                             }
-                        }
-                    }
-
-                    if (completedCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(CircleShape)
-                                .background(settingsColors.danger.copy(alpha = if (settingsColors.isLight) 0.11f else 0.15f))
-                                .clickable(role = Role.Button) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showClearCompletedDialog = true
-                                }
-                                .testTag("downloads_clear_completed_chip"),
-                            contentAlignment = Alignment.Center
+                            .testTag("downloads_clear_completed_chip"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.DELETE),
-                                    contentDescription = "Clear Done",
-                                    tint = settingsColors.danger,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Clear Done ($completedCount)",
-                                    color = settingsColors.danger,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = appIcon(AppIconRole.DELETE),
+                                contentDescription = "Clear Done",
+                                tint = settingsColors.danger,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Clear Done ($completedCount)",
+                                color = settingsColors.danger,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1137,6 +1074,9 @@ fun DownloadsScreen(
 private fun DownloadsSettingsTopBar(
     subtitle: String,
     statusBarTopPadding: Dp,
+    showQueueToggle: Boolean,
+    isPauseAllMode: Boolean,
+    onToggleQueuePauseResume: () -> Unit,
     isSortActive: Boolean,
     isSearchExpanded: Boolean,
     onBack: () -> Unit,
@@ -1153,29 +1093,28 @@ private fun DownloadsSettingsTopBar(
             .height(totalHeight)
             .background(colors.background)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = statusBarTopPadding)
                 .height(SettingsTokens.TopBarHeight)
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             SettingsCircleIconButton(
                 icon = appIcon(AppIconRole.BACK),
                 contentDescription = "Back",
                 onClick = onBack,
                 colors = colors,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .testTag("back_button")
+                modifier = Modifier.testTag("back_button")
             )
 
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 96.dp)
+                    .weight(1f)
+                    .padding(start = 10.dp, end = 8.dp)
             ) {
                 Text(
                     text = "Downloads",
@@ -1202,10 +1141,38 @@ private fun DownloadsSettingsTopBar(
             }
 
             Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                AnimatedVisibility(
+                    visible = showQueueToggle,
+                    enter = fadeIn(tween(260, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) +
+                        scaleIn(initialScale = 0.85f, animationSpec = tween(260)),
+                    exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.85f, animationSpec = tween(180))
+                ) {
+                    AnimatedContent(
+                        targetState = isPauseAllMode,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + scaleIn(initialScale = 0.88f, animationSpec = tween(240))) togetherWith
+                                (fadeOut(tween(160)) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)))
+                        },
+                        label = "downloads_header_pause_resume_icon"
+                    ) { pauseMode ->
+                        SettingsCircleIconButton(
+                            icon = appIcon(
+                                if (pauseMode) AppIconRole.PAUSE else AppIconRole.PLAY,
+                                isActive = false
+                            ),
+                            contentDescription = if (pauseMode) "Pause All Downloads" else "Resume All Downloads",
+                            onClick = onToggleQueuePauseResume,
+                            colors = colors,
+                            modifier = Modifier.testTag(
+                                if (pauseMode) "downloads_pause_all_chip" else "downloads_resume_all_chip"
+                            )
+                        )
+                    }
+                }
+
                 Box {
                     SettingsCircleIconButton(
                         icon = appIcon(AppIconRole.SORT, isActive = false),

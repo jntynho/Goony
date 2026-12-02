@@ -51,9 +51,56 @@ object NetworkClient {
             .value(value)
             .domain(domain.trimStart('.'))
             .path("/")
-            .expiresAt(System.currentTimeMillis() + TimeUnit.HOURS.toMillis(12))
+            .expiresAt(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30))
             .build()
         inMemoryCookieJar.saveFromResponse(httpUrl, listOf(cookie))
+    }
+
+    fun seedCookieHeader(urlStr: String, cookieHeader: String, defaultDomain: String = "cum.st") {
+        val httpUrl = urlStr.toHttpUrlOrNull() ?: return
+        val parsedCookies = mutableListOf<Cookie>()
+        val cleanDomain = defaultDomain.trimStart('.')
+        cookieHeader.split(";").forEach { rawPair ->
+            val trimmed = rawPair.trim()
+            val eqIdx = trimmed.indexOf('=')
+            if (eqIdx > 0) {
+                val name = trimmed.substring(0, eqIdx).trim()
+                val value = trimmed.substring(eqIdx + 1).trim()
+                if (name.isNotEmpty() && !name.equals("path", ignoreCase = true) &&
+                    !name.equals("domain", ignoreCase = true) &&
+                    !name.equals("expires", ignoreCase = true) &&
+                    !name.equals("max-age", ignoreCase = true) &&
+                    !name.equals("samesite", ignoreCase = true) &&
+                    !name.equals("secure", ignoreCase = true) &&
+                    !name.equals("httponly", ignoreCase = true)
+                ) {
+                    parsedCookies.add(
+                        Cookie.Builder()
+                            .name(name)
+                            .value(value)
+                            .domain(cleanDomain)
+                            .path("/")
+                            .expiresAt(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30))
+                            .build()
+                    )
+                }
+            }
+        }
+        if (parsedCookies.isNotEmpty()) {
+            inMemoryCookieJar.saveFromResponse(httpUrl, parsedCookies)
+        }
+    }
+
+    fun clearCookiesForDomain(domainSuffix: String) {
+        val clean = domainSuffix.trim().trimStart('.').lowercase()
+        if (clean.isEmpty()) return
+        for ((host, list) in cookieStore) {
+            if (host.lowercase() == clean || host.lowercase().endsWith(".$clean")) {
+                synchronized(list) {
+                    list.clear()
+                }
+            }
+        }
     }
 
     fun getCookieHeader(urlStr: String): String? {
@@ -62,6 +109,16 @@ object NetworkClient {
         if (cookies.isEmpty()) return null
         return cookies.joinToString("; ") { "${it.name}=${it.value}" }
     }
+
+    private data class ConditionalHttpCacheEntry(
+        val etag: String?,
+        val lastModified: String?,
+        val body: String,
+        val cachedAtMs: Long = System.currentTimeMillis()
+    )
+
+    private val conditionalHttpCache = ConcurrentHashMap<String, ConditionalHttpCacheEntry>()
+    private const val MAX_CONDITIONAL_CACHE_ENTRIES = 80
 
     private val inMemoryCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -276,19 +333,49 @@ object NetworkClient {
             .build()
     }
 
-    suspend fun getHtml(url: String, headers: Map<String, String> = emptyMap()): String {
+    suspend fun getHtml(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        useConditionalCache: Boolean = true
+    ): String {
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val cachedEntry = if (useConditionalCache) conditionalHttpCache[url] else null
             val reqBuilder = Request.Builder().url(url)
             headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            if (cachedEntry != null && cachedEntry.body.isNotEmpty()) {
+                if (!cachedEntry.etag.isNullOrBlank() && !headers.containsKey("If-None-Match")) {
+                    reqBuilder.header("If-None-Match", cachedEntry.etag)
+                }
+                if (!cachedEntry.lastModified.isNullOrBlank() && !headers.containsKey("If-Modified-Since")) {
+                    reqBuilder.header("If-Modified-Since", cachedEntry.lastModified)
+                }
+            }
             val response: Response = okHttpClient.newCall(reqBuilder.build()).await()
+            if (response.code == 304 && cachedEntry != null && cachedEntry.body.isNotEmpty()) {
+                response.close()
+                return@withContext cachedEntry.body
+            }
             if (!response.isSuccessful && response.code !in 300..399) {
                 val code = response.code
                 val msg = response.message
                 response.close()
                 throw Exception("HTTP $code: $msg")
             }
+            val etag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+            val lastMod = response.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
             val bodyStr = response.body?.string() ?: ""
             response.close()
+            if (useConditionalCache && bodyStr.isNotEmpty() && (etag != null || lastMod != null)) {
+                if (conditionalHttpCache.size >= MAX_CONDITIONAL_CACHE_ENTRIES && !conditionalHttpCache.containsKey(url)) {
+                    val oldestKey = conditionalHttpCache.entries.minByOrNull { it.value.cachedAtMs }?.key
+                    if (oldestKey != null) conditionalHttpCache.remove(oldestKey)
+                }
+                conditionalHttpCache[url] = ConditionalHttpCacheEntry(
+                    etag = etag,
+                    lastModified = lastMod,
+                    body = bodyStr
+                )
+            }
             bodyStr
         }
     }

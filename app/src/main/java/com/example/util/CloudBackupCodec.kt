@@ -10,11 +10,15 @@ import com.example.network.CustomXhamsterCatalogue
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenSavedPost
+import com.example.network.PornhubScraper
+import com.example.network.SexMexScraper
 import com.example.network.StashPerformer
 import com.example.network.StashScene
 import com.example.network.StashSceneLink
+import com.example.network.XhamsterCatalogScraper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -82,6 +86,7 @@ data class DecodedBackupData(
     val historyScenes: List<StashScene> = emptyList(),
     val savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
     val savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
+    val onlyhavenAuthSessionJson: String? = null,
     val settings: SettingsEntity? = null,
     val uiPrefs: VaultUiPreferences? = null
 ) {
@@ -94,6 +99,7 @@ data class DecodedBackupData(
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
+            (if (!onlyhavenAuthSessionJson.isNullOrBlank()) 1 else 0) +
             (uiPrefs?.customPornhubCatalogues?.size ?: 0) +
             (uiPrefs?.customXhamsterCatalogues?.size ?: 0)
 }
@@ -126,7 +132,23 @@ object CloudBackupCodec {
         "https://n4.coomer.st/data/",
         "https://coomer.st/",
         "https://kemono.cr/",
+        "https://www.pornhub.com/view_video.php?viewkey=",
+        "https://www.pornhub.com/model/",
+        "https://www.pornhub.com/pornstar/",
         "https://www.pornhub.com/",
+        "https://ei.phncdn.com/videos/",
+        "https://di.phncdn.com/videos/",
+        "https://sexmex.xxx/tour/updates/",
+        "https://sexmex.xxx/",
+        "https://xhamster.com/videos/",
+        "https://xhamster.com/",
+        "https://ic-vt-nss.xhcdn.com/",
+        "https://thumb-p0.xhcdn.com/",
+        "https://thumb-p1.xhcdn.com/",
+        "https://thumb-p2.xhcdn.com/",
+        "https://thumb-p3.xhcdn.com/",
+        "https://thumb-p4.xhcdn.com/",
+        "https://thumb-p5.xhcdn.com/",
         "https://static.cdnlogo.com/logos/p/22/",
         "https://www.instagram.com/",
         "https://twitter.com/",
@@ -136,6 +158,90 @@ object CloudBackupCodec {
         "https://",
         "http://"
     )
+
+    private fun isSexMexScene(sc: StashScene): Boolean = SexMexCoverCache.isSexMexScene(sc)
+
+    private fun isPornhubScene(sc: StashScene): Boolean {
+        val idLower = sc.id.trim().lowercase(Locale.US)
+        val sid = sc.studioId?.trim()?.lowercase(Locale.US).orEmpty()
+        val sname = sc.studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        return idLower.startsWith("ph_") ||
+            sid == "pornhub" ||
+            sname == "pornhub" ||
+            sc.sceneUrls.any { it.url.contains("pornhub.com", ignoreCase = true) }
+    }
+
+    private fun isXhamsterScene(sc: StashScene): Boolean {
+        val idLower = sc.id.trim().lowercase(Locale.US)
+        val sid = sc.studioId?.trim()?.lowercase(Locale.US).orEmpty()
+        val sname = sc.studioName?.trim()?.lowercase(Locale.US).orEmpty()
+        return idLower.startsWith("xh_") ||
+            sid == "xhamster" ||
+            sname == "xhamster" ||
+            sc.sceneUrls.any { it.url.contains("xhamster.com", ignoreCase = true) }
+    }
+
+    private fun extractCompactSexMexSlug(sceneId: String): String {
+        val trimmed = sceneId.trim()
+        val canonical = if (trimmed.startsWith("http", ignoreCase = true)) {
+            SexMexScraper.canonicalizeSceneUrl(trimmed) ?: trimmed
+        } else {
+            trimmed
+        }
+        val withoutPrefix = when {
+            canonical.startsWith("https://sexmex.xxx/tour/updates/", ignoreCase = true) ->
+                canonical.substring("https://sexmex.xxx/tour/updates/".length)
+            canonical.startsWith("http://sexmex.xxx/tour/updates/", ignoreCase = true) ->
+                canonical.substring("http://sexmex.xxx/tour/updates/".length)
+            canonical.startsWith("sexmex:", ignoreCase = true) ->
+                canonical.substringAfter(":")
+            else -> canonical
+        }.trim().trimStart('/')
+        return withoutPrefix.removeSuffix(".html").ifBlank { canonical }
+    }
+
+    private fun expandSexMexSlugToSceneUrl(slugOrUrl: String): String {
+        val trimmed = slugOrUrl.trim()
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return SexMexScraper.canonicalizeSceneUrl(trimmed) ?: trimmed
+        }
+        val clean = trimmed.removePrefix("sexmex:").trim().trimStart('/')
+        val withExt = if (clean.endsWith(".html", ignoreCase = true)) clean else "$clean.html"
+        return "https://sexmex.xxx/tour/updates/$withExt"
+    }
+
+    private fun isRedundantCatalogMirrorLink(
+        link: LinkEntity,
+        savedSceneIdKeys: Set<String>
+    ): Boolean {
+        val stashKey = link.stashDbId?.trim()?.lowercase(Locale.US).orEmpty()
+        if (stashKey.isEmpty() || stashKey !in savedSceneIdKeys) return false
+        val hasCustomStreamsOrMedia =
+            !link.url4K.isNullOrBlank() ||
+                !link.urlVR.isNullOrBlank() ||
+                !link.magnet.isNullOrBlank() ||
+                !link.magnet4K.isNullOrBlank() ||
+                !link.magnetVR.isNullOrBlank() ||
+                !link.torrentUrlHD.isNullOrBlank() ||
+                !link.torrentUrl4K.isNullOrBlank() ||
+                !link.torrentUrlVR.isNullOrBlank() ||
+                !link.galleryScraperUrl.isNullOrBlank() ||
+                link.galleryUrls.isNotEmpty() ||
+                link.originalGalleryUrls.isNotEmpty() ||
+                (link.qualityPreference.isNotBlank() && link.qualityPreference != "original") ||
+                abs(link.coverOffset - 50f) > 0.01f
+        if (hasCustomStreamsOrMedia) return false
+        val hd = link.urlHD?.trim().orEmpty()
+        if (hd.isEmpty()) return true
+        // For Pornhub/xHamster mirror links, urlHD is merely the canonical video page URL already in `sc`
+        val isAutoCatalogPageUrl =
+            (stashKey.startsWith("ph_") && hd.contains("pornhub.com/view_video.php", ignoreCase = true)) ||
+                (stashKey.startsWith("xh_") && hd.contains("xhamster.com/videos/", ignoreCase = true)) ||
+                (stashKey.contains("sexmex.xxx") && hd.contains("sexmex.xxx", ignoreCase = true))
+        return isAutoCatalogPageUrl
+    }
 
     private class MaxCompressionGzipStream(out: ByteArrayOutputStream) : GZIPOutputStream(out) {
         init {
@@ -226,7 +332,8 @@ object CloudBackupCodec {
         historyScenes: List<StashScene> = emptyList(),
         savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
         savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
-        uiPrefs: VaultUiPreferences? = null
+        uiPrefs: VaultUiPreferences? = null,
+        onlyhavenAuthSessionJson: String? = null
     ): BackupEncodingResult {
         var strippedImages = 0
         val onStrip: () -> Unit = { strippedImages++ }
@@ -236,16 +343,25 @@ object CloudBackupCodec {
         compactRoot.put("v", 3)
         compactRoot.put("up", JSONArray(prefixes))
 
-        // 1. Links (URL-only + prefix dictionary, omit nulls/empty/defaults)
-        if (links.isNotEmpty()) {
+        // 1. Links (URL-only + prefix dictionary, omit nulls/empty/defaults, strip expiring SexMex covers,
+        //    and skip redundant unmodified catalog-mirror links already represented in savedCatalogScenes)
+        val savedSceneIdKeys = HashSet<String>(savedCatalogScenes.size * 2).apply {
+            for (sc in savedCatalogScenes) {
+                val key = sc.id.trim().lowercase(Locale.US)
+                if (key.isNotEmpty()) add(key)
+            }
+        }
+        val effectiveLinks = links.filterNot { isRedundantCatalogMirrorLink(it, savedSceneIdKeys) }
+        if (effectiveLinks.isNotEmpty()) {
             val linksArr = JSONArray()
-            for (l in links) {
+            for (l in effectiveLinks) {
                 val obj = JSONObject()
                 obj.put("i", l.id)
                 l.stashDbId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
                 obj.put("t", l.title)
 
-                val cleanCover = sanitizeExternalUrl(l.coverImage, onStrip)
+                val rawCover = l.coverImage.takeUnless { SexMexCoverCache.isTemporarySexMexCoverUrl(it) }
+                val cleanCover = sanitizeExternalUrl(rawCover, onStrip)
                 compressUrlToken(cleanCover, prefixes)?.let { obj.put("c", it) }
                 if (abs(l.coverOffset - 50f) > 0.01f) obj.put("co", l.coverOffset.toDouble())
                 if (l.aspectRatio != "16:9" && l.aspectRatio.isNotBlank()) obj.put("ar", l.aspectRatio)
@@ -344,53 +460,125 @@ object CloudBackupCodec {
             val scArr = JSONArray()
             for (sc in scenes) {
                 val obj = JSONObject()
-                obj.put("i", sc.id)
-                obj.put("t", sc.title)
-                sc.rawTitle?.takeIf { it.isNotBlank() && it != sc.title }?.let { obj.put("rt", it) }
-                sc.code?.takeIf { it.isNotBlank() }?.let { obj.put("cd", it) }
-                sc.details?.takeIf { it.isNotBlank() }?.let { obj.put("det", it) }
-                sc.date?.takeIf { it.isNotBlank() }?.let { obj.put("dt", it) }
-                sc.studioId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
-                sc.studioName?.takeIf { it.isNotBlank() }?.let { obj.put("sn", it) }
-                compressUrlToken(sanitizeExternalUrl(sc.studioLogo, onStrip), prefixes)?.let { obj.put("sl", it) }
-                sc.parentStudioId?.takeIf { it.isNotBlank() }?.let { obj.put("psi", it) }
-                sc.parentStudioName?.takeIf { it.isNotBlank() }?.let { obj.put("psn", it) }
-                compressUrlToken(sanitizeExternalUrl(sc.coverUrl, onStrip), prefixes)?.let { obj.put("c", it) }
-                sc.durationSeconds?.takeIf { it > 0 }?.let { obj.put("dur", it) }
-                sc.director?.takeIf { it.isNotBlank() }?.let { obj.put("dir", it) }
-                val primaryUrl = sc.studioUrl?.takeIf { it.isNotBlank() }
-                    ?: sc.sceneUrls.firstOrNull()?.url?.takeIf { it.isNotBlank() }
-                compressUrlToken(primaryUrl, prefixes)?.let { obj.put("su", it) }
-                if (sc.sceneUrls.isNotEmpty()) {
-                    val linksArr = JSONArray()
-                    for (link in sc.sceneUrls) {
-                        val compressed = compressUrlToken(link.url.takeIf { it.isNotBlank() }, prefixes) ?: continue
-                        val lObj = JSONObject().apply {
-                            put("u", compressed)
-                            if (link.type.isNotBlank() && link.type != "Video") put("tp", link.type)
-                        }
-                        linksArr.put(lObj)
-                    }
-                    if (linksArr.length() > 0) obj.put("su2", linksArr)
-                }
-                if (sc.tagNames.isNotEmpty()) {
-                    obj.put("tg", JSONArray(sc.tagNames.filter { it.isNotBlank() }))
-                }
-                if (sc.isJavStash) obj.put("j", true)
-
                 val perfs = if (sc.allPerformers.isNotEmpty()) sc.allPerformers else sc.femalePerformers
-                if (perfs.isNotEmpty()) {
-                    val pArr = JSONArray()
-                    for (p in perfs) {
-                        val pObj = JSONObject()
-                        pObj.put("i", p.id)
-                        pObj.put("n", p.name)
-                        p.gender?.takeIf { it.isNotBlank() && it != "FEMALE" }?.let { pObj.put("g", it) }
-                        compressUrlToken(sanitizeExternalUrl(p.imageUrl, onStrip), prefixes)?.let { pObj.put("im", it) }
-                        if (p.isJavStash) pObj.put("j", true)
-                        pArr.put(pObj)
+
+                when {
+                    // SexMex: store compact slug + title + optional date + performer names ONLY.
+                    // Omit constant studio metadata, bulky details/tags, and expiring temporary cover URLs (0 KB uploaded!).
+                    isSexMexScene(sc) -> {
+                        obj.put("src", "sm")
+                        obj.put("i", extractCompactSexMexSlug(sc.id))
+                        obj.put("t", sc.title)
+                        sc.date?.takeIf { it.isNotBlank() }?.let { obj.put("dt", it) }
+                        if (perfs.isNotEmpty()) {
+                            val names = perfs.map { it.name.trim() }.filter { it.isNotEmpty() }.distinct()
+                            if (names.isNotEmpty()) obj.put("p", JSONArray(names))
+                        }
                     }
-                    obj.put("p", pArr)
+
+                    // Pornhub: store compact viewkey + title + optional date/dur + compressed cover + performer names.
+                    // Reconstructs studioId/Name/Logo and view_video.php?viewkey= URL automatically on decode.
+                    isPornhubScene(sc) -> {
+                        val rawId = sc.id.trim()
+                        val vk = rawId.removePrefix("ph_").removePrefix("PH_").ifBlank { rawId }
+                        val canonicalVideoUrl = "https://www.pornhub.com/view_video.php?viewkey=$vk"
+                        obj.put("src", "ph")
+                        obj.put("i", vk)
+                        obj.put("t", sc.title)
+                        sc.date?.takeIf { it.isNotBlank() }?.let { obj.put("dt", it) }
+                        sc.durationSeconds?.takeIf { it > 0 }?.let { obj.put("dur", it) }
+                        compressUrlToken(sanitizeExternalUrl(sc.coverUrl, onStrip), prefixes)?.let { obj.put("c", it) }
+                        val uploaderUrl = sc.studioUrl?.trim()?.takeIf {
+                            it.isNotEmpty() && !it.equals(canonicalVideoUrl, ignoreCase = true)
+                        }
+                        compressUrlToken(uploaderUrl, prefixes)?.let { obj.put("su", it) }
+                        if (perfs.isNotEmpty()) {
+                            val pArr = JSONArray()
+                            for (p in perfs) {
+                                val pName = p.name.trim()
+                                if (pName.isEmpty()) continue
+                                val profileUrl = PornhubScraper.extractActorProfileUrl(p.id)
+                                if (!profileUrl.isNullOrBlank()) {
+                                    val pObj = JSONObject()
+                                    pObj.put("n", pName)
+                                    compressUrlToken(profileUrl, prefixes)?.let { pObj.put("u", it) }
+                                    pArr.put(pObj)
+                                } else {
+                                    pArr.put(pName)
+                                }
+                            }
+                            if (pArr.length() > 0) obj.put("p", pArr)
+                        }
+                    }
+
+                    // xHamster: store compact video id + single compressed video URL + title + optional date/dur + cover + performers.
+                    // Eliminates su/su2 duplication, constant studio metadata, and performer avatar URLs.
+                    isXhamsterScene(sc) -> {
+                        val rawId = sc.id.trim()
+                        val vid = rawId.removePrefix("xh_").removePrefix("XH_").ifBlank { rawId }
+                        val videoUrl = sc.sceneUrls.firstOrNull {
+                            it.url.contains("xhamster.com", ignoreCase = true)
+                        }?.url?.trim() ?: sc.studioUrl?.trim().orEmpty()
+                        obj.put("src", "xh")
+                        obj.put("i", vid)
+                        obj.put("t", sc.title)
+                        compressUrlToken(sanitizeExternalUrl(videoUrl, onStrip), prefixes)?.let { obj.put("u", it) }
+                        val uploaderUrl = sc.studioUrl?.trim()?.takeIf {
+                            it.isNotEmpty() && !it.equals(videoUrl, ignoreCase = true)
+                        }
+                        compressUrlToken(uploaderUrl, prefixes)?.let { obj.put("su", it) }
+                        sc.date?.takeIf { it.isNotBlank() }?.let { obj.put("dt", it) }
+                        sc.durationSeconds?.takeIf { it > 0 }?.let { obj.put("dur", it) }
+                        compressUrlToken(sanitizeExternalUrl(sc.coverUrl, onStrip), prefixes)?.let { obj.put("c", it) }
+                        if (perfs.isNotEmpty()) {
+                            val pArr = JSONArray()
+                            for (p in perfs) {
+                                val pName = p.name.trim()
+                                if (pName.isEmpty()) continue
+                                val profileUrl = XhamsterCatalogScraper.extractActorProfileUrl(p.id)
+                                if (!profileUrl.isNullOrBlank()) {
+                                    val pObj = JSONObject()
+                                    pObj.put("n", pName)
+                                    compressUrlToken(profileUrl, prefixes)?.let { pObj.put("u", it) }
+                                    pArr.put(pObj)
+                                } else {
+                                    pArr.put(pName)
+                                }
+                            }
+                            if (pArr.length() > 0) obj.put("p", pArr)
+                        }
+                    }
+
+                    // StashDB / JAVStash / Custom: omit bulky details/tags/studioLogo/su2/performer avatar URLs
+                    // (auto-hydrated via StashDbApiService.fetchScenesByIdsBatch when restored/opened).
+                    else -> {
+                        obj.put("src", if (sc.isJavStash) "jv" else "st")
+                        obj.put("i", sc.id)
+                        obj.put("t", sc.title)
+                        sc.code?.takeIf { it.isNotBlank() }?.let { obj.put("cd", it) }
+                        sc.date?.takeIf { it.isNotBlank() }?.let { obj.put("dt", it) }
+                        sc.studioId?.takeIf { it.isNotBlank() }?.let { obj.put("si", it) }
+                        sc.studioName?.takeIf { it.isNotBlank() }?.let { obj.put("sn", it) }
+                        sc.parentStudioId?.takeIf { it.isNotBlank() }?.let { obj.put("psi", it) }
+                        sc.parentStudioName?.takeIf { it.isNotBlank() }?.let { obj.put("psn", it) }
+                        compressUrlToken(sanitizeExternalUrl(sc.coverUrl, onStrip), prefixes)?.let { obj.put("c", it) }
+                        sc.durationSeconds?.takeIf { it > 0 }?.let { obj.put("dur", it) }
+                        if (sc.isJavStash) obj.put("j", true)
+                        if (perfs.isNotEmpty()) {
+                            val pArr = JSONArray()
+                            for (p in perfs) {
+                                val pName = p.name.trim()
+                                if (pName.isEmpty()) continue
+                                val pObj = JSONObject()
+                                if (p.id.isNotBlank()) pObj.put("i", p.id)
+                                pObj.put("n", pName)
+                                p.gender?.takeIf { it.isNotBlank() && it != "FEMALE" }?.let { pObj.put("g", it) }
+                                if (p.isJavStash != sc.isJavStash) pObj.put("j", p.isJavStash)
+                                pArr.put(pObj)
+                            }
+                            if (pArr.length() > 0) obj.put("p", pArr)
+                        }
+                    }
                 }
                 scArr.put(obj)
             }
@@ -472,6 +660,11 @@ object CloudBackupCodec {
                 opArr.put(obj)
             }
             compactRoot.put("op", opArr)
+        }
+
+        // 6c. Onlyhaven (cum.st) Auth Session ("ohs")
+        if (!onlyhavenAuthSessionJson.isNullOrBlank()) {
+            compactRoot.put("ohs", onlyhavenAuthSessionJson)
         }
 
         // 7. Complete App Settings & Customizations (delta-encoded against defaults)
@@ -705,6 +898,7 @@ object CloudBackupCodec {
                         root.has("cb") ||
                         root.has("oc") ||
                         root.has("op") ||
+                        root.has("ohs") ||
                         root.has("bm") ||
                         root.has("st") ||
                         root.has("upf")
@@ -839,71 +1033,242 @@ object CloudBackupCodec {
             val list = mutableListOf<StashScene>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("i").trim()
+                val rawId = obj.optString("i").trim()
                 val title = obj.optString("t").trim()
-                if (id.isEmpty() || title.isEmpty()) continue
-                val isJav = obj.optBoolean("j", false)
-                val perfs = mutableListOf<StashPerformer>()
-                obj.optJSONArray("p")?.let { pArr ->
-                    for (j in 0 until pArr.length()) {
-                        val pObj = pArr.optJSONObject(j) ?: continue
-                        val pName = pObj.optString("n").trim()
-                        if (pName.isNotEmpty()) {
-                            perfs.add(
-                                StashPerformer(
-                                    id = pObj.optString("i"),
-                                    name = pName,
-                                    gender = pObj.optString("g", "FEMALE").ifBlank { "FEMALE" },
-                                    imageUrl = readUrl(pObj.optString("im", "")),
-                                    isJavStash = pObj.optBoolean("j", isJav)
-                                )
-                            )
+                if (rawId.isEmpty() || title.isEmpty()) continue
+                val src = obj.optString("src", "").trim().lowercase(Locale.US)
+                val isJav = src == "jv" || obj.optBoolean("j", false)
+
+                when (src) {
+                    "sm" -> {
+                        val fullSceneUrl = expandSexMexSlugToSceneUrl(rawId)
+                        val perfs = mutableListOf<StashPerformer>()
+                        obj.optJSONArray("p")?.let { pArr ->
+                            for (j in 0 until pArr.length()) {
+                                val pObj = pArr.optJSONObject(j)
+                                val pName = pObj?.optString("n")?.trim()
+                                    ?: pArr.optString(j, "").trim()
+                                if (pName.isNotEmpty()) {
+                                    val slug = pName.lowercase(Locale.US)
+                                        .replace(Regex("[^a-z0-9]+"), "-")
+                                        .trim('-')
+                                    perfs.add(
+                                        StashPerformer(
+                                            id = pObj?.optString("i")?.takeIf { it.isNotBlank() }
+                                                ?: "sexmex:${slug.ifBlank { pName.lowercase(Locale.US) }}",
+                                            name = pName,
+                                            gender = "FEMALE",
+                                            imageUrl = null
+                                        )
+                                    )
+                                }
+                            }
                         }
+                        list.add(
+                            StashScene(
+                                id = fullSceneUrl,
+                                title = title,
+                                date = obj.optString("dt").takeIf { it.isNotBlank() },
+                                studioId = "sexmex",
+                                studioName = "SexMex",
+                                studioLogo = SexMexScraper.SEXMEX_LOGO_URL,
+                                coverUrl = readUrl(obj.optString("c", "")),
+                                femalePerformers = perfs,
+                                allPerformers = perfs,
+                                studioUrl = fullSceneUrl,
+                                isJavStash = false
+                            )
+                        )
                     }
-                }
-                val femalePerfs = perfs.filter {
-                    !it.gender.equals("MALE", ignoreCase = true) &&
-                        !it.gender.equals("TRANSGENDER_MALE", ignoreCase = true)
-                }
-                val studioUrlVal = readAnyUri(obj.optString("su"))
-                val parsedLinks = mutableListOf<StashSceneLink>()
-                obj.optJSONArray("su2")?.let { suArr ->
-                    for (k in 0 until suArr.length()) {
-                        val lObj = suArr.optJSONObject(k) ?: continue
-                        val u = readAnyUri(lObj.optString("u")) ?: continue
-                        parsedLinks.add(
-                            StashSceneLink(
-                                url = u,
-                                type = lObj.optString("tp", "Video").ifBlank { "Video" }
+
+                    "ph" -> {
+                        val vk = rawId.removePrefix("ph_").removePrefix("PH_")
+                        val sceneId = "ph_$vk"
+                        val videoUrl = "https://www.pornhub.com/view_video.php?viewkey=$vk"
+                        val studioUrlVal = readAnyUri(obj.optString("su")) ?: videoUrl
+                        val perfs = mutableListOf<StashPerformer>()
+                        obj.optJSONArray("p")?.let { pArr ->
+                            for (j in 0 until pArr.length()) {
+                                val pObj = pArr.optJSONObject(j)
+                                val pName = pObj?.optString("n")?.trim()
+                                    ?: pArr.optString(j, "").trim()
+                                if (pName.isNotEmpty()) {
+                                    val profileUrl = pObj?.let { readAnyUri(it.optString("u")) }
+                                    val perfId = if (!profileUrl.isNullOrBlank()) {
+                                        PornhubScraper.buildActorProfilePerformerId(profileUrl)
+                                    } else {
+                                        pObj?.optString("i")?.takeIf { it.isNotBlank() }
+                                            ?: "ph_performer_${pName.lowercase(Locale.US)}"
+                                    }
+                                    perfs.add(
+                                        StashPerformer(
+                                            id = perfId,
+                                            name = pName,
+                                            gender = "FEMALE",
+                                            imageUrl = pObj?.let { readUrl(it.optString("im", "")) }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        list.add(
+                            StashScene(
+                                id = sceneId,
+                                title = title,
+                                date = obj.optString("dt").takeIf { it.isNotBlank() },
+                                studioId = "pornhub",
+                                studioName = "PornHub",
+                                studioLogo = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
+                                coverUrl = readUrl(obj.optString("c", "")),
+                                femalePerformers = perfs,
+                                allPerformers = perfs,
+                                durationSeconds = obj.optInt("dur", -1).takeIf { it > 0 },
+                                studioUrl = studioUrlVal,
+                                sceneUrls = listOf(StashSceneLink(url = videoUrl, type = "PornHub")),
+                                isJavStash = false
+                            )
+                        )
+                    }
+
+                    "xh" -> {
+                        val vid = rawId.removePrefix("xh_").removePrefix("XH_")
+                        val sceneId = "xh_$vid"
+                        val videoUrl = readAnyUri(obj.optString("u"))
+                            ?: readAnyUri(obj.optString("su"))
+                            ?: "https://xhamster.com/videos/$vid"
+                        val studioUrlVal = readAnyUri(obj.optString("su")) ?: videoUrl
+                        val perfs = mutableListOf<StashPerformer>()
+                        obj.optJSONArray("p")?.let { pArr ->
+                            for (j in 0 until pArr.length()) {
+                                val pObj = pArr.optJSONObject(j)
+                                val pName = pObj?.optString("n")?.trim()
+                                    ?: pArr.optString(j, "").trim()
+                                if (pName.isNotEmpty()) {
+                                    val profileUrl = pObj?.let { readAnyUri(it.optString("u")) }
+                                    val perfId = if (!profileUrl.isNullOrBlank()) {
+                                        XhamsterCatalogScraper.buildActorProfilePerformerId(profileUrl)
+                                    } else {
+                                        pObj?.optString("i")?.takeIf { it.isNotBlank() }
+                                            ?: "xh_performer_${pName.lowercase(Locale.US)}"
+                                    }
+                                    perfs.add(
+                                        StashPerformer(
+                                            id = perfId,
+                                            name = pName,
+                                            gender = "FEMALE",
+                                            imageUrl = pObj?.let { readUrl(it.optString("im", "")) }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        list.add(
+                            StashScene(
+                                id = sceneId,
+                                title = title,
+                                date = obj.optString("dt").takeIf { it.isNotBlank() },
+                                studioId = "xhamster",
+                                studioName = "xHamster",
+                                studioLogo = XhamsterCatalogScraper.XHAMSTER_LOGO_URL,
+                                coverUrl = readUrl(obj.optString("c", "")),
+                                femalePerformers = perfs,
+                                allPerformers = perfs,
+                                durationSeconds = obj.optInt("dur", -1).takeIf { it > 0 },
+                                studioUrl = studioUrlVal,
+                                sceneUrls = listOf(StashSceneLink(url = videoUrl, type = "xHamster")),
+                                isJavStash = false
+                            )
+                        )
+                    }
+
+                    else -> {
+                        val perfs = mutableListOf<StashPerformer>()
+                        obj.optJSONArray("p")?.let { pArr ->
+                            for (j in 0 until pArr.length()) {
+                                val pObj = pArr.optJSONObject(j)
+                                if (pObj != null) {
+                                    val pName = pObj.optString("n").trim()
+                                    if (pName.isNotEmpty()) {
+                                        perfs.add(
+                                            StashPerformer(
+                                                id = pObj.optString("i"),
+                                                name = pName,
+                                                gender = pObj.optString("g", "FEMALE").ifBlank { "FEMALE" },
+                                                imageUrl = readUrl(pObj.optString("im", "")),
+                                                isJavStash = pObj.optBoolean("j", isJav)
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    val pName = pArr.optString(j, "").trim()
+                                    if (pName.isNotEmpty()) {
+                                        perfs.add(
+                                            StashPerformer(
+                                                id = "",
+                                                name = pName,
+                                                gender = "FEMALE",
+                                                imageUrl = null,
+                                                isJavStash = isJav
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val femalePerfs = perfs.filter {
+                            !it.gender.equals("MALE", ignoreCase = true) &&
+                                !it.gender.equals("TRANSGENDER_MALE", ignoreCase = true)
+                        }
+                        val studioUrlVal = readAnyUri(obj.optString("su"))
+                        val parsedLinks = mutableListOf<StashSceneLink>()
+                        obj.optJSONArray("su2")?.let { suArr ->
+                            for (k in 0 until suArr.length()) {
+                                val lObj = suArr.optJSONObject(k) ?: continue
+                                val u = readAnyUri(lObj.optString("u")) ?: continue
+                                parsedLinks.add(
+                                    StashSceneLink(
+                                        url = u,
+                                        type = lObj.optString("tp", "Video").ifBlank { "Video" }
+                                    )
+                                )
+                            }
+                        }
+                        val parsedTags = readStringList(obj.optJSONArray("tg"))
+                        val parsedStudioId = obj.optString("si").takeIf { it.isNotBlank() }
+                        val parsedStudioName = obj.optString("sn").takeIf { it.isNotBlank() }
+                        val rawLogo = readUrl(obj.optString("sl", ""))
+                        val resolvedLogo = rawLogo ?: when {
+                            parsedStudioId.equals("sexmex", ignoreCase = true) -> SexMexScraper.SEXMEX_LOGO_URL
+                            parsedStudioId.equals("pornhub", ignoreCase = true) -> PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL
+                            parsedStudioId.equals("xhamster", ignoreCase = true) -> XhamsterCatalogScraper.XHAMSTER_LOGO_URL
+                            else -> null
+                        }
+                        list.add(
+                            StashScene(
+                                id = rawId,
+                                title = title,
+                                rawTitle = obj.optString("rt").takeIf { it.isNotBlank() },
+                                code = obj.optString("cd").takeIf { it.isNotBlank() },
+                                details = obj.optString("det").takeIf { it.isNotBlank() },
+                                date = obj.optString("dt").takeIf { it.isNotBlank() },
+                                studioId = parsedStudioId,
+                                studioName = parsedStudioName,
+                                studioLogo = resolvedLogo,
+                                parentStudioId = obj.optString("psi").takeIf { it.isNotBlank() },
+                                parentStudioName = obj.optString("psn").takeIf { it.isNotBlank() },
+                                coverUrl = readUrl(obj.optString("c", "")),
+                                femalePerformers = femalePerfs,
+                                allPerformers = perfs,
+                                durationSeconds = obj.optInt("dur", -1).takeIf { it > 0 },
+                                director = obj.optString("dir").takeIf { it.isNotBlank() },
+                                studioUrl = studioUrlVal,
+                                sceneUrls = parsedLinks,
+                                tagNames = parsedTags,
+                                isJavStash = isJav
                             )
                         )
                     }
                 }
-                val parsedTags = readStringList(obj.optJSONArray("tg"))
-                list.add(
-                    StashScene(
-                        id = id,
-                        title = title,
-                        rawTitle = obj.optString("rt").takeIf { it.isNotBlank() },
-                        code = obj.optString("cd").takeIf { it.isNotBlank() },
-                        details = obj.optString("det").takeIf { it.isNotBlank() },
-                        date = obj.optString("dt").takeIf { it.isNotBlank() },
-                        studioId = obj.optString("si").takeIf { it.isNotBlank() },
-                        studioName = obj.optString("sn").takeIf { it.isNotBlank() },
-                        studioLogo = readUrl(obj.optString("sl", "")),
-                        parentStudioId = obj.optString("psi").takeIf { it.isNotBlank() },
-                        parentStudioName = obj.optString("psn").takeIf { it.isNotBlank() },
-                        coverUrl = readUrl(obj.optString("c", "")),
-                        femalePerformers = femalePerfs,
-                        allPerformers = perfs,
-                        durationSeconds = obj.optInt("dur", -1).takeIf { it > 0 },
-                        director = obj.optString("dir").takeIf { it.isNotBlank() },
-                        studioUrl = studioUrlVal,
-                        sceneUrls = parsedLinks,
-                        tagNames = parsedTags,
-                        isJavStash = isJav
-                    )
-                )
             }
             return list
         }
@@ -1106,6 +1471,8 @@ object CloudBackupCodec {
             )
         }
 
+        val onlyhavenAuthSessionJson = root.optString("ohs", "").trim().takeIf { it.isNotEmpty() }
+
         return DecodedBackupData(
             links = links,
             actors = actors,
@@ -1115,6 +1482,7 @@ object CloudBackupCodec {
             historyScenes = historyScenes,
             savedOnlyhavenCreators = onlyhavenCreators,
             savedOnlyhavenPosts = onlyhavenPosts,
+            onlyhavenAuthSessionJson = onlyhavenAuthSessionJson,
             settings = restoredSettings,
             uiPrefs = restoredUiPrefs
         )

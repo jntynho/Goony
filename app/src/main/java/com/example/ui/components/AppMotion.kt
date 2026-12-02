@@ -24,40 +24,40 @@ object AppMotion {
     val FadeOutEasing = FastOutLinearInEasing
 
     // Group A: Primary 5 Bottom Tabs (Prominent Directional Full-Width Horizontal Slide + Parallax)
-    const val TabSlideDurationMs = 300
-    const val TabFadeOutDurationMs = 240
+    const val TabSlideDurationMs = 375
+    const val TabFadeOutDurationMs = 300
     const val TabOutgoingParallaxRatio = 0.35f
     const val TabOutgoingScaleEnd = 0.975f
     const val TabIncomingAlphaStart = 0.15f
 
     // Group B & C: Secondary Detail, Profile, Feed & List Screens (Full-Width Horizontal Slide + Parallax)
-    const val SecondarySlideForwardMs = 300
-    const val SecondarySlideBackMs = 280
-    const val SecondaryFadeInMs = 220
-    const val SecondaryFadeOutForwardMs = 240
-    const val SecondaryFadeOutBackMs = 220
+    const val SecondarySlideForwardMs = 380
+    const val SecondarySlideBackMs = 350
+    const val SecondaryFadeInMs = 280
+    const val SecondaryFadeOutForwardMs = 300
+    const val SecondaryFadeOutBackMs = 275
     const val SecondaryParallaxRatio = 0.30f
     const val SecondaryParallaxScale = 0.975f
 
     // Group D1: Fullscreen Media Viewer (Photoset — Zoom-Fade so it never clashes with HorizontalPager)
-    const val ViewerZoomFadeEnterMs = 240
-    const val ViewerZoomFadeExitMs = 200
+    const val ViewerZoomFadeEnterMs = 300
+    const val ViewerZoomFadeExitMs = 250
     const val ViewerScaleStart = 0.94f
 
     // Group D2: Fullscreen Creation/Edit Form (AddEditLink — Subtle Vertical Rise)
-    const val FormRiseEnterMs = 260
-    const val FormRiseExitMs = 220
+    const val FormRiseEnterMs = 330
+    const val FormRiseExitMs = 275
     const val FormRiseOffsetFraction = 0.10f
 
     // Unified Inline Header Search Bar (AppTophead single-row horizontal cross-slide)
-    const val HeaderSearchEnterMs = 220
-    const val HeaderSearchFadeInMs = 190
-    const val HeaderSearchExitMs = 200
-    const val HeaderSearchFadeOutMs = 150
+    const val HeaderSearchEnterMs = 280
+    const val HeaderSearchFadeInMs = 240
+    const val HeaderSearchExitMs = 250
+    const val HeaderSearchFadeOutMs = 190
     const val HeaderSearchSlideOffsetFraction = 0.12f
     const val HeaderSearchCounterSlideFraction = 0.08f
-    // Focus & IME open right after the 220ms horizontal cross-slide settles to prevent frame drops
-    const val HeaderSearchFocusDelayMs = 230L
+    // Focus & IME open right after the horizontal cross-slide settles to prevent frame drops
+    const val HeaderSearchFocusDelayMs = 290L
 }
 
 private val DefaultSettledState: State<Boolean> = mutableStateOf(true)

@@ -40,6 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Collections
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -84,6 +85,7 @@ sealed class ScreenState {
     object Onlyhaven : ScreenState()
     data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
     object OnlyhavenSavedCreators : ScreenState()
+    object OnlyhavenAccount : ScreenState()
     object Settings : ScreenState()
     object Kanime : ScreenState()
     data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState()
@@ -185,6 +187,18 @@ data class SupabaseSyncUiState(
     val availableSnapshots: List<VaultSnapshotEntry> = emptyList(),
     val projectUrl: String = com.example.network.SupabaseSyncService.DEFAULT_PROJECT_URL,
     val publishableKey: String = com.example.network.SupabaseSyncService.DEFAULT_PUBLISHABLE_KEY,
+    val statusMessage: String? = null,
+    val isError: Boolean = false
+)
+
+data class OnlyhavenAccountUiState(
+    val isAuthenticated: Boolean = false,
+    val username: String = "",
+    val userId: String = "",
+    val isLoadingAuth: Boolean = false,
+    val isSyncingFavorites: Boolean = false,
+    val needsBrowserVerification: Boolean = false,
+    val lastSyncedAt: Long = 0L,
     val statusMessage: String? = null,
     val isError: Boolean = false
 )
@@ -305,6 +319,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Supabase Account & Cloud Sync State (declared before init so startup hydration never hits uninitialized state)
     private val _supabaseSyncState = MutableStateFlow(SupabaseSyncUiState())
     val supabaseSyncState: StateFlow<SupabaseSyncUiState> = _supabaseSyncState.asStateFlow()
+
+    // Onlyhaven (cum.st) Account & Favorites Sync State
+    private val _onlyhavenAccountState = MutableStateFlow(OnlyhavenAccountUiState())
+    val onlyhavenAccountState: StateFlow<OnlyhavenAccountUiState> = _onlyhavenAccountState.asStateFlow()
+
+    @Volatile
+    private var activeOnlyhavenSession: com.example.network.OnlyhavenAuthSession? = null
 
     // Startup readiness signals to avoid reading empty in-memory collections before disk hydration finishes
     private val initialSeedReadySignal = CompletableDeferred<Unit>()
@@ -1365,6 +1386,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _savedCatalogScenes.value = updatedSaved
         viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            targets.forEach { target ->
+                if (com.example.util.SexMexCoverCache.isSexMexScene(target)) {
+                    com.example.util.SexMexCoverCache.evictCover(appCtx, target.id)
+                }
+            }
             persistSavedCatalogScenes(updatedSaved)
             val allExistingLinks = repository.allLinks.first()
             val toDeleteIds = HashSet<String>()
@@ -3744,6 +3771,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
         val currentSett = repository.settings.first() ?: settings.value
+        val ohSessionJson = activeOnlyhavenSession?.toJsonString()
         com.example.util.DecodedBackupData(
             links = links,
             actors = actors,
@@ -3753,6 +3781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyScenes = watchedHistory,
             savedOnlyhavenCreators = savedCreators,
             savedOnlyhavenPosts = savedPosts,
+            onlyhavenAuthSessionJson = ohSessionJson,
             settings = currentSett,
             uiPrefs = captureCurrentUiPreferences()
         )
@@ -3851,6 +3880,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val sortedDistinct = merged.savedCatalogScenes.distinctBy { it.id }
                 _savedCatalogScenes.value = sortedDistinct
                 persistSavedCatalogScenesSync(sortedDistinct)
+                hydrateCompactSavedScenesIfNeeded()
             }
             if (merged.historyScenes.isNotEmpty() || replaceAll) {
                 val distinctHistory = merged.historyScenes
@@ -3877,6 +3907,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             merged.uiPrefs?.let { restoredUi ->
                 applyRestoredUiPreferences(restoredUi, replaceAll = replaceAll, commitSynchronously = true)
+            }
+            if (!merged.onlyhavenAuthSessionJson.isNullOrBlank()) {
+                val restoredSession = com.example.network.OnlyhavenAuthSession.fromJsonString(merged.onlyhavenAuthSessionJson)
+                if (restoredSession != null) {
+                    applyRestoredOnlyhavenSession(restoredSession, triggerRemoteSync = true)
+                }
             }
             if (merged.totalItemCount > 0) {
                 getApplication<Application>()
@@ -4355,7 +4391,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
         val currentSett = repository.settings.first() ?: settings.value
+        val ohSession = activeOnlyhavenSession
+        val isOhSignedIn = ohSession != null && _onlyhavenAccountState.value.isAuthenticated
 
+        // When signed in to cum.st, store ONLY the lightweight session in Supabase and keep favorites synced directly on cum.st
         com.example.util.CloudBackupCodec.encode(
             links = links,
             actors = actors,
@@ -4365,9 +4404,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings = currentSett,
             compress = true,
             historyScenes = watchedHistory,
-            savedOnlyhavenCreators = savedCreators,
-            savedOnlyhavenPosts = savedPosts,
-            uiPrefs = captureCurrentUiPreferences()
+            savedOnlyhavenCreators = if (isOhSignedIn) emptyList() else savedCreators,
+            savedOnlyhavenPosts = if (isOhSignedIn) emptyList() else savedPosts,
+            uiPrefs = captureCurrentUiPreferences(),
+            onlyhavenAuthSessionJson = if (isOhSignedIn) ohSession?.toJsonString() else null
         )
     }
 
@@ -6095,6 +6135,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             data.uiPrefs?.let { importedUiPrefs ->
                 applyRestoredUiPreferences(importedUiPrefs, replaceAll = false)
             }
+            if (!data.onlyhavenAuthSessionJson.isNullOrBlank()) {
+                val restoredSession = com.example.network.OnlyhavenAuthSession.fromJsonString(data.onlyhavenAuthSessionJson)
+                if (restoredSession != null) {
+                    applyRestoredOnlyhavenSession(restoredSession, triggerRemoteSync = true)
+                }
+            }
             data.settings?.let { importedSett ->
                 val currentSett = repository.settings.first() ?: settings.value
                 val mergedSett = importedSett.copy(
@@ -6544,16 +6590,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val key = "${creator.service}_${creator.id}"
         val current = _savedOnlyhavenCreators.value
         val exists = current.any { "${it.service}_${it.id}" == key || (it.id == creator.id && it.service == creator.service) }
+        val addedEntry = if (!exists) creator.copy(savedAt = System.currentTimeMillis()) else null
         val updated = if (exists) {
             current.filterNot { "${it.service}_${it.id}" == key || (it.id == creator.id && it.service == creator.service) }
         } else {
-            val entry = creator.copy(savedAt = System.currentTimeMillis())
-            listOf(entry) + current
+            listOf(addedEntry!!) + current
         }
         _savedOnlyhavenCreators.value = updated
         _savedCreatorKeys.value = updated.map { "${it.service}_${it.id}" }.toSet()
         persistSavedOnlyhavenCreators(updated)
-        scheduleAutoCloudSync()
+
+        if (addedEntry != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    com.example.notifications.NotificationSyncEngine.syncSingleOnlyhavenCreator(
+                        context = getApplication(),
+                        creator = addedEntry
+                    )
+                }
+            }
+        }
+
+        if (_onlyhavenAccountState.value.isAuthenticated) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (exists) {
+                    com.example.network.OnlyhavenAccountService.removeFavoriteCreator(
+                        service = creator.service,
+                        creatorId = creator.id
+                    )
+                } else {
+                    com.example.network.OnlyhavenAccountService.addFavoriteCreator(
+                        service = creator.service,
+                        creatorId = creator.id
+                    )
+                }
+            }
+        } else {
+            scheduleAutoCloudSync()
+        }
     }
 
     private fun buildSavedPostKeys(posts: List<OnlyhavenSavedPost>): Set<String> =
@@ -6671,7 +6745,443 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _savedOnlyhavenPosts.value = updated
         _savedPostKeys.value = buildSavedPostKeys(updated)
         persistSavedOnlyhavenPosts(updated)
-        scheduleAutoCloudSync()
+
+        if (_onlyhavenAccountState.value.isAuthenticated) {
+            val existingMatched = current.firstOrNull {
+                val s = it.creatorService
+                val pid = it.mediaItem.postId.ifEmpty { it.mediaItem.id }
+                val k = if (s.isNotEmpty()) "${s}_$pid" else pid
+                k == targetKey || pid == postId || it.id == targetKey || it.id == postId
+            }
+            val remoteService = creator?.service?.takeIf { it.isNotBlank() }
+                ?: existingMatched?.creatorService?.takeIf { it.isNotBlank() }
+                ?: "onlyfans"
+            val remoteCreatorId = creator?.id?.takeIf { it.isNotBlank() }
+                ?: existingMatched?.creatorId.orEmpty()
+            if (remoteCreatorId.isNotBlank() && postId.isNotBlank()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    if (exists) {
+                        com.example.network.OnlyhavenAccountService.removeFavoritePost(
+                            service = remoteService,
+                            creatorId = remoteCreatorId,
+                            postId = postId
+                        )
+                    } else {
+                        com.example.network.OnlyhavenAccountService.addFavoritePost(
+                            service = remoteService,
+                            creatorId = remoteCreatorId,
+                            postId = postId
+                        )
+                    }
+                }
+            }
+        } else {
+            scheduleAutoCloudSync()
+        }
+    }
+
+    // ==========================================
+    // ONLYHAVEN (cum.st) ACCOUNT & SYNC
+    // ==========================================
+    private fun onlyhavenAuthPrefs() =
+        getApplication<Application>().getSharedPreferences("onlyhaven_account_prefs", Context.MODE_PRIVATE)
+
+    private fun loadOnlyhavenAuthSession() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val prefs = onlyhavenAuthPrefs()
+                val rawSession = prefs.getString("oh_auth_session_json", null)
+                val lastSync = prefs.getLong("oh_last_synced_at", 0L)
+                val session = com.example.network.OnlyhavenAuthSession.fromJsonString(rawSession)
+                if (session != null) {
+                    activeOnlyhavenSession = session
+                    com.example.network.OnlyhavenAccountService.restoreSessionCookies(session)
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isAuthenticated = true,
+                            username = session.username,
+                            userId = session.userId,
+                            lastSyncedAt = lastSync,
+                            statusMessage = null,
+                            isError = false
+                        )
+                    }
+                    onlyhavenCreatorsHydratedSignal.await()
+                    onlyhavenPostsHydratedSignal.await()
+                    syncOnlyhavenAccountFavoritesInternal(silent = true)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MainViewModel", "Failed to load Onlyhaven auth session", e)
+            }
+        }
+    }
+
+    private fun persistOnlyhavenAuthSessionSync(session: com.example.network.OnlyhavenAuthSession?) {
+        val prefs = onlyhavenAuthPrefs()
+        if (session == null) {
+            prefs.edit()
+                .remove("oh_auth_session_json")
+                .remove("oh_last_synced_at")
+                .commit()
+        } else {
+            prefs.edit()
+                .putString("oh_auth_session_json", session.toJsonString())
+                .commit()
+        }
+    }
+
+    private fun applyRestoredOnlyhavenSession(
+        session: com.example.network.OnlyhavenAuthSession,
+        triggerRemoteSync: Boolean
+    ) {
+        activeOnlyhavenSession = session
+        persistOnlyhavenAuthSessionSync(session)
+        com.example.network.OnlyhavenAccountService.restoreSessionCookies(session)
+        _onlyhavenAccountState.update {
+            it.copy(
+                isAuthenticated = true,
+                username = session.username,
+                userId = session.userId,
+                needsBrowserVerification = false,
+                statusMessage = "Restored Onlyhaven session (${session.username})",
+                isError = false
+            )
+        }
+        if (triggerRemoteSync) {
+            viewModelScope.launch(Dispatchers.IO) {
+                syncOnlyhavenAccountFavoritesInternal(silent = true)
+            }
+        }
+    }
+
+    fun clearOnlyhavenAccountStatus() {
+        _onlyhavenAccountState.update { it.copy(statusMessage = null, isError = false) }
+    }
+
+    fun signInOnlyhavenAccount(
+        username: String,
+        password: String,
+        isSignUp: Boolean = false
+    ) {
+        if (_onlyhavenAccountState.value.isLoadingAuth) return
+        val cleanUser = username.trim()
+        if (cleanUser.isEmpty() || password.isEmpty()) {
+            _onlyhavenAccountState.update {
+                it.copy(
+                    statusMessage = "Please enter your cum.st username and password.",
+                    isError = true
+                )
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _onlyhavenAccountState.update {
+                it.copy(
+                    isLoadingAuth = true,
+                    needsBrowserVerification = false,
+                    statusMessage = if (isSignUp) "Creating cum.st account…" else "Signing in to cum.st…",
+                    isError = false
+                )
+            }
+            val result = if (isSignUp) {
+                com.example.network.OnlyhavenAccountService.register(cleanUser, password)
+            } else {
+                com.example.network.OnlyhavenAccountService.login(cleanUser, password)
+            }
+            when (result) {
+                is com.example.network.OnlyhavenAuthResult.Success -> {
+                    activeOnlyhavenSession = result.session
+                    persistOnlyhavenAuthSessionSync(result.session)
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isAuthenticated = true,
+                            username = result.session.username,
+                            userId = result.session.userId,
+                            isLoadingAuth = false,
+                            needsBrowserVerification = false,
+                            statusMessage = "Signed in as ${result.session.username}. Syncing saved models…",
+                            isError = false
+                        )
+                    }
+                    syncOnlyhavenAccountFavoritesInternal(silent = false)
+                    scheduleAutoCloudSync(immediate = true)
+                }
+                is com.example.network.OnlyhavenAuthResult.NeedsBrowserVerification -> {
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isLoadingAuth = false,
+                            needsBrowserVerification = true,
+                            statusMessage = result.message,
+                            isError = true
+                        )
+                    }
+                }
+                is com.example.network.OnlyhavenAuthResult.Error -> {
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isLoadingAuth = false,
+                            statusMessage = result.message,
+                            isError = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun consumeOnlyhavenBrowserVerificationTrigger() {
+        _onlyhavenAccountState.update {
+            if (it.needsBrowserVerification) it.copy(needsBrowserVerification = false) else it
+        }
+    }
+
+    fun onOnlyhavenBrowserCookiesCaptured(
+        cookieHeader: String,
+        userAgent: String,
+        fallbackUsername: String = ""
+    ) {
+        onOnlyhavenBrowserSessionCaptured(
+            capture = com.example.network.OnlyhavenBrowserCapture(
+                cookieHeader = cookieHeader,
+                userAgent = userAgent,
+                detectedUsername = fallbackUsername
+            ),
+            fallbackUsername = fallbackUsername
+        )
+    }
+
+    fun onOnlyhavenBrowserSessionCaptured(
+        capture: com.example.network.OnlyhavenBrowserCapture,
+        fallbackUsername: String = ""
+    ) {
+        if (_onlyhavenAccountState.value.isLoadingAuth) return
+        if (capture.cookieHeader.isBlank() && capture.authToken.isBlank()) {
+            _onlyhavenAccountState.update {
+                it.copy(
+                    statusMessage = "No cum.st session was detected yet. Sign in inside the browser first, then tap Connect Session.",
+                    isError = true
+                )
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _onlyhavenAccountState.update {
+                it.copy(
+                    isLoadingAuth = true,
+                    needsBrowserVerification = false,
+                    statusMessage = "Verifying cum.st session…",
+                    isError = false
+                )
+            }
+            when (val res = com.example.network.OnlyhavenAccountService.verifySessionFromCapture(
+                capture = capture,
+                fallbackUsername = fallbackUsername
+            )) {
+                is com.example.network.OnlyhavenAuthResult.Success -> {
+                    activeOnlyhavenSession = res.session
+                    persistOnlyhavenAuthSessionSync(res.session)
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isAuthenticated = true,
+                            username = res.session.username,
+                            userId = res.session.userId,
+                            isLoadingAuth = false,
+                            needsBrowserVerification = false,
+                            statusMessage = "Connected to cum.st as ${res.session.username}",
+                            isError = false
+                        )
+                    }
+                    syncOnlyhavenAccountFavoritesInternal(silent = false)
+                    scheduleAutoCloudSync(immediate = true)
+                }
+                is com.example.network.OnlyhavenAuthResult.NeedsBrowserVerification -> {
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isLoadingAuth = false,
+                            needsBrowserVerification = true,
+                            statusMessage = res.message,
+                            isError = true
+                        )
+                    }
+                }
+                is com.example.network.OnlyhavenAuthResult.Error -> {
+                    _onlyhavenAccountState.update {
+                        it.copy(
+                            isLoadingAuth = false,
+                            statusMessage = res.message,
+                            isError = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncOnlyhavenAccountFavorites() {
+        if (!_onlyhavenAccountState.value.isAuthenticated || _onlyhavenAccountState.value.isSyncingFavorites) return
+        viewModelScope.launch(Dispatchers.IO) {
+            syncOnlyhavenAccountFavoritesInternal(silent = false)
+        }
+    }
+
+    private suspend fun syncOnlyhavenAccountFavoritesInternal(silent: Boolean) = withContext(Dispatchers.IO) {
+        if (!_onlyhavenAccountState.value.isAuthenticated) return@withContext
+        _onlyhavenAccountState.update {
+            it.copy(
+                isSyncingFavorites = true,
+                statusMessage = if (silent) it.statusMessage else "Syncing saved models & posts with cum.st…",
+                isError = false
+            )
+        }
+        try {
+            val remoteCreatorsRes = com.example.network.OnlyhavenAccountService.fetchFavoriteCreators()
+            val remotePostsRes = com.example.network.OnlyhavenAccountService.fetchFavoritePosts()
+
+            if (remoteCreatorsRes.isFailure && remotePostsRes.isFailure) {
+                val err = remoteCreatorsRes.exceptionOrNull()?.localizedMessage ?: "Could not reach cum.st favorites API"
+                _onlyhavenAccountState.update {
+                    it.copy(
+                        isSyncingFavorites = false,
+                        statusMessage = if (silent) it.statusMessage else err,
+                        isError = !silent
+                    )
+                }
+                return@withContext
+            }
+
+            fun creatorKey(c: OnlyhavenCreator): String =
+                "${c.service.trim().lowercase().ifEmpty { "onlyfans" }}_${c.id.trim().lowercase()}"
+
+            val localCreators = _savedOnlyhavenCreators.value
+            val remoteCreators = remoteCreatorsRes.getOrDefault(emptyList())
+            val remoteCreatorKeys = remoteCreators.map { creatorKey(it) }.toHashSet()
+
+            // Push any local saved creators not yet on cum.st
+            var pushedCreatorsCount = 0
+            for (localCreator in localCreators) {
+                if (creatorKey(localCreator) !in remoteCreatorKeys) {
+                    val ok = com.example.network.OnlyhavenAccountService.addFavoriteCreator(
+                        service = localCreator.service,
+                        creatorId = localCreator.id
+                    )
+                    if (ok) pushedCreatorsCount++
+                }
+            }
+
+            // Merge creators preserving local savedAt order + new remote ones
+            val mergedCreatorsMap = LinkedHashMap<String, OnlyhavenCreator>()
+            for (c in localCreators) {
+                mergedCreatorsMap[creatorKey(c)] = c
+            }
+            var pulledCreatorsCount = 0
+            for (rc in remoteCreators) {
+                val k = creatorKey(rc)
+                val existing = mergedCreatorsMap[k]
+                if (existing == null) {
+                    mergedCreatorsMap[k] = rc
+                    pulledCreatorsCount++
+                } else {
+                    mergedCreatorsMap[k] = existing.copy(
+                        displayName = existing.displayName.ifBlank { rc.displayName },
+                        avatarUrl = existing.avatarUrl.ifBlank { rc.avatarUrl },
+                        headerUrl = existing.headerUrl.ifBlank { rc.headerUrl },
+                        postCount = maxOf(existing.postCount, rc.postCount),
+                        videoCount = maxOf(existing.videoCount, rc.videoCount),
+                        imageCount = maxOf(existing.imageCount, rc.imageCount)
+                    )
+                }
+            }
+            val mergedCreatorsList = mergedCreatorsMap.values.toList()
+            if (mergedCreatorsList != localCreators) {
+                _savedOnlyhavenCreators.value = mergedCreatorsList
+                _savedCreatorKeys.value = mergedCreatorsList.map { "${it.service}_${it.id}" }.toSet()
+                persistSavedOnlyhavenCreatorsSync(mergedCreatorsList)
+            }
+
+            fun postKey(p: OnlyhavenSavedPost): String {
+                val s = p.creatorService.trim().lowercase().ifEmpty { "onlyfans" }
+                val pid = p.mediaItem.postId.ifBlank { p.mediaItem.id.ifBlank { p.id } }.trim().lowercase()
+                return "${s}_$pid"
+            }
+
+            val localPosts = _savedOnlyhavenPosts.value
+            val remotePosts = remotePostsRes.getOrDefault(emptyList())
+            val remotePostKeys = remotePosts.map { postKey(it) }.toHashSet()
+
+            var pushedPostsCount = 0
+            for (localPost in localPosts) {
+                val pid = localPost.mediaItem.postId.ifBlank { localPost.mediaItem.id }
+                if (postKey(localPost) !in remotePostKeys && localPost.creatorId.isNotBlank() && pid.isNotBlank()) {
+                    val ok = com.example.network.OnlyhavenAccountService.addFavoritePost(
+                        service = localPost.creatorService.ifBlank { "onlyfans" },
+                        creatorId = localPost.creatorId,
+                        postId = pid
+                    )
+                    if (ok) pushedPostsCount++
+                }
+            }
+
+            val mergedPostsMap = LinkedHashMap<String, OnlyhavenSavedPost>()
+            for (p in localPosts) {
+                mergedPostsMap[postKey(p)] = p
+            }
+            var pulledPostsCount = 0
+            for (rp in remotePosts) {
+                val k = postKey(rp)
+                if (!mergedPostsMap.containsKey(k)) {
+                    mergedPostsMap[k] = rp
+                    pulledPostsCount++
+                }
+            }
+            val mergedPostsList = mergedPostsMap.values.toList()
+            if (mergedPostsList != localPosts) {
+                _savedOnlyhavenPosts.value = mergedPostsList
+                _savedPostKeys.value = buildSavedPostKeys(mergedPostsList)
+                persistSavedOnlyhavenPostsSync(mergedPostsList)
+            }
+
+            val now = System.currentTimeMillis()
+            onlyhavenAuthPrefs().edit().putLong("oh_last_synced_at", now).apply()
+            val summary = buildString {
+                append("Synced with cum.st: ${mergedCreatorsList.size} models, ${mergedPostsList.size} posts")
+                if (pushedCreatorsCount + pushedPostsCount > 0) {
+                    append(" (uploaded ${pushedCreatorsCount + pushedPostsCount})")
+                }
+                if (pulledCreatorsCount + pulledPostsCount > 0) {
+                    append(" (imported ${pulledCreatorsCount + pulledPostsCount})")
+                }
+            }
+            _onlyhavenAccountState.update {
+                it.copy(
+                    isSyncingFavorites = false,
+                    lastSyncedAt = now,
+                    statusMessage = if (silent) it.statusMessage else summary,
+                    isError = false
+                )
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _onlyhavenAccountState.update {
+                it.copy(
+                    isSyncingFavorites = false,
+                    statusMessage = if (silent) it.statusMessage else (e.localizedMessage ?: "Sync error"),
+                    isError = !silent
+                )
+            }
+        }
+    }
+
+    fun signOutOnlyhavenAccount() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.network.OnlyhavenAccountService.logout()
+            activeOnlyhavenSession = null
+            persistOnlyhavenAuthSessionSync(null)
+            _onlyhavenAccountState.value = OnlyhavenAccountUiState(
+                statusMessage = "Signed out of cum.st account",
+                isError = false
+            )
+            scheduleAutoCloudSync(immediate = true)
+        }
     }
 
     fun isPostSaved(mediaItem: OnlyhavenMediaItem, service: String = ""): Boolean {
@@ -9868,6 +10378,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun navigateForNotificationOnMain(notification: NotificationEntity) {
+        if (notification.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)) {
+            val creator = com.example.data.local.entity.deserializeOnlyhavenCreatorFromNotification(notification)
+            if (creator != null) {
+                val latestSaved = _savedOnlyhavenCreators.value.firstOrNull {
+                    it.id.equals(creator.id, ignoreCase = true) &&
+                        it.service.equals(creator.service, ignoreCase = true)
+                } ?: creator
+                navigateTo(ScreenState.OnlyhavenCreatorDetails(latestSaved))
+                return
+            }
+        }
         val scene = deserializeStashSceneFromNotification(notification)
         navigateTo(ScreenState.StashSceneDetails(scene))
     }
@@ -11044,6 +11565,202 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val sexMexCoverRefreshCooldowns = ConcurrentHashMap<String, Long>()
+    private val sexMexCoverRefreshSemaphore = kotlinx.coroutines.sync.Semaphore(2)
+    private val savedHydrationInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Refreshes an expired or missing SexMex cover URL on-demand with concurrency limiting
+     * and per-scene cooldown, persists the compressed thumbnail to local [SexMexCoverCache],
+     * and updates local saved/history state without triggering unnecessary cloud re-uploads.
+     */
+    fun requestSexMexCoverRefresh(scene: StashScene) {
+        if (!com.example.util.SexMexCoverCache.isSexMexScene(scene)) return
+        val pageUrl = com.example.util.SexMexCoverCache.resolveScenePageUrl(scene) ?: return
+        val cooldownKey = pageUrl.lowercase(Locale.US)
+        val now = System.currentTimeMillis()
+        val lastAttempt = sexMexCoverRefreshCooldowns[cooldownKey] ?: 0L
+        if (now - lastAttempt < 10L * 60_000L) return
+        sexMexCoverRefreshCooldowns[cooldownKey] = now
+
+        viewModelScope.launch(Dispatchers.IO) {
+            sexMexCoverRefreshSemaphore.acquire()
+            try {
+                val freshCover = com.example.network.SexMexScraper.fetchFreshCoverUrl(pageUrl)
+                    ?.trim()
+                    ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                    ?: return@launch
+
+                com.example.util.SexMexCoverCache.cacheCoverFromUrl(
+                    context = getApplication(),
+                    sceneId = scene.id,
+                    coverUrl = freshCover,
+                    forceOverwrite = true
+                )
+
+                val currentSaved = _savedCatalogScenes.value
+                var savedChanged = false
+                val updatedSaved = currentSaved.map { existing ->
+                    if (com.example.data.util.SceneSavePolicy.doesCatalogSceneMatchTarget(existing, scene)) {
+                        if (existing.coverUrl != freshCover) {
+                            savedChanged = true
+                            existing.copy(coverUrl = freshCover)
+                        } else existing
+                    } else existing
+                }
+                if (savedChanged) {
+                    _savedCatalogScenes.value = updatedSaved
+                    persistSavedCatalogScenes(updatedSaved)
+                }
+
+                val currentHistory = _historyScenes.value
+                var historyChanged = false
+                val updatedHistory = currentHistory.map { existing ->
+                    if (com.example.data.util.SceneSavePolicy.doesCatalogSceneMatchTarget(existing, scene)) {
+                        if (existing.coverUrl != freshCover) {
+                            historyChanged = true
+                            existing.copy(coverUrl = freshCover)
+                        } else existing
+                    } else existing
+                }
+                if (historyChanged) {
+                    _historyScenes.value = updatedHistory
+                    persistHistoryScenes(updatedHistory)
+                }
+
+                val allExistingLinks = repository.allLinks.first()
+                for (link in allExistingLinks) {
+                    if (com.example.data.util.SceneSavePolicy.doesLinkMatchCatalogScene(link, scene) &&
+                        link.coverImage != freshCover
+                    ) {
+                        repository.insertLink(link.copy(coverImage = freshCover))
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                sexMexCoverRefreshSemaphore.release()
+            }
+        }
+    }
+
+    /**
+     * Hydrates compact cloud-restored saved scenes in the background:
+     * 1. Batch-hydrates StashDB/JAVStash stubs missing covers or studio metadata in 1 GraphQL call per endpoint.
+     * 2. Caches local thumbnails for saved SexMex scenes and refreshes any missing SexMex covers.
+     */
+    fun hydrateCompactSavedScenesIfNeeded() {
+        if (!savedHydrationInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val appCtx = getApplication<Application>()
+                val currentSaved = _savedCatalogScenes.value
+                if (currentSaved.isEmpty()) return@launch
+
+                val currentSettings = settings.value
+                val stashIdsToHydrate = mutableListOf<String>()
+                val javIdsToHydrate = mutableListOf<String>()
+                val sexMexToCache = mutableListOf<StashScene>()
+                val sexMexMissingCover = mutableListOf<StashScene>()
+
+                for (scene in currentSaved) {
+                    val idTrim = scene.id.trim()
+                    if (idTrim.isEmpty()) continue
+                    if (com.example.util.SexMexCoverCache.isSexMexScene(scene)) {
+                        val cover = scene.coverUrl?.trim().orEmpty()
+                        if (cover.isEmpty()) {
+                            sexMexMissingCover.add(scene)
+                        } else if (com.example.util.SexMexCoverCache.getCachedCoverFile(appCtx, scene.id) == null) {
+                            sexMexToCache.add(scene)
+                        }
+                        continue
+                    }
+
+                    val isUuid = idTrim.length == 36 && idTrim.count { it == '-' } == 4
+                    val needsStashHydration = isUuid && (
+                        scene.coverUrl.isNullOrBlank() ||
+                            scene.studioName.isNullOrBlank() ||
+                            (scene.allPerformers.isEmpty() && scene.femalePerformers.isEmpty())
+                        )
+                    if (needsStashHydration) {
+                        if (scene.isJavStash) {
+                            if (javIdsToHydrate.size < 40) javIdsToHydrate.add(idTrim)
+                        } else {
+                            if (stashIdsToHydrate.size < 40) stashIdsToHydrate.add(idTrim)
+                        }
+                    }
+                }
+
+                val hydratedById = HashMap<String, StashScene>()
+                val stashKey = currentSettings.stashDbApiKey.trim()
+                if (stashIdsToHydrate.isNotEmpty() && stashKey.isNotEmpty()) {
+                    stashIdsToHydrate.chunked(20).forEach { chunk ->
+                        StashDbApiService.fetchScenesByIdsBatch(
+                            ids = chunk,
+                            apiKey = stashKey,
+                            isJavStash = false,
+                            blockMalePerformers = currentSettings.blockMalePerformers
+                        ).getOrNull()?.forEach { hydrated ->
+                            hydratedById[hydrated.id.trim().lowercase(Locale.US)] = hydrated
+                        }
+                    }
+                }
+
+                val javKey = currentSettings.javstashApiKey.trim().ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+                if (javIdsToHydrate.isNotEmpty() && javKey.isNotEmpty()) {
+                    javIdsToHydrate.chunked(20).forEach { chunk ->
+                        StashDbApiService.fetchScenesByIdsBatch(
+                            ids = chunk,
+                            apiKey = javKey,
+                            isJavStash = true,
+                            blockMalePerformers = currentSettings.blockMalePerformers
+                        ).getOrNull()?.forEach { hydrated ->
+                            hydratedById[hydrated.id.trim().lowercase(Locale.US)] = hydrated
+                        }
+                    }
+                }
+
+                if (hydratedById.isNotEmpty()) {
+                    var changed = false
+                    val mergedSaved = _savedCatalogScenes.value.map { existing ->
+                        val match = hydratedById[existing.id.trim().lowercase(Locale.US)]
+                        if (match != null) {
+                            changed = true
+                            match.copy(
+                                isJavStash = existing.isJavStash || match.isJavStash,
+                                code = match.code?.takeIf { it.isNotBlank() } ?: existing.code,
+                                date = match.date?.takeIf { it.isNotBlank() } ?: existing.date
+                            )
+                        } else existing
+                    }
+                    if (changed) {
+                        _savedCatalogScenes.value = mergedSaved
+                        persistSavedCatalogScenes(mergedSaved)
+                    }
+                }
+
+                // Warm local disk cache for SexMex scenes that currently have a live cover URL
+                for (smScene in sexMexToCache.take(16)) {
+                    val url = smScene.coverUrl?.trim().orEmpty()
+                    if (url.startsWith("http", ignoreCase = true)) {
+                        com.example.util.SexMexCoverCache.cacheCoverFromUrl(
+                            context = appCtx,
+                            sceneId = smScene.id,
+                            coverUrl = url
+                        )
+                    }
+                }
+
+                // Refresh up to 12 SexMex scenes restored without a remote cover URL
+                for (missing in sexMexMissingCover.take(12)) {
+                    requestSexMexCoverRefresh(missing)
+                }
+            } catch (_: Exception) {
+            } finally {
+                savedHydrationInFlight.set(false)
+            }
+        }
+    }
+
     private fun persistSavedCatalogScenes(scenes: List<StashScene>) {
         try {
             val arr = JSONArray()
@@ -11167,6 +11884,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _savedCatalogScenes.value = updated
             viewModelScope.launch(Dispatchers.IO) {
+                if (com.example.util.SexMexCoverCache.isSexMexScene(scene)) {
+                    com.example.util.SexMexCoverCache.evictCover(getApplication(), scene.id)
+                }
                 persistSavedCatalogScenes(updated)
                 val allExistingLinks = repository.allLinks.first()
                 val matchingLinks = allExistingLinks.filter {
@@ -11197,6 +11917,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updatedSaved = (listOf(normalizedScene) + currentSavedList).distinctBy { it.id }
         _savedCatalogScenes.value = updatedSaved
         viewModelScope.launch(Dispatchers.IO) {
+            if (com.example.util.SexMexCoverCache.isSexMexScene(normalizedScene)) {
+                val coverToCache = normalizedScene.coverUrl?.trim().orEmpty()
+                if (coverToCache.startsWith("http", ignoreCase = true)) {
+                    com.example.util.SexMexCoverCache.cacheCoverFromUrl(
+                        context = getApplication(),
+                        sceneId = normalizedScene.id,
+                        coverUrl = coverToCache
+                    )
+                }
+            }
             persistSavedCatalogScenes(updatedSaved)
             scheduleAutoCloudSync()
         }
@@ -11490,6 +12220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadHistoryScenes()
         loadSavedOnlyhavenCreators()
         loadSavedOnlyhavenPosts()
+        loadOnlyhavenAuthSession()
         loadSupabaseSyncPrefs()
         startPeriodicNotificationMonitor()
         startHomeNetworkRecoveryObserver()

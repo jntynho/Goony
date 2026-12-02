@@ -129,7 +129,8 @@ data class BatchProbeSourceRequest(
     val sourceKey: String,
     val targetId: String,
     val isStudio: Boolean,
-    val providedChildIds: List<String>? = null
+    val providedChildIds: List<String>? = null,
+    val perPageOverride: Int? = null
 )
 
 data class StashSceneQueryResult(
@@ -2666,7 +2667,7 @@ object StashDbApiService {
 
     /**
      * Multi-source GraphQL alias batching for periodic/manual notification probes.
-     * Collapses up to 12 performer/studio probes per provider into a single HTTP round-trip,
+     * Collapses up to 20 performer/studio probes per provider into a single HTTP round-trip,
      * falling back gracefully to individual probes if a chunk encounters a schema/ID error.
      */
     suspend fun probeSceneIdsBatch(
@@ -2680,11 +2681,12 @@ object StashDbApiService {
         val distinctRequests = requests.distinctBy { it.sourceKey }
         if (distinctRequests.size == 1) {
             val single = distinctRequests.first()
+            val singlePerPage = single.perPageOverride ?: if (single.isStudio) maxOf(perPage, 8) else perPage
             val res = if (single.isStudio) {
                 probeStudioSceneIds(
                     studioId = single.targetId,
                     apiKey = apiKey,
-                    perPage = perPage,
+                    perPage = singlePerPage,
                     providedChildIds = single.providedChildIds,
                     sortMode = sortMode,
                     isJavStash = isJavStash
@@ -2693,7 +2695,7 @@ object StashDbApiService {
                 probePerformerSceneIds(
                     performerId = single.targetId,
                     apiKey = apiKey,
-                    perPage = perPage,
+                    perPage = singlePerPage,
                     sortMode = sortMode,
                     isJavStash = isJavStash
                 )
@@ -2718,7 +2720,7 @@ object StashDbApiService {
         }
 
         val results = ConcurrentHashMap<String, SceneProbeResult>()
-        val chunks = distinctRequests.chunked(12)
+        val chunks = distinctRequests.chunked(20)
 
         for (chunk in chunks) {
             val varDefs = StringBuilder()
@@ -2728,6 +2730,7 @@ object StashDbApiService {
             chunk.forEachIndexed { idx, req ->
                 val varName = "in$idx"
                 val aliasName = "s$idx"
+                val reqPerPage = req.perPageOverride ?: if (req.isStudio) maxOf(perPage, 8) else perPage
                 if (idx > 0) varDefs.append(',')
                 varDefs.append('$').append(varName).append(":SceneQueryInput!")
                 bodyFields.append(aliasName).append(":queryScenes(input:$").append(varName).append("){scenes{id date}} ")
@@ -2748,7 +2751,7 @@ object StashDbApiService {
                         })
                     }
                     put("page", 1)
-                    put("per_page", perPage)
+                    put("per_page", reqPerPage)
                     put("direction", sortMode.defaultDirection)
                     put("sort", sortMode.graphQlSort)
                 }
@@ -2768,11 +2771,12 @@ object StashDbApiService {
             } else {
                 // Fallback to individual probes for this chunk so one bad UUID never drops valid sources
                 for (req in chunk) {
+                    val reqPerPage = req.perPageOverride ?: if (req.isStudio) maxOf(perPage, 8) else perPage
                     val singleRes = if (req.isStudio) {
                         probeStudioSceneIds(
                             studioId = req.targetId,
                             apiKey = apiKey,
-                            perPage = perPage,
+                            perPage = reqPerPage,
                             providedChildIds = resolvedStudioIdsByKey[req.sourceKey],
                             sortMode = sortMode,
                             isJavStash = isJavStash
@@ -2781,7 +2785,7 @@ object StashDbApiService {
                         probePerformerSceneIds(
                             performerId = req.targetId,
                             apiKey = apiKey,
-                            perPage = perPage,
+                            perPage = reqPerPage,
                             sortMode = sortMode,
                             isJavStash = isJavStash
                         )
@@ -3386,6 +3390,95 @@ object StashDbApiService {
                 Result.failure(e)
             }
         }
+    }
+
+    /**
+     * Batched GraphQL alias `findScene` hydration for exact scene IDs discovered during Phase-1 micro-probe.
+     * Fetches ONLY the 1..N changed scene IDs in a single HTTP request (~1.5–2.5 KB gzipped) instead of
+     * fetching a full 4..20 scene page via `queryPerformerScenes`/`queryStudioScenes`.
+     */
+    suspend fun fetchScenesByIdsBatch(
+        ids: List<String>,
+        apiKey: String,
+        isJavStash: Boolean = false,
+        blockMalePerformers: Boolean = true
+    ): Result<List<StashScene>> {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(emptyList())
+        if (cleanIds.size == 1) {
+            return fetchSceneById(
+                id = cleanIds.first(),
+                apiKey = apiKey,
+                isJavStash = isJavStash,
+                blockMalePerformers = blockMalePerformers
+            ).map { single -> if (single != null) listOf(single) else emptyList() }
+        }
+
+        val sceneFields = """
+            id
+            title
+            code
+            details
+            date
+            duration
+            director
+            urls { url type }
+            images { url }
+            studio {
+              id
+              name
+              urls { url type }
+              images { url }
+              parent {
+                id
+                name
+                urls { url type }
+                images { url }
+              }
+            }
+            performers {
+              as
+              performer {
+                id
+                name
+                disambiguation
+                aliases
+                gender
+                images { url }
+              }
+            }
+        """.trimIndent()
+
+        val allScenes = mutableListOf<StashScene>()
+        for (chunk in cleanIds.chunked(10)) {
+            val varDefs = StringBuilder()
+            val bodyFields = StringBuilder()
+            val varsObj = JSONObject()
+            chunk.forEachIndexed { idx, sceneId ->
+                val varName = "id$idx"
+                val aliasName = "f$idx"
+                if (idx > 0) varDefs.append(',')
+                varDefs.append('$').append(varName).append(":ID!")
+                bodyFields.append(aliasName).append(":findScene(id:$").append(varName).append("){").append(sceneFields).append("} ")
+                varsObj.put(varName, sceneId)
+            }
+            val query = "query BatchFindScenes($varDefs){$bodyFields}"
+            val dataObj = executeGraphQL(query, varsObj, apiKey, isJavStash).getOrNull()
+                ?: return Result.failure(Exception("Failed to batch-hydrate scenes"))
+            val rawArr = JSONArray()
+            chunk.indices.forEach { idx ->
+                val sceneObj = dataObj.optJSONObject("f$idx")
+                if (sceneObj != null) rawArr.put(sceneObj)
+            }
+            allScenes.addAll(
+                parseScenesJson(
+                    scenesArray = rawArr,
+                    blockMalePerformers = blockMalePerformers,
+                    isJavStash = isJavStash
+                )
+            )
+        }
+        return Result.success(allScenes)
     }
 
     private fun extractNormalizedGender(obj: JSONObject?): String {

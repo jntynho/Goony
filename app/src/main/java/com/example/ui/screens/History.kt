@@ -611,81 +611,86 @@ private fun HistorySettingsTopBar(
             .fillMaxWidth()
             .height(totalHeight)
             .background(colors.background)
-            .padding(top = statusBarTopPadding)
-            .padding(horizontal = 12.dp)
     ) {
-        // Left: Back circular button
-        SettingsCircleIconButton(
-            icon = appIcon(AppIconRole.BACK),
-            contentDescription = "Back",
-            onClick = onBack,
-            colors = colors,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .testTag("back_button")
-        )
-
-        // Center: Balanced title + live count / active filter subtitle
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 96.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "History",
-                fontSize = 19.sp,
-                lineHeight = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        // Right: Sort & Search circular controls
         Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusBarTopPadding)
+                .height(SettingsTokens.TopBarHeight)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                SettingsCircleIconButton(
-                    icon = appIcon(AppIconRole.SORT),
-                    contentDescription = "Sort Watch History",
-                    onClick = onOpenSort,
-                    colors = colors,
-                    modifier = Modifier.testTag("history_screen_sort_button")
+            // Left: Back circular button
+            SettingsCircleIconButton(
+                icon = appIcon(AppIconRole.BACK),
+                contentDescription = "Back",
+                onClick = onBack,
+                colors = colors,
+                modifier = Modifier.testTag("back_button")
+            )
+
+            // Left-aligned title + live count / active filter subtitle
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp, end = 8.dp),
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "History",
+                    fontSize = 18.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (isSortActive) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 7.dp, end = 7.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                            .border(1.5.dp, colors.background, CircleShape)
-                    )
-                }
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            SettingsCircleIconButton(
-                icon = appIcon(if (isSearchExpanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
-                contentDescription = if (isSearchExpanded) "Close Search" else "Search Watch History",
-                onClick = onToggleSearch,
-                colors = colors,
-                modifier = Modifier.testTag("history_screen_search_button")
-            )
+            // Right: Sort & Search circular controls
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    SettingsCircleIconButton(
+                        icon = appIcon(AppIconRole.SORT),
+                        contentDescription = "Sort Watch History",
+                        onClick = onOpenSort,
+                        colors = colors,
+                        modifier = Modifier.testTag("history_screen_sort_button")
+                    )
+                    if (isSortActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                                .border(1.5.dp, colors.background, CircleShape)
+                        )
+                    }
+                }
+
+                SettingsCircleIconButton(
+                    icon = appIcon(if (isSearchExpanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
+                    contentDescription = if (isSearchExpanded) "Close Search" else "Search Watch History",
+                    onClick = onToggleSearch,
+                    colors = colors,
+                    modifier = Modifier.testTag("history_screen_search_button")
+                )
+            }
         }
     }
 }

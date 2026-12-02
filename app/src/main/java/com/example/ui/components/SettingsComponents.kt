@@ -128,17 +128,17 @@ object SettingsTokens {
 object SettingsMotion {
     val ExpandSpringIntSize: FiniteAnimationSpec<IntSize> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 320f
+        stiffness = 210f
     )
 
     val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = 240f
     )
 
     val MicroSpringFloat: FiniteAnimationSpec<Float> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 380f
+        stiffness = 260f
     )
 
     val ExpandEnter: EnterTransition =
@@ -148,8 +148,8 @@ object SettingsMotion {
             clip = true
         ) + fadeIn(
             animationSpec = tween(
-                durationMillis = 220,
-                delayMillis = 35,
+                durationMillis = 280,
+                delayMillis = 45,
                 easing = LinearOutSlowInEasing
             )
         )
@@ -161,7 +161,7 @@ object SettingsMotion {
             clip = true
         ) + fadeOut(
             animationSpec = tween(
-                durationMillis = 120,
+                durationMillis = 170,
                 easing = FastOutLinearInEasing
             )
         )
