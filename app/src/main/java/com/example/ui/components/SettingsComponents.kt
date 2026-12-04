@@ -280,11 +280,17 @@ fun SettingsCircleIconButton(
     }
 }
 
+private enum class SettingsTopBarTrailingAction {
+    NONE,
+    ADD_CATALOGUE,
+    RESTORE_HISTORY
+}
+
 /**
  * Clean Settings top bar:
- * - On the primary Settings root tab (MAIN_MENU): left-aligned title with no leading back/menu button,
- *   matching the other 4 primary bottom-navigation screens.
- * - On Settings sub-sections: leading circular back button, title, and optional trailing circular action button.
+ * - On the primary Settings root tab (MAIN_MENU): clean centered title with no back button.
+ * - On Settings sub-sections: leading circular back button, smoothly cross-fading title,
+ *   and optional trailing circular action button that fades in/out without pop-out flicker.
  */
 @Composable
 fun SettingsTopBar(
@@ -299,6 +305,13 @@ fun SettingsTopBar(
 ) {
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
     val isRootMenu = currentSection == SettingsSection.MAIN_MENU
+    val trailingAction = when {
+        onAddCatalogue != null -> SettingsTopBarTrailingAction.ADD_CATALOGUE
+        onRestoreHistory != null -> SettingsTopBarTrailingAction.RESTORE_HISTORY
+        else -> SettingsTopBarTrailingAction.NONE
+    }
+    val latestOnAddCatalogue = androidx.compose.runtime.rememberUpdatedState(onAddCatalogue)
+    val latestOnRestoreHistory = androidx.compose.runtime.rememberUpdatedState(onRestoreHistory)
 
     Box(
         modifier = modifier
@@ -352,29 +365,38 @@ fun SettingsTopBar(
                 )
             }
 
-            AnimatedVisibility(
-                visible = onAddCatalogue != null || onRestoreHistory != null,
-                enter = AppMotion.DefaultFadeIn,
-                exit = AppMotion.DefaultFadeOut,
+            AnimatedContent(
+                targetState = trailingAction,
+                transitionSpec = {
+                    AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
+                },
+                label = "settings_topbar_trailing_action",
                 modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                if (onAddCatalogue != null) {
-                    SettingsCircleIconButton(
-                        icon = appIcon(AppIconRole.ADD),
-                        contentDescription = "Add Catalogue",
-                        onClick = onAddCatalogue,
-                        colors = colors,
-                        modifier = Modifier.testTag("catalogues_management_add_button")
-                    )
-                } else if (onRestoreHistory != null) {
-                    SettingsCircleIconButton(
-                        icon = appIcon(AppIconRole.HISTORY),
-                        contentDescription = "Restore History",
-                        onClick = onRestoreHistory,
-                        enabled = restoreHistoryEnabled,
-                        colors = colors,
-                        modifier = Modifier.testTag("account_restore_history_topbar_button")
-                    )
+            ) { action ->
+                when (action) {
+                    SettingsTopBarTrailingAction.ADD_CATALOGUE -> {
+                        SettingsCircleIconButton(
+                            icon = appIcon(AppIconRole.ADD),
+                            contentDescription = "Add Catalogue",
+                            onClick = { latestOnAddCatalogue.value?.invoke() },
+                            enabled = trailingAction == SettingsTopBarTrailingAction.ADD_CATALOGUE,
+                            colors = colors,
+                            modifier = Modifier.testTag("catalogues_management_add_button")
+                        )
+                    }
+                    SettingsTopBarTrailingAction.RESTORE_HISTORY -> {
+                        SettingsCircleIconButton(
+                            icon = appIcon(AppIconRole.HISTORY),
+                            contentDescription = "Restore History",
+                            onClick = { latestOnRestoreHistory.value?.invoke() },
+                            enabled = restoreHistoryEnabled && trailingAction == SettingsTopBarTrailingAction.RESTORE_HISTORY,
+                            colors = colors,
+                            modifier = Modifier.testTag("account_restore_history_topbar_button")
+                        )
+                    }
+                    SettingsTopBarTrailingAction.NONE -> {
+                        Spacer(modifier = Modifier.size(48.dp))
+                    }
                 }
             }
         }
@@ -786,22 +808,16 @@ fun SettingsRow(
     }
 }
 
-private fun SettingsSection.sectionOrder(): Int = when (this) {
-    SettingsSection.MAIN_MENU -> 0
-    SettingsSection.PROFILE -> 1
-    SettingsSection.CATALOGUES_MANAGEMENT -> 2
-    SettingsSection.DISPLAY -> 3
-    SettingsSection.CAPTIONS -> 4
-    SettingsSection.PRIVACY -> 5
-    SettingsSection.NOTIFICATIONS -> 6
-    SettingsSection.INTEGRATIONS -> 7
-    SettingsSection.FILTER -> 8
-    SettingsSection.SAMPLE_DATA -> 9
+enum class SettingsNavigationDirection {
+    FORWARD,
+    BACK
 }
 
-fun settingsTransitionSpec(): AnimatedContentTransitionScope<SettingsSection>.() -> ContentTransform = {
-    val isBack = targetState == SettingsSection.MAIN_MENU ||
-        (targetState.sectionOrder() < initialState.sectionOrder())
+fun settingsTransitionSpec(
+    direction: SettingsNavigationDirection = SettingsNavigationDirection.FORWARD
+): AnimatedContentTransitionScope<SettingsSection>.() -> ContentTransform = {
+    val isBack = direction == SettingsNavigationDirection.BACK ||
+        targetState == SettingsSection.MAIN_MENU
     val transform = if (isBack) {
         (slideInHorizontally(animationSpec = AppMotion.DefaultIntOffsetSpec) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
             AppMotion.DefaultFadeIn)

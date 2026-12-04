@@ -434,6 +434,23 @@ fun PornhubPerformerScreen(
                 showBorder = false,
                 actions = {
                     IconButton(
+                        onClick = {
+                            activeSwipeTrailerCardId = null
+                            activeOverlayCardId = null
+                            viewModel.navigateTo(ScreenState.PornhubFeed)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pornhub_performer_web_feed_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.LANGUAGE_WEB),
+                            contentDescription = "Open Pornhub Feed",
+                            tint = palette.textPrimary
+                        )
+                    }
+
+                    IconButton(
                         onClick = { showSortMenu = true },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -747,6 +764,7 @@ private fun PornhubPerformerSortSheet(
             null
         }
     ) {
+        val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: onDismiss
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -765,7 +783,7 @@ private fun PornhubPerformerSortSheet(
                         modifier = Modifier.testTag("pornhub_sort_option_${mode.name.lowercase()}"),
                         onClick = {
                             onSelectSort(mode)
-                            onDismiss()
+                            animatedDismiss()
                         }
                     )
                 }

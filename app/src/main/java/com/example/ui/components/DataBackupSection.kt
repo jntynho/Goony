@@ -194,6 +194,7 @@ fun DataBackupSection(
     }
 
     LaunchedEffect(Unit) {
+        delay(AppMotion.DefaultDurationMs.toLong())
         onRefreshBackupEstimate()
     }
 

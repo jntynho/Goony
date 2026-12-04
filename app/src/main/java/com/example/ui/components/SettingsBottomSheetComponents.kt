@@ -460,6 +460,7 @@ fun SettingsConfirmBottomSheet(
     isDanger: Boolean = false,
     useAccentConfirm: Boolean = false,
     confirmEnabled: Boolean = true,
+    dismissOnConfirm: Boolean = false,
     iconRole: AppIconRole? = null,
     cancelTestTag: String? = null,
     confirmTestTag: String? = null,
@@ -522,7 +523,14 @@ fun SettingsConfirmBottomSheet(
             secondaryLabel = cancelLabel,
             onSecondaryClick = animatedDismiss,
             primaryLabel = confirmLabel,
-            onPrimaryClick = onConfirm,
+            onPrimaryClick = if (dismissOnConfirm) {
+                {
+                    onConfirm()
+                    animatedDismiss()
+                }
+            } else {
+                onConfirm
+            },
             primaryEnabled = confirmEnabled,
             isPrimaryDanger = isDanger,
             useAccentPrimary = useAccentConfirm,

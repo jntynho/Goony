@@ -68,7 +68,7 @@ fun SettingsMainMenu(
     }
 
     Column(
-        modifier = modifier.padding(horizontal = SettingsTokens.PageGutter),
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
     ) {
         // Top Card: Account (moved to top of Settings)
@@ -294,16 +294,17 @@ fun SettingsDisplaySection(
                 colors = settingsColors,
                 modifier = Modifier.testTag("icon_style_picker_dialog")
             ) {
+                val animatedDismiss = LocalBottomSheetDismiss.current ?: { showIconStyleDialog = false }
                 IconStyleSelector(
                     selectedStyle = iconStyle,
                     onSelectStyle = { selected ->
                         onIconStyleChange(selected)
-                        showIconStyleDialog = false
+                        animatedDismiss()
                     }
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Button(
-                    onClick = { showIconStyleDialog = false },
+                    onClick = animatedDismiss,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = settingsColors.buttonContainer,
@@ -1071,10 +1072,7 @@ fun SettingsCaptionsSection(
         SystemLocalesLanguagePickerDialog(
             title = "Preferred Subtitle Language",
             selectedLanguageCode = preferredCaptionLang,
-            onSelectLanguage = { code ->
-                onPreferredCaptionLangChange(code)
-                showPreferredCaptionLangDialog = false
-            },
+            onSelectLanguage = onPreferredCaptionLangChange,
             onDismiss = { showPreferredCaptionLangDialog = false },
             dialogTestTag = "preferred_caption_lang_dialog"
         )
@@ -1084,10 +1082,7 @@ fun SettingsCaptionsSection(
         SystemLocalesLanguagePickerDialog(
             title = "Description Target Language",
             selectedLanguageCode = descriptionTargetLang,
-            onSelectLanguage = { code ->
-                onDescriptionTargetLangChange(code)
-                showDescriptionTargetLangDialog = false
-            },
+            onSelectLanguage = onDescriptionTargetLangChange,
             onDismiss = { showDescriptionTargetLangDialog = false },
             dialogTestTag = "description_target_lang_dialog"
         )
@@ -1222,11 +1217,15 @@ private fun SystemLocalesLanguagePickerDialog(
                 }
             }
 
+            val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
             SettingsBottomSheetActionRow(
                 secondaryLabel = "Cancel",
-                onSecondaryClick = onDismiss,
+                onSecondaryClick = animatedDismiss,
                 primaryLabel = "Done",
-                onPrimaryClick = { onSelectLanguage(pendingCode) },
+                onPrimaryClick = {
+                    onSelectLanguage(pendingCode)
+                    animatedDismiss()
+                },
                 secondaryTestTag = "${dialogTestTag}_close",
                 primaryTestTag = "${dialogTestTag}_done",
                 colors = settingsColors

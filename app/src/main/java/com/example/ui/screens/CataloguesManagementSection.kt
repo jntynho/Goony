@@ -140,6 +140,8 @@ fun CataloguesManagementSection(
     currentSettings: SettingsEntity,
     showAddCatalogueSheet: Boolean = false,
     onDismissAddCatalogueSheet: () -> Unit = {},
+    contentTopPadding: androidx.compose.ui.unit.Dp = 12.dp,
+    contentBottomPadding: androidx.compose.ui.unit.Dp = 32.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -613,10 +615,9 @@ fun CataloguesManagementSection(
         modifier = modifier
             .fillMaxSize()
             .background(settingsColors.background)
-            .navigationBarsPadding()
     ) {
         // Allow the reorderable catalogues card height to extend slightly past the middle of the screen (~62% max)
-        val maxCardHeight = maxHeight * 0.62f
+        val maxCardHeight = (maxHeight - contentTopPadding).coerceAtLeast(240.dp) * 0.62f
 
         val pageScrollState = com.example.ui.components.rememberRestorableScrollState(
             scrollKey = "settings_catalogues_page_scroll",
@@ -624,12 +625,19 @@ fun CataloguesManagementSection(
         )
 
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(pageScrollState, enabled = draggedItemKey == null)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(top = contentTopPadding, bottom = contentBottomPadding)
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .padding(horizontal = SettingsTokens.PageGutter),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
             // 1. Reorderable Catalogues Card
             Card(
                 modifier = Modifier
@@ -1340,7 +1348,7 @@ fun CataloguesManagementSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            }
         }
     }
 
@@ -1353,12 +1361,12 @@ fun CataloguesManagementSection(
             confirmLabel = "Delete",
             cancelLabel = "Cancel",
             isDanger = true,
+            dismissOnConfirm = true,
             iconRole = AppIconRole.DELETE,
             confirmTestTag = "confirm_delete_catalogue_button",
             onConfirm = {
                 viewModel.deleteManagedCatalogue(targetCat.id)
                 Toast.makeText(context, "Catalogue removed", Toast.LENGTH_SHORT).show()
-                pendingDeleteCatalogue = null
             },
             onDismissRequest = { pendingDeleteCatalogue = null },
             colors = settingsColors,

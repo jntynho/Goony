@@ -13,6 +13,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -31,6 +37,22 @@ import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.AppIconStyle
 import com.example.ui.theme.icons.LocalAppIconStyle
 import com.example.ui.theme.icons.appIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private fun resolveSettingsSection(raw: String?): SettingsSection? = when (raw) {
+    "DISPLAY" -> SettingsSection.DISPLAY
+    "CAPTIONS" -> SettingsSection.CAPTIONS
+    "CATALOGUES_MANAGEMENT" -> SettingsSection.CATALOGUES_MANAGEMENT
+    "PRIVACY" -> SettingsSection.PRIVACY
+    "NOTIFICATIONS" -> SettingsSection.NOTIFICATIONS
+    "INTEGRATIONS" -> SettingsSection.INTEGRATIONS
+    "FILTER" -> SettingsSection.FILTER
+    "PROFILE", "DATA_BACKUP" -> SettingsSection.PROFILE
+    "SAMPLE_DATA" -> SettingsSection.SAMPLE_DATA
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,46 +62,97 @@ fun SettingsScreen(
 ) {
     val accent = LocalAccentColor.current
     val settingsColors = rememberSettingsColors()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val currentSettingsRaw by viewModel.settings.collectAsStateWithLifecycle()
     val currentSettings = currentSettingsRaw ?: SettingsEntity()
+    val latestSettings by rememberUpdatedState(currentSettings)
     val supabaseSyncState by viewModel.supabaseSyncState.collectAsStateWithLifecycle()
 
     var themeName by remember(currentSettings.currentTheme) { mutableStateOf(currentSettings.currentTheme) }
     var accentHex by remember(currentSettings.accentColorHex) { mutableStateOf(currentSettings.accentColorHex) }
+
     var torboxKey by remember { mutableStateOf(currentSettings.torboxApiKey) }
+    var lastPersistedTorboxKey by remember { mutableStateOf(currentSettings.torboxApiKey) }
     var rdKey by remember { mutableStateOf(currentSettings.realDebridApiKey) }
+    var lastPersistedRdKey by remember { mutableStateOf(currentSettings.realDebridApiKey) }
     var stashDbKey by remember { mutableStateOf(currentSettings.stashDbApiKey) }
+    var lastPersistedStashDbKey by remember { mutableStateOf(currentSettings.stashDbApiKey) }
     var showStashDbKey by remember { mutableStateOf(false) }
     var javstashKey by remember { mutableStateOf(currentSettings.javstashApiKey) }
+    var lastPersistedJavstashKey by remember { mutableStateOf(currentSettings.javstashApiKey) }
     var showJavstashKey by remember { mutableStateOf(false) }
     var geminiKey by remember { mutableStateOf(currentSettings.geminiApiKey) }
+    var lastPersistedGeminiKey by remember { mutableStateOf(currentSettings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
 
+    // Keep local inputs synchronized whenever settings change externally (e.g. Cloud Restore / Import)
     LaunchedEffect(currentSettings.torboxApiKey) {
-        if (torboxKey.isBlank() && currentSettings.torboxApiKey.isNotBlank()) {
+        if (currentSettings.torboxApiKey != lastPersistedTorboxKey) {
             torboxKey = currentSettings.torboxApiKey
+            lastPersistedTorboxKey = currentSettings.torboxApiKey
         }
     }
     LaunchedEffect(currentSettings.realDebridApiKey) {
-        if (rdKey.isBlank() && currentSettings.realDebridApiKey.isNotBlank()) {
+        if (currentSettings.realDebridApiKey != lastPersistedRdKey) {
             rdKey = currentSettings.realDebridApiKey
+            lastPersistedRdKey = currentSettings.realDebridApiKey
         }
     }
     LaunchedEffect(currentSettings.stashDbApiKey) {
-        if (stashDbKey.isBlank() && currentSettings.stashDbApiKey.isNotBlank()) {
+        if (currentSettings.stashDbApiKey != lastPersistedStashDbKey) {
             stashDbKey = currentSettings.stashDbApiKey
+            lastPersistedStashDbKey = currentSettings.stashDbApiKey
         }
     }
     LaunchedEffect(currentSettings.javstashApiKey) {
-        if (javstashKey.isBlank() && currentSettings.javstashApiKey.isNotBlank()) {
+        if (currentSettings.javstashApiKey != lastPersistedJavstashKey) {
             javstashKey = currentSettings.javstashApiKey
+            lastPersistedJavstashKey = currentSettings.javstashApiKey
         }
     }
     LaunchedEffect(currentSettings.geminiApiKey) {
-        if (geminiKey.isBlank() && currentSettings.geminiApiKey.isNotBlank()) {
+        if (currentSettings.geminiApiKey != lastPersistedGeminiKey) {
             geminiKey = currentSettings.geminiApiKey
+            lastPersistedGeminiKey = currentSettings.geminiApiKey
         }
+    }
+
+    fun flushPendingApiKeyEdits() {
+        val sanitizedRd = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(rdKey)
+        val sanitizedTorbox = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(torboxKey)
+        val trimmedStash = stashDbKey.trim()
+        val trimmedJav = javstashKey.trim()
+        val trimmedGemini = geminiKey.trim()
+        val base = latestSettings
+        if (sanitizedRd != base.realDebridApiKey ||
+            sanitizedTorbox != base.torboxApiKey ||
+            trimmedStash != base.stashDbApiKey ||
+            trimmedJav != base.javstashApiKey ||
+            trimmedGemini != base.geminiApiKey
+        ) {
+            lastPersistedRdKey = sanitizedRd
+            lastPersistedTorboxKey = sanitizedTorbox
+            lastPersistedStashDbKey = trimmedStash
+            lastPersistedJavstashKey = trimmedJav
+            lastPersistedGeminiKey = trimmedGemini
+            viewModel.updateSettings(
+                base.copy(
+                    realDebridApiKey = sanitizedRd,
+                    torboxApiKey = sanitizedTorbox,
+                    stashDbApiKey = trimmedStash,
+                    javstashApiKey = trimmedJav,
+                    geminiApiKey = trimmedGemini
+                )
+            )
+        }
+    }
+
+    // Debounced persistence prevents full SettingsScreen recompositions on every single keystroke
+    LaunchedEffect(rdKey, torboxKey, stashDbKey, javstashKey, geminiKey) {
+        delay(250L)
+        flushPendingApiKeyEdits()
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -88,59 +161,68 @@ fun SettingsScreen(
 
     var sampleDataStatus by remember { mutableStateOf("") }
     val pendingLandscapeTarget by viewModel.pendingLandscapeLogoEditTarget.collectAsStateWithLifecycle()
-    val openedDirectlyToSubSection = remember {
-        viewModel.initialSettingsSection != null || viewModel.pendingLandscapeLogoEditTarget.value != null
+    var openedDirectlyToSubSection by remember {
+        mutableStateOf(
+            viewModel.initialSettingsSection != null || viewModel.pendingLandscapeLogoEditTarget.value != null
+        )
     }
     val initialSection = remember {
-        val sec = when (viewModel.initialSettingsSection) {
-            "DISPLAY" -> SettingsSection.DISPLAY
-            "CAPTIONS" -> SettingsSection.CAPTIONS
-            "CATALOGUES_MANAGEMENT" -> SettingsSection.CATALOGUES_MANAGEMENT
-            "PRIVACY" -> SettingsSection.PRIVACY
-            "NOTIFICATIONS" -> SettingsSection.NOTIFICATIONS
-            "INTEGRATIONS" -> SettingsSection.INTEGRATIONS
-            "FILTER" -> SettingsSection.FILTER
-            "PROFILE", "DATA_BACKUP" -> SettingsSection.PROFILE
-            "SAMPLE_DATA" -> SettingsSection.SAMPLE_DATA
-            else -> if (viewModel.pendingLandscapeLogoEditTarget.value != null) {
+        val sec = resolveSettingsSection(viewModel.initialSettingsSection)
+            ?: if (viewModel.pendingLandscapeLogoEditTarget.value != null) {
                 SettingsSection.CATALOGUES_MANAGEMENT
             } else {
                 SettingsSection.MAIN_MENU
             }
-        }
         viewModel.initialSettingsSection = null
         sec
     }
     var currentSection by remember { mutableStateOf(initialSection) }
+    var navDirection by remember { mutableStateOf(SettingsNavigationDirection.FORWARD) }
+    var lastNavActionMs by remember { mutableLongStateOf(0L) }
     var showAddCatalogueSheet by remember { mutableStateOf(false) }
     var openRestoreHistoryRequest by remember { mutableStateOf(false) }
     val sectionBackStack = remember { mutableStateListOf<SettingsSection>() }
 
+    fun dismissInputsAndFlush() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        if (currentSection == SettingsSection.INTEGRATIONS) {
+            flushPendingApiKeyEdits()
+        }
+    }
+
     LaunchedEffect(isSettingsScreenActive) {
-        if (isSettingsScreenActive && viewModel.initialSettingsSection != null) {
-            val targetSec = when (viewModel.initialSettingsSection) {
-                "DISPLAY" -> SettingsSection.DISPLAY
-                "CAPTIONS" -> SettingsSection.CAPTIONS
-                "CATALOGUES_MANAGEMENT" -> SettingsSection.CATALOGUES_MANAGEMENT
-                "PRIVACY" -> SettingsSection.PRIVACY
-                "NOTIFICATIONS" -> SettingsSection.NOTIFICATIONS
-                "INTEGRATIONS" -> SettingsSection.INTEGRATIONS
-                "FILTER" -> SettingsSection.FILTER
-                "PROFILE", "DATA_BACKUP" -> SettingsSection.PROFILE
-                "SAMPLE_DATA" -> SettingsSection.SAMPLE_DATA
-                else -> null
+        if (isSettingsScreenActive) {
+            val rawTarget = viewModel.initialSettingsSection
+            if (rawTarget != null) {
+                val targetSec = resolveSettingsSection(rawTarget)
+                viewModel.initialSettingsSection = null
+                if (targetSec != null) {
+                    dismissInputsAndFlush()
+                    openedDirectlyToSubSection = targetSec != SettingsSection.MAIN_MENU
+                    sectionBackStack.clear()
+                    navDirection = SettingsNavigationDirection.FORWARD
+                    currentSection = targetSec
+                    viewModel.setActiveSettingsSection(targetSec)
+                }
             }
-            viewModel.initialSettingsSection = null
-            if (targetSec != null && targetSec != currentSection) {
-                currentSection = targetSec
-            }
+        } else {
+            dismissInputsAndFlush()
         }
     }
 
     LaunchedEffect(pendingLandscapeTarget) {
         if (pendingLandscapeTarget != null && currentSection != SettingsSection.CATALOGUES_MANAGEMENT) {
-            sectionBackStack.add(currentSection)
+            dismissInputsAndFlush()
+            navDirection = SettingsNavigationDirection.FORWARD
+            if (!isSettingsScreenActive || (currentSection == SettingsSection.MAIN_MENU && sectionBackStack.isEmpty())) {
+                openedDirectlyToSubSection = true
+                sectionBackStack.clear()
+            } else {
+                sectionBackStack.add(currentSection)
+            }
             currentSection = SettingsSection.CATALOGUES_MANAGEMENT
+            viewModel.setActiveSettingsSection(SettingsSection.CATALOGUES_MANAGEMENT)
         }
     }
 
@@ -151,27 +233,53 @@ fun SettingsScreen(
         if (currentSection != SettingsSection.PROFILE) {
             openRestoreHistoryRequest = false
         }
+        if (currentSection != SettingsSection.SAMPLE_DATA) {
+            sampleDataStatus = ""
+        }
+        if (currentSection == SettingsSection.MAIN_MENU) {
+            openedDirectlyToSubSection = false
+        }
         viewModel.setActiveSettingsSection(currentSection)
     }
     DisposableEffect(Unit) {
         onDispose {
+            flushPendingApiKeyEdits()
             viewModel.setActiveSettingsSection(SettingsSection.MAIN_MENU)
         }
     }
 
     fun navigateToSection(target: SettingsSection) {
-        if (target != currentSection) {
-            sectionBackStack.add(currentSection)
-            currentSection = target
-        }
+        if (target == currentSection) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastNavActionMs < 220L) return
+        lastNavActionMs = now
+        dismissInputsAndFlush()
+        navDirection = SettingsNavigationDirection.FORWARD
+        sectionBackStack.add(currentSection)
+        currentSection = target
+        viewModel.setActiveSettingsSection(target)
     }
 
     fun handleBack() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastNavActionMs < 220L) return
+        lastNavActionMs = now
+        dismissInputsAndFlush()
+        navDirection = SettingsNavigationDirection.BACK
         if (sectionBackStack.isNotEmpty()) {
-            currentSection = sectionBackStack.removeAt(sectionBackStack.size - 1)
+            val prev = sectionBackStack.removeAt(sectionBackStack.size - 1)
+            if (prev == SettingsSection.MAIN_MENU) {
+                openedDirectlyToSubSection = false
+            }
+            currentSection = prev
+            viewModel.setActiveSettingsSection(prev)
         } else if (!openedDirectlyToSubSection && currentSection != SettingsSection.MAIN_MENU) {
             currentSection = SettingsSection.MAIN_MENU
+            viewModel.setActiveSettingsSection(SettingsSection.MAIN_MENU)
         } else {
+            openedDirectlyToSubSection = false
+            currentSection = SettingsSection.MAIN_MENU
+            viewModel.setActiveSettingsSection(SettingsSection.MAIN_MENU)
             val handled = viewModel.navigateBack()
             if (!handled) {
                 viewModel.navigateTo(ScreenState.Home)
@@ -191,7 +299,14 @@ fun SettingsScreen(
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val contentTopPadding = statusBarTopPadding + SettingsTokens.TopBarHeight + 12.dp
-    val contentBottomPadding = navBarBottomPadding + 32.dp
+    val mainMenuBottomPadding = navBarBottomPadding + 108.dp
+    val subSectionBottomPadding = navBarBottomPadding + 32.dp
+
+    // Hoisted outside AnimatedContent so returning to MAIN_MENU renders at its exact offset on Frame 0 (zero jump)
+    val mainMenuScrollState = rememberRestorableScrollState(
+        scrollKey = "settings_scroll_MAIN_MENU",
+        viewModel = viewModel
+    )
 
     CompositionLocalProvider(LocalAppIconStyle provides settingsSafeIconStyle) {
         Box(
@@ -204,52 +319,85 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds(),
-                transitionSpec = settingsTransitionSpec(),
+                transitionSpec = settingsTransitionSpec(direction = navDirection),
                 label = "settings_navigation"
             ) { section ->
-                val scrollState = rememberRestorableScrollState(
-                    scrollKey = "settings_scroll_${section.name}",
-                    viewModel = viewModel
-                )
+                val isActivePage = section == currentSection
 
-                when (section) {
-                    SettingsSection.MAIN_MENU -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
-                        ) {
-                            SettingsMainMenu(
-                                modifier = Modifier.fillMaxWidth(),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            compositingStrategy = if (isActivePage) {
+                                CompositingStrategy.Auto
+                            } else {
+                                CompositingStrategy.Offscreen
+                            }
+                        }
+                        .then(
+                            if (!isActivePage) {
+                                Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                                .changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    when (section) {
+                        SettingsSection.MAIN_MENU -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(mainMenuScrollState)
+                                    .padding(top = contentTopPadding, bottom = mainMenuBottomPadding)
+                            ) {
+                                SettingsMainMenu(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 600.dp)
+                                        .padding(horizontal = SettingsTokens.PageGutter),
+                                    currentSettings = currentSettings,
+                                    supabaseSyncState = supabaseSyncState,
+                                    onNavigateTo = { navigateToSection(it) }
+                                )
+                            }
+                        }
+                        SettingsSection.CATALOGUES_MANAGEMENT -> {
+                            CataloguesManagementSection(
+                                viewModel = viewModel,
                                 currentSettings = currentSettings,
-                                supabaseSyncState = supabaseSyncState,
-                                onNavigateTo = { navigateToSection(it) }
+                                showAddCatalogueSheet = showAddCatalogueSheet,
+                                onDismissAddCatalogueSheet = { showAddCatalogueSheet = false },
+                                contentTopPadding = contentTopPadding,
+                                contentBottomPadding = subSectionBottomPadding,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    }
-                    SettingsSection.CATALOGUES_MANAGEMENT -> {
-                        CataloguesManagementSection(
-                            viewModel = viewModel,
-                            currentSettings = currentSettings,
-                            showAddCatalogueSheet = showAddCatalogueSheet,
-                            onDismissAddCatalogueSheet = { showAddCatalogueSheet = false },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = statusBarTopPadding + SettingsTokens.TopBarHeight)
-                        )
-                    }
-                    SettingsSection.DISPLAY -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
-                        ) {
-                            SettingsDisplaySection(
+                        SettingsSection.DISPLAY -> {
+                            val scrollState = rememberRestorableScrollState(
+                                scrollKey = "settings_scroll_${section.name}",
+                                viewModel = viewModel
+                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = SettingsTokens.PageGutter),
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
+                            ) {
+                                SettingsDisplaySection(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 600.dp)
+                                        .padding(horizontal = SettingsTokens.PageGutter),
                                 themeName = themeName,
                                 onThemeChange = {
                                     themeName = it
@@ -312,15 +460,21 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.CAPTIONS -> {
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             SettingsCaptionsSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 enableSubtitleCat = currentSettings.enableSubtitleCat,
                                 onEnableSubtitleCatChange = {
@@ -342,15 +496,21 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.PRIVACY -> {
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             SettingsPrivacySection(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 betaTestPrivacy = currentSettings.betaTestPrivacy,
                                 onBetaTestPrivacyChange = {
@@ -464,20 +624,32 @@ fun SettingsScreen(
                         }
 
                         LaunchedEffect(Unit) {
-                            com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
-                            com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
-                            hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
-                            isBatteryOptimizationIgnored = viewModel.isBatteryOptimizationIgnored()
+                            // Defer system IPC / WorkManager scheduling until after the 380ms slide-in settles
+                            delay(AppMotion.DefaultDurationMs.toLong())
+                            val (perm, batteryIgnored) = withContext(Dispatchers.IO) {
+                                com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
+                                com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
+                                com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context) to
+                                    viewModel.isBatteryOptimizationIgnored()
+                            }
+                            hasNotificationPermission = perm
+                            isBatteryOptimizationIgnored = batteryIgnored
                         }
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             SettingsNotificationsSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 hasPermission = hasNotificationPermission,
                                 isSendingTest = isSendingTestNotification,
@@ -556,15 +728,22 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.INTEGRATIONS -> {
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .imePadding()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
                             ) {
@@ -572,25 +751,11 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     realDebridKey = rdKey,
                                     onRealDebridKeyChange = {
-                                        val sanitized = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(it)
-                                        rdKey = sanitized
-                                        viewModel.updateSettings(
-                                            currentSettings.copy(
-                                                realDebridApiKey = sanitized,
-                                                torboxApiKey = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(torboxKey)
-                                            )
-                                        )
+                                        rdKey = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(it)
                                     },
                                     torboxKey = torboxKey,
                                     onTorboxKeyChange = {
-                                        val sanitized = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(it)
-                                        torboxKey = sanitized
-                                        viewModel.updateSettings(
-                                            currentSettings.copy(
-                                                torboxApiKey = sanitized,
-                                                realDebridApiKey = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(rdKey)
-                                            )
-                                        )
+                                        torboxKey = com.example.network.debrid.RealDebridProvider.sanitizeApiKey(it)
                                     },
                                     debridOrder = currentSettings.debridOrder,
                                     onDebridOrderChange = {
@@ -604,10 +769,7 @@ fun SettingsScreen(
                                         SettingsApiKeyField(
                                             label = "StashDB API Key",
                                             value = stashDbKey,
-                                            onValueChange = {
-                                                stashDbKey = it
-                                                viewModel.updateSettings(currentSettings.copy(stashDbApiKey = it.trim()))
-                                            },
+                                            onValueChange = { stashDbKey = it },
                                             placeholder = "Paste StashDB API token here...",
                                             helperText = "Get API key from stashdb.org profile",
                                             isVisible = showStashDbKey,
@@ -619,10 +781,7 @@ fun SettingsScreen(
                                         SettingsApiKeyField(
                                             label = "JAVStash.org API Key",
                                             value = javstashKey,
-                                            onValueChange = {
-                                                javstashKey = it
-                                                viewModel.updateSettings(currentSettings.copy(javstashApiKey = it.trim()))
-                                            },
+                                            onValueChange = { javstashKey = it },
                                             placeholder = "Paste JAVStash.org API token here...",
                                             helperText = "Get API key from javstash.org profile",
                                             isVisible = showJavstashKey,
@@ -639,10 +798,7 @@ fun SettingsScreen(
                                         SettingsApiKeyField(
                                             label = "Gemini API Key",
                                             value = geminiKey,
-                                            onValueChange = {
-                                                geminiKey = it
-                                                viewModel.updateSettings(currentSettings.copy(geminiApiKey = it.trim()))
-                                            },
+                                            onValueChange = { geminiKey = it },
                                             placeholder = "Paste Gemini API key here...",
                                             helperText = "Used to translate Kanime English subtitles into Arabic (Google AI Studio)",
                                             isVisible = showGeminiKey,
@@ -656,15 +812,21 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.FILTER -> {
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             SettingsFilterSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 enableStudioFilter = currentSettings.enableStudioFilter,
                                 onEnableStudioFilterChange = {
@@ -682,15 +844,22 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.PROFILE -> {
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .imePadding()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             DataBackupSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 onExportJson = { viewModel.exportDataJson() },
                                 onImportJson = { jsonStr -> viewModel.importJsonData(jsonStr) },
@@ -735,15 +904,21 @@ fun SettingsScreen(
                         }
                     }
                     SettingsSection.SAMPLE_DATA -> {
+                        val scrollState = rememberRestorableScrollState(
+                            scrollKey = "settings_scroll_${section.name}",
+                            viewModel = viewModel
+                        )
                         Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scrollState)
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding)
+                                .padding(top = contentTopPadding, bottom = subSectionBottomPadding)
                         ) {
                             SettingsSampleDataSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
                                     .padding(horizontal = SettingsTokens.PageGutter),
                                 sampleDataStatus = sampleDataStatus,
                                 accentColor = accent,
@@ -759,6 +934,7 @@ fun SettingsScreen(
                                 }
                             )
                         }
+                    }
                     }
                 }
             }

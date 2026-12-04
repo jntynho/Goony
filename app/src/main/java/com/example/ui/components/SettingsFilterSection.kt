@@ -43,11 +43,9 @@ fun SettingsFilterSection(
             confirmLabel = "Clear All",
             cancelLabel = "Cancel",
             isDanger = true,
+            dismissOnConfirm = true,
             iconRole = AppIconRole.DELETE,
-            onConfirm = {
-                onClearAll()
-                showClearConfirmDialog = false
-            },
+            onConfirm = onClearAll,
             onDismissRequest = { showClearConfirmDialog = false },
             colors = settingsColors
         )

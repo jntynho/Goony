@@ -36,6 +36,111 @@ enum class PornhubProfileSort(
     }
 }
 
+/**
+ * Official Pornhub website main video feed sort modes matching pornhub.com navigation & sort dropdown.
+ */
+enum class PornhubFeedSort(
+    val displayName: String,
+    val subtitle: String,
+    val path: String,
+    val orderParam: String?,
+    val searchOrderParam: String?,
+    val supportsTimeFilter: Boolean = false
+) {
+    RECOMMENDED(
+        displayName = "Recommended",
+        subtitle = "Personalized Pornhub website algorithm",
+        path = "/recommended",
+        orderParam = null,
+        searchOrderParam = null,
+        supportsTimeFilter = false
+    ),
+    FEATURED_RECENTLY(
+        displayName = "Featured Recently",
+        subtitle = "Default Pornhub video feed",
+        path = "/video",
+        orderParam = null,
+        searchOrderParam = null,
+        supportsTimeFilter = false
+    ),
+    HOTTEST(
+        displayName = "Hottest",
+        subtitle = "Trending videos right now",
+        path = "/video",
+        orderParam = "ht",
+        searchOrderParam = null,
+        supportsTimeFilter = false
+    ),
+    MOST_VIEWED(
+        displayName = "Most Viewed",
+        subtitle = "Most watched videos on Pornhub",
+        path = "/video",
+        orderParam = "mv",
+        searchOrderParam = "mv",
+        supportsTimeFilter = true
+    ),
+    TOP_RATED(
+        displayName = "Top Rated",
+        subtitle = "Highest rated videos on Pornhub",
+        path = "/video",
+        orderParam = "tr",
+        searchOrderParam = "tr",
+        supportsTimeFilter = true
+    ),
+    NEWEST(
+        displayName = "Newest",
+        subtitle = "Most recently uploaded videos",
+        path = "/video",
+        orderParam = "cm",
+        searchOrderParam = "mr",
+        supportsTimeFilter = false
+    ),
+    LONGEST(
+        displayName = "Longest",
+        subtitle = "Longest duration videos",
+        path = "/video",
+        orderParam = "lg",
+        searchOrderParam = "lg",
+        supportsTimeFilter = false
+    );
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): PornhubFeedSort {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    it.displayName.equals(clean, ignoreCase = true) ||
+                    (it.orderParam != null && it.orderParam.equals(clean, ignoreCase = true))
+            } ?: RECOMMENDED
+        }
+    }
+}
+
+/**
+ * Official Pornhub time-range filter (`t=` query parameter) used with Most Viewed and Top Rated feeds.
+ */
+enum class PornhubFeedTimeFilter(
+    val displayName: String,
+    val paramValue: String
+) {
+    TODAY("Today", "t"),
+    WEEKLY("This Week", "w"),
+    MONTHLY("This Month", "m"),
+    YEARLY("This Year", "y"),
+    ALL_TIME("All Time", "a");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): PornhubFeedTimeFilter {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    it.paramValue.equals(clean, ignoreCase = true) ||
+                    it.displayName.equals(clean, ignoreCase = true)
+            } ?: WEEKLY
+        }
+    }
+}
+
 data class PornhubPerformerChip(
     val name: String,
     val profileUrl: String? = null,
@@ -1649,6 +1754,216 @@ object PornhubScraper {
             videosCount = videosCount,
             bio = bio
         )
+    }
+
+    internal fun buildWebsiteFeedUrl(
+        sort: PornhubFeedSort,
+        timeFilter: PornhubFeedTimeFilter,
+        page: Int,
+        searchQuery: String = ""
+    ): String {
+        val safePage = page.coerceAtLeast(1)
+        val trimmedQuery = searchQuery.trim()
+        if (trimmedQuery.isNotEmpty()) {
+            val encoded = URLEncoder.encode(trimmedQuery, "UTF-8")
+            val params = buildList {
+                add("search=$encoded")
+                sort.searchOrderParam?.let { add("o=$it") }
+                if (sort.supportsTimeFilter) {
+                    add("t=${timeFilter.paramValue}")
+                }
+                if (safePage > 1) {
+                    add("page=$safePage")
+                }
+            }
+            return "$BASE_URL/video/search?${params.joinToString("&")}"
+        }
+
+        val params = buildList {
+            sort.orderParam?.let { add("o=$it") }
+            if (sort.supportsTimeFilter) {
+                add("t=${timeFilter.paramValue}")
+            }
+            if (safePage > 1) {
+                add("page=$safePage")
+            }
+        }
+        return if (params.isEmpty()) {
+            "$BASE_URL${sort.path}"
+        } else {
+            "$BASE_URL${sort.path}?${params.joinToString("&")}"
+        }
+    }
+
+    /**
+     * Fetches Pornhub's live website main video feed (or live site search) preserving the exact
+     * server-side ordering, session-cookie recommendation algorithm, and pagination returned by pornhub.com.
+     */
+    suspend fun fetchMainWebsiteFeed(
+        sort: PornhubFeedSort = PornhubFeedSort.RECOMMENDED,
+        timeFilter: PornhubFeedTimeFilter = PornhubFeedTimeFilter.WEEKLY,
+        page: Int = 1,
+        searchQuery: String = ""
+    ): PornhubFeedPage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceAtLeast(1)
+        val trimmedQuery = searchQuery.trim()
+        val isSearch = trimmedQuery.isNotEmpty()
+        val primaryUrl = buildWebsiteFeedUrl(
+            sort = sort,
+            timeFilter = timeFilter,
+            page = safePage,
+            searchQuery = trimmedQuery
+        )
+
+        val primaryPage = fetchAndParseWebsiteFeedUrl(
+            url = primaryUrl,
+            page = safePage,
+            isRecommendedFeed = !isSearch && sort == PornhubFeedSort.RECOMMENDED,
+            isSearchFeed = isSearch
+        )
+
+        if (primaryPage.items.isNotEmpty()) {
+            return@withContext primaryPage
+        }
+
+        // On a cold cookie session or if /recommended redirects/returns empty, fall back seamlessly
+        // to Pornhub's main /video feed so the user always sees Pornhub's real website feed.
+        if (!isSearch && sort == PornhubFeedSort.RECOMMENDED) {
+            val fallbackUrl = buildWebsiteFeedUrl(
+                sort = PornhubFeedSort.FEATURED_RECENTLY,
+                timeFilter = timeFilter,
+                page = safePage
+            )
+            val fallbackPage = fetchAndParseWebsiteFeedUrl(
+                url = fallbackUrl,
+                page = safePage,
+                isRecommendedFeed = false,
+                isSearchFeed = false
+            )
+            if (fallbackPage.items.isNotEmpty()) {
+                return@withContext fallbackPage
+            }
+        }
+
+        primaryPage
+    }
+
+    private suspend fun fetchAndParseWebsiteFeedUrl(
+        url: String,
+        page: Int,
+        isRecommendedFeed: Boolean,
+        isSearchFeed: Boolean
+    ): PornhubFeedPage {
+        val pageResp = requestHtmlWithUrl(url)
+        if (isChallengeOrBlockedHtml(pageResp.statusCode, pageResp.html)) {
+            throw Exception("Pornhub temporarily limited this request (HTTP ${pageResp.statusCode}). Tap Retry to try again.")
+        }
+        if (pageResp.html.isBlank()) {
+            throw Exception("Empty response from Pornhub")
+        }
+
+        val doc = Jsoup.parse(pageResp.html, BASE_URL)
+        val items = parseWebsiteFeedCardsFromDocument(
+            doc = doc,
+            isRecommendedFeed = isRecommendedFeed,
+            isSearchFeed = isSearchFeed
+        )
+
+        val nextPageNum = page + 1
+        val hasExplicitNextLink = doc.selectFirst(
+            "li.page_next:not(.disabled) a, " +
+                "a.orangeButton[rel=next], " +
+                "link[rel=next], " +
+                "li.page_number a[href*='page=$nextPageNum'], " +
+                ".pagination3 li.page_next a"
+        ) != null
+        val hasDisabledNext = doc.selectFirst("li.page_next.disabled") != null && !hasExplicitNextLink
+        val hasNext = when {
+            items.isEmpty() -> false
+            hasExplicitNextLink -> true
+            hasDisabledNext -> false
+            else -> items.size >= 12
+        }
+
+        val headerTitle = doc.selectFirst("h1.searchPageTitle, .sectionTitle h1, .headerTitle h1")
+            ?.text()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+        return PornhubFeedPage(
+            items = items,
+            hasNextPage = hasNext,
+            pageTitle = headerTitle
+        )
+    }
+
+    private fun parseWebsiteFeedCardsFromDocument(
+        doc: Document,
+        isRecommendedFeed: Boolean,
+        isSearchFeed: Boolean
+    ): List<PornhubVideoItem> {
+        val workingDoc = doc.clone()
+        // Always remove global chrome, navigation menus, sidebars, and ad blocks
+        workingDoc.select(
+            "header, #header, #headerWrapper, #headerContainer, #headerMenuContainer, nav, footer, aside, " +
+                ".hd-rightCol, #hd-rightColVideoPage, .adsbytrafficjunky, .sniperModeEngaged, " +
+                ".videoblock_ad, li.alpha, li[data-ad-id], .streamateModels, .underThumb, .js-pop.ad-link"
+        ).remove()
+
+        // Strip cross-promo / secondary widgets that shouldn't pollute sorted feeds or search results
+        if (!isRecommendedFeed) {
+            workingDoc.select(
+                ".videosBeingWatched, #beingWatched, #recommendedVideos, .recommendedVideos, " +
+                    "#relatedVideosCenter, #relatedVideosVPage, .relatedVideos"
+            ).remove()
+        } else {
+            workingDoc.select(".videosBeingWatched, #beingWatched").remove()
+        }
+
+        val orderedSelectors = when {
+            isSearchFeed -> listOf(
+                "ul#videoSearchResult li.pcVideoListItem",
+                "ul.videos.search-video-thumbs li.pcVideoListItem",
+                "ul#videoCategory li.pcVideoListItem",
+                "li.pcVideoListItem[data-video-vkey], li.videoblock[data-video-vkey], div.videoblock[data-video-vkey]"
+            )
+            isRecommendedFeed -> listOf(
+                "ul#recommendedVideos li.pcVideoListItem",
+                "ul#singleFeedSection li.pcVideoListItem",
+                "ul#hotVideosSection li.pcVideoListItem",
+                "ul#videoCategory li.pcVideoListItem",
+                "ul.videos li.pcVideoListItem[data-video-vkey]",
+                "li.pcVideoListItem[data-video-vkey], li.videoblock[data-video-vkey], div.videoblock[data-video-vkey]"
+            )
+            else -> listOf(
+                "ul#videoCategory li.pcVideoListItem",
+                "ul#hotVideosSection li.pcVideoListItem",
+                "ul#mostRecentVideosSection li.pcVideoListItem",
+                "ul#singleFeedSection li.pcVideoListItem",
+                "ul.videos.search-video-thumbs li.pcVideoListItem",
+                "ul.videos li.pcVideoListItem[data-video-vkey]",
+                "li.pcVideoListItem[data-video-vkey], li.videoblock[data-video-vkey], div.videoblock[data-video-vkey]"
+            )
+        }
+
+        val results = mutableListOf<PornhubVideoItem>()
+        val seenKeys = HashSet<String>()
+
+        for (selector in orderedSelectors) {
+            val elements = workingDoc.select(selector)
+            if (elements.isEmpty()) continue
+            for (el in elements) {
+                val item = parseSingleVideoElement(el) ?: continue
+                if (seenKeys.add(item.id.lowercase())) {
+                    results.add(item)
+                }
+            }
+            if (results.size >= 8) {
+                return results
+            }
+        }
+
+        return results
     }
 
     private suspend fun fetchAndParseVideoListing(

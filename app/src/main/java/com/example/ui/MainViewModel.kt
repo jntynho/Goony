@@ -102,6 +102,7 @@ sealed class ScreenState {
     data class HomeActor(val performer: StashPerformer) : ScreenState()
     data class SexMexPerformer(val performer: StashPerformer) : ScreenState()
     data class PornhubPerformer(val performer: StashPerformer) : ScreenState()
+    object PornhubFeed : ScreenState()
     data class XhamsterPerformer(val performer: StashPerformer) : ScreenState()
     data class HomeStudio(val studioId: String?, val studioName: String, val isJavStash: Boolean = false) : ScreenState()
     data class HomeSearchScenes(val query: String, val isJavStash: Boolean) : ScreenState()
@@ -984,6 +985,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sort: PornhubProfileSort = PornhubProfileSort.MOST_RECENT
     )
 
+    data class PornhubFeedCacheEntry(
+        val scenes: List<StashScene> = emptyList(),
+        val currentPage: Int = 1,
+        val canLoadMore: Boolean = false,
+        val sort: PornhubFeedSort = PornhubFeedSort.RECOMMENDED,
+        val timeFilter: PornhubFeedTimeFilter = PornhubFeedTimeFilter.WEEKLY,
+        val searchQuery: String = ""
+    )
+
     data class XhamsterPerformerCacheEntry(
         val resolvedProfileUrl: String = "",
         val profileDetails: XhamsterProfileDetails? = null,
@@ -998,6 +1008,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val studioScreenCache = ConcurrentHashMap<String, StudioScreenCacheEntry>()
     private val sexMexPerformerCache = ConcurrentHashMap<String, SexMexPerformerCacheEntry>()
     private val pornhubPerformerCache = ConcurrentHashMap<String, PornhubPerformerCacheEntry>()
+    private val pornhubFeedCache = ConcurrentHashMap<String, PornhubFeedCacheEntry>()
     private val xhamsterPerformerCache = ConcurrentHashMap<String, XhamsterPerformerCacheEntry>()
     private val resolvedSceneMetadataMap = ConcurrentHashMap<String, StashScene>()
 
@@ -1044,6 +1055,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pornhubPerformerCache.keys.firstOrNull()?.let { pornhubPerformerCache.remove(it) }
         }
         pornhubPerformerCache[key] = entry
+    }
+
+    fun getPornhubFeedCache(key: String): PornhubFeedCacheEntry? = pornhubFeedCache[key]
+
+    fun putPornhubFeedCache(key: String, entry: PornhubFeedCacheEntry) {
+        if (pornhubFeedCache.size >= 24 && !pornhubFeedCache.containsKey(key)) {
+            pornhubFeedCache.keys.firstOrNull()?.let { pornhubFeedCache.remove(it) }
+        }
+        pornhubFeedCache[key] = entry
+    }
+
+    fun clearPornhubFeedCache(key: String? = null) {
+        if (key == null) {
+            pornhubFeedCache.clear()
+        } else {
+            pornhubFeedCache.remove(key)
+        }
+    }
+
+    private val _pornhubFeedSort = MutableStateFlow(PornhubFeedSort.RECOMMENDED)
+    val pornhubFeedSort: StateFlow<PornhubFeedSort> = _pornhubFeedSort.asStateFlow()
+
+    private val _pornhubFeedTimeFilter = MutableStateFlow(PornhubFeedTimeFilter.WEEKLY)
+    val pornhubFeedTimeFilter: StateFlow<PornhubFeedTimeFilter> = _pornhubFeedTimeFilter.asStateFlow()
+
+    fun setPornhubFeedSort(sort: PornhubFeedSort) {
+        _pornhubFeedSort.value = sort
+    }
+
+    fun setPornhubFeedTimeFilter(timeFilter: PornhubFeedTimeFilter) {
+        _pornhubFeedTimeFilter.value = timeFilter
+    }
+
+    fun resetPornhubFeedFilters() {
+        _pornhubFeedSort.value = PornhubFeedSort.RECOMMENDED
+        _pornhubFeedTimeFilter.value = PornhubFeedTimeFilter.WEEKLY
     }
 
     fun getXhamsterPerformerCache(key: String): XhamsterPerformerCacheEntry? = xhamsterPerformerCache[key]
@@ -1234,6 +1281,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 next is ScreenState.SexMexPerformer ||
                 previous is ScreenState.PornhubPerformer ||
                 next is ScreenState.PornhubPerformer ||
+                previous is ScreenState.PornhubFeed ||
+                next is ScreenState.PornhubFeed ||
                 previous is ScreenState.XhamsterPerformer ||
                 next is ScreenState.XhamsterPerformer ||
                 previous is ScreenState.HomeStudio ||
