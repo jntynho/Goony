@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
             // rises from alpha 0.92f -> 1.0f in lockstep with LoadingScreen's fadeOut + scaleOut(1.04f).
             val revealProgress by animateFloatAsState(
                 targetValue = if (isAppResourcesLoading) 0f else 1f,
-                animationSpec = tween(durationMillis = 320, easing = AppMotion.SmoothEaseOut),
+                animationSpec = AppMotion.DefaultFloatSpec,
                 label = "startup_shell_reveal"
             )
 
@@ -168,14 +168,14 @@ class MainActivity : ComponentActivity() {
                                     targetState = if (isAppLocked) AppRootState.LOCKED else AppRootState.AUTHENTICATED,
                                     transitionSpec = {
                                         if (initialState == AppRootState.LOCKED && targetState == AppRootState.AUTHENTICATED) {
-                                            (fadeIn(animationSpec = tween(320, easing = AppMotion.SmoothEaseOut)) +
-                                                scaleIn(initialScale = 0.96f, animationSpec = tween(320, easing = AppMotion.SmoothEaseOut)))
+                                            (AppMotion.DefaultFadeIn +
+                                                scaleIn(initialScale = 0.96f, animationSpec = AppMotion.DefaultFloatSpec))
                                                 .togetherWith(
-                                                    fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing)) +
-                                                        scaleOut(targetScale = 1.04f, animationSpec = tween(200))
+                                                    AppMotion.DefaultFadeOut +
+                                                        scaleOut(targetScale = 1.04f, animationSpec = AppMotion.DefaultFloatSpec)
                                                 )
                                         } else {
-                                            fadeIn(animationSpec = tween(240)) togetherWith fadeOut(animationSpec = tween(240))
+                                            AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
                                         }
                                     },
                                     label = "RootSecurityTransition"
@@ -201,9 +201,9 @@ class MainActivity : ComponentActivity() {
                         // the warmup sandbox when invisible.
                         AnimatedVisibility(
                             visible = isAppResourcesLoading,
-                            enter = fadeIn(animationSpec = tween(160)),
-                            exit = fadeOut(animationSpec = tween(320, easing = AppMotion.SmoothEaseOut)) +
-                                scaleOut(targetScale = 1.04f, animationSpec = tween(320, easing = AppMotion.SmoothEaseOut))
+                            enter = AppMotion.DefaultFadeIn,
+                            exit = AppMotion.DefaultFadeOut +
+                                scaleOut(targetScale = 1.04f, animationSpec = AppMotion.DefaultFloatSpec)
                         ) {
                             LoadingScreen(
                                 progress = startupWarmupState.progress,

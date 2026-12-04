@@ -56,53 +56,6 @@ object NetworkClient {
         inMemoryCookieJar.saveFromResponse(httpUrl, listOf(cookie))
     }
 
-    fun seedCookieHeader(urlStr: String, cookieHeader: String, defaultDomain: String = "cum.st") {
-        val httpUrl = urlStr.toHttpUrlOrNull() ?: return
-        val parsedCookies = mutableListOf<Cookie>()
-        val cleanDomain = defaultDomain.trimStart('.')
-        cookieHeader.split(";").forEach { rawPair ->
-            val trimmed = rawPair.trim()
-            val eqIdx = trimmed.indexOf('=')
-            if (eqIdx > 0) {
-                val name = trimmed.substring(0, eqIdx).trim()
-                val value = trimmed.substring(eqIdx + 1).trim()
-                if (name.isNotEmpty() && !name.equals("path", ignoreCase = true) &&
-                    !name.equals("domain", ignoreCase = true) &&
-                    !name.equals("expires", ignoreCase = true) &&
-                    !name.equals("max-age", ignoreCase = true) &&
-                    !name.equals("samesite", ignoreCase = true) &&
-                    !name.equals("secure", ignoreCase = true) &&
-                    !name.equals("httponly", ignoreCase = true)
-                ) {
-                    parsedCookies.add(
-                        Cookie.Builder()
-                            .name(name)
-                            .value(value)
-                            .domain(cleanDomain)
-                            .path("/")
-                            .expiresAt(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30))
-                            .build()
-                    )
-                }
-            }
-        }
-        if (parsedCookies.isNotEmpty()) {
-            inMemoryCookieJar.saveFromResponse(httpUrl, parsedCookies)
-        }
-    }
-
-    fun clearCookiesForDomain(domainSuffix: String) {
-        val clean = domainSuffix.trim().trimStart('.').lowercase()
-        if (clean.isEmpty()) return
-        for ((host, list) in cookieStore) {
-            if (host.lowercase() == clean || host.lowercase().endsWith(".$clean")) {
-                synchronized(list) {
-                    list.clear()
-                }
-            }
-        }
-    }
-
     fun getCookieHeader(urlStr: String): String? {
         val httpUrl = urlStr.toHttpUrlOrNull() ?: return null
         val cookies = inMemoryCookieJar.loadForRequest(httpUrl)

@@ -51,6 +51,7 @@ import com.example.network.OnlyhavenDisplayMode
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenScraper
 import com.example.ui.MainViewModel
+import com.example.ui.components.AppMotion
 import com.example.ui.components.AppTophead
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.NavIconType
@@ -331,10 +332,7 @@ fun CreatorDetailsScreen(
                         var isPopAnimating by remember { mutableStateOf(false) }
                         val heartScale by animateFloatAsState(
                             targetValue = if (isPopAnimating) 1.14f else 1f,
-                            animationSpec = tween(
-                                durationMillis = 150,
-                                easing = FastOutSlowInEasing
-                            ),
+                            animationSpec = AppMotion.DefaultFloatSpec,
                             label = "heart_soft_pulse",
                             finishedListener = { isPopAnimating = false }
                         )
@@ -377,18 +375,8 @@ fun CreatorDetailsScreen(
                     ) {
                         AnimatedVisibility(
                             visible = isModelHeaderVisible,
-                            enter = expandVertically(
-                                animationSpec = spring(
-                                    stiffness = Spring.StiffnessMediumLow,
-                                    dampingRatio = Spring.DampingRatioNoBouncy
-                                )
-                            ) + fadeIn(animationSpec = tween(150)),
-                            exit = shrinkVertically(
-                                animationSpec = spring(
-                                    stiffness = Spring.StiffnessMediumLow,
-                                    dampingRatio = Spring.DampingRatioNoBouncy
-                                )
-                            ) + fadeOut(animationSpec = tween(150))
+                            enter = AppMotion.DefaultExpandVertically,
+                            exit = AppMotion.DefaultShrinkVertically
                         ) {
                             Column(
                                 modifier = Modifier
@@ -402,18 +390,18 @@ fun CreatorDetailsScreen(
                                 val avatarRequest = remember(creator.avatarUrl) {
                                     ImageRequest.Builder(context)
                                         .data(creator.avatarUrl)
-                                        .crossfade(350)
+                                        .crossfade(AppMotion.DefaultDurationMs)
                                         .build()
                                 }
                                 var isAvatarLoaded by remember(creator.avatarUrl) { mutableStateOf(false) }
                                 val avatarAlpha by animateFloatAsState(
                                     targetValue = if (isAvatarLoaded) 1f else 0f,
-                                    animationSpec = tween(durationMillis = 350, easing = LinearOutSlowInEasing),
+                                    animationSpec = AppMotion.DefaultFloatSpec,
                                     label = "creator_details_avatar_alpha"
                                 )
                                 val avatarScale by animateFloatAsState(
                                     targetValue = if (isAvatarLoaded) 1f else 0.92f,
-                                    animationSpec = tween(durationMillis = 350, easing = LinearOutSlowInEasing),
+                                    animationSpec = AppMotion.DefaultFloatSpec,
                                     label = "creator_details_avatar_scale"
                                 )
                                 Box(
@@ -497,23 +485,23 @@ fun CreatorDetailsScreen(
                                 CreatorMediaTab.IMAGES -> 0f
                                 CreatorMediaTab.VIDEOS -> 1f
                             },
-                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            animationSpec = AppMotion.DefaultFloatSpec,
                             label = "creator_tab_indicator_bias"
                         )
 
                         val allTabColor by animateColorAsState(
                             targetValue = if (activeTab == CreatorMediaTab.ALL) accent else palette.textSecondary,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = AppMotion.DefaultColorSpec,
                             label = "all_tab_color"
                         )
                         val imagesTabColor by animateColorAsState(
                             targetValue = if (activeTab == CreatorMediaTab.IMAGES) accent else palette.textSecondary,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = AppMotion.DefaultColorSpec,
                             label = "images_tab_color"
                         )
                         val videosTabColor by animateColorAsState(
                             targetValue = if (activeTab == CreatorMediaTab.VIDEOS) accent else palette.textSecondary,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = AppMotion.DefaultColorSpec,
                             label = "videos_tab_color"
                         )
 

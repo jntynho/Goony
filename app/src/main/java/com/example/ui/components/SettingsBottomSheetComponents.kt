@@ -1,63 +1,300 @@
 package com.example.ui.components
 
+import android.view.WindowManager
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import kotlinx.coroutines.launch
 
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.platform.testTag
+/**
+ * Provides the animated dismiss trigger for the currently open [UnifiedAnimatedBottomSheet].
+ * Callers inside a sheet can invoke `LocalBottomSheetDismiss.current?.invoke()` to play the
+ * unified 380ms [AppMotion.SmoothEaseOut] slide-down exit animation before unmounting.
+ */
+val LocalBottomSheetDismiss = compositionLocalOf<(() -> Unit)?> { null }
+
+/**
+ * Custom edge-to-edge Bottom Sheet container replacing Material 3's internal fast sheet motion.
+ *
+ * - Opening: scrim fades in + sheet rises from bottom over exact 380ms [AppMotion.SmoothEaseOut].
+ * - Closing (tap outside, Back press, drag down, close button, or [LocalBottomSheetDismiss]):
+ *   sheet slides down + scrim fades out symmetrically over exact 380ms [AppMotion.SmoothEaseOut].
+ * - Interactive drag-to-dismiss works on both the drag handle/header and nested scrollable lists,
+ *   tracking finger 1:1 while dragging and settling/dismissing at 380ms [AppMotion.SmoothEaseOut].
+ */
+@Composable
+fun UnifiedAnimatedBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = rememberSettingsColors().background,
+    contentColor: Color = rememberSettingsColors().textPrimary,
+    shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    scrimColor: Color = Color.Black.copy(alpha = 0.65f),
+    dragHandle: (@Composable () -> Unit)? = { SettingsBottomSheetDragHandle() },
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+    val transitionProgress = remember { Animatable(0f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        transitionProgress.animateTo(1f, animationSpec = AppMotion.DefaultFloatSpec)
+    }
+
+    fun currentEffectiveProgress(): Float {
+        val h = sheetHeightPx.coerceAtLeast(1f)
+        return (transitionProgress.value - (dragOffsetPx / h)).coerceIn(0f, 1f)
+    }
+
+    val animateDismiss: () -> Unit = remember {
+        {
+            if (!isDismissing) {
+                isDismissing = true
+                scope.launch {
+                    val startProgress = currentEffectiveProgress()
+                    dragOffsetPx = 0f
+                    transitionProgress.snapTo(startProgress)
+                    transitionProgress.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec)
+                    latestOnDismiss()
+                }
+            }
+        }
+    }
+
+    val settleAfterDrag: (Float) -> Unit = remember {
+        { velocityY ->
+            if (!isDismissing) {
+                val h = sheetHeightPx.coerceAtLeast(1f)
+                val shouldDismiss = dragOffsetPx > h * 0.24f || velocityY > 950f
+                val startProgress = currentEffectiveProgress()
+                dragOffsetPx = 0f
+                if (shouldDismiss) {
+                    isDismissing = true
+                    scope.launch {
+                        transitionProgress.snapTo(startProgress)
+                        transitionProgress.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec)
+                        latestOnDismiss()
+                    }
+                } else {
+                    scope.launch {
+                        transitionProgress.snapTo(startProgress)
+                        transitionProgress.animateTo(1f, animationSpec = AppMotion.DefaultFloatSpec)
+                    }
+                }
+            }
+        }
+    }
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isDismissing) return Offset.Zero
+                val deltaY = available.y
+                if (deltaY < 0f && dragOffsetPx > 0f) {
+                    val newOffset = (dragOffsetPx + deltaY).coerceAtLeast(0f)
+                    val consumed = newOffset - dragOffsetPx
+                    dragOffsetPx = newOffset
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (isDismissing) return Offset.Zero
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    dragOffsetPx = (dragOffsetPx + available.y).coerceAtLeast(0f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetPx > 0f) {
+                    settleAfterDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dragOffsetPx > 0f) {
+                    settleAfterDrag(available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val draggableState = rememberDraggableState { delta ->
+        if (!isDismissing) {
+            dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { animateDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                window.setDimAmount(0f)
+                window.setWindowAnimations(0)
+                @Suppress("DEPRECATION")
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+        }
+
+        val effectiveProgress = currentEffectiveProgress()
+
+        CompositionLocalProvider(LocalBottomSheetDismiss provides animateDismiss) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                // Full-screen synchronized scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(scrimColor.copy(alpha = scrimColor.alpha * effectiveProgress))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { animateDismiss() }
+                        )
+                )
+
+                // Sheet surface rising & descending with exact 380ms SmoothEaseOut
+                Surface(
+                    color = containerColor,
+                    contentColor = contentColor,
+                    shape = shape,
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .graphicsLayer {
+                            val h = size.height.coerceAtLeast(1f)
+                            sheetHeightPx = h
+                            val p = (transitionProgress.value - (dragOffsetPx / h)).coerceIn(0f, 1f)
+                            translationY = h * (1f - p)
+                        }
+                        .nestedScroll(nestedScrollConnection)
+                        .draggable(
+                            state = draggableState,
+                            orientation = Orientation.Vertical,
+                            onDragStopped = { velocity -> settleAfterDrag(velocity) }
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (dragHandle != null) {
+                            dragHandle()
+                        }
+                        content()
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Unified flat-matte ModalBottomSheet styled in the Settings design language:
  * - Consistent unified theme background (Dark / AMOLED / Light) via [SettingsColors]
  * - 28dp rounded top corners + minimalist drag handle
  * - Mandatory title header (with optional subtitle, leading badge, and trailing close/back action)
- * - Smooth spring content expansion ([SettingsMotion.ExpandSpringIntSize])
+ * - Unified symmetric 380ms [AppMotion.SmoothEaseOut] sheet presentation, dismiss, and content expansion
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +303,7 @@ fun SettingsModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    @Suppress("UNUSED_PARAMETER")
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     colors: SettingsColors = rememberSettingsColors(),
     leadingAction: (@Composable () -> Unit)? = null,
@@ -75,9 +313,8 @@ fun SettingsModalBottomSheet(
     contentPaddingHorizontal: Dp = SettingsTokens.PageGutter,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    ModalBottomSheet(
+    UnifiedAnimatedBottomSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
         containerColor = colors.background,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -85,10 +322,11 @@ fun SettingsModalBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = colors) },
         modifier = modifier
     ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismissRequest
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                .animateContentSize(animationSpec = AppMotion.DefaultIntSizeSpec)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = contentPaddingHorizontal)
@@ -101,7 +339,7 @@ fun SettingsModalBottomSheet(
                     leadingAction = leadingAction,
                     trailingAction = trailingAction,
                     showCloseButton = showCloseButton,
-                    onClose = onDismissRequest,
+                    onClose = animatedDismiss,
                     colors = colors
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -255,6 +493,7 @@ fun SettingsConfirmBottomSheet(
         } else null,
         modifier = modifier
     ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismissRequest
         if (message.isNotBlank()) {
             GroupedCard(
                 colors = colors,
@@ -281,7 +520,7 @@ fun SettingsConfirmBottomSheet(
 
         SettingsBottomSheetActionRow(
             secondaryLabel = cancelLabel,
-            onSecondaryClick = onDismissRequest,
+            onSecondaryClick = animatedDismiss,
             primaryLabel = confirmLabel,
             onPrimaryClick = onConfirm,
             primaryEnabled = confirmEnabled,

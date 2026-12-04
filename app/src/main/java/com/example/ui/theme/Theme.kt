@@ -2,8 +2,7 @@ package com.example.ui.theme
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import com.example.ui.components.AppMotion
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -62,9 +61,8 @@ fun GoonyTheme(
     val isLight = targetPalette is GoonyThemePalette.Light
     val isSystemDynamic = accentColorHex.equals(MaterialYouColorPresets.SYSTEM_DYNAMIC_ID, ignoreCase = true)
 
-    // Smooth 260ms theme color animation spec
-    val animDuration = 260
-    val animSpec = tween<Color>(durationMillis = animDuration, easing = FastOutSlowInEasing)
+    // Unified 380ms SmoothEaseOut theme color animation spec
+    val animSpec = AppMotion.DefaultColorSpec
 
     // Animate custom palette colors
     val animatedBg by animateColorAsState(targetPalette.bg, animSpec, label = "theme_bg")

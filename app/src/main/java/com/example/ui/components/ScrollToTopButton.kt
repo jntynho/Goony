@@ -42,35 +42,21 @@ fun ScrollToTopButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.92f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "scroll_top_press_scale"
     )
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                scaleIn(
-                    initialScale = 0.82f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) +
+        enter = AppMotion.defaultScaleFadeIn(0.82f) +
                 slideInVertically(
                     initialOffsetY = { it / 3 },
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    animationSpec = AppMotion.DefaultIntOffsetSpec
                 ),
-        exit = fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-                scaleOut(
-                    targetScale = 0.82f,
-                    animationSpec = tween(180, easing = FastOutSlowInEasing)
-                ) +
+        exit = AppMotion.defaultScaleFadeOut(0.82f) +
                 slideOutVertically(
                     targetOffsetY = { it / 3 },
-                    animationSpec = tween(180, easing = FastOutSlowInEasing)
+                    animationSpec = AppMotion.DefaultIntOffsetSpec
                 ),
         modifier = modifier
     ) {

@@ -620,23 +620,6 @@ object CloudSyncSafetyEngine {
             preferCloudSettings = preferCloudSettingsWhenLocalUnchanged
         )
 
-        val mergedOnlyhavenAuthSessionJson = when {
-            !remote.onlyhavenAuthSessionJson.isNullOrBlank() && !local.onlyhavenAuthSessionJson.isNullOrBlank() -> {
-                val localSess = com.example.network.OnlyhavenAuthSession.fromJsonString(local.onlyhavenAuthSessionJson)
-                val remoteSess = com.example.network.OnlyhavenAuthSession.fromJsonString(remote.onlyhavenAuthSessionJson)
-                if (remoteSess != null && (localSess == null || remoteSess.updatedAt >= localSess.updatedAt)) {
-                    remote.onlyhavenAuthSessionJson
-                } else {
-                    local.onlyhavenAuthSessionJson
-                }
-            }
-            !remote.onlyhavenAuthSessionJson.isNullOrBlank() -> {
-                addedFromRemote++
-                remote.onlyhavenAuthSessionJson
-            }
-            else -> local.onlyhavenAuthSessionJson
-        }
-
         return MergedVaultResult(
             mergedData = DecodedBackupData(
                 links = mergedLinks.values.toList(),
@@ -647,7 +630,6 @@ object CloudSyncSafetyEngine {
                 historyScenes = mergedHistory,
                 savedOnlyhavenCreators = creatorsByKey.values.toList(),
                 savedOnlyhavenPosts = postsByKey.values.toList(),
-                onlyhavenAuthSessionJson = mergedOnlyhavenAuthSessionJson,
                 settings = mergedSettings,
                 uiPrefs = mergedUiPrefs
             ),

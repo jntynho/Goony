@@ -51,14 +51,14 @@ fun VerticalSideBarIndicator(
     val displayPercent = percent.coerceIn(0, 100)
     val animatedProgress by animateFloatAsState(
         targetValue = displayPercent / 100f,
-        animationSpec = tween(durationMillis = 80, easing = LinearOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "indicator_fill"
     )
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.92f, animationSpec = tween(150)),
-        exit = fadeOut(animationSpec = tween(220)) + scaleOut(targetScale = 0.95f, animationSpec = tween(220)),
+        enter = AppMotion.defaultScaleFadeIn(0.92f),
+        exit = AppMotion.defaultScaleFadeOut(0.92f),
         modifier = modifier
     ) {
         Column(

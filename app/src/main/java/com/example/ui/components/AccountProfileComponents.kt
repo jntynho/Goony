@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -461,14 +462,14 @@ fun AccountProfileEditorBottomSheet(
     var profileResetRotationTarget by remember { mutableFloatStateOf(0f) }
     val profileResetRotation by animateFloatAsState(
         targetValue = profileResetRotationTarget,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "profile_reset_spin"
     )
 
     var bgResetRotationTarget by remember { mutableFloatStateOf(0f) }
     val bgResetRotation by animateFloatAsState(
         targetValue = bgResetRotationTarget,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "bg_reset_spin"
     )
 
@@ -583,11 +584,10 @@ fun AccountProfileEditorBottomSheet(
         }
     }
 
-    ModalBottomSheet(
+    UnifiedAnimatedBottomSheet(
         onDismissRequest = {
             if (!isValidating) onDismiss()
         },
-        sheetState = sheetState,
         shape = sheetShape,
         containerColor = colors.cardContainer,
         contentColor = colors.textPrimary,
@@ -595,16 +595,23 @@ fun AccountProfileEditorBottomSheet(
         dragHandle = {
             Box(
                 modifier = Modifier
-                    .padding(top = 12.dp, bottom = 6.dp)
-                    .size(width = 38.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(colors.textSecondary.copy(alpha = 0.35f))
-            )
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(colors.textSecondary.copy(alpha = 0.35f))
+                )
+            }
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = AppMotion.DefaultIntSizeSpec)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .imePadding()
@@ -614,20 +621,9 @@ fun AccountProfileEditorBottomSheet(
             AnimatedContent(
                 targetState = currentStep,
                 transitionSpec = {
-                    (fadeIn(
-                        animationSpec = tween(
-                            durationMillis = 200,
-                            delayMillis = 35,
-                            easing = LinearOutSlowInEasing
-                        )
-                    ) togetherWith fadeOut(
-                        animationSpec = tween(
-                            durationMillis = 120,
-                            easing = FastOutLinearInEasing
-                        )
-                    )).using(
+                    (AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut).using(
                         SizeTransform(clip = false) { _, _ ->
-                            SettingsMotion.ExpandSpringIntSize
+                            AppMotion.DefaultIntSizeSpec
                         }
                     )
                 },

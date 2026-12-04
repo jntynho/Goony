@@ -65,6 +65,7 @@ import com.example.network.StashScene
 import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.ui.components.AppMotion
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsCapsuleTextField
@@ -149,7 +150,7 @@ fun HistoryScreen(
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             deletingIds[sceneId] = true
             coroutineScope.launch {
-                delay(245L)
+                delay(400L)
                 viewModel.removeSceneFromHistory(sceneId)
             }
         }
@@ -352,16 +353,16 @@ fun HistoryScreen(
                     .weight(1f),
                 transitionSpec = {
                     (
-                        fadeIn(animationSpec = tween(durationMillis = 260, easing = HistoryModeTransitionEasing)) +
+                        AppMotion.DefaultFadeIn +
                             scaleIn(
                                 initialScale = 0.98f,
-                                animationSpec = tween(durationMillis = 280, easing = HistoryModeTransitionEasing)
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         ) togetherWith (
-                        fadeOut(animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing)) +
+                        AppMotion.DefaultFadeOut +
                             scaleOut(
                                 targetScale = 0.985f,
-                                animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing)
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         ) using SizeTransform(clip = false)
                 },
@@ -465,12 +466,12 @@ fun HistoryScreen(
 
                             val topCornerRadius by animateDpAsState(
                                 targetValue = if (isFirstVisible) SettingsTokens.CardRadius else 0.dp,
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                animationSpec = AppMotion.DefaultDpSpec,
                                 label = "history_card_top_radius_${scene.id}"
                             )
                             val bottomCornerRadius by animateDpAsState(
                                 targetValue = if (isLastVisible) SettingsTokens.CardRadius else 0.dp,
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                animationSpec = AppMotion.DefaultDpSpec,
                                 label = "history_card_bottom_radius_${scene.id}"
                             )
 
@@ -485,14 +486,9 @@ fun HistoryScreen(
                                 visible = isRowVisible,
                                 enter = EnterTransition.None,
                                 exit = shrinkVertically(
-                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    animationSpec = AppMotion.DefaultIntSizeSpec,
                                     shrinkTowards = Alignment.Top
-                                ) + fadeOut(
-                                    animationSpec = tween(durationMillis = 165, easing = FastOutLinearInEasing)
-                                ) + scaleOut(
-                                    targetScale = 0.96f,
-                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-                                ),
+                                ) + AppMotion.defaultScaleFadeOut(0.96f),
                                 label = "history_row_collapse_${scene.id}"
                             ) {
                                 Column(
@@ -1114,7 +1110,7 @@ private fun HistorySceneListRow(
                 }
                 val logoAlpha by animateFloatAsState(
                     targetValue = if (isCoverLoaded) 1f else 0f,
-                    animationSpec = tween(durationMillis = 220),
+                    animationSpec = AppMotion.DefaultFloatSpec,
                     label = "history_card_studio_logo_alpha"
                 )
 

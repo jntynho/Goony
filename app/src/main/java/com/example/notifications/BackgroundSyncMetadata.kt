@@ -14,13 +14,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+import org.json.JSONArray
+import java.util.Locale
+
 data class BackgroundSyncState(
     val lastSyncAtMs: Long = 0L,
     val lastSyncSource: String = "",
     val lastNewCount: Int = 0,
     val lastSuccess: Boolean = true,
     val smartPowerGuardEnabled: Boolean = true,
-    val lastPauseReason: String = ""
+    val lastPauseReason: String = "",
+    val sexMexNotificationsEnabled: Boolean = false,
+    val pornhubNotificationsEnabled: Boolean = false,
+    val enabledPornhubCatalogueIds: Set<String> = emptySet(),
+    val xhamsterNotificationsEnabled: Boolean = false,
+    val enabledXhamsterCatalogueIds: Set<String> = emptySet(),
+    val onlyhavenNotificationsEnabled: Boolean = false
 )
 
 object NotificationSyncMetadata {
@@ -31,6 +40,12 @@ object NotificationSyncMetadata {
     private const val KEY_LAST_SUCCESS = "last_success"
     private const val KEY_SMART_POWER_GUARD = "smart_power_guard_enabled"
     private const val KEY_LAST_PAUSE_REASON = "last_pause_reason"
+    private const val KEY_SEXMEX_NOTIF_ENABLED = "web_notif_sexmex_enabled"
+    private const val KEY_PORNHUB_NOTIF_ENABLED = "web_notif_pornhub_enabled"
+    private const val KEY_PORNHUB_NOTIF_CATALOG_IDS = "web_notif_pornhub_catalog_ids_json"
+    private const val KEY_XHAMSTER_NOTIF_ENABLED = "web_notif_xhamster_enabled"
+    private const val KEY_XHAMSTER_NOTIF_CATALOG_IDS = "web_notif_xhamster_catalog_ids_json"
+    private const val KEY_ONLYHAVEN_NOTIF_ENABLED = "web_notif_onlyhaven_enabled"
     private const val LOW_BATTERY_THRESHOLD_PCT = 15
 
     private val _state = MutableStateFlow(BackgroundSyncState())
@@ -38,6 +53,32 @@ object NotificationSyncMetadata {
 
     @Volatile
     private var initialized = false
+
+    private fun normalizeCatalogId(id: String): String = id.trim().lowercase(Locale.US)
+
+    private fun decodeIdSet(rawJson: String?): Set<String> {
+        if (rawJson.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(rawJson)
+            buildSet(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val v = normalizeCatalogId(arr.optString(i))
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    private fun encodeIdSet(ids: Set<String>): String {
+        val arr = JSONArray()
+        ids.asSequence()
+            .map { normalizeCatalogId(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+            .forEach { arr.put(it) }
+        return arr.toString()
+    }
 
     fun initialize(context: Context) {
         if (initialized) return
@@ -50,10 +91,196 @@ object NotificationSyncMetadata {
                 lastNewCount = prefs.getInt(KEY_LAST_NEW_COUNT, 0),
                 lastSuccess = prefs.getBoolean(KEY_LAST_SUCCESS, true),
                 smartPowerGuardEnabled = prefs.getBoolean(KEY_SMART_POWER_GUARD, true),
-                lastPauseReason = prefs.getString(KEY_LAST_PAUSE_REASON, "").orEmpty()
+                lastPauseReason = prefs.getString(KEY_LAST_PAUSE_REASON, "").orEmpty(),
+                sexMexNotificationsEnabled = prefs.getBoolean(KEY_SEXMEX_NOTIF_ENABLED, false),
+                pornhubNotificationsEnabled = prefs.getBoolean(KEY_PORNHUB_NOTIF_ENABLED, false),
+                enabledPornhubCatalogueIds = decodeIdSet(prefs.getString(KEY_PORNHUB_NOTIF_CATALOG_IDS, null)),
+                xhamsterNotificationsEnabled = prefs.getBoolean(KEY_XHAMSTER_NOTIF_ENABLED, false),
+                enabledXhamsterCatalogueIds = decodeIdSet(prefs.getString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, null)),
+                onlyhavenNotificationsEnabled = prefs.getBoolean(KEY_ONLYHAVEN_NOTIF_ENABLED, false)
             )
             initialized = true
         }
+    }
+
+    fun setSexMexNotificationsEnabled(context: Context, enabled: Boolean) {
+        initialize(context)
+        val appContext = context.applicationContext
+        _state.update { it.copy(sexMexNotificationsEnabled = enabled) }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SEXMEX_NOTIF_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        }
+    }
+
+    fun setPornhubNotificationsEnabled(context: Context, enabled: Boolean) {
+        initialize(context)
+        val appContext = context.applicationContext
+        _state.update { it.copy(pornhubNotificationsEnabled = enabled) }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PORNHUB_NOTIF_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        }
+    }
+
+    fun setPornhubCatalogueNotificationEnabled(
+        context: Context,
+        catalogueId: String,
+        enabled: Boolean
+    ) {
+        val key = normalizeCatalogId(catalogueId)
+        if (key.isEmpty()) return
+        initialize(context)
+        val appContext = context.applicationContext
+        var updatedSet: Set<String> = emptySet()
+        _state.update { current ->
+            updatedSet = if (enabled) {
+                current.enabledPornhubCatalogueIds + key
+            } else {
+                current.enabledPornhubCatalogueIds - key
+            }
+            current.copy(enabledPornhubCatalogueIds = updatedSet)
+        }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(updatedSet))
+            .apply()
+        if (enabled && _state.value.pornhubNotificationsEnabled) {
+            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        }
+    }
+
+    fun setXhamsterNotificationsEnabled(context: Context, enabled: Boolean) {
+        initialize(context)
+        val appContext = context.applicationContext
+        _state.update { it.copy(xhamsterNotificationsEnabled = enabled) }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_XHAMSTER_NOTIF_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        }
+    }
+
+    fun setXhamsterCatalogueNotificationEnabled(
+        context: Context,
+        catalogueId: String,
+        enabled: Boolean
+    ) {
+        val key = normalizeCatalogId(catalogueId)
+        if (key.isEmpty()) return
+        initialize(context)
+        val appContext = context.applicationContext
+        var updatedSet: Set<String> = emptySet()
+        _state.update { current ->
+            updatedSet = if (enabled) {
+                current.enabledXhamsterCatalogueIds + key
+            } else {
+                current.enabledXhamsterCatalogueIds - key
+            }
+            current.copy(enabledXhamsterCatalogueIds = updatedSet)
+        }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(updatedSet))
+            .apply()
+        if (enabled && _state.value.xhamsterNotificationsEnabled) {
+            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        }
+    }
+
+    fun setOnlyhavenNotificationsEnabled(context: Context, enabled: Boolean) {
+        initialize(context)
+        val appContext = context.applicationContext
+        _state.update { it.copy(onlyhavenNotificationsEnabled = enabled) }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ONLYHAVEN_NOTIF_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        }
+    }
+
+    fun removeDeletedCatalogueNotificationSelection(context: Context, catalogueId: String) {
+        val key = normalizeCatalogId(catalogueId)
+        if (key.isEmpty()) return
+        initialize(context)
+        val appContext = context.applicationContext
+        val current = _state.value
+        val removeFromPh = key in current.enabledPornhubCatalogueIds
+        val removeFromXh = key in current.enabledXhamsterCatalogueIds
+        val disableSexMex = key.equals(NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true) &&
+            current.sexMexNotificationsEnabled
+        if (!removeFromPh && !removeFromXh && !disableSexMex) return
+
+        var nextPh = current.enabledPornhubCatalogueIds
+        var nextXh = current.enabledXhamsterCatalogueIds
+        _state.update { state ->
+            nextPh = if (removeFromPh) state.enabledPornhubCatalogueIds - key else state.enabledPornhubCatalogueIds
+            nextXh = if (removeFromXh) state.enabledXhamsterCatalogueIds - key else state.enabledXhamsterCatalogueIds
+            state.copy(
+                sexMexNotificationsEnabled = if (disableSexMex) false else state.sexMexNotificationsEnabled,
+                enabledPornhubCatalogueIds = nextPh,
+                enabledXhamsterCatalogueIds = nextXh
+            )
+        }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .apply {
+                if (removeFromPh) putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(nextPh))
+                if (removeFromXh) putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(nextXh))
+                if (disableSexMex) putBoolean(KEY_SEXMEX_NOTIF_ENABLED, false)
+            }
+            .apply()
+    }
+
+    fun isSexMexNotificationEnabled(context: Context, deletedCatalogIds: Set<String>): Boolean {
+        initialize(context)
+        if (!_state.value.sexMexNotificationsEnabled) return false
+        return deletedCatalogIds.none {
+            it.equals(NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true)
+        }
+    }
+
+    fun isPornhubCatalogueNotificationEnabled(
+        context: Context,
+        catalogueId: String,
+        deletedCatalogIds: Set<String>
+    ): Boolean {
+        val key = normalizeCatalogId(catalogueId)
+        if (key.isEmpty()) return false
+        initialize(context)
+        val current = _state.value
+        if (!current.pornhubNotificationsEnabled) return false
+        if (key !in current.enabledPornhubCatalogueIds) return false
+        return deletedCatalogIds.none { it.equals(key, ignoreCase = true) }
+    }
+
+    fun isXhamsterCatalogueNotificationEnabled(
+        context: Context,
+        catalogueId: String,
+        deletedCatalogIds: Set<String>
+    ): Boolean {
+        val key = normalizeCatalogId(catalogueId)
+        if (key.isEmpty()) return false
+        initialize(context)
+        val current = _state.value
+        if (!current.xhamsterNotificationsEnabled) return false
+        if (key !in current.enabledXhamsterCatalogueIds) return false
+        return deletedCatalogIds.none { it.equals(key, ignoreCase = true) }
+    }
+
+    fun isOnlyhavenNotificationEnabled(context: Context): Boolean {
+        initialize(context)
+        return _state.value.onlyhavenNotificationsEnabled
     }
 
     fun setSmartPowerGuardEnabled(context: Context, enabled: Boolean) {

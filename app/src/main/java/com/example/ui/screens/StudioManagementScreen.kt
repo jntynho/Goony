@@ -317,18 +317,17 @@ internal fun StudiosManagementPageContent(
             AnimatedContent(
                 targetState = sortOption,
                 transitionSpec = {
-                    val easeOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
                     (
-                        fadeIn(tween(durationMillis = 240, delayMillis = 30, easing = easeOut)) +
+                        com.example.ui.components.AppMotion.DefaultFadeIn +
                             scaleIn(
                                 initialScale = 0.985f,
-                                animationSpec = tween(durationMillis = 260, easing = easeOut)
+                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                             )
                         ) togetherWith (
-                        fadeOut(tween(durationMillis = 140, easing = FastOutLinearInEasing)) +
+                        com.example.ui.components.AppMotion.DefaultFadeOut +
                             scaleOut(
                                 targetScale = 0.992f,
-                                animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing)
+                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                             )
                         ) using SizeTransform(clip = false)
                 },
@@ -393,7 +392,11 @@ internal fun StudiosManagementPageContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
+                                .animateItem(
+                                    fadeInSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                    placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec,
+                                    fadeOutSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                )
                         ) {
                             Row(
                                 modifier = Modifier

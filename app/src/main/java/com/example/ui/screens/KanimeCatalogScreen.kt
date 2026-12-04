@@ -226,12 +226,9 @@ fun KanimeCatalogScreen(
                         items(state.items, key = { it.id }) { item ->
                             Box(
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                    fadeOutSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessLow
-                                    )
+                                    fadeInSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                    fadeOutSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                    placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
                                 )
                             ) {
                                 KanimeCleanPosterCard(

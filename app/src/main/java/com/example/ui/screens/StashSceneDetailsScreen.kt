@@ -366,11 +366,9 @@ fun StashSceneDetailsScreen(
     }
 
     if (showStreamLinksSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val settingsColors = rememberSettingsColors()
-        ModalBottomSheet(
+        com.example.ui.components.UnifiedAnimatedBottomSheet(
             onDismissRequest = { showStreamLinksSheet = false },
-            sheetState = sheetState,
             containerColor = settingsColors.background,
             contentColor = settingsColors.textPrimary,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -378,6 +376,7 @@ fun StashSceneDetailsScreen(
             dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
             modifier = Modifier.testTag("scene_details_stream_bottom_sheet")
         ) {
+            val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: { showStreamLinksSheet = false }
             StreamLinksSheetContent(
                 magnetHD = draftMagnetHD,
                 onMagnetHDChange = { draftMagnetHD = it },
@@ -391,10 +390,10 @@ fun StashSceneDetailsScreen(
                 onMagnetVRChange = { draftMagnetVR = it },
                 urlVR = draftUrlVR,
                 onUrlVRChange = { draftUrlVR = it },
-                onCancel = { showStreamLinksSheet = false },
+                onCancel = animatedDismiss,
                 onSave = { showStreamSaveModeDialog = true },
                 modifier = Modifier
-                    .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                    .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
                     .navigationBarsPadding()
             )
         }
@@ -792,10 +791,7 @@ fun StashSceneDetailsScreen(
             }
             val heroAspectRatio by animateFloatAsState(
                 targetValue = targetHeroAspectRatio,
-                animationSpec = tween(
-                    durationMillis = 360,
-                    easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-                ),
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
                 label = "scene_details_hero_aspect_ratio"
             )
 
@@ -1405,10 +1401,7 @@ fun StashSceneDetailsScreen(
 
                             val animatedStoryHeightPx by animateIntAsState(
                                 targetValue = if (isStoryExpanded) expandedHeightPx else collapsedHeightPx,
-                                animationSpec = tween(
-                                    durationMillis = 320,
-                                    easing = FastOutSlowInEasing
-                                ),
+                                animationSpec = com.example.ui.components.AppMotion.DefaultIntSpec,
                                 label = "scene_story_height_px"
                             )
                             val isAnimatingOrExpanded = isStoryExpanded || animatedStoryHeightPx > collapsedHeightPx + 2
@@ -1462,27 +1455,8 @@ fun StashSceneDetailsScreen(
                 val photosetItems = if (isPornhubScene) emptyList() else photosetResult?.items.orEmpty()
                 AnimatedVisibility(
                     visible = !isPornhubScene && photosetItems.isNotEmpty(),
-                    enter = expandVertically(
-                        animationSpec = tween(
-                            durationMillis = 420,
-                            easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-                        ),
-                        expandFrom = Alignment.Top
-                    ) + fadeIn(
-                        animationSpec = tween(
-                            durationMillis = 360,
-                            easing = FastOutSlowInEasing
-                        )
-                    ),
-                    exit = shrinkVertically(
-                        animationSpec = tween(
-                            durationMillis = 280,
-                            easing = FastOutSlowInEasing
-                        ),
-                        shrinkTowards = Alignment.Top
-                    ) + fadeOut(
-                        animationSpec = tween(durationMillis = 200)
-                    )
+                    enter = com.example.ui.components.AppMotion.DefaultExpandVertically,
+                    exit = com.example.ui.components.AppMotion.DefaultShrinkVertically
                 ) {
                     val shimmerBrush = rememberPhotosetShimmerBrush()
                     val previewThumbnails = remember(photosetItems) {
@@ -1493,10 +1467,7 @@ fun StashSceneDetailsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize(
-                                animationSpec = tween(
-                                    durationMillis = 360,
-                                    easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-                                )
+                                animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec
                             )
                     ) {
                         Spacer(modifier = Modifier.height(24.dp))
@@ -1958,8 +1929,8 @@ fun StashSceneDetailsScreen(
         val previewPhotos = photosetResult?.items.orEmpty()
         AnimatedVisibility(
             visible = directPreviewPhotoIndex != null && previewPhotos.isNotEmpty(),
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
+            enter = com.example.ui.components.AppMotion.DefaultFadeIn,
+            exit = com.example.ui.components.AppMotion.DefaultFadeOut,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(60f)

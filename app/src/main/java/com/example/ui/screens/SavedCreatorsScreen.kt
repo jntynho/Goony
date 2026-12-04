@@ -206,23 +206,23 @@ fun SavedCreatorsScreen(
                         SavedTab.IMAGES -> 0f
                         SavedTab.VIDEOS -> 1f
                     },
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
                     label = "saved_tab_indicator_bias"
                 )
 
                 val modelsTabColor by animateColorAsState(
                     targetValue = if (selectedTab == SavedTab.MODELS) accent else palette.textSecondary,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
                     label = "models_tab_color"
                 )
                 val imagesTabColor by animateColorAsState(
                     targetValue = if (selectedTab == SavedTab.IMAGES) accent else palette.textSecondary,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
                     label = "images_tab_color"
                 )
                 val videosTabColor by animateColorAsState(
                     targetValue = if (selectedTab == SavedTab.VIDEOS) accent else palette.textSecondary,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
                     label = "videos_tab_color"
                 )
 
@@ -317,7 +317,7 @@ fun SavedCreatorsScreen(
         ) {
             Crossfade(
                 targetState = selectedTab,
-                animationSpec = tween(durationMillis = 180),
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
                 label = "saved_creators_tab_crossfade"
             ) { activeTab ->
                 when (activeTab) {
@@ -344,7 +344,11 @@ fun SavedCreatorsScreen(
                                         onToggleSave = { viewModel.toggleSaveOnlyhavenCreator(creator) },
                                         onClick = { viewModel.navigateTo(ScreenState.OnlyhavenCreatorDetails(creator)) },
                                         showDivider = index < sortedCreators.lastIndex,
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                            placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec,
+                                            fadeOutSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                        )
                                     )
                                 }
                             }

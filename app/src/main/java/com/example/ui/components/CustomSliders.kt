@@ -157,15 +157,12 @@ fun SmoothFluidSlider(
 
     val animatedThumbDiameter by animateDpAsState(
         targetValue = if (isDragging) expandedThumbDiameter else thumbDiameter,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = AppMotion.DefaultDpSpec,
         label = "fluid_thumb_diameter"
     )
     val animatedElevation by animateDpAsState(
         targetValue = if (isDragging) 6.dp else 2.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = AppMotion.DefaultDpSpec,
         label = "fluid_thumb_elevation"
     )
 
@@ -446,17 +443,17 @@ fun SelectPhotoCircleItem(
 
     val photoAlpha by animateFloatAsState(
         targetValue = if (isImageLoaded) 1f else 0f,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "circle_photo_alpha"
     )
     val photoScale by animateFloatAsState(
         targetValue = if (isImageLoaded) 1f else 0.88f,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "circle_photo_scale"
     )
     val circleSelectScale by animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1.0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "circle_select_scale"
     )
 
@@ -558,10 +555,7 @@ fun MultiColorSpectrumSlider(
 
     val animatedThumbSize by animateDpAsState(
         targetValue = if (isDragging) (thumbDiameter + 4.dp) else thumbDiameter,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = AppMotion.DefaultDpSpec,
         label = "spectrum_thumb_size"
     )
     val thumbRadius = thumbDiameter / 2

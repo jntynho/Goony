@@ -36,17 +36,9 @@ private val SwitchTrackHeight = 24.dp
 private val SwitchThumbInset = 2.dp
 private val SwitchBaseThumbWidth = 29.dp
 
-private val ElasticSlideSpring = spring<Float>(
-    dampingRatio = 0.68f,
-    stiffness = 430f,
-    visibilityThreshold = 0.001f
-)
+private val ElasticSlideSpring = AppMotion.DefaultFloatSpec
 
-private val ElasticPressSpring = spring<Float>(
-    dampingRatio = 0.78f,
-    stiffness = Spring.StiffnessMedium,
-    visibilityThreshold = 0.001f
-)
+private val ElasticPressSpring = AppMotion.DefaultFloatSpec
 
 /**
  * Unified compact capsule toggle switch with an elongated pill thumb and ultra-lightweight

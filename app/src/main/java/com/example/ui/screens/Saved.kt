@@ -654,16 +654,16 @@ fun SavedScreen(
                 .padding(paddingValues),
             transitionSpec = {
                 (
-                    fadeIn(animationSpec = tween(durationMillis = 350, easing = SavedModeTransitionEasing)) +
+                    com.example.ui.components.AppMotion.DefaultFadeIn +
                         scaleIn(
                             initialScale = 0.975f,
-                            animationSpec = tween(durationMillis = 375, easing = SavedModeTransitionEasing)
+                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                         )
                     ) togetherWith (
-                    fadeOut(animationSpec = tween(durationMillis = 210, easing = FastOutLinearInEasing)) +
+                    com.example.ui.components.AppMotion.DefaultFadeOut +
                         scaleOut(
                             targetScale = 0.985f,
-                            animationSpec = tween(durationMillis = 210, easing = FastOutLinearInEasing)
+                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                         )
                     ) using SizeTransform(clip = false)
             },
@@ -761,12 +761,9 @@ fun SavedScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItem(
-                                    fadeInSpec = tween(durationMillis = 220),
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    ),
-                                    fadeOutSpec = tween(durationMillis = 150)
+                                    fadeInSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                    placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec,
+                                    fadeOutSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                                 )
                         ) {
                             val isSelected = selectedSceneIds.contains(scene.id)
@@ -951,9 +948,8 @@ fun SavedScreen(
             returnToMenu()
         }
 
-        ModalBottomSheet(
+        com.example.ui.components.UnifiedAnimatedBottomSheet(
             onDismissRequest = dismissSheet,
-            sheetState = actionSheetState,
             containerColor = settingsColors.background,
             contentColor = settingsColors.textPrimary,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -961,11 +957,12 @@ fun SavedScreen(
             dragHandle = { com.example.ui.components.SettingsBottomSheetDragHandle(colors = settingsColors) },
             modifier = Modifier.testTag("saved_scene_actions_bottom_sheet")
         ) {
+            val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: dismissSheet
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(
-                        animationSpec = com.example.ui.components.SettingsMotion.ExpandSpringIntSize
+                        animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec
                     )
                     .navigationBarsPadding()
                     .padding(horizontal = com.example.ui.components.SettingsTokens.PageGutter)
@@ -975,20 +972,17 @@ fun SavedScreen(
                     targetState = sheetStep,
                     transitionSpec = {
                         val expanding = targetState != SavedSceneActionStep.MENU
-                        val enter = fadeIn(
-                            tween(280, delayMillis = 45, easing = SavedModeTransitionEasing)
-                        ) + slideInVertically(
-                            tween(300, easing = SavedModeTransitionEasing)
-                        ) {
-                            if (expanding) it / 10 else -it / 10
-                        }
-                        val exit = fadeOut(tween(170)) +
-                            slideOutVertically(tween(185)) {
-                                if (expanding) -it / 12 else it / 12
+                        val enter = com.example.ui.components.AppMotion.DefaultFadeIn +
+                            slideInVertically(com.example.ui.components.AppMotion.DefaultIntOffsetSpec) {
+                                if (expanding) it / 10 else -it / 10
+                            }
+                        val exit = com.example.ui.components.AppMotion.DefaultFadeOut +
+                            slideOutVertically(com.example.ui.components.AppMotion.DefaultIntOffsetSpec) {
+                                if (expanding) -it / 10 else it / 10
                             }
                         (enter togetherWith exit) using SizeTransform(
                             clip = false,
-                            sizeAnimationSpec = { _, _ -> com.example.ui.components.SettingsMotion.ExpandSpringIntSize }
+                            sizeAnimationSpec = { _, _ -> com.example.ui.components.AppMotion.DefaultIntSizeSpec }
                         )
                     },
                     label = "saved_scene_actions_expand_transition"
@@ -999,7 +993,7 @@ fun SavedScreen(
                                 com.example.ui.components.SettingsBottomSheetHeader(
                                     title = "Scene Actions",
                                     subtitle = sceneDisplayTitle,
-                                    onClose = dismissSheet,
+                                    onClose = animatedDismiss,
                                     colors = settingsColors
                                 )
                                 Spacer(modifier = Modifier.height(14.dp))

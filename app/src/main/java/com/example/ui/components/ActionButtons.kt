@@ -110,15 +110,12 @@ fun Modifier.staggeredActionEntrance(
             launch {
                 alphaAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             }
             scaleAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.67f,
-                    stiffness = 480f
-                )
+                animationSpec = AppMotion.DefaultFloatSpec
             )
         } else {
             val reverseIndex = (totalItems - 1 - indexFromLeft).coerceAtLeast(0)
@@ -129,12 +126,12 @@ fun Modifier.staggeredActionEntrance(
             launch {
                 alphaAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             }
             scaleAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing)
+                animationSpec = AppMotion.DefaultFloatSpec
             )
         }
     }
@@ -192,10 +189,7 @@ fun ActionCircleButton(
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled && interactive) 0.86f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "press_spring"
     )
 
@@ -332,18 +326,12 @@ fun MainActionMenu(
         val saveIdx = btnIndex++
         val bookmarkScale by animateFloatAsState(
             targetValue = if (isSaved) 1.05f else 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            ),
+            animationSpec = AppMotion.DefaultFloatSpec,
             label = "bookmark_pop"
         )
         val bookmarkRotation by animateFloatAsState(
             targetValue = if (isSaved) 12f else 0f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow
-            ),
+            animationSpec = AppMotion.DefaultFloatSpec,
             label = "bookmark_rot"
         )
 
@@ -511,10 +499,7 @@ fun ActorCircleButton(
 
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && interactive) 0.86f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "actor_press_spring"
     )
 
@@ -523,12 +508,12 @@ fun ActorCircleButton(
 
     val imageAlpha by animateFloatAsState(
         targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "actor_image_alpha"
     )
     val imageRevealScale by animateFloatAsState(
         targetValue = if (isImageLoaded && !isImageError) 1f else 0.92f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "actor_image_scale"
     )
 

@@ -367,8 +367,51 @@ fun SettingsScreen(
                     SettingsSection.NOTIFICATIONS -> {
                         val allActors by viewModel.allActors.collectAsStateWithLifecycle()
                         val allStudios by viewModel.allStudios.collectAsStateWithLifecycle()
+                        val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
+                        val customXhamsterCatalogues by viewModel.customXhamsterCatalogues.collectAsStateWithLifecycle()
+                        val deletedCatalogIds by viewModel.deletedCatalogIds.collectAsStateWithLifecycle()
+                        val savedOnlyhavenCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
                         val isSendingTestNotification by viewModel.isSendingTestNotification.collectAsStateWithLifecycle()
                         val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
+
+                        val isSexMexDeleted = remember(deletedCatalogIds) {
+                            deletedCatalogIds.any {
+                                it.equals(
+                                    com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID,
+                                    ignoreCase = true
+                                )
+                            }
+                        }
+                        val pornhubNotificationItems = remember(customPornhubCatalogues, deletedCatalogIds) {
+                            val deletedLower = deletedCatalogIds
+                                .map { it.trim().lowercase(java.util.Locale.US) }
+                                .toSet()
+                            customPornhubCatalogues
+                                .filter { it.id.trim().lowercase(java.util.Locale.US) !in deletedLower }
+                                .map { cat ->
+                                    WebNotificationCatalogueItem(
+                                        id = cat.id,
+                                        name = cat.modelName.trim().ifBlank { "Pornhub Catalogue" },
+                                        avatarUrl = cat.avatarUrl.trim(),
+                                        badgeType = cat.badgeType.trim()
+                                    )
+                                }
+                        }
+                        val xhamsterNotificationItems = remember(customXhamsterCatalogues, deletedCatalogIds) {
+                            val deletedLower = deletedCatalogIds
+                                .map { it.trim().lowercase(java.util.Locale.US) }
+                                .toSet()
+                            customXhamsterCatalogues
+                                .filter { it.id.trim().lowercase(java.util.Locale.US) !in deletedLower }
+                                .map { cat ->
+                                    WebNotificationCatalogueItem(
+                                        id = cat.id,
+                                        name = cat.modelName.trim().ifBlank { "xHamster Catalogue" },
+                                        avatarUrl = cat.avatarUrl.trim(),
+                                        badgeType = cat.badgeType.trim()
+                                    )
+                                }
+                        }
 
                         var hasNotificationPermission by remember {
                             mutableStateOf(com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context))
@@ -441,6 +484,16 @@ fun SettingsScreen(
                                 statusMessage = notificationStatusMessage,
                                 monitoredActorsCount = allActors.size,
                                 monitoredStudiosCount = allStudios.size,
+                                sexMexNotificationsEnabled = backgroundSyncState.sexMexNotificationsEnabled,
+                                isSexMexDeleted = isSexMexDeleted,
+                                pornhubNotificationsEnabled = backgroundSyncState.pornhubNotificationsEnabled,
+                                pornhubCatalogues = pornhubNotificationItems,
+                                enabledPornhubCatalogueIds = backgroundSyncState.enabledPornhubCatalogueIds,
+                                xhamsterNotificationsEnabled = backgroundSyncState.xhamsterNotificationsEnabled,
+                                xhamsterCatalogues = xhamsterNotificationItems,
+                                enabledXhamsterCatalogueIds = backgroundSyncState.enabledXhamsterCatalogueIds,
+                                onlyhavenNotificationsEnabled = backgroundSyncState.onlyhavenNotificationsEnabled,
+                                savedOnlyhavenCreatorsCount = savedOnlyhavenCreators.size,
                                 smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
                                 isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                                 onRequestPermission = {
@@ -455,6 +508,24 @@ fun SettingsScreen(
                                 },
                                 onOpenSystemSettings = {
                                     com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
+                                },
+                                onSexMexNotificationsChange = { enabled ->
+                                    viewModel.setSexMexNotificationsEnabled(enabled)
+                                },
+                                onPornhubNotificationsChange = { enabled ->
+                                    viewModel.setPornhubNotificationsEnabled(enabled)
+                                },
+                                onPornhubCatalogueNotificationChange = { catalogueId, enabled ->
+                                    viewModel.setPornhubCatalogueNotificationEnabled(catalogueId, enabled)
+                                },
+                                onXhamsterNotificationsChange = { enabled ->
+                                    viewModel.setXhamsterNotificationsEnabled(enabled)
+                                },
+                                onXhamsterCatalogueNotificationChange = { catalogueId, enabled ->
+                                    viewModel.setXhamsterCatalogueNotificationEnabled(catalogueId, enabled)
+                                },
+                                onOnlyhavenNotificationsChange = { enabled ->
+                                    viewModel.setOnlyhavenNotificationsEnabled(enabled)
                                 },
                                 onSendTestNotification = {
                                     hasNotificationPermission = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)

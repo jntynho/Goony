@@ -935,8 +935,8 @@ fun CoreMediaPlayer(
 
         AnimatedVisibility(
             visible = switchingNotice != null && !isInPipMode,
-            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { -it },
-            exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it },
+            enter = AppMotion.DefaultFadeIn + slideInVertically(AppMotion.DefaultIntOffsetSpec) { -it },
+            exit = AppMotion.DefaultFadeOut + slideOutVertically(AppMotion.DefaultIntOffsetSpec) { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .then(if (isFullscreen) Modifier.statusBarsPadding() else Modifier)

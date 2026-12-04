@@ -92,7 +92,7 @@ fun LoadingScreen(
 
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0.05f, 1f),
-        animationSpec = tween(durationMillis = 220, easing = AppMotion.SmoothEaseOut),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "loading_progress_bar_fill"
     )
 
@@ -241,11 +241,11 @@ fun LoadingScreen(
                 AnimatedContent(
                     targetState = resolvedStageText,
                     transitionSpec = {
-                        (fadeIn(animationSpec = tween(160, easing = AppMotion.FadeInEasing)) +
-                            slideInVertically(animationSpec = tween(160, easing = AppMotion.SmoothEaseOut)) { it / 3 })
+                        (AppMotion.DefaultFadeIn +
+                            slideInVertically(animationSpec = AppMotion.DefaultIntOffsetSpec) { it / 3 })
                             .togetherWith(
-                                fadeOut(animationSpec = tween(110, easing = AppMotion.FadeOutEasing)) +
-                                    slideOutVertically(animationSpec = tween(110, easing = AppMotion.FadeOutEasing)) { -it / 4 }
+                                AppMotion.DefaultFadeOut +
+                                    slideOutVertically(animationSpec = AppMotion.DefaultIntOffsetSpec) { -it / 4 }
                             )
                     },
                     label = "loading_stage_label_transition"

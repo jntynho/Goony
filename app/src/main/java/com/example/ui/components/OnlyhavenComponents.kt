@@ -79,16 +79,13 @@ fun OnlyhavenModelRow(
     var isPopAnimating by remember { mutableStateOf(false) }
     val heartScale by animateFloatAsState(
         targetValue = if (isPopAnimating) 1.14f else 1f,
-        animationSpec = tween(
-            durationMillis = 150,
-            easing = FastOutSlowInEasing
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "heart_soft_pulse",
         finishedListener = { isPopAnimating = false }
     )
     val animatedHeartTint by animateColorAsState(
         targetValue = if (isSaved) Color(0xFFFF3B5C) else palette.textSecondary,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "heart_soft_tint"
     )
 
@@ -128,10 +125,11 @@ fun OnlyhavenModelRow(
                     var wasMemoryCacheHit by remember(creator.avatarUrl) { mutableStateOf(false) }
                     val avatarAlpha by animateFloatAsState(
                         targetValue = if (isAvatarLoaded) 1f else 0f,
-                        animationSpec = tween(
-                            durationMillis = if (wasMemoryCacheHit) 0 else 180,
-                            easing = LinearOutSlowInEasing
-                        ),
+                        animationSpec = if (wasMemoryCacheHit) {
+                            androidx.compose.animation.core.snap()
+                        } else {
+                            AppMotion.DefaultFloatSpec
+                        },
                         label = "avatar_alpha"
                     )
                     AsyncImage(
@@ -398,7 +396,11 @@ fun LazyGridItemScope.OnlyhavenMediaGridItem(
 
     Box(
         modifier = modifier
-            .animateItem()
+            .animateItem(
+                fadeInSpec = AppMotion.DefaultFloatSpec,
+                placementSpec = AppMotion.DefaultIntOffsetSpec,
+                fadeOutSpec = AppMotion.DefaultFloatSpec
+            )
             .fillMaxWidth()
             .aspectRatio(4f / 5f)
             .background(palette.cardBg)

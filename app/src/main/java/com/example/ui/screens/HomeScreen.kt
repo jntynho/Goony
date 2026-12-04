@@ -571,20 +571,8 @@ fun HomeScreen(
             // Normal Home Catalog Feed (visible when not searching)
             AnimatedVisibility(
                 visible = !isSearchMode,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    expandFrom = Alignment.Top
-                ) + fadeIn(tween(220)),
-                exit = shrinkVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    shrinkTowards = Alignment.Top
-                ) + fadeOut(tween(180))
+                enter = com.example.ui.components.AppMotion.DefaultExpandVertically,
+                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically
             ) {
                 val isAnyHomeSkeletonVisible = !isHomeCatalogMetadataHydrated ||
                     (isStashLoading && stashScenes.isEmpty()) ||
@@ -601,7 +589,7 @@ fun HomeScreen(
                         activeOverlayCardId = null
                         removingCatalogIds[targetCatalogId] = true
                         homeRemoveScope.launch {
-                            delay(270L)
+                            delay(400L)
                             viewModel.deleteManagedCatalogue(targetCatalogId)
                             delay(180L)
                             removingCatalogIds.remove(targetCatalogId)
@@ -645,17 +633,9 @@ fun HomeScreen(
                                 visible = !isRemovingCatalog,
                                 enter = EnterTransition.None,
                                 exit = shrinkVertically(
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = 300f
-                                    ),
+                                    animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
                                     shrinkTowards = Alignment.Top
-                                ) + fadeOut(
-                                    animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)
-                                ) + scaleOut(
-                                    targetScale = 0.97f,
-                                    animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f))
-                                ),
+                                ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.97f),
                                 label = "home_catalog_remove_collapse_$catalogId"
                             ) {
                                 Column(
@@ -1126,20 +1106,8 @@ fun HomeScreen(
             // Downward Expansion Search Results (StashDB + JAVStash.org Performers & Scenes)
             AnimatedVisibility(
                 visible = isSearchMode,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    expandFrom = Alignment.Top
-                ) + fadeIn(tween(220)),
-                exit = shrinkVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    shrinkTowards = Alignment.Top
-                ) + fadeOut(tween(180))
+                enter = com.example.ui.components.AppMotion.DefaultExpandVertically,
+                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically
             ) {
                 val trimmedQuery = searchQuery.trim()
                 val lastRenderedQuery = remember { mutableStateOf("") }
@@ -1970,10 +1938,7 @@ private fun HomeCatalogCarouselSection(
         // Horizontal Compact LinkCards Carousel
         Crossfade(
             targetState = carouselVisualState,
-            animationSpec = tween(
-                durationMillis = 320,
-                easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-            ),
+            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
             label = "${sectionTag}_content_fade"
         ) { visualState ->
             when (visualState) {
@@ -2351,11 +2316,7 @@ fun CompactCatalogLinkCard(
 
     val menuProgress by animateFloatAsState(
         targetValue = if (isActiveCard) 1f else 0f,
-        animationSpec = if (isActiveCard) {
-            tween(durationMillis = 360, easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f))
-        } else {
-            tween(durationMillis = 220, easing = FastOutLinearInEasing)
-        },
+        animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
         label = "compact_link_card_menu_progress"
     )
 
@@ -2369,10 +2330,7 @@ fun CompactCatalogLinkCard(
             isAnyActionButtonPressed -> 1.075f
             else -> 1.05f
         },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
         label = "compact_link_card_zoom"
     )
 
@@ -3066,10 +3024,7 @@ fun LandscapeCardStudioLogoBadge(
         animationSpec = if (wasReadyInitially) {
             androidx.compose.animation.core.snap()
         } else {
-            tween(
-                durationMillis = 260,
-                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-            )
+            com.example.ui.components.AppMotion.DefaultFloatSpec
         },
         label = "studio_logo_reveal_progress"
     )

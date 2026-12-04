@@ -295,8 +295,8 @@ fun Miniplayer(
         // Animated Controls Overlay
         AnimatedVisibility(
             visible = showControls && errorMessage == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = AppMotion.DefaultFadeIn,
+            exit = AppMotion.DefaultFadeOut,
             modifier = Modifier.fillMaxSize()
         ) {
             Box(

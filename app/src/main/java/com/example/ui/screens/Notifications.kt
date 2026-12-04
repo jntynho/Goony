@@ -168,7 +168,7 @@ fun NotificationsScreen(
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             deletingIds[notificationId] = true
             coroutineScope.launch {
-                delay(260L)
+                delay(400L)
                 viewModel.deleteNotification(notificationId)
             }
         }
@@ -228,6 +228,7 @@ fun NotificationsScreen(
     }
 
     val savedOnlyhavenCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
+    val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
 
     val actorCount = remember(notifications) {
         notifications.count {
@@ -241,21 +242,37 @@ fun NotificationsScreen(
     val catalogueCount = remember(notifications) {
         notifications.count { it.sourceType.equals("CATALOGUE", ignoreCase = true) }
     }
+    val monitoredOnlyhavenCount = remember(
+        backgroundSyncState.onlyhavenNotificationsEnabled,
+        savedOnlyhavenCreators
+    ) {
+        if (backgroundSyncState.onlyhavenNotificationsEnabled) savedOnlyhavenCreators.size else 0
+    }
     val monitoredCataloguesCount = remember(
-        settings.disabledCatalogIds,
+        backgroundSyncState.sexMexNotificationsEnabled,
+        backgroundSyncState.pornhubNotificationsEnabled,
+        backgroundSyncState.enabledPornhubCatalogueIds,
+        backgroundSyncState.xhamsterNotificationsEnabled,
+        backgroundSyncState.enabledXhamsterCatalogueIds,
         deletedCatalogIds,
         customPornhubCatalogues,
         customXhamsterCatalogues
     ) {
-        val disabled = settings.disabledCatalogIds.map { it.trim().lowercase() }.toSet()
         val deleted = deletedCatalogIds.map { it.trim().lowercase() }.toSet()
-        fun isEnabled(id: String): Boolean {
-            val key = id.trim().lowercase()
-            return key !in disabled && key !in deleted
-        }
-        val sexMex = if (isEnabled(com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID)) 1 else 0
-        val phCount = customPornhubCatalogues.count { isEnabled(it.id) }
-        val xhCount = customXhamsterCatalogues.count { isEnabled(it.id) }
+        val sexMexKey = com.example.notifications.NotificationSyncEngine.SEXMEX_CATALOG_ID.trim().lowercase()
+        val sexMex = if (backgroundSyncState.sexMexNotificationsEnabled && sexMexKey !in deleted) 1 else 0
+        val phCount = if (backgroundSyncState.pornhubNotificationsEnabled) {
+            customPornhubCatalogues.count { cat ->
+                val key = cat.id.trim().lowercase()
+                key in backgroundSyncState.enabledPornhubCatalogueIds && key !in deleted
+            }
+        } else 0
+        val xhCount = if (backgroundSyncState.xhamsterNotificationsEnabled) {
+            customXhamsterCatalogues.count { cat ->
+                val key = cat.id.trim().lowercase()
+                key in backgroundSyncState.enabledXhamsterCatalogueIds && key !in deleted
+            }
+        } else 0
         sexMex + phCount + xhCount
     }
     val customCatalogueAvatarById = remember(customPornhubCatalogues, customXhamsterCatalogues) {
@@ -458,7 +475,7 @@ fun NotificationsScreen(
         unreadCount > 0 -> "All · $unreadCount unread"
         notifications.isNotEmpty() -> "All · ${notifications.size} total"
         else -> buildList {
-            val totalModels = allActors.size + savedOnlyhavenCreators.size
+            val totalModels = allActors.size + monitoredOnlyhavenCount
             if (totalModels > 0) add("$totalModels actor${if (totalModels == 1) "" else "s"}")
             if (allStudios.isNotEmpty()) add("${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}")
             if (monitoredCataloguesCount > 0) add("$monitoredCataloguesCount catalogue${if (monitoredCataloguesCount == 1) "" else "s"}")
@@ -651,7 +668,8 @@ fun NotificationsScreen(
                                         text = if (selectedTab != NotificationFilterTab.ALL && notifications.isNotEmpty()) {
                                             "There are no notifications matching \"${selectedTab.label}\". Switch back to All or check for new releases."
                                         } else {
-                                            "Monitoring ${allActors.size} actor${if (allActors.size == 1) "" else "s"}, ${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}, and $monitoredCataloguesCount enabled catalogue${if (monitoredCataloguesCount == 1) "" else "s"}. Today's new releases will appear here automatically."
+                                            val totalActors = allActors.size + monitoredOnlyhavenCount
+                                            "Monitoring $totalActors actor${if (totalActors == 1) "" else "s"}, ${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}, and $monitoredCataloguesCount enabled catalogue${if (monitoredCataloguesCount == 1) "" else "s"}. Today's new releases will appear here automatically."
                                         },
                                         color = colors.textSecondary,
                                         fontSize = 13.5.sp,
@@ -732,15 +750,7 @@ fun NotificationsScreen(
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = activeUnreadCount > 0,
                                     enter = EnterTransition.None,
-                                    exit = shrinkVertically(
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = 320f
-                                        ),
-                                        shrinkTowards = Alignment.Top
-                                    ) + fadeOut(
-                                        animationSpec = tween(durationMillis = 170, easing = FastOutLinearInEasing)
-                                    ),
+                                    exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
                                     label = "notifications_unread_section_collapse"
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -763,23 +773,9 @@ fun NotificationsScreen(
                                                         visible = !isDeleting,
                                                         enter = EnterTransition.None,
                                                         exit = shrinkVertically(
-                                                            animationSpec = tween(
-                                                                durationMillis = 240,
-                                                                easing = FastOutSlowInEasing
-                                                            ),
+                                                            animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
                                                             shrinkTowards = Alignment.Top
-                                                        ) + fadeOut(
-                                                            animationSpec = tween(
-                                                                durationMillis = 170,
-                                                                easing = FastOutLinearInEasing
-                                                            )
-                                                        ) + scaleOut(
-                                                            targetScale = 0.96f,
-                                                            animationSpec = tween(
-                                                                durationMillis = 220,
-                                                                easing = FastOutSlowInEasing
-                                                            )
-                                                        ),
+                                                        ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.96f),
                                                         label = "notification_unread_row_collapse"
                                                     ) {
                                                         val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
@@ -806,11 +802,7 @@ fun NotificationsScreen(
                                                             AnimatedVisibility(
                                                                 visible = hasActiveBefore,
                                                                 enter = EnterTransition.None,
-                                                                exit = shrinkVertically(
-                                                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-                                                                ) + fadeOut(
-                                                                    animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
-                                                                ),
+                                                                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
                                                                 label = "notification_unread_divider_collapse"
                                                             ) {
                                                                 SettingsDivider(colors = colors)
@@ -856,15 +848,7 @@ fun NotificationsScreen(
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = activeEarlierCount > 0,
                                     enter = EnterTransition.None,
-                                    exit = shrinkVertically(
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = 320f
-                                        ),
-                                        shrinkTowards = Alignment.Top
-                                    ) + fadeOut(
-                                        animationSpec = tween(durationMillis = 170, easing = FastOutLinearInEasing)
-                                    ),
+                                    exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
                                     label = "notifications_earlier_section_collapse"
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -887,23 +871,9 @@ fun NotificationsScreen(
                                                         visible = !isDeleting,
                                                         enter = EnterTransition.None,
                                                         exit = shrinkVertically(
-                                                            animationSpec = tween(
-                                                                durationMillis = 240,
-                                                                easing = FastOutSlowInEasing
-                                                            ),
+                                                            animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
                                                             shrinkTowards = Alignment.Top
-                                                        ) + fadeOut(
-                                                            animationSpec = tween(
-                                                                durationMillis = 170,
-                                                                easing = FastOutLinearInEasing
-                                                            )
-                                                        ) + scaleOut(
-                                                            targetScale = 0.96f,
-                                                            animationSpec = tween(
-                                                                durationMillis = 220,
-                                                                easing = FastOutSlowInEasing
-                                                            )
-                                                        ),
+                                                        ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.96f),
                                                         label = "notification_earlier_row_collapse"
                                                     ) {
                                                         val isActor = notification.sourceType.equals("ACTOR", ignoreCase = true)
@@ -930,11 +900,7 @@ fun NotificationsScreen(
                                                             AnimatedVisibility(
                                                                 visible = hasActiveBefore,
                                                                 enter = EnterTransition.None,
-                                                                exit = shrinkVertically(
-                                                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-                                                                ) + fadeOut(
-                                                                    animationSpec = tween(durationMillis = 130, easing = FastOutLinearInEasing)
-                                                                ),
+                                                                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
                                                                 label = "notification_earlier_divider_collapse"
                                                             ) {
                                                                 SettingsDivider(colors = colors)

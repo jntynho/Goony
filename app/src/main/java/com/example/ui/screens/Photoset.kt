@@ -273,8 +273,8 @@ fun PhotosetScreen(
         // Full-Screen HD Preview Overlay
         AnimatedVisibility(
             visible = activePreviewIndex != null && items.isNotEmpty(),
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
+            enter = com.example.ui.components.AppMotion.DefaultFadeIn,
+            exit = com.example.ui.components.AppMotion.DefaultFadeOut,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(50f)
@@ -334,11 +334,7 @@ private fun PhotosetMasonryCard(
     val smoothAspectRatio by animateFloatAsState(
         targetValue = targetRatio,
         animationSpec = if (animateRatioChange) {
-            spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 240f,
-                visibilityThreshold = 0.002f
-            )
+            com.example.ui.components.AppMotion.DefaultFloatSpec
         } else {
             snap()
         },
@@ -473,14 +469,20 @@ internal fun PhotosetPreviewOverlay(
                 onNavigatePrevious = {
                     if (pagerState.currentPage > 0) {
                         coroutineScope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                            pagerState.animateScrollToPage(
+                                page = pagerState.currentPage - 1,
+                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                            )
                         }
                     }
                 },
                 onNavigateNext = {
                     if (pagerState.currentPage < items.size - 1) {
                         coroutineScope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            pagerState.animateScrollToPage(
+                                page = pagerState.currentPage + 1,
+                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                            )
                         }
                     }
                 },
@@ -491,8 +493,8 @@ internal fun PhotosetPreviewOverlay(
         // Top Bar (Close button + Current Index / Total Pill + Top-Right 3-Dots Button)
         AnimatedVisibility(
             visible = showControls,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = com.example.ui.components.AppMotion.DefaultFadeIn,
+            exit = com.example.ui.components.AppMotion.DefaultFadeOut,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -568,7 +570,7 @@ internal fun PhotosetPreviewOverlay(
             val settingsColors = rememberSettingsColors()
             val chevronRotation by animateFloatAsState(
                 targetValue = if (isActressListExpanded) 180f else 0f,
-                animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)),
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
                 label = "photoset_actress_expand_chevron"
             )
 

@@ -73,28 +73,19 @@ fun ZoomableImage(
             launch {
                 scaleAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             }
             launch {
                 offsetXAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             }
             launch {
                 offsetYAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             }
         } else {
@@ -167,28 +158,19 @@ fun ZoomableImage(
                                 launch {
                                     scaleAnim.animateTo(
                                         targetValue = 1f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        animationSpec = AppMotion.DefaultFloatSpec
                                     )
                                 }
                                 launch {
                                     offsetXAnim.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        animationSpec = AppMotion.DefaultFloatSpec
                                     )
                                 }
                                 launch {
                                     offsetYAnim.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        animationSpec = AppMotion.DefaultFloatSpec
                                     )
                                 }
                             } else {
@@ -206,32 +188,23 @@ fun ZoomableImage(
                                     launch {
                                         scaleAnim.animateTo(
                                             targetValue = targetScale,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
+                                            animationSpec = AppMotion.DefaultFloatSpec
                                         )
                                     }
                                     launch {
                                         offsetXAnim.animateTo(
                                             targetValue = targetOffsetX,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
+                                            animationSpec = AppMotion.DefaultFloatSpec
                                         )
                                     }
                                     launch {
                                         offsetYAnim.animateTo(
                                             targetValue = targetOffsetY,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
+                                            animationSpec = AppMotion.DefaultFloatSpec
                                         )
                                     }
                                 } else {
-                                    launch { scaleAnim.animateTo(targetScale) }
+                                    launch { scaleAnim.animateTo(targetScale, animationSpec = AppMotion.DefaultFloatSpec) }
                                 }
                             }
                         }
@@ -327,32 +300,23 @@ fun ZoomableImage(
                     // Gesture released (fingers lifted)
                     val currentScale = scaleAnim.value
                     if (currentScale < 1.05f) {
-                        // Spring back to 1x and center
+                        // Settle smoothly back to 1x and center
                         coroutineScope.launch {
                             scaleAnim.animateTo(
                                 targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         }
                         coroutineScope.launch {
                             offsetXAnim.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         }
                         coroutineScope.launch {
                             offsetYAnim.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         }
                     } else {
@@ -365,9 +329,9 @@ fun ZoomableImage(
                             // Swiped right past leftmost boundary -> navigate to previous photo
                             coroutineScope.launch {
                                 listOf(
-                                    launch { scaleAnim.animateTo(1f) },
-                                    launch { offsetXAnim.animateTo(0f) },
-                                    launch { offsetYAnim.animateTo(0f) }
+                                    launch { scaleAnim.animateTo(1f, animationSpec = AppMotion.DefaultFloatSpec) },
+                                    launch { offsetXAnim.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec) },
+                                    launch { offsetYAnim.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec) }
                                 ).joinAll()
                                 onNavigatePrevious?.invoke()
                             }
@@ -375,9 +339,9 @@ fun ZoomableImage(
                             // Swiped left past rightmost boundary -> navigate to next photo
                             coroutineScope.launch {
                                 listOf(
-                                    launch { scaleAnim.animateTo(1f) },
-                                    launch { offsetXAnim.animateTo(0f) },
-                                    launch { offsetYAnim.animateTo(0f) }
+                                    launch { scaleAnim.animateTo(1f, animationSpec = AppMotion.DefaultFloatSpec) },
+                                    launch { offsetXAnim.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec) },
+                                    launch { offsetYAnim.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec) }
                                 ).joinAll()
                                 onNavigateNext?.invoke()
                             }
@@ -389,29 +353,20 @@ fun ZoomableImage(
                                 if (finalScale != currentScale) {
                                     scaleAnim.animateTo(
                                         targetValue = finalScale,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        animationSpec = AppMotion.DefaultFloatSpec
                                     )
                                 }
                             }
                             coroutineScope.launch {
                                 offsetXAnim.animateTo(
                                     targetValue = clampedX,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
+                                    animationSpec = AppMotion.DefaultFloatSpec
                                 )
                             }
                             coroutineScope.launch {
                                 offsetYAnim.animateTo(
                                     targetValue = clampedY,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
+                                    animationSpec = AppMotion.DefaultFloatSpec
                                 )
                             }
                         }

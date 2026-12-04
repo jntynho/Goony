@@ -337,7 +337,7 @@ fun rememberResolvedStudioCircleBackground(
 
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "studio_circle_bg_color"
     )
 

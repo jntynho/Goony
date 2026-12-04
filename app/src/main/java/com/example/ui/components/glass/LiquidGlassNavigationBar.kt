@@ -180,10 +180,7 @@ fun LiquidGlassNavigationBar(
                     if (distance > 1.5f) {
                         positionAnim.animateTo(
                             targetValue = targetCenterX,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = 380f
-                            )
+                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                         )
                     } else {
                         positionAnim.snapTo(targetCenterX)
@@ -348,10 +345,7 @@ fun LiquidGlassNavigationBar(
                                     coroutineScope.launch {
                                         positionAnim.animateTo(
                                             targetValue = (finalIndex + 0.5f) * itemWidthPx,
-                                            animationSpec = spring(
-                                                dampingRatio = 0.82f,
-                                                stiffness = 380f
-                                            )
+                                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                                         )
                                     }
                                     triggerTabAction(finalIndex)

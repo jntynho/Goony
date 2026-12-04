@@ -285,20 +285,8 @@ fun KanimeScreen(
             // Catalogues Carousels Feed (visible when not searching)
             AnimatedVisibility(
                 visible = !isSearchMode,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    expandFrom = Alignment.Top
-                ) + fadeIn(tween(220)),
-                exit = shrinkVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    shrinkTowards = Alignment.Top
-                ) + fadeOut(tween(180))
+                enter = com.example.ui.components.AppMotion.DefaultExpandVertically,
+                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically
             ) {
                 val pullRefreshState = rememberPullToRefreshState()
                 PullToRefreshBox(
@@ -356,20 +344,8 @@ fun KanimeScreen(
             // Search Results 2-Column Grid (visible when a search query is active)
             AnimatedVisibility(
                 visible = isSearchMode,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    expandFrom = Alignment.Top
-                ) + fadeIn(tween(220)),
-                exit = shrinkVertically(
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioNoBouncy
-                    ),
-                    shrinkTowards = Alignment.Top
-                ) + fadeOut(tween(180))
+                enter = com.example.ui.components.AppMotion.DefaultExpandVertically,
+                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically
             ) {
                 val shouldLoadMoreSearch by remember(
                     searchGridState,
@@ -477,12 +453,9 @@ fun KanimeScreen(
                             items(searchFeed, key = { it.id }) { item ->
                                 Box(
                                     modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                                        placementSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessLow
-                                        )
+                                        fadeInSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                        fadeOutSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                        placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
                                     )
                                 ) {
                                     KanimeCleanPosterCard(

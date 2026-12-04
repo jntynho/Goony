@@ -102,8 +102,8 @@ fun OnlyhavenPreviewOverlay(
 
     AnimatedVisibility(
         visible = parentPost != null,
-        enter = fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)),
-        exit = fadeOut(animationSpec = tween(180, easing = FastOutLinearInEasing))
+        enter = AppMotion.DefaultFadeIn,
+        exit = AppMotion.DefaultFadeOut
     ) {
         parentPost?.let { post ->
             val postAttachments = remember(post.id, post.sha256) {
@@ -188,14 +188,20 @@ fun OnlyhavenPreviewOverlay(
                                 onNavigateNext = {
                                     if (pagerState.currentPage < postAttachments.size - 1) {
                                         coroutineScope.launch {
-                                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                            pagerState.animateScrollToPage(
+                                                page = pagerState.currentPage + 1,
+                                                animationSpec = AppMotion.DefaultFloatSpec
+                                            )
                                         }
                                     }
                                 },
                                 onNavigatePrevious = {
                                     if (pagerState.currentPage > 0) {
                                         coroutineScope.launch {
-                                            pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                            pagerState.animateScrollToPage(
+                                                page = pagerState.currentPage - 1,
+                                                animationSpec = AppMotion.DefaultFloatSpec
+                                            )
                                         }
                                     }
                                 },
@@ -208,8 +214,8 @@ fun OnlyhavenPreviewOverlay(
                 // 2. Top Bar Controls with zIndex(10f) to guarantee clicks are never blocked by pager
                 AnimatedVisibility(
                     visible = showControlsOverlay,
-                    enter = fadeIn(tween(160)),
-                    exit = fadeOut(tween(140)),
+                    enter = AppMotion.DefaultFadeIn,
+                    exit = AppMotion.DefaultFadeOut,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(10f)
@@ -307,17 +313,14 @@ fun OnlyhavenPreviewOverlay(
                         var isPopAnimating by remember { mutableStateOf(false) }
                         val heartScale by animateFloatAsState(
                             targetValue = if (isPopAnimating) 1.14f else 1f,
-                            animationSpec = tween(
-                                durationMillis = 150,
-                                easing = FastOutSlowInEasing
-                            ),
+                            animationSpec = AppMotion.DefaultFloatSpec,
                             label = "preview_heart_soft_pulse",
                             finishedListener = { isPopAnimating = false }
                         )
 
                         val animatedHeartColor by animateColorAsState(
                             targetValue = if (isSaved) Color(0xFFFF3B5C) else Color.White,
-                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            animationSpec = AppMotion.DefaultColorSpec,
                             label = "preview_heart_color"
                         )
 
@@ -414,8 +417,8 @@ fun OnlyhavenPreviewOverlay(
 
                         AnimatedVisibility(
                             visible = showControlsOverlay && !isCurrentPageZoomed,
-                            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+                            enter = AppMotion.DefaultFadeIn,
+                            exit = AppMotion.DefaultFadeOut,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .zIndex(10f)
@@ -426,10 +429,7 @@ fun OnlyhavenPreviewOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateContentSize(
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        animationSpec = AppMotion.DefaultIntSizeSpec
                                     ),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {

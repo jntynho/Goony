@@ -75,10 +75,7 @@ fun HorizontalActorCircleItem(
 
     val circleScale by animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "actor_circle_scale"
     )
 
@@ -256,10 +253,7 @@ fun HorizontalStudioCircleItem(
 
     val circleScale by animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "studio_circle_scale"
     )
 

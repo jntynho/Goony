@@ -51,13 +51,13 @@ fun SelectorOptionRow(
 
     val animBg by animateColorAsState(
         targetValue = if (selected) accent.copy(alpha = 0.12f) else Color.Transparent,
-        animationSpec = tween(220),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "selector_row_bg"
     ) // SELECT-UNIFY
 
     val animBorder by animateColorAsState(
         targetValue = if (selected) accent.copy(alpha = 0.45f) else Color.Transparent,
-        animationSpec = tween(220),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "selector_row_border"
     ) // SELECT-UNIFY
 
@@ -125,14 +125,8 @@ fun SelectorOptionRow(
             }
             this@Row.AnimatedVisibility(
                 visible = selected,
-                enter = scaleIn(
-                    initialScale = 0.4f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) + fadeIn(tween(160)),
-                exit = fadeOut(tween(120))
+                enter = AppMotion.defaultScaleFadeIn(0.4f),
+                exit = AppMotion.defaultScaleFadeOut(0.4f)
             ) {
                 Box(
                     modifier = Modifier

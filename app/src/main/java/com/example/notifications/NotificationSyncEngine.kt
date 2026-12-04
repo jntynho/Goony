@@ -577,21 +577,25 @@ object NotificationSyncEngine {
 
     suspend fun hasAnyMonitoredSources(context: Context): Boolean {
         val appContext = context.applicationContext
+        NotificationSyncMetadata.initialize(appContext)
         val db = AppDatabase.getInstance(appContext)
         val repository = GoonyRepository(db)
         if (repository.allActors.first().isNotEmpty()) return true
         if (repository.allStudios.first().isNotEmpty()) return true
-        if (readSavedOnlyhavenCreators(appContext).isNotEmpty()) return true
+        if (NotificationSyncMetadata.isOnlyhavenNotificationEnabled(appContext) &&
+            readSavedOnlyhavenCreators(appContext).isNotEmpty()
+        ) {
+            return true
+        }
 
-        val settings = repository.getSettingsOnce()
         val deletedIds = readDeletedCatalogIds(appContext)
-        if (isCatalogEnabledOnHome(SEXMEX_CATALOG_ID, settings, deletedIds)) return true
+        if (NotificationSyncMetadata.isSexMexNotificationEnabled(appContext, deletedIds)) return true
         val enabledPh = readCustomPornhubCatalogues(appContext).any {
-            isCatalogEnabledOnHome(it.id, settings, deletedIds)
+            NotificationSyncMetadata.isPornhubCatalogueNotificationEnabled(appContext, it.id, deletedIds)
         }
         if (enabledPh) return true
         return readCustomXhamsterCatalogues(appContext).any {
-            isCatalogEnabledOnHome(it.id, settings, deletedIds)
+            NotificationSyncMetadata.isXhamsterCatalogueNotificationEnabled(appContext, it.id, deletedIds)
         }
     }
 
@@ -683,13 +687,17 @@ object NotificationSyncEngine {
         val deletedCatalogIds = readDeletedCatalogIds(appContext)
         val actors = repository.allActors.first()
         val studios = repository.allStudios.first()
-        val savedOnlyhavenCreators = readSavedOnlyhavenCreators(appContext)
-        val isSexMexEnabled = isCatalogEnabledOnHome(SEXMEX_CATALOG_ID, settings, deletedCatalogIds)
+        val savedOnlyhavenCreators = if (NotificationSyncMetadata.isOnlyhavenNotificationEnabled(appContext)) {
+            readSavedOnlyhavenCreators(appContext)
+        } else {
+            emptyList()
+        }
+        val isSexMexEnabled = NotificationSyncMetadata.isSexMexNotificationEnabled(appContext, deletedCatalogIds)
         val enabledPornhubCatalogues = readCustomPornhubCatalogues(appContext).filter {
-            isCatalogEnabledOnHome(it.id, settings, deletedCatalogIds)
+            NotificationSyncMetadata.isPornhubCatalogueNotificationEnabled(appContext, it.id, deletedCatalogIds)
         }
         val enabledXhamsterCatalogues = readCustomXhamsterCatalogues(appContext).filter {
-            isCatalogEnabledOnHome(it.id, settings, deletedCatalogIds)
+            NotificationSyncMetadata.isXhamsterCatalogueNotificationEnabled(appContext, it.id, deletedCatalogIds)
         }
 
         val pendingSystemNotifications = Collections.synchronizedList(mutableListOf<PendingSystemNotification>())
@@ -1109,12 +1117,12 @@ object NotificationSyncEngine {
         fetchedScenesOverride: List<StashScene>? = null
     ): Pair<Int, List<StashScene>> {
         val appContext = context.applicationContext
-        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
-        val settings = repository.getSettingsOnce()
         val deletedIds = readDeletedCatalogIds(appContext)
-        if (!isCatalogEnabledOnHome(SEXMEX_CATALOG_ID, settings, deletedIds)) {
+        if (!NotificationSyncMetadata.isSexMexNotificationEnabled(appContext, deletedIds)) {
             return 0 to emptyList()
         }
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
         val pendingAlerts = mutableListOf<PendingSystemNotification>()
         val result = syncBuiltInSexMexCatalogueInternal(
             context = appContext,
@@ -1143,12 +1151,12 @@ object NotificationSyncEngine {
         fetchedItemsOverride: List<PornhubVideoItem>? = null
     ): Pair<Int, List<StashScene>> {
         val appContext = context.applicationContext
-        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
-        val settings = repository.getSettingsOnce()
         val deletedIds = readDeletedCatalogIds(appContext)
-        if (!isCatalogEnabledOnHome(catalogue.id, settings, deletedIds)) {
+        if (!NotificationSyncMetadata.isPornhubCatalogueNotificationEnabled(appContext, catalogue.id, deletedIds)) {
             return 0 to emptyList()
         }
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
         val pendingAlerts = mutableListOf<PendingSystemNotification>()
         val result = syncCustomPornhubCatalogueInternal(
             context = appContext,
@@ -1178,12 +1186,12 @@ object NotificationSyncEngine {
         fetchedItemsOverride: List<XhamsterVideoItem>? = null
     ): Pair<Int, List<StashScene>> {
         val appContext = context.applicationContext
-        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
-        val settings = repository.getSettingsOnce()
         val deletedIds = readDeletedCatalogIds(appContext)
-        if (!isCatalogEnabledOnHome(catalogue.id, settings, deletedIds)) {
+        if (!NotificationSyncMetadata.isXhamsterCatalogueNotificationEnabled(appContext, catalogue.id, deletedIds)) {
             return 0 to emptyList()
         }
+        val repository = GoonyRepository(AppDatabase.getInstance(appContext))
+        val settings = repository.getSettingsOnce()
         val pendingAlerts = mutableListOf<PendingSystemNotification>()
         val result = syncCustomXhamsterCatalogueInternal(
             context = appContext,
@@ -1212,6 +1220,9 @@ object NotificationSyncEngine {
         creator: OnlyhavenCreator
     ): Int {
         val appContext = context.applicationContext
+        if (!NotificationSyncMetadata.isOnlyhavenNotificationEnabled(appContext)) {
+            return 0
+        }
         val repository = GoonyRepository(AppDatabase.getInstance(appContext))
         val settings = repository.getSettingsOnce()
         val pendingAlerts = mutableListOf<PendingSystemNotification>()

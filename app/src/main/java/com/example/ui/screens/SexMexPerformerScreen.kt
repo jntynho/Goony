@@ -550,7 +550,11 @@ fun SexMexPerformerScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .animateItem()
+                                        .animateItem(
+                                            fadeInSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                            placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec,
+                                            fadeOutSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                        )
                                 )
                             }
 

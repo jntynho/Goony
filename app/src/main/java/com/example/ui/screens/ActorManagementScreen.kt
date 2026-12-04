@@ -45,6 +45,7 @@ import coil.request.ImageRequest
 import com.example.data.local.entity.ActorEntity
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.ui.components.AppMotion
 import com.example.ui.components.AppSwitch
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PasteTrailingIcon
@@ -336,18 +337,17 @@ internal fun ActorsManagementPageContent(
             AnimatedContent(
                 targetState = activeSortKey,
                 transitionSpec = {
-                    val easeOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
                     (
-                        fadeIn(tween(durationMillis = 240, delayMillis = 30, easing = easeOut)) +
+                        AppMotion.DefaultFadeIn +
                             scaleIn(
                                 initialScale = 0.985f,
-                                animationSpec = tween(durationMillis = 260, easing = easeOut)
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         ) togetherWith (
-                        fadeOut(tween(durationMillis = 140, easing = FastOutLinearInEasing)) +
+                        AppMotion.DefaultFadeOut +
                             scaleOut(
                                 targetScale = 0.992f,
-                                animationSpec = tween(durationMillis = 140, easing = FastOutLinearInEasing)
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         ) using SizeTransform(clip = false)
                 },
@@ -396,7 +396,11 @@ internal fun ActorsManagementPageContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
+                                .animateItem(
+                                    fadeInSpec = AppMotion.DefaultFloatSpec,
+                                    placementSpec = AppMotion.DefaultIntOffsetSpec,
+                                    fadeOutSpec = AppMotion.DefaultFloatSpec
+                                )
                         ) {
                             Row(
                                 modifier = Modifier

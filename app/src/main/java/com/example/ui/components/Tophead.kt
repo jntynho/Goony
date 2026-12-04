@@ -117,12 +117,12 @@ fun TopheadSearchActionButton(
 
     val iconTint by animateColorAsState(
         targetValue = if (isExpanded) accent else palette.textPrimary,
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "tophead_search_btn_tint"
     )
     val pillBg by animateColorAsState(
         targetValue = if (isExpanded) accent.copy(alpha = 0.14f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 180, easing = AppMotion.SmoothEaseOut),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "tophead_search_btn_bg"
     )
 
@@ -445,18 +445,8 @@ fun AppTophead(
                     actions = {
                         AnimatedVisibility(
                             visible = searchQuery.isNotEmpty(),
-                            enter = fadeIn(
-                                animationSpec = tween(150, easing = AppMotion.SmoothEaseOut)
-                            ) + scaleIn(
-                                initialScale = 0.82f,
-                                animationSpec = tween(150, easing = AppMotion.SmoothEaseOut)
-                            ),
-                            exit = fadeOut(
-                                animationSpec = tween(110, easing = AppMotion.FadeOutEasing)
-                            ) + scaleOut(
-                                targetScale = 0.82f,
-                                animationSpec = tween(110, easing = AppMotion.FadeOutEasing)
-                            ),
+                            enter = AppMotion.defaultScaleFadeIn(0.82f),
+                            exit = AppMotion.defaultScaleFadeOut(0.82f),
                             label = "tophead_inline_clear_btn_anim"
                         ) {
                             IconButton(

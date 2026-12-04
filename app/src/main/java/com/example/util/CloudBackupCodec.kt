@@ -86,7 +86,6 @@ data class DecodedBackupData(
     val historyScenes: List<StashScene> = emptyList(),
     val savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
     val savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
-    val onlyhavenAuthSessionJson: String? = null,
     val settings: SettingsEntity? = null,
     val uiPrefs: VaultUiPreferences? = null
 ) {
@@ -99,7 +98,6 @@ data class DecodedBackupData(
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
-            (if (!onlyhavenAuthSessionJson.isNullOrBlank()) 1 else 0) +
             (uiPrefs?.customPornhubCatalogues?.size ?: 0) +
             (uiPrefs?.customXhamsterCatalogues?.size ?: 0)
 }
@@ -332,8 +330,7 @@ object CloudBackupCodec {
         historyScenes: List<StashScene> = emptyList(),
         savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
         savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
-        uiPrefs: VaultUiPreferences? = null,
-        onlyhavenAuthSessionJson: String? = null
+        uiPrefs: VaultUiPreferences? = null
     ): BackupEncodingResult {
         var strippedImages = 0
         val onStrip: () -> Unit = { strippedImages++ }
@@ -662,11 +659,6 @@ object CloudBackupCodec {
             compactRoot.put("op", opArr)
         }
 
-        // 6c. Onlyhaven (cum.st) Auth Session ("ohs")
-        if (!onlyhavenAuthSessionJson.isNullOrBlank()) {
-            compactRoot.put("ohs", onlyhavenAuthSessionJson)
-        }
-
         // 7. Complete App Settings & Customizations (delta-encoded against defaults)
         if (settings != null) {
             val def = SettingsEntity()
@@ -898,7 +890,6 @@ object CloudBackupCodec {
                         root.has("cb") ||
                         root.has("oc") ||
                         root.has("op") ||
-                        root.has("ohs") ||
                         root.has("bm") ||
                         root.has("st") ||
                         root.has("upf")
@@ -1471,8 +1462,6 @@ object CloudBackupCodec {
             )
         }
 
-        val onlyhavenAuthSessionJson = root.optString("ohs", "").trim().takeIf { it.isNotEmpty() }
-
         return DecodedBackupData(
             links = links,
             actors = actors,
@@ -1482,7 +1471,6 @@ object CloudBackupCodec {
             historyScenes = historyScenes,
             savedOnlyhavenCreators = onlyhavenCreators,
             savedOnlyhavenPosts = onlyhavenPosts,
-            onlyhavenAuthSessionJson = onlyhavenAuthSessionJson,
             settings = restoredSettings,
             uiPrefs = restoredUiPrefs
         )

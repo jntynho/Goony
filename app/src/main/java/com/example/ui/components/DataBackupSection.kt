@@ -795,9 +795,8 @@ fun DataBackupSection(
             AnimatedContent(
                 targetState = deleteDialogStep,
                 transitionSpec = {
-                    (fadeIn(tween(200, easing = LinearOutSlowInEasing)) togetherWith
-                        fadeOut(tween(130, easing = FastOutLinearInEasing)))
-                        .using(SizeTransform(clip = false) { _, _ -> SettingsMotion.ExpandSpringIntSize })
+                    (AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut)
+                        .using(SizeTransform(clip = false) { _, _ -> AppMotion.DefaultIntSizeSpec })
                 },
                 label = "delete_account_sheet_step"
             ) { step ->
@@ -1280,8 +1279,7 @@ fun DataBackupSection(
                         AnimatedContent(
                             targetState = isSignUpMode,
                             transitionSpec = {
-                                fadeIn(tween(200, delayMillis = 30, easing = LinearOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(110, easing = FastOutLinearInEasing))
+                                AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
                             },
                             label = "auth_header_copy"
                         ) { signUp ->
@@ -1597,8 +1595,7 @@ fun DataBackupSection(
                                 AnimatedContent(
                                     targetState = isSignUpMode,
                                     transitionSpec = {
-                                        fadeIn(tween(180, easing = LinearOutSlowInEasing)) togetherWith
-                                            fadeOut(tween(100, easing = FastOutLinearInEasing))
+                                        AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
                                     },
                                     label = "auth_submit_label"
                                 ) { signUp ->
@@ -1617,8 +1614,7 @@ fun DataBackupSection(
                         AnimatedContent(
                             targetState = isSignUpMode,
                             transitionSpec = {
-                                fadeIn(tween(200, delayMillis = 30, easing = LinearOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(100, easing = FastOutLinearInEasing))
+                                AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
                             },
                             label = "auth_mode_toggle_prompt"
                         ) { signUp ->

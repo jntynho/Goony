@@ -730,10 +730,7 @@ fun CataloguesManagementSection(
                                 revealProgress > 0.15f -> 0.84f + (0.16f * revealProgress)
                                 else -> 0.78f
                             },
-                            animationSpec = spring(
-                                dampingRatio = 0.62f,
-                                stiffness = 480f
-                            ),
+                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
                             label = "catalog_swipe_delete_icon_scale"
                         )
 
@@ -743,7 +740,7 @@ fun CataloguesManagementSection(
                             } else {
                                 settingsColors.buttonContainer
                             },
-                            animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
+                            animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
                             label = "catalog_rank_badge_bg"
                         )
                         val rankBadgeTextColor by animateColorAsState(
@@ -754,7 +751,7 @@ fun CataloguesManagementSection(
                             } else {
                                 settingsColors.textSecondary
                             },
-                            animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
+                            animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
                             label = "catalog_rank_badge_text"
                         )
 
@@ -766,10 +763,7 @@ fun CataloguesManagementSection(
                                 .animateItem(
                                     fadeInSpec = null,
                                     fadeOutSpec = null,
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
+                                    placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
                                 )
                         }
 
@@ -836,10 +830,7 @@ fun CataloguesManagementSection(
                                             swipeScope.launch {
                                                 swipeOffsetX.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = 420f
-                                                    )
+                                                    animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                                                 )
                                             }
                                             if (shouldConfirmDelete) {
@@ -852,10 +843,7 @@ fun CataloguesManagementSection(
                                             swipeScope.launch {
                                                 swipeOffsetX.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = 420f
-                                                    )
+                                                    animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                                                 )
                                             }
                                         }
@@ -947,15 +935,13 @@ fun CataloguesManagementSection(
                                             transitionSpec = {
                                                 val movingDown = targetState > initialState
                                                 val enter = slideInVertically(
-                                                    animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing)
-                                                ) { h -> if (movingDown) h / 2 else -h / 2 } + fadeIn(
-                                                    animationSpec = tween(durationMillis = 130)
-                                                )
+                                                    animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                                ) { h -> if (movingDown) h / 2 else -h / 2 } +
+                                                    com.example.ui.components.AppMotion.DefaultFadeIn
                                                 val exit = slideOutVertically(
-                                                    animationSpec = tween(durationMillis = 110)
-                                                ) { h -> if (movingDown) -h / 2 else h / 2 } + fadeOut(
-                                                    animationSpec = tween(durationMillis = 90)
-                                                )
+                                                    animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                                ) { h -> if (movingDown) -h / 2 else h / 2 } +
+                                                    com.example.ui.components.AppMotion.DefaultFadeOut
                                                 (enter togetherWith exit) using SizeTransform(clip = false)
                                             },
                                             label = "catalog_rank_number_transition"
@@ -1551,14 +1537,13 @@ fun SceneCardStudioActionsBottomSheet(
     }
 
     val sheetColors = rememberSettingsColors()
-    ModalBottomSheet(
+    com.example.ui.components.UnifiedAnimatedBottomSheet(
         onDismissRequest = {
             if (currentStep == SceneCardActionsStep.DOWNLOAD_SCENE) {
                 onExitDownloadStep?.invoke()
             }
             onDismiss()
         },
-        sheetState = sheetState,
         containerColor = sheetColors.background,
         contentColor = sheetColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -1569,7 +1554,7 @@ fun SceneCardStudioActionsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
                 .navigationBarsPadding()
                 .padding(horizontal = SettingsTokens.PageGutter)
                 .padding(top = 4.dp, bottom = 22.dp)
@@ -1578,17 +1563,17 @@ fun SceneCardStudioActionsBottomSheet(
                 targetState = currentStep,
                 transitionSpec = {
                     val expanding = targetState != SceneCardActionsStep.MENU
-                    val enter = fadeIn(tween(280, delayMillis = 45, easing = LinearOutSlowInEasing)) +
-                        slideInVertically(tween(300, easing = FastOutSlowInEasing)) {
+                    val enter = com.example.ui.components.AppMotion.DefaultFadeIn +
+                        slideInVertically(com.example.ui.components.AppMotion.DefaultIntOffsetSpec) {
                             if (expanding) it / 10 else -it / 10
                         }
-                    val exit = fadeOut(tween(170)) +
-                        slideOutVertically(tween(185)) {
-                            if (expanding) -it / 12 else it / 12
+                    val exit = com.example.ui.components.AppMotion.DefaultFadeOut +
+                        slideOutVertically(com.example.ui.components.AppMotion.DefaultIntOffsetSpec) {
+                            if (expanding) -it / 10 else it / 10
                         }
                     (enter togetherWith exit) using SizeTransform(
                         clip = false,
-                        sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                        sizeAnimationSpec = { _, _ -> com.example.ui.components.AppMotion.DefaultIntSizeSpec }
                     )
                 },
                 label = "scene_card_actions_step_transition"
@@ -1877,11 +1862,8 @@ fun StudioLogoCustomizerBottomSheet(
     onSave: (StudioLogoConfig) -> Unit
 ) {
     val sheetColors = rememberSettingsColors()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
+    com.example.ui.components.UnifiedAnimatedBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         containerColor = sheetColors.background,
         contentColor = sheetColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -1889,15 +1871,16 @@ fun StudioLogoCustomizerBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = sheetColors) },
         modifier = Modifier.testTag("studio_logo_customizer_dialog")
     ) {
+        val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: onDismiss
         StudioLogoCustomizerContent(
             studioItem = studioItem,
             initialConfig = initialConfig,
             stashDbApiKey = stashDbApiKey,
             isBetaTest = isBetaTest,
-            onDismiss = onDismiss,
+            onDismiss = animatedDismiss,
             onSave = onSave,
             modifier = Modifier
-                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
                 .navigationBarsPadding()
                 .padding(horizontal = SettingsTokens.PageGutter)
                 .padding(top = 4.dp, bottom = 20.dp)
@@ -2775,9 +2758,8 @@ private fun AddCatalogueBottomSheet(
     }
 
     val settingsColors = rememberSettingsColors()
-    ModalBottomSheet(
+    com.example.ui.components.UnifiedAnimatedBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         containerColor = settingsColors.background,
         contentColor = settingsColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -2785,12 +2767,13 @@ private fun AddCatalogueBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
         modifier = Modifier.testTag("add_catalogue_bottom_sheet")
     ) {
+        val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: onDismiss
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
                 .padding(horizontal = SettingsTokens.PageGutter)
                 .padding(top = 4.dp, bottom = 24.dp)
         ) {
@@ -2799,7 +2782,7 @@ private fun AddCatalogueBottomSheet(
                     SettingsBottomSheetHeader(
                         title = "Add Catalogue",
                         subtitle = "Choose a source to add to Home",
-                        onClose = onDismiss,
+                        onClose = animatedDismiss,
                         colors = settingsColors
                     )
 

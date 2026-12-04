@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -116,11 +117,8 @@ fun DownloadQualityPickerSheet(
     inlineStreamLinksContent: (@Composable (onClose: () -> Unit) -> Unit)? = null
 ) {
     val settingsColors = rememberSettingsColors()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
+    UnifiedAnimatedBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         containerColor = settingsColors.background,
         contentColor = settingsColors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -128,16 +126,17 @@ fun DownloadQualityPickerSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
         modifier = Modifier.testTag("download_quality_picker_sheet")
     ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .animateContentSize(animationSpec = SettingsMotion.ExpandSpringIntSize)
+                .animateContentSize(animationSpec = AppMotion.DefaultIntSizeSpec)
         ) {
             DownloadQualityPickerContent(
                 sceneTitle = sceneTitle,
                 preparationState = preparationState,
-                onDismiss = onDismiss,
+                onDismiss = animatedDismiss,
                 onRetry = onRetry,
                 onOpenStreamLinks = onOpenStreamLinks,
                 onOpenSettings = onOpenSettings,
@@ -249,17 +248,15 @@ fun DownloadQualityPickerContent(
             .testTag("download_quality_picker_content"),
         transitionSpec = {
             if (targetState == DownloadSheetMode.STREAM_LINKS) {
-                (
-                    fadeIn(tween(300, delayMillis = 45, easing = SheetSmoothEaseOut)) +
-                        slideInVertically(tween(325, easing = SheetSmoothEaseOut)) { it / 10 }
-                    ) togetherWith fadeOut(tween(185, easing = FastOutSlowInEasing))
+                (AppMotion.DefaultFadeIn +
+                    slideInVertically(AppMotion.DefaultIntOffsetSpec) { it / 10 }) togetherWith
+                    (AppMotion.DefaultFadeOut + slideOutVertically(AppMotion.DefaultIntOffsetSpec) { -it / 10 })
             } else {
-                fadeIn(tween(265, easing = SheetSmoothEaseOut)) togetherWith
-                    fadeOut(tween(175, easing = FastOutSlowInEasing))
+                AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
             }.using(
                 SizeTransform(
                     clip = false,
-                    sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                    sizeAnimationSpec = { _, _ -> AppMotion.DefaultIntSizeSpec }
                 )
             )
         },
@@ -353,10 +350,8 @@ fun DownloadQualityPickerContent(
                     // Debrid subscription expiry notice with smooth spring reveal
                     AnimatedVisibility(
                         visible = hasExpiredPlanWarning,
-                        enter = fadeIn(tween(275, easing = SheetSmoothEaseOut)) + expandVertically(
-                            animationSpec = SettingsMotion.ExpandSpringIntSize
-                        ),
-                        exit = fadeOut(tween(180)) + shrinkVertically()
+                        enter = AppMotion.DefaultExpandVertically,
+                        exit = AppMotion.DefaultShrinkVertically
                     ) {
                         Text(
                             text = "Your plan is expired !",
@@ -372,10 +367,9 @@ fun DownloadQualityPickerContent(
                     AnimatedContent(
                         targetState = pickerBodyState,
                         transitionSpec = {
-                            fadeIn(tween(275, easing = SheetSmoothEaseOut)) togetherWith
-                                fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(
+                            (AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut) using SizeTransform(
                                 clip = false,
-                                sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                                sizeAnimationSpec = { _, _ -> AppMotion.DefaultIntSizeSpec }
                             )
                         },
                         label = "download_picker_body_transition"
@@ -546,8 +540,8 @@ private fun MinimalQualityOptionRow(
             )
             AnimatedVisibility(
                 visible = entry.isCached,
-                enter = fadeIn(tween(220, easing = SheetSmoothEaseOut)),
-                exit = fadeOut(tween(140))
+                enter = AppMotion.DefaultFadeIn,
+                exit = AppMotion.DefaultFadeOut
             ) {
                 Text(
                     text = "Cached",

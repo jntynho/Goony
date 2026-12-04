@@ -145,7 +145,7 @@ fun UiEngineWarmupSandbox(
 
     val animatedSpringScale by animateFloatAsState(
         targetValue = animatedSpringTarget,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "warmup_spring_scale"
     )
 
@@ -299,14 +299,14 @@ fun UiEngineWarmupSandbox(
                                 }
                                 3 -> {
                                     (slideInVertically(
-                                        animationSpec = tween(AppMotion.FormRiseEnterMs, easing = AppMotion.SmoothEaseOut)
+                                        animationSpec = AppMotion.DefaultIntOffsetSpec
                                     ) { h -> (h * AppMotion.FormRiseOffsetFraction).toInt() } +
-                                        fadeIn(animationSpec = tween(200, easing = AppMotion.FadeInEasing)))
+                                        AppMotion.DefaultFadeIn)
                                         .togetherWith(
                                             slideOutVertically(
-                                                animationSpec = tween(AppMotion.FormRiseExitMs, easing = AppMotion.SmoothEaseOut)
+                                                animationSpec = AppMotion.DefaultIntOffsetSpec
                                             ) { h -> (h * AppMotion.FormRiseOffsetFraction).toInt() } +
-                                                fadeOut(animationSpec = tween(160, easing = AppMotion.FadeOutEasing))
+                                                AppMotion.DefaultFadeOut
                                         )
                                 }
                                 4 -> {
@@ -503,11 +503,9 @@ fun UiEngineWarmupSandbox(
                             GroupedCard(colors = settingsColors) {
                                 AnimatedVisibility(
                                     visible = simulatedExpandableOpen,
-                                    enter = expandVertically(animationSpec = SettingsMotion.ExpandSpringIntSize) +
-                                        fadeIn(animationSpec = tween(180, easing = AppMotion.FadeInEasing)),
-                                    exit = shrinkVertically(animationSpec = SettingsMotion.ExpandSpringIntSize) +
-                                        fadeOut(animationSpec = tween(150, easing = AppMotion.FadeOutEasing)) +
-                                        scaleOut(targetScale = 0.96f, animationSpec = tween(150))
+                                    enter = AppMotion.DefaultExpandVertically,
+                                    exit = shrinkVertically(animationSpec = AppMotion.DefaultIntSizeSpec) +
+                                        AppMotion.defaultScaleFadeOut(0.96f)
                                 ) {
                                     Column {
                                         SettingsBottomSheetOptionRow(
@@ -644,11 +642,11 @@ fun UiEngineWarmupSandbox(
                 AnimatedVisibility(
                     visible = simulatedSheetVisible,
                     enter = slideInVertically(
-                        animationSpec = tween(AppMotion.FormRiseEnterMs, easing = AppMotion.SmoothEaseOut)
-                    ) { it } + fadeIn(animationSpec = tween(180, easing = AppMotion.FadeInEasing)),
+                        animationSpec = AppMotion.DefaultIntOffsetSpec
+                    ) { it } + AppMotion.DefaultFadeIn,
                     exit = slideOutVertically(
-                        animationSpec = tween(AppMotion.FormRiseExitMs, easing = AppMotion.SmoothEaseOut)
-                    ) { it } + fadeOut(animationSpec = tween(150, easing = AppMotion.FadeOutEasing)),
+                        animationSpec = AppMotion.DefaultIntOffsetSpec
+                    ) { it } + AppMotion.DefaultFadeOut,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
                     Surface(
@@ -687,11 +685,11 @@ fun UiEngineWarmupSandbox(
                 AnimatedVisibility(
                     visible = simulatedNavVisible,
                     enter = slideInVertically(
-                        animationSpec = tween(220, easing = AppMotion.SmoothEaseOut)
-                    ) { it } + fadeIn(animationSpec = tween(180, easing = AppMotion.FadeInEasing)),
+                        animationSpec = AppMotion.DefaultIntOffsetSpec
+                    ) { it } + AppMotion.DefaultFadeIn,
                     exit = slideOutVertically(
-                        animationSpec = tween(220, easing = AppMotion.SmoothEaseOut)
-                    ) { it } + fadeOut(animationSpec = tween(160, easing = AppMotion.FadeOutEasing)),
+                        animationSpec = AppMotion.DefaultIntOffsetSpec
+                    ) { it } + AppMotion.DefaultFadeOut,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
                     LiquidGlassNavigationBar(

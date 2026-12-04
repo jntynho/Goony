@@ -71,21 +71,18 @@ fun LiquidGlassNavigationItem(
     LaunchedEffect(pulseTrigger) {
         if (pulseTrigger > 0 && (isSelected || proximity > 0.6f)) {
             pulseBounceAnim.snapTo(1f)
-            pulseBounceAnim.animateTo(1.07f, animationSpec = tween(85))
+            pulseBounceAnim.animateTo(1.07f, animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec)
             pulseBounceAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
             )
         }
     }
 
-    // Immediate tactile feedback upon touch down
+    // Smooth unified tactile feedback upon touch down
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.92f else 1.0f,
-        animationSpec = spring(stiffness = 800f),
+        animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
         label = "glass_press_scale"
     )
 

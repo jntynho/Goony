@@ -126,45 +126,15 @@ object SettingsTokens {
  * transitions settle smoothly without overshoot or visual jitter.
  */
 object SettingsMotion {
-    val ExpandSpringIntSize: FiniteAnimationSpec<IntSize> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 210f
-    )
+    val ExpandSpringIntSize: FiniteAnimationSpec<IntSize> = AppMotion.DefaultIntSizeSpec
 
-    val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 240f
-    )
+    val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset> = AppMotion.DefaultIntOffsetSpec
 
-    val MicroSpringFloat: FiniteAnimationSpec<Float> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 260f
-    )
+    val MicroSpringFloat: FiniteAnimationSpec<Float> = AppMotion.DefaultFloatSpec
 
-    val ExpandEnter: EnterTransition =
-        expandVertically(
-            animationSpec = ExpandSpringIntSize,
-            expandFrom = Alignment.Top,
-            clip = true
-        ) + fadeIn(
-            animationSpec = tween(
-                durationMillis = 280,
-                delayMillis = 45,
-                easing = LinearOutSlowInEasing
-            )
-        )
+    val ExpandEnter: EnterTransition = AppMotion.DefaultExpandVertically
 
-    val CollapseExit: ExitTransition =
-        shrinkVertically(
-            animationSpec = ExpandSpringIntSize,
-            shrinkTowards = Alignment.Top,
-            clip = true
-        ) + fadeOut(
-            animationSpec = tween(
-                durationMillis = 170,
-                easing = FastOutLinearInEasing
-            )
-        )
+    val CollapseExit: ExitTransition = AppMotion.DefaultShrinkVertically
 }
 
 fun Modifier.settingsAnimateContentSize(): Modifier =
@@ -343,23 +313,25 @@ fun SettingsTopBar(
                 .height(SettingsTokens.TopBarHeight)
                 .padding(horizontal = 12.dp)
         ) {
-            if (!isRootMenu) {
+            AnimatedVisibility(
+                visible = !isRootMenu,
+                enter = AppMotion.DefaultFadeIn,
+                exit = AppMotion.DefaultFadeOut,
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
                 SettingsCircleIconButton(
                     icon = appIcon(AppIconRole.BACK),
                     contentDescription = "Back",
                     onClick = onBack,
                     colors = colors,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("back_button")
+                    modifier = Modifier.testTag("back_button")
                 )
             }
 
             AnimatedContent(
                 targetState = currentSection,
                 transitionSpec = {
-                    fadeIn(animationSpec = tween(180, easing = LinearOutSlowInEasing)) togetherWith
-                        fadeOut(animationSpec = tween(120, easing = FastOutLinearInEasing))
+                    AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
                 },
                 label = "settings_topbar_title",
                 modifier = Modifier
@@ -380,27 +352,30 @@ fun SettingsTopBar(
                 )
             }
 
-            if (onAddCatalogue != null) {
-                SettingsCircleIconButton(
-                    icon = appIcon(AppIconRole.ADD),
-                    contentDescription = "Add Catalogue",
-                    onClick = onAddCatalogue,
-                    colors = colors,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .testTag("catalogues_management_add_button")
-                )
-            } else if (onRestoreHistory != null) {
-                SettingsCircleIconButton(
-                    icon = appIcon(AppIconRole.HISTORY),
-                    contentDescription = "Restore History",
-                    onClick = onRestoreHistory,
-                    enabled = restoreHistoryEnabled,
-                    colors = colors,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .testTag("account_restore_history_topbar_button")
-                )
+            AnimatedVisibility(
+                visible = onAddCatalogue != null || onRestoreHistory != null,
+                enter = AppMotion.DefaultFadeIn,
+                exit = AppMotion.DefaultFadeOut,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                if (onAddCatalogue != null) {
+                    SettingsCircleIconButton(
+                        icon = appIcon(AppIconRole.ADD),
+                        contentDescription = "Add Catalogue",
+                        onClick = onAddCatalogue,
+                        colors = colors,
+                        modifier = Modifier.testTag("catalogues_management_add_button")
+                    )
+                } else if (onRestoreHistory != null) {
+                    SettingsCircleIconButton(
+                        icon = appIcon(AppIconRole.HISTORY),
+                        contentDescription = "Restore History",
+                        onClick = onRestoreHistory,
+                        enabled = restoreHistoryEnabled,
+                        colors = colors,
+                        modifier = Modifier.testTag("account_restore_history_topbar_button")
+                    )
+                }
             }
         }
     }
@@ -828,18 +803,18 @@ fun settingsTransitionSpec(): AnimatedContentTransitionScope<SettingsSection>.()
     val isBack = targetState == SettingsSection.MAIN_MENU ||
         (targetState.sectionOrder() < initialState.sectionOrder())
     val transform = if (isBack) {
-        (slideInHorizontally(animationSpec = tween(durationMillis = 250, easing = AppMotion.SmoothEaseOut)) { width -> -(width * 0.22f).toInt() } +
-            fadeIn(animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing)))
+        (slideInHorizontally(animationSpec = AppMotion.DefaultIntOffsetSpec) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
+            AppMotion.DefaultFadeIn)
             .togetherWith(
-                slideOutHorizontally(animationSpec = tween(durationMillis = 230, easing = AppMotion.SmoothEaseOut)) { width -> (width * 0.26f).toInt() } +
-                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing))
+                slideOutHorizontally(animationSpec = AppMotion.DefaultIntOffsetSpec) { width -> width } +
+                    AppMotion.DefaultFadeOut
             )
     } else {
-        (slideInHorizontally(animationSpec = tween(durationMillis = 260, easing = AppMotion.SmoothEaseOut)) { width -> (width * 0.26f).toInt() } +
-            fadeIn(animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing)))
+        (slideInHorizontally(animationSpec = AppMotion.DefaultIntOffsetSpec) { width -> width } +
+            AppMotion.DefaultFadeIn)
             .togetherWith(
-                slideOutHorizontally(animationSpec = tween(durationMillis = 240, easing = AppMotion.SmoothEaseOut)) { width -> -(width * 0.18f).toInt() } +
-                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing))
+                slideOutHorizontally(animationSpec = AppMotion.DefaultIntOffsetSpec) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
+                    AppMotion.DefaultFadeOut
             )
     }
     transform.using(SizeTransform(clip = false))
@@ -887,7 +862,7 @@ fun SettingsCapsuleTextField(
             isFocused -> colors.textPrimary.copy(alpha = 0.42f)
             else -> Color.Transparent
         },
-        animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "settings_capsule_field_border"
     )
 

@@ -165,7 +165,7 @@ fun AppLockScreen(
                                 isFilled -> accentColor
                                 else -> palette.cardBg.copy(alpha = 0.6f)
                             },
-                            animationSpec = tween(180),
+                            animationSpec = AppMotion.DefaultColorSpec,
                             label = "DotColor"
                         )
                         val dotBorderColor by animateColorAsState(
@@ -174,12 +174,12 @@ fun AppLockScreen(
                                 isFilled -> accentColor
                                 else -> palette.border.copy(alpha = 0.4f)
                             },
-                            animationSpec = tween(180),
+                            animationSpec = AppMotion.DefaultColorSpec,
                             label = "DotBorder"
                         )
                         val dotScale by animateFloatAsState(
                             targetValue = if (isFilled) 1.25f else 1f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            animationSpec = AppMotion.DefaultFloatSpec,
                             label = "DotScale"
                         )
 

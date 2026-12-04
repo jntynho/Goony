@@ -220,11 +220,7 @@ fun LinkCard(
 
     val menuProgress by animateFloatAsState(
         targetValue = if (isOverlayActive) 1f else 0f,
-        animationSpec = if (isOverlayActive) {
-            tween(durationMillis = 380, easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f))
-        } else {
-            tween(durationMillis = 240, easing = FastOutLinearInEasing)
-        },
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "menu_progress"
     )
 
@@ -242,10 +238,7 @@ fun LinkCard(
             isAnyActionButtonPressed -> 1.075f
             else -> 1.05f
         },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "cover_subtle_zoom"
     )
 
@@ -448,10 +441,7 @@ fun LinkCard(
     val animatedHeightRatio by animateFloatAsState(
         targetValue = targetHeightRatio,
         animationSpec = if (isMorphTransitionActive) {
-            tween(
-                durationMillis = 360,
-                easing = AdaptiveMorphEasing
-            )
+            AppMotion.DefaultFloatSpec
         } else {
             snap()
         },
@@ -473,10 +463,7 @@ fun LinkCard(
 
     val inlinePlayerAlpha by animateFloatAsState(
         targetValue = if (inlinePlayback != null) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (inlinePlayback != null) 280 else 220,
-            easing = FastOutSlowInEasing
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "inline_player_crossfade"
     )
 
@@ -661,10 +648,8 @@ fun LinkCard(
                                 AnimatedContent(
                                     targetState = activeOrLastMenuState,
                                     transitionSpec = {
-                                        fadeIn(tween(durationMillis = 80, easing = FastOutSlowInEasing))
-                                            .togetherWith(
-                                                fadeOut(tween(durationMillis = 100, easing = FastOutLinearInEasing))
-                                            )
+                                        AppMotion.DefaultFadeIn
+                                            .togetherWith(AppMotion.DefaultFadeOut)
                                             .using(SizeTransform(clip = false))
                                     },
                                     contentAlignment = Alignment.Center,

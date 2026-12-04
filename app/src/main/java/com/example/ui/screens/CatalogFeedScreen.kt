@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.CatalogFeedType
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.ui.components.AppMotion
 import com.example.ui.components.AppTophead
 import com.example.ui.components.HorizontalActorCircleItem
 import com.example.ui.components.HorizontalActorCircleSkeletonItem
@@ -313,19 +314,8 @@ fun CatalogFeedScreen(
             AnimatedContent(
                 targetState = isSexMexSearchActive,
                 transitionSpec = {
-                    (
-                        fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                            scaleIn(
-                                initialScale = 0.985f,
-                                animationSpec = tween(260, easing = FastOutSlowInEasing)
-                            )
-                        ) togetherWith (
-                        fadeOut(tween(180)) +
-                            scaleOut(
-                                targetScale = 0.985f,
-                                animationSpec = tween(180)
-                            )
-                        ) using SizeTransform(clip = false)
+                    AppMotion.defaultScaleFadeIn(0.985f) togetherWith
+                        AppMotion.defaultScaleFadeOut(0.985f) using SizeTransform(clip = false)
                 },
                 label = "sexmex_catalog_search_transition"
             ) { searchMode ->
@@ -353,7 +343,7 @@ fun CatalogFeedScreen(
                             else -> {
                                 val gridAlpha by animateFloatAsState(
                                     targetValue = if (isLoading && scenes.isNotEmpty()) 0.65f else 1f,
-                                    animationSpec = tween(durationMillis = 180),
+                                    animationSpec = AppMotion.DefaultFloatSpec,
                                     label = "catalog_feed_grid_alpha"
                                 )
                                 LazyVerticalGrid(
@@ -409,7 +399,11 @@ fun CatalogFeedScreen(
                                             } else null,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .animateItem()
+                                                .animateItem(
+                                                    fadeInSpec = AppMotion.DefaultFloatSpec,
+                                                    placementSpec = AppMotion.DefaultIntOffsetSpec,
+                                                    fadeOutSpec = AppMotion.DefaultFloatSpec
+                                                )
                                         )
                                     }
 
@@ -427,8 +421,8 @@ fun CatalogFeedScreen(
 
                         AnimatedVisibility(
                             visible = isLoading && scenes.isNotEmpty(),
-                            enter = fadeIn(tween(180)),
-                            exit = fadeOut(tween(180)),
+                            enter = AppMotion.DefaultFadeIn,
+                            exit = AppMotion.DefaultFadeOut,
                             modifier = Modifier.align(Alignment.TopCenter)
                         ) {
                             LinearProgressIndicator(
@@ -461,8 +455,7 @@ fun CatalogFeedScreen(
                         AnimatedContent(
                             targetState = searchDisplayState,
                             transitionSpec = {
-                                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(160, easing = FastOutSlowInEasing))
+                                AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut
                             },
                             label = "sexmex_search_phase_transition"
                         ) { phase ->
@@ -790,7 +783,11 @@ fun CatalogFeedScreen(
                                                     },
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .animateItem()
+                                                        .animateItem(
+                                                            fadeInSpec = AppMotion.DefaultFloatSpec,
+                                                            placementSpec = AppMotion.DefaultIntOffsetSpec,
+                                                            fadeOutSpec = AppMotion.DefaultFloatSpec
+                                                        )
                                                 )
                                             }
 

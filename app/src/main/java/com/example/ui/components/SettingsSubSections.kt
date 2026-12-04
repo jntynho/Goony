@@ -685,15 +685,60 @@ fun SettingsNotificationsSection(
     statusMessage: String,
     monitoredActorsCount: Int,
     monitoredStudiosCount: Int,
+    sexMexNotificationsEnabled: Boolean = false,
+    isSexMexDeleted: Boolean = false,
+    pornhubNotificationsEnabled: Boolean = false,
+    pornhubCatalogues: List<WebNotificationCatalogueItem> = emptyList(),
+    enabledPornhubCatalogueIds: Set<String> = emptySet(),
+    xhamsterNotificationsEnabled: Boolean = false,
+    xhamsterCatalogues: List<WebNotificationCatalogueItem> = emptyList(),
+    enabledXhamsterCatalogueIds: Set<String> = emptySet(),
+    onlyhavenNotificationsEnabled: Boolean = false,
+    savedOnlyhavenCreatorsCount: Int = 0,
     smartPowerGuardEnabled: Boolean = true,
     isBatteryOptimizationIgnored: Boolean = false,
     onRequestPermission: () -> Unit,
     onOpenSystemSettings: () -> Unit,
+    onSexMexNotificationsChange: (Boolean) -> Unit = {},
+    onPornhubNotificationsChange: (Boolean) -> Unit = {},
+    onPornhubCatalogueNotificationChange: (String, Boolean) -> Unit = { _, _ -> },
+    onXhamsterNotificationsChange: (Boolean) -> Unit = {},
+    onXhamsterCatalogueNotificationChange: (String, Boolean) -> Unit = { _, _ -> },
+    onOnlyhavenNotificationsChange: (Boolean) -> Unit = {},
     onSendTestNotification: () -> Unit = {},
     onSmartPowerGuardChange: (Boolean) -> Unit = {},
     onOpenBatteryOptimizationSettings: () -> Unit = {}
 ) {
     val settingsColors = rememberSettingsColors()
+
+    val monitoredActorsTotal = monitoredActorsCount +
+        if (onlyhavenNotificationsEnabled) savedOnlyhavenCreatorsCount else 0
+    val monitoredWebCataloguesCount = remember(
+        sexMexNotificationsEnabled,
+        isSexMexDeleted,
+        pornhubNotificationsEnabled,
+        pornhubCatalogues,
+        enabledPornhubCatalogueIds,
+        xhamsterNotificationsEnabled,
+        xhamsterCatalogues,
+        enabledXhamsterCatalogueIds
+    ) {
+        val sexMex = if (sexMexNotificationsEnabled && !isSexMexDeleted) 1 else 0
+        val ph = if (pornhubNotificationsEnabled) {
+            pornhubCatalogues.count { it.id.trim().lowercase(java.util.Locale.US) in enabledPornhubCatalogueIds }
+        } else 0
+        val xh = if (xhamsterNotificationsEnabled) {
+            xhamsterCatalogues.count { it.id.trim().lowercase(java.util.Locale.US) in enabledXhamsterCatalogueIds }
+        } else 0
+        sexMex + ph + xh
+    }
+    val allowSummaryText = remember(monitoredActorsTotal, monitoredStudiosCount, monitoredWebCataloguesCount) {
+        if (monitoredWebCataloguesCount > 0) {
+            "Be notified when new scenes are released for your $monitoredActorsTotal actors, $monitoredStudiosCount studios, and $monitoredWebCataloguesCount enabled web catalogue${if (monitoredWebCataloguesCount == 1) "" else "s"}."
+        } else {
+            "Be notified when new scenes are released for your $monitoredActorsTotal actors and $monitoredStudiosCount studios."
+        }
+    }
 
     Column(
         modifier = modifier,
@@ -721,12 +766,31 @@ fun SettingsNotificationsSection(
                     modifier = Modifier.testTag("settings_grant_notification_permission_button")
                 )
             }
-            SettingsFooterCaption(
-                text = "Be notified when new scenes are released for your $monitoredActorsCount actors and $monitoredStudiosCount studios."
-            )
+            SettingsFooterCaption(text = allowSummaryText)
         }
 
-        // 2. Send Test Notification
+        // 2. Web & HTML Sources (SexMex, Pornhub, xHamster, Onlyhaven)
+        WebNotificationSourcesSection(
+            sexMexEnabled = sexMexNotificationsEnabled,
+            isSexMexDeleted = isSexMexDeleted,
+            pornhubEnabled = pornhubNotificationsEnabled,
+            pornhubCatalogues = pornhubCatalogues,
+            enabledPornhubCatalogueIds = enabledPornhubCatalogueIds,
+            xhamsterEnabled = xhamsterNotificationsEnabled,
+            xhamsterCatalogues = xhamsterCatalogues,
+            enabledXhamsterCatalogueIds = enabledXhamsterCatalogueIds,
+            onlyhavenEnabled = onlyhavenNotificationsEnabled,
+            savedOnlyhavenCreatorsCount = savedOnlyhavenCreatorsCount,
+            onSexMexEnabledChange = onSexMexNotificationsChange,
+            onPornhubEnabledChange = onPornhubNotificationsChange,
+            onPornhubCatalogueToggle = onPornhubCatalogueNotificationChange,
+            onXhamsterEnabledChange = onXhamsterNotificationsChange,
+            onXhamsterCatalogueToggle = onXhamsterCatalogueNotificationChange,
+            onOnlyhavenEnabledChange = onOnlyhavenNotificationsChange,
+            settingsColors = settingsColors
+        )
+
+        // 3. Send Test Notification
         Column {
             SettingsSectionHeader(text = "Testing")
             GroupedCard {

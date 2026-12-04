@@ -23,6 +23,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import com.example.ui.components.AppMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -1146,15 +1147,14 @@ private fun DownloadsSettingsTopBar(
             ) {
                 AnimatedVisibility(
                     visible = showQueueToggle,
-                    enter = fadeIn(tween(260, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) +
-                        scaleIn(initialScale = 0.85f, animationSpec = tween(260)),
-                    exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.85f, animationSpec = tween(180))
+                    enter = AppMotion.defaultScaleFadeIn(0.85f),
+                    exit = AppMotion.defaultScaleFadeOut(0.85f)
                 ) {
                     AnimatedContent(
                         targetState = isPauseAllMode,
                         transitionSpec = {
-                            (fadeIn(tween(240)) + scaleIn(initialScale = 0.88f, animationSpec = tween(240))) togetherWith
-                                (fadeOut(tween(160)) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)))
+                            AppMotion.defaultScaleFadeIn(0.88f) togetherWith
+                                AppMotion.defaultScaleFadeOut(0.88f)
                         },
                         label = "downloads_header_pause_resume_icon"
                     ) { pauseMode ->
@@ -1593,7 +1593,7 @@ private fun DownloadSceneRowCard(
                 }
                 val logoAlpha by animateFloatAsState(
                     targetValue = if (isCoverLoaded) 1f else 0f,
-                    animationSpec = tween(durationMillis = 220),
+                    animationSpec = AppMotion.DefaultFloatSpec,
                     label = "download_card_studio_logo_alpha"
                 )
 
@@ -1618,10 +1618,7 @@ private fun DownloadSceneRowCard(
                 .height(thumbnailHeight)
                 .padding(vertical = if (isJav) 4.dp else 1.dp)
                 .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = AppMotion.DefaultIntSizeSpec
                 ),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1717,28 +1714,14 @@ private fun DownloadSceneRowCard(
         // Smoothly fades & collapses out when download completes so title & metadata expand into the space
         AnimatedVisibility(
             visible = !isCompleted,
-            enter = fadeIn(tween(240)) + expandHorizontally(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
+            enter = expandHorizontally(
+                animationSpec = AppMotion.DefaultIntSizeSpec,
                 expandFrom = Alignment.End
-            ) + scaleIn(
-                initialScale = 0.86f,
-                animationSpec = tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-            ),
-            exit = fadeOut(
-                animationSpec = tween(240, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-            ) + shrinkHorizontally(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
+            ) + AppMotion.defaultScaleFadeIn(0.86f),
+            exit = shrinkHorizontally(
+                animationSpec = AppMotion.DefaultIntSizeSpec,
                 shrinkTowards = Alignment.End
-            ) + scaleOut(
-                targetScale = 0.84f,
-                animationSpec = tween(220)
-            )
+            ) + AppMotion.defaultScaleFadeOut(0.84f)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1774,10 +1757,7 @@ private fun DownloadProgressRingBadge(
             DownloadStatus.PAUSED -> (progressPercent / 100f).coerceIn(0f, 1f)
             else -> 0f
         },
-        animationSpec = tween(
-            durationMillis = 320,
-            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "download_progress_sweep"
     )
 
@@ -1861,8 +1841,8 @@ private fun DownloadProgressRingBadge(
         AnimatedContent(
             targetState = status,
             transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180))) togetherWith
-                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140)))
+                AppMotion.defaultScaleFadeIn(0.85f) togetherWith
+                    AppMotion.defaultScaleFadeOut(0.85f)
             },
             label = "download_soft_control_icon"
         ) { targetStatus ->

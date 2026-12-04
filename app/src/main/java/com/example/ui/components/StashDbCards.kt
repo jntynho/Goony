@@ -19,12 +19,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVaultPalette
 
-val SceneCoverRevealEasing = CubicBezierEasing(0.20f, 0.90f, 0.28f, 1.0f)
-val SceneCoverRevealScaleEasing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
-const val SCENE_COVER_REVEAL_DURATION_MS = 320
-const val SCENE_COVER_REVEAL_SCALE_DURATION_MS = 350
-const val SCENE_COVER_CACHED_REVEAL_DURATION_MS = 145
-const val SCENE_COVER_CACHED_SCALE_DURATION_MS = 165
+val SceneCoverRevealEasing = AppMotion.SmoothEaseOut
+val SceneCoverRevealScaleEasing = AppMotion.SmoothEaseOut
+const val SCENE_COVER_REVEAL_DURATION_MS = AppMotion.DefaultDurationMs
+const val SCENE_COVER_REVEAL_SCALE_DURATION_MS = AppMotion.DefaultDurationMs
+const val SCENE_COVER_CACHED_REVEAL_DURATION_MS = AppMotion.DefaultDurationMs
+const val SCENE_COVER_CACHED_SCALE_DURATION_MS = AppMotion.DefaultDurationMs
 
 data class SceneCoverRevealState(
     val alpha: Float,
@@ -33,8 +33,7 @@ data class SceneCoverRevealState(
 
 /**
  * Unified GPU-friendly cover reveal state providing smooth fade + subtle zoom-in settle
- * from the shimmer placeholder. Even memory-cached covers receive a gentle, fast reveal
- * so scrolling feels consistently silky without jarring pop-in or layout jitter.
+ * from the shimmer placeholder at the app-wide AppMotion timing (380ms SmoothEaseOut).
  */
 @Composable
 fun rememberSceneCoverRevealState(
@@ -46,26 +45,12 @@ fun rememberSceneCoverRevealState(
     val isVisible = isImageLoaded && !isImageError
     val alpha by animateFloatAsState(
         targetValue = if (isVisible) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (wasMemoryCacheHit) {
-                SCENE_COVER_CACHED_REVEAL_DURATION_MS
-            } else {
-                SCENE_COVER_REVEAL_DURATION_MS
-            },
-            easing = SceneCoverRevealEasing
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "${label}_alpha"
     )
     val scale by animateFloatAsState(
         targetValue = if (isVisible) 1f else if (wasMemoryCacheHit) 0.985f else 0.965f,
-        animationSpec = tween(
-            durationMillis = if (wasMemoryCacheHit) {
-                SCENE_COVER_CACHED_SCALE_DURATION_MS
-            } else {
-                SCENE_COVER_REVEAL_SCALE_DURATION_MS
-            },
-            easing = SceneCoverRevealScaleEasing
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "${label}_scale"
     )
     return SceneCoverRevealState(alpha = alpha, scale = scale)
@@ -73,25 +58,18 @@ fun rememberSceneCoverRevealState(
 
 /**
  * Unified cover reveal alpha that dissolves smoothly over its skeleton shimmer layer
- * with a gentle fast fade even for memory-cache hits.
+ * at the app-wide AppMotion timing (380ms SmoothEaseOut).
  */
 @Composable
 fun rememberSceneCoverRevealAlpha(
     isImageLoaded: Boolean,
     isImageError: Boolean = false,
-    wasMemoryCacheHit: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") wasMemoryCacheHit: Boolean = false,
     label: String = "scene_cover_reveal_alpha"
 ): Float {
     val alpha by animateFloatAsState(
         targetValue = if (isImageLoaded && !isImageError) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (wasMemoryCacheHit) {
-                SCENE_COVER_CACHED_REVEAL_DURATION_MS
-            } else {
-                SCENE_COVER_REVEAL_DURATION_MS
-            },
-            easing = SceneCoverRevealEasing
-        ),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = label
     )
     return alpha

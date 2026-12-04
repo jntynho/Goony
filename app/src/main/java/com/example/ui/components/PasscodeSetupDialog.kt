@@ -217,7 +217,7 @@ fun PasscodeSetupDialog(
                             isFilled -> settingsColors.textPrimary
                             else -> Color.Transparent
                         },
-                        animationSpec = tween(160),
+                        animationSpec = AppMotion.DefaultColorSpec,
                         label = "DialogDotColor_$i"
                     )
                     val dotBorderColor by animateColorAsState(
@@ -226,7 +226,7 @@ fun PasscodeSetupDialog(
                             isFilled -> settingsColors.textPrimary
                             else -> settingsColors.textSecondary.copy(alpha = 0.55f)
                         },
-                        animationSpec = tween(160),
+                        animationSpec = AppMotion.DefaultColorSpec,
                         label = "DialogDotBorder_$i"
                     )
 

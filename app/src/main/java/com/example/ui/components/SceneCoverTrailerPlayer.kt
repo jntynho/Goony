@@ -365,7 +365,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
 
     val videoAlpha by animateFloatAsState(
         targetValue = if (isTrailerShowing) 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "trailer_cover_alpha"
     )
 
@@ -658,7 +658,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         if (isTrailerShowing || isUserScrubbing) {
             val barHeight by animateDpAsState(
                 targetValue = if (isUserScrubbing) 4.5.dp else 2.5.dp,
-                animationSpec = tween(durationMillis = 150),
+                animationSpec = AppMotion.DefaultDpSpec,
                 label = "trailer_progress_bar_height"
             )
             Box(
@@ -874,7 +874,7 @@ fun androidx.compose.foundation.layout.BoxScope.CardSwipeMutedTrailerPreview(
     val isShowing = resolvedTrailer != null && activePlayer != null && isFirstFrameRendered
     val videoAlpha by animateFloatAsState(
         targetValue = if (isShowing) 1f else 0f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = AppMotion.DefaultFloatSpec,
         label = "card_swipe_trailer_alpha"
     )
 

@@ -232,8 +232,8 @@ fun PlayerControlsOverlay(
 
     AnimatedVisibility(
         visible = visible || showSettingsPanel,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(180)),
+        enter = AppMotion.DefaultFadeIn,
+        exit = AppMotion.DefaultFadeOut,
         modifier = modifier.fillMaxSize()
     ) {
         Box(
@@ -341,8 +341,8 @@ fun PlayerControlsOverlay(
             // Center 3-Button Controls (10s Rewind, Play/Pause, 10s Forward)
             AnimatedVisibility(
                 visible = !isBuffering || isVrMode,
-                enter = fadeIn(tween(200)),
-                exit = fadeOut(tween(150)),
+                enter = AppMotion.DefaultFadeIn,
+                exit = AppMotion.DefaultFadeOut,
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 val centerIconSize = if (isFullscreen) 52.dp else 42.dp
@@ -602,14 +602,11 @@ fun PlayerControlsOverlay(
             AnimatedVisibility(
                 visible = showSettingsPanel,
                 enter = slideInHorizontally(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) { -it } + fadeIn(tween(180)),
+                    animationSpec = AppMotion.DefaultIntOffsetSpec
+                ) { -it } + AppMotion.DefaultFadeIn,
                 exit = slideOutHorizontally(
-                    animationSpec = tween(180, easing = FastOutLinearInEasing)
-                ) { -it } + fadeOut(tween(140)),
+                    animationSpec = AppMotion.DefaultIntOffsetSpec
+                ) { -it } + AppMotion.DefaultFadeOut,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .zIndex(20f)
@@ -666,15 +663,11 @@ fun PlayerControlsOverlay(
                                 transitionSpec = {
                                     val isForward = targetState != PlayerPanelMenu.MAIN
                                     (slideInHorizontally(
-                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                    ) { if (isForward) it / 6 else -it / 6 } + fadeIn(
-                                        animationSpec = tween(200, easing = FastOutSlowInEasing)
-                                    )).togetherWith(
+                                        animationSpec = AppMotion.DefaultIntOffsetSpec
+                                    ) { if (isForward) it / 6 else -it / 6 } + AppMotion.DefaultFadeIn).togetherWith(
                                         slideOutHorizontally(
-                                            animationSpec = tween(160, easing = FastOutSlowInEasing)
-                                        ) { if (isForward) -it / 6 else it / 6 } + fadeOut(
-                                            animationSpec = tween(140, easing = FastOutSlowInEasing)
-                                        )
+                                            animationSpec = AppMotion.DefaultIntOffsetSpec
+                                        ) { if (isForward) -it / 6 else it / 6 } + AppMotion.DefaultFadeOut
                                     ).using(SizeTransform(clip = false))
                                 },
                                 label = "SettingsSlidePanelContent"
@@ -841,12 +834,12 @@ fun PlayerControlsOverlay(
                                                     val isSelected = originalIdx == selectedQualityIndex
                                                     val rowBg by animateColorAsState(
                                                         targetValue = if (isSelected) accent.copy(alpha = if (isLight) 0.16f else 0.22f) else itemSubtleSurfaceColor,
-                                                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                        animationSpec = AppMotion.DefaultColorSpec,
                                                         label = "quality_row_bg"
                                                     )
                                                     val rowTextColor by animateColorAsState(
                                                         targetValue = if (isSelected) accent else palette.textPrimary,
-                                                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                        animationSpec = AppMotion.DefaultColorSpec,
                                                         label = "quality_row_text"
                                                     )
                                                     Row(
@@ -995,15 +988,11 @@ fun PlayerControlsOverlay(
                                                 targetState = showCaptionSettings,
                                                 transitionSpec = {
                                                     (slideInHorizontally(
-                                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                                    ) { if (targetState) it / 6 else -it / 6 } + fadeIn(
-                                                        animationSpec = tween(200, easing = FastOutSlowInEasing)
-                                                    )).togetherWith(
+                                                        animationSpec = AppMotion.DefaultIntOffsetSpec
+                                                    ) { if (targetState) it / 6 else -it / 6 } + AppMotion.DefaultFadeIn).togetherWith(
                                                         slideOutHorizontally(
-                                                            animationSpec = tween(160, easing = FastOutSlowInEasing)
-                                                        ) { if (targetState) -it / 6 else it / 6 } + fadeOut(
-                                                            animationSpec = tween(140, easing = FastOutSlowInEasing)
-                                                        )
+                                                            animationSpec = AppMotion.DefaultIntOffsetSpec
+                                                        ) { if (targetState) -it / 6 else it / 6 } + AppMotion.DefaultFadeOut
                                                     ).using(SizeTransform(clip = false))
                                                 },
                                                 label = "CaptionSubViewTransition"
@@ -1282,12 +1271,12 @@ fun PlayerControlsOverlay(
                                                         val isOffSelected = selectedSubtitleIndex == -1
                                                         val offBg by animateColorAsState(
                                                             targetValue = if (isOffSelected) accent.copy(alpha = if (isLight) 0.16f else 0.22f) else itemSubtleSurfaceColor,
-                                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                            animationSpec = AppMotion.DefaultColorSpec,
                                                             label = "sub_off_bg"
                                                         )
                                                         val offTextColor by animateColorAsState(
                                                             targetValue = if (isOffSelected) accent else palette.textPrimary,
-                                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                            animationSpec = AppMotion.DefaultColorSpec,
                                                             label = "sub_off_text"
                                                         )
                                                         Row(
@@ -1325,12 +1314,12 @@ fun PlayerControlsOverlay(
                                                             val isSelected = idx == selectedSubtitleIndex
                                                             val subBg by animateColorAsState(
                                                                 targetValue = if (isSelected) accent.copy(alpha = if (isLight) 0.16f else 0.22f) else itemSubtleSurfaceColor,
-                                                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                                animationSpec = AppMotion.DefaultColorSpec,
                                                                 label = "sub_item_bg"
                                                             )
                                                             val subTextColor by animateColorAsState(
                                                                 targetValue = if (isSelected) accent else palette.textPrimary,
-                                                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                                animationSpec = AppMotion.DefaultColorSpec,
                                                                 label = "sub_item_text"
                                                             )
                                                             Row(

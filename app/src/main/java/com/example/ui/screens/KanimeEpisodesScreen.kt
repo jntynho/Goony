@@ -830,11 +830,7 @@ private fun KanimeEpisodeSection(
 
     val menuProgress by animateFloatAsState(
         targetValue = if (isOverlayActive) 1f else 0f,
-        animationSpec = if (isOverlayActive) {
-            tween(durationMillis = 380, easing = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f))
-        } else {
-            tween(durationMillis = 240, easing = FastOutLinearInEasing)
-        },
+        animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
         label = "gallery_menu_progress_${episode.episodeNumber}"
     )
 
@@ -848,19 +844,13 @@ private fun KanimeEpisodeSection(
             isPlayButtonPressed -> 1.075f
             else -> 1.05f
         },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
         label = "gallery_cover_zoom_${episode.episodeNumber}"
     )
 
     val inlinePlayerAlpha by animateFloatAsState(
         targetValue = if (inlinePlayback != null) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (inlinePlayback != null) 280 else 220,
-            easing = FastOutSlowInEasing
-        ),
+        animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
         label = "kanime_inline_player_crossfade_${episode.episodeNumber}"
     )
 
@@ -918,8 +908,8 @@ private fun KanimeEpisodeSection(
                     AnimatedContent(
                         targetState = displayPoster,
                         transitionSpec = {
-                            fadeIn(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+                            com.example.ui.components.AppMotion.DefaultFadeIn togetherWith
+                                com.example.ui.components.AppMotion.DefaultFadeOut
                         },
                         modifier = Modifier.fillMaxSize(),
                         label = "ep_poster_fade_${episode.episodeNumber}"
@@ -1314,10 +1304,7 @@ private fun KanimeEpisodeSection(
 
                             val animatedDescHeightPx by animateIntAsState(
                                 targetValue = if (isDescriptionExpanded) expandedHeightPx else collapsedHeightPx,
-                                animationSpec = tween(
-                                    durationMillis = 320,
-                                    easing = FastOutSlowInEasing
-                                ),
+                                animationSpec = com.example.ui.components.AppMotion.DefaultIntSpec,
                                 label = "kanime_desc_height_px_${episode.episodeNumber}"
                             )
                             val isAnimatingOrExpanded = isDescriptionExpanded || animatedDescHeightPx > collapsedHeightPx + 2
@@ -1496,7 +1483,7 @@ private fun KanimeEpisodeSection(
                                             val nextPage = (pagerState.currentPage + 1) % shots.size
                                             pagerState.animateScrollToPage(
                                                 page = nextPage,
-                                                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
                                             )
                                         }
                                     }

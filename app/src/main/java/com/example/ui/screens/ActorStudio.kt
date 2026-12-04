@@ -129,7 +129,7 @@ fun ActorStudioScreen(
             if (isActorStudioActive) {
                 pagerState.animateScrollToPage(
                     page = targetIndex,
-                    animationSpec = tween(durationMillis = 260, easing = AppMotion.SmoothEaseOut)
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             } else {
                 pagerState.scrollToPage(targetIndex)
@@ -376,10 +376,7 @@ fun ActorStudioScreen(
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(
                                 page = targetTab.ordinal,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = 430f
-                                )
+                                animationSpec = AppMotion.DefaultFloatSpec
                             )
                         }
                     },
@@ -470,23 +467,10 @@ fun ActorStudioScreen(
     }
 }
 
-// Matched directly to AppSwitch elastic spring constants for unified tactile stretch & rebound
-private val DirectoryElasticSlideSpring = spring<Float>(
-    dampingRatio = 0.68f,
-    stiffness = 430f,
-    visibilityThreshold = 0.001f
-)
-
-private val DirectoryElasticPressSpring = spring<Float>(
-    dampingRatio = 0.78f,
-    stiffness = Spring.StiffnessMedium,
-    visibilityThreshold = 0.001f
-)
-
-private val DirectoryLabelBounceSpring = spring<Float>(
-    dampingRatio = 0.68f,
-    stiffness = 430f
-)
+// Unified motion specs matched to AppMotion (380ms SmoothEaseOut)
+private val DirectoryElasticSlideSpring = AppMotion.DefaultFloatSpec
+private val DirectoryElasticPressSpring = AppMotion.DefaultFloatSpec
+private val DirectoryLabelBounceSpring = AppMotion.DefaultFloatSpec
 
 @Composable
 private fun ActorStudioSegmentedSwitcher(
@@ -705,7 +689,7 @@ private fun DirectorySegmentItem(
 ) {
     val contentColor by animateColorAsState(
         targetValue = if (selected) settingsColors.primaryButtonText else settingsColors.textSecondary,
-        animationSpec = tween(durationMillis = 190, easing = AppMotion.SmoothEaseOut),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "directory_segment_content_color"
     )
     val badgeBg by animateColorAsState(
@@ -714,12 +698,12 @@ private fun DirectorySegmentItem(
         } else {
             settingsColors.textPrimary.copy(alpha = if (settingsColors.isLight) 0.08f else 0.09f)
         },
-        animationSpec = tween(durationMillis = 190, easing = AppMotion.SmoothEaseOut),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "directory_segment_badge_bg"
     )
     val badgeTextColor by animateColorAsState(
         targetValue = if (selected) settingsColors.primaryButtonText else settingsColors.textSecondary,
-        animationSpec = tween(durationMillis = 190, easing = AppMotion.SmoothEaseOut),
+        animationSpec = AppMotion.DefaultColorSpec,
         label = "directory_segment_badge_text"
     )
     val labelScale by animateFloatAsState(

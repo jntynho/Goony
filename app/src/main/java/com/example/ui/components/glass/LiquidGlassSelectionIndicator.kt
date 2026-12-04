@@ -58,9 +58,9 @@ fun LiquidGlassSelectionIndicator(
 
     LaunchedEffect(isVisible) {
         if (!isVisible) {
-            alphaAnim.animateTo(0f, animationSpec = tween(150))
+            alphaAnim.animateTo(0f, animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec)
         } else {
-            alphaAnim.animateTo(1f, animationSpec = tween(150))
+            alphaAnim.animateTo(1f, animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec)
         }
     }
 
@@ -69,14 +69,11 @@ fun LiquidGlassSelectionIndicator(
             pulseScaleAnim.snapTo(1f)
             pulseScaleAnim.animateTo(
                 targetValue = 1.06f,
-                animationSpec = tween(durationMillis = 85)
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
             )
             pulseScaleAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
             )
         }
     }

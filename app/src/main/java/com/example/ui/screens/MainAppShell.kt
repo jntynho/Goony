@@ -323,8 +323,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     poppedScreen is ScreenState.KanimeEpisodes ||
                                     poppedScreen is ScreenState.AddEditLink
                                 if (isTransient) {
-                                    // Delay slightly past the 300ms exit transition before removing saved state
-                                    kotlinx.coroutines.delay(350L)
+                                    // Delay slightly past the 380ms exit transition before removing saved state
+                                    kotlinx.coroutines.delay(400L)
                                     saveableStateHolder.removeState(resolveSaveableStateKey(poppedScreen))
                                 }
                             }
@@ -338,7 +338,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                             currentScreen !is ScreenState.Photoset &&
                             currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
                             currentScreen !is ScreenState.OnlyhavenSavedCreators &&
-                            currentScreen !is ScreenState.OnlyhavenAccount &&
                             currentScreen !is ScreenState.KanimeCatalog &&
                             currentScreen !is ScreenState.KanimeEpisodes &&
                             !isSettingsSubScreen
@@ -514,7 +513,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 val s = 1f - (1f - AppMotion.SecondaryParallaxScale) * slideT
                                                 scaleX = s
                                                 scaleY = s
-                                                alpha = 1f - FastOutLinearInEasing.transform(
+                                                alpha = 1f - AppMotion.FadeOutEasing.transform(
                                                     (rawT * AppMotion.SecondarySlideForwardMs / AppMotion.SecondaryFadeOutForwardMs).coerceIn(0f, 1f)
                                                 )
                                             }
@@ -523,7 +522,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 translationX = size.width * slideT
                                                 scaleX = 1f
                                                 scaleY = 1f
-                                                alpha = 1f - FastOutLinearInEasing.transform(
+                                                alpha = 1f - AppMotion.FadeOutEasing.transform(
                                                     (rawT * AppMotion.SecondarySlideBackMs / AppMotion.SecondaryFadeOutBackMs).coerceIn(0f, 1f)
                                                 )
                                             }
@@ -533,7 +532,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 val s = AppMotion.SecondaryParallaxScale + (1f - AppMotion.SecondaryParallaxScale) * slideT
                                                 scaleX = s
                                                 scaleY = s
-                                                alpha = LinearOutSlowInEasing.transform(
+                                                alpha = AppMotion.FadeInEasing.transform(
                                                     (rawT * AppMotion.SecondarySlideForwardMs / AppMotion.SecondaryFadeInMs).coerceIn(0f, 1f)
                                                 )
                                             }
@@ -542,7 +541,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 translationX = size.width * (1f - slideT)
                                                 scaleX = 1f
                                                 scaleY = 1f
-                                                alpha = LinearOutSlowInEasing.transform(
+                                                alpha = AppMotion.FadeInEasing.transform(
                                                     (rawT * AppMotion.SecondarySlideForwardMs / AppMotion.SecondaryFadeInMs).coerceIn(0f, 1f)
                                                 )
                                             }
@@ -574,65 +573,61 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         enteringPhotoset -> {
                                             (scaleIn(
                                                 initialScale = AppMotion.ViewerScaleStart,
-                                                animationSpec = tween(AppMotion.ViewerZoomFadeEnterMs, easing = SmoothScreenTransitionEasing)
-                                            ) + fadeIn(
-                                                animationSpec = tween(AppMotion.ViewerZoomFadeEnterMs, easing = LinearOutSlowInEasing)
-                                            )).togetherWith(
+                                                animationSpec = AppMotion.DefaultFloatSpec
+                                            ) + AppMotion.DefaultFadeIn).togetherWith(
                                                 if (initialState == null) ExitTransition.None
-                                                else fadeOut(animationSpec = tween(180, easing = FastOutLinearInEasing))
+                                                else AppMotion.DefaultFadeOut
                                             ).apply { targetContentZIndex = 1f }
                                         }
                                         exitingPhotoset -> {
                                             (if (targetState == null) EnterTransition.None
-                                            else fadeIn(animationSpec = tween(180, easing = LinearOutSlowInEasing)))
+                                            else AppMotion.DefaultFadeIn)
                                                 .togetherWith(
                                                     scaleOut(
                                                         targetScale = AppMotion.ViewerScaleStart,
-                                                        animationSpec = tween(AppMotion.ViewerZoomFadeExitMs, easing = SmoothScreenTransitionEasing)
-                                                    ) + fadeOut(
-                                                        animationSpec = tween(AppMotion.ViewerZoomFadeExitMs, easing = FastOutLinearInEasing)
-                                                    )
+                                                        animationSpec = AppMotion.DefaultFloatSpec
+                                                    ) + AppMotion.DefaultFadeOut
                                                 ).apply { targetContentZIndex = 0f }
                                         }
                                         // Group D2: AddEditLink form — Subtle Vertical Rise
                                         enteringForm -> {
                                             (slideInVertically(
-                                                animationSpec = tween(AppMotion.FormRiseEnterMs, easing = SmoothScreenTransitionEasing)
+                                                animationSpec = AppMotion.DefaultIntOffsetSpec
                                             ) { height -> (height * AppMotion.FormRiseOffsetFraction).toInt() } +
-                                                fadeIn(animationSpec = tween(200, easing = LinearOutSlowInEasing)))
+                                                AppMotion.DefaultFadeIn)
                                                 .togetherWith(
                                                     if (initialState == null) ExitTransition.None
-                                                    else fadeOut(animationSpec = tween(170, easing = FastOutLinearInEasing))
+                                                    else AppMotion.DefaultFadeOut
                                                 ).apply { targetContentZIndex = 1f }
                                         }
                                         exitingForm -> {
                                             (if (targetState == null) EnterTransition.None
-                                            else fadeIn(animationSpec = tween(190, easing = LinearOutSlowInEasing)))
+                                            else AppMotion.DefaultFadeIn)
                                                 .togetherWith(
                                                     slideOutVertically(
-                                                        animationSpec = tween(AppMotion.FormRiseExitMs, easing = SmoothScreenTransitionEasing)
+                                                        animationSpec = AppMotion.DefaultIntOffsetSpec
                                                     ) { height -> (height * AppMotion.FormRiseOffsetFraction).toInt() } +
-                                                        fadeOut(animationSpec = tween(160, easing = FastOutLinearInEasing))
+                                                        AppMotion.DefaultFadeOut
                                                 ).apply { targetContentZIndex = 0f }
                                         }
                                         // Group B & C: Primary -> Secondary
                                         initialState == null && targetState != null -> {
                                             if (isBack) {
                                                 (slideInHorizontally(
-                                                    animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                    animationSpec = AppMotion.DefaultIntOffsetSpec
                                                 ) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
-                                                    fadeIn(animationSpec = tween(AppMotion.SecondaryFadeInMs, easing = LinearOutSlowInEasing)) +
+                                                    AppMotion.DefaultFadeIn +
                                                     scaleIn(
                                                         initialScale = AppMotion.SecondaryParallaxScale,
-                                                        animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                        animationSpec = AppMotion.DefaultFloatSpec
                                                     ))
                                                     .togetherWith(ExitTransition.None)
                                                     .apply { targetContentZIndex = 0f }
                                             } else {
                                                 (slideInHorizontally(
-                                                    animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                    animationSpec = AppMotion.DefaultIntOffsetSpec
                                                 ) { width -> width } +
-                                                    fadeIn(animationSpec = tween(AppMotion.SecondaryFadeInMs, easing = LinearOutSlowInEasing)))
+                                                    AppMotion.DefaultFadeIn)
                                                     .togetherWith(ExitTransition.None)
                                                     .apply { targetContentZIndex = 1f }
                                             }
@@ -643,20 +638,20 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 EnterTransition.None
                                                     .togetherWith(
                                                         slideOutHorizontally(
-                                                            animationSpec = tween(AppMotion.SecondarySlideBackMs, easing = SmoothScreenTransitionEasing)
+                                                            animationSpec = AppMotion.DefaultIntOffsetSpec
                                                         ) { width -> width } +
-                                                            fadeOut(animationSpec = tween(AppMotion.SecondaryFadeOutBackMs, easing = FastOutLinearInEasing))
+                                                            AppMotion.DefaultFadeOut
                                                     ).apply { targetContentZIndex = 0f }
                                             } else {
                                                 EnterTransition.None
                                                     .togetherWith(
                                                         slideOutHorizontally(
-                                                            animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                            animationSpec = AppMotion.DefaultIntOffsetSpec
                                                         ) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
-                                                            fadeOut(animationSpec = tween(AppMotion.SecondaryFadeOutForwardMs, easing = FastOutLinearInEasing)) +
+                                                            AppMotion.DefaultFadeOut +
                                                             scaleOut(
                                                                 targetScale = AppMotion.SecondaryParallaxScale,
-                                                                animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                                animationSpec = AppMotion.DefaultFloatSpec
                                                             )
                                                     ).apply { targetContentZIndex = 1f }
                                             }
@@ -664,18 +659,18 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         // Group B & C: Secondary <-> Secondary (Back)
                                         isBack -> {
                                             (slideInHorizontally(
-                                                animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                animationSpec = AppMotion.DefaultIntOffsetSpec
                                             ) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
-                                                fadeIn(animationSpec = tween(AppMotion.SecondaryFadeInMs, easing = LinearOutSlowInEasing)) +
+                                                AppMotion.DefaultFadeIn +
                                                 scaleIn(
                                                     initialScale = AppMotion.SecondaryParallaxScale,
-                                                    animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                    animationSpec = AppMotion.DefaultFloatSpec
                                                 ))
                                                 .togetherWith(
                                                     slideOutHorizontally(
-                                                        animationSpec = tween(AppMotion.SecondarySlideBackMs, easing = SmoothScreenTransitionEasing)
+                                                        animationSpec = AppMotion.DefaultIntOffsetSpec
                                                     ) { width -> width } +
-                                                        fadeOut(animationSpec = tween(AppMotion.SecondaryFadeOutBackMs, easing = FastOutLinearInEasing))
+                                                        AppMotion.DefaultFadeOut
                                                 ).apply {
                                                     targetContentZIndex = 0f
                                                 }
@@ -683,17 +678,17 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         // Group B & C: Secondary <-> Secondary (Forward)
                                         else -> {
                                             (slideInHorizontally(
-                                                animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                animationSpec = AppMotion.DefaultIntOffsetSpec
                                             ) { width -> width } +
-                                                fadeIn(animationSpec = tween(AppMotion.SecondaryFadeInMs, easing = LinearOutSlowInEasing)))
+                                                AppMotion.DefaultFadeIn)
                                                 .togetherWith(
                                                     slideOutHorizontally(
-                                                        animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                        animationSpec = AppMotion.DefaultIntOffsetSpec
                                                     ) { width -> -(width * AppMotion.SecondaryParallaxRatio).toInt() } +
-                                                        fadeOut(animationSpec = tween(AppMotion.SecondaryFadeOutForwardMs, easing = FastOutLinearInEasing)) +
+                                                        AppMotion.DefaultFadeOut +
                                                         scaleOut(
                                                             targetScale = AppMotion.SecondaryParallaxScale,
-                                                            animationSpec = tween(AppMotion.SecondarySlideForwardMs, easing = SmoothScreenTransitionEasing)
+                                                            animationSpec = AppMotion.DefaultFloatSpec
                                                         )
                                                 ).apply {
                                                     targetContentZIndex = 1f
@@ -725,10 +720,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 )
                                                 is ScreenState.OnlyhavenSavedCreators -> SavedCreatorsScreen(
                                                     viewModel = viewModel
-                                                )
-                                                is ScreenState.OnlyhavenAccount -> OnlyhavenAccountScreen(
-                                                    viewModel = viewModel,
-                                                    onBack = { viewModel.navigateBack() }
                                                 )
                                                 is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
                                                     viewModel = viewModel,
@@ -837,8 +828,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.StudioScenes -> "actor_studio"
                                 is ScreenState.Onlyhaven,
                                 is ScreenState.OnlyhavenCreatorDetails,
-                                is ScreenState.OnlyhavenSavedCreators,
-                                is ScreenState.OnlyhavenAccount -> "onlyhaven"
+                                is ScreenState.OnlyhavenSavedCreators -> "onlyhaven"
                                 is ScreenState.Kanime,
                                 is ScreenState.KanimeCatalog,
                                 is ScreenState.KanimeEpisodes -> "kanime"
@@ -849,8 +839,8 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                         AnimatedVisibility(
                             visible = shouldShowBottomBar,
-                            enter = slideInVertically(animationSpec = tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(animationSpec = tween(220)),
-                            exit = slideOutVertically(animationSpec = tween(300, easing = FastOutSlowInEasing)) { it } + fadeOut(animationSpec = tween(220)),
+                            enter = slideInVertically(animationSpec = AppMotion.DefaultIntOffsetSpec) { it } + AppMotion.DefaultFadeIn,
+                            exit = slideOutVertically(animationSpec = AppMotion.DefaultIntOffsetSpec) { it } + AppMotion.DefaultFadeOut,
                             modifier = Modifier.align(Alignment.BottomCenter)
                         ) {
                             LiquidGlassNavigationBar(
@@ -896,8 +886,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         }
                                         "onlyhaven" -> {
                                             if (currentScreen is ScreenState.OnlyhavenCreatorDetails ||
-                                                currentScreen is ScreenState.OnlyhavenSavedCreators ||
-                                                currentScreen is ScreenState.OnlyhavenAccount
+                                                currentScreen is ScreenState.OnlyhavenSavedCreators
                                             ) {
                                                 viewModel.navigateBack()
                                             } else {
@@ -931,10 +920,8 @@ fun MainAppShell(viewModel: MainViewModel) {
 
                         AnimatedVisibility(
                             visible = activeVideo != null,
-                            enter = fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
-                                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing)) +
-                                    scaleOut(targetScale = 0.95f, animationSpec = tween(200, easing = FastOutLinearInEasing))
+                            enter = AppMotion.defaultScaleFadeIn(0.94f),
+                            exit = AppMotion.defaultScaleFadeOut(0.94f)
                         ) {
                             activeVideo?.let { video ->
                                 GoPlayer(
@@ -1632,7 +1619,7 @@ private fun PersistentTabLayerSlot(
                         translationX = slideDirection * size.width * (1f - eased)
                         scaleX = 1f
                         scaleY = 1f
-                        val fadeInT = LinearOutSlowInEasing.transform((rawT * 1.45f).coerceIn(0f, 1f))
+                        val fadeInT = AppMotion.FadeInEasing.transform((rawT * 1.45f).coerceIn(0f, 1f))
                         alpha = AppMotion.TabIncomingAlphaStart + (1f - AppMotion.TabIncomingAlphaStart) * fadeInT
                     }
                     TabSlotRole.OUTGOING -> {
@@ -1643,7 +1630,7 @@ private fun PersistentTabLayerSlot(
                         scaleX = s
                         scaleY = s
                         val fadeOutT = (rawT * AppMotion.TabSlideDurationMs / AppMotion.TabFadeOutDurationMs).coerceIn(0f, 1f)
-                        alpha = 1f - FastOutLinearInEasing.transform(fadeOutT)
+                        alpha = 1f - AppMotion.FadeOutEasing.transform(fadeOutT)
                     }
                 }
             }

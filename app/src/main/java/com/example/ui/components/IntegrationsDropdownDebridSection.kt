@@ -115,13 +115,11 @@ fun IntegrationsDropdownDebridSection(
                     onClick = { isServicesDropdownExpanded = true }
                 )
 
-                DropdownMenu(
+                UnifiedAnimatedDropdownMenu(
                     expanded = isServicesDropdownExpanded,
                     onDismissRequest = { isServicesDropdownExpanded = false },
-                    modifier = Modifier.background(settingsColors.cardContainer),
-                    shape = RoundedCornerShape(18.dp),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 2.dp
+                    containerColor = settingsColors.cardContainer,
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     DebridServiceOption.entries.forEach { option ->
                         val isCurrentSelected = selectedService == option
@@ -352,13 +350,11 @@ fun IntegrationsDropdownDebridSection(
                     onClick = { isOrderDropdownExpanded = true }
                 )
 
-                DropdownMenu(
+                UnifiedAnimatedDropdownMenu(
                     expanded = isOrderDropdownExpanded,
                     onDismissRequest = { isOrderDropdownExpanded = false },
-                    modifier = Modifier.background(settingsColors.cardContainer),
-                    shape = RoundedCornerShape(18.dp),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 2.dp
+                    containerColor = settingsColors.cardContainer,
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     val priorityOptions = listOf(
                         "AUTO" to "Auto (Instant cache)",

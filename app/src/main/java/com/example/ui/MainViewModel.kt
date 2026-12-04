@@ -85,7 +85,6 @@ sealed class ScreenState {
     object Onlyhaven : ScreenState()
     data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
     object OnlyhavenSavedCreators : ScreenState()
-    object OnlyhavenAccount : ScreenState()
     object Settings : ScreenState()
     object Kanime : ScreenState()
     data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState()
@@ -187,18 +186,6 @@ data class SupabaseSyncUiState(
     val availableSnapshots: List<VaultSnapshotEntry> = emptyList(),
     val projectUrl: String = com.example.network.SupabaseSyncService.DEFAULT_PROJECT_URL,
     val publishableKey: String = com.example.network.SupabaseSyncService.DEFAULT_PUBLISHABLE_KEY,
-    val statusMessage: String? = null,
-    val isError: Boolean = false
-)
-
-data class OnlyhavenAccountUiState(
-    val isAuthenticated: Boolean = false,
-    val username: String = "",
-    val userId: String = "",
-    val isLoadingAuth: Boolean = false,
-    val isSyncingFavorites: Boolean = false,
-    val needsBrowserVerification: Boolean = false,
-    val lastSyncedAt: Long = 0L,
     val statusMessage: String? = null,
     val isError: Boolean = false
 )
@@ -319,13 +306,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Supabase Account & Cloud Sync State (declared before init so startup hydration never hits uninitialized state)
     private val _supabaseSyncState = MutableStateFlow(SupabaseSyncUiState())
     val supabaseSyncState: StateFlow<SupabaseSyncUiState> = _supabaseSyncState.asStateFlow()
-
-    // Onlyhaven (cum.st) Account & Favorites Sync State
-    private val _onlyhavenAccountState = MutableStateFlow(OnlyhavenAccountUiState())
-    val onlyhavenAccountState: StateFlow<OnlyhavenAccountUiState> = _onlyhavenAccountState.asStateFlow()
-
-    @Volatile
-    private var activeOnlyhavenSession: com.example.network.OnlyhavenAuthSession? = null
 
     // Startup readiness signals to avoid reading empty in-memory collections before disk hydration finishes
     private val initialSeedReadySignal = CompletableDeferred<Unit>()
@@ -3771,7 +3751,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
         val currentSett = repository.settings.first() ?: settings.value
-        val ohSessionJson = activeOnlyhavenSession?.toJsonString()
         com.example.util.DecodedBackupData(
             links = links,
             actors = actors,
@@ -3781,7 +3760,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyScenes = watchedHistory,
             savedOnlyhavenCreators = savedCreators,
             savedOnlyhavenPosts = savedPosts,
-            onlyhavenAuthSessionJson = ohSessionJson,
             settings = currentSett,
             uiPrefs = captureCurrentUiPreferences()
         )
@@ -3907,12 +3885,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             merged.uiPrefs?.let { restoredUi ->
                 applyRestoredUiPreferences(restoredUi, replaceAll = replaceAll, commitSynchronously = true)
-            }
-            if (!merged.onlyhavenAuthSessionJson.isNullOrBlank()) {
-                val restoredSession = com.example.network.OnlyhavenAuthSession.fromJsonString(merged.onlyhavenAuthSessionJson)
-                if (restoredSession != null) {
-                    applyRestoredOnlyhavenSession(restoredSession, triggerRemoteSync = true)
-                }
             }
             if (merged.totalItemCount > 0) {
                 getApplication<Application>()
@@ -4391,10 +4363,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
         val currentSett = repository.settings.first() ?: settings.value
-        val ohSession = activeOnlyhavenSession
-        val isOhSignedIn = ohSession != null && _onlyhavenAccountState.value.isAuthenticated
 
-        // When signed in to cum.st, store ONLY the lightweight session in Supabase and keep favorites synced directly on cum.st
         com.example.util.CloudBackupCodec.encode(
             links = links,
             actors = actors,
@@ -4404,10 +4373,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings = currentSett,
             compress = true,
             historyScenes = watchedHistory,
-            savedOnlyhavenCreators = if (isOhSignedIn) emptyList() else savedCreators,
-            savedOnlyhavenPosts = if (isOhSignedIn) emptyList() else savedPosts,
-            uiPrefs = captureCurrentUiPreferences(),
-            onlyhavenAuthSessionJson = if (isOhSignedIn) ohSession?.toJsonString() else null
+            savedOnlyhavenCreators = savedCreators,
+            savedOnlyhavenPosts = savedPosts,
+            uiPrefs = captureCurrentUiPreferences()
         )
     }
 
@@ -6135,12 +6103,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             data.uiPrefs?.let { importedUiPrefs ->
                 applyRestoredUiPreferences(importedUiPrefs, replaceAll = false)
             }
-            if (!data.onlyhavenAuthSessionJson.isNullOrBlank()) {
-                val restoredSession = com.example.network.OnlyhavenAuthSession.fromJsonString(data.onlyhavenAuthSessionJson)
-                if (restoredSession != null) {
-                    applyRestoredOnlyhavenSession(restoredSession, triggerRemoteSync = true)
-                }
-            }
             data.settings?.let { importedSett ->
                 val currentSett = repository.settings.first() ?: settings.value
                 val mergedSett = importedSett.copy(
@@ -6611,23 +6573,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (_onlyhavenAccountState.value.isAuthenticated) {
-            viewModelScope.launch(Dispatchers.IO) {
-                if (exists) {
-                    com.example.network.OnlyhavenAccountService.removeFavoriteCreator(
-                        service = creator.service,
-                        creatorId = creator.id
-                    )
-                } else {
-                    com.example.network.OnlyhavenAccountService.addFavoriteCreator(
-                        service = creator.service,
-                        creatorId = creator.id
-                    )
-                }
-            }
-        } else {
-            scheduleAutoCloudSync()
-        }
+        scheduleAutoCloudSync()
     }
 
     private fun buildSavedPostKeys(posts: List<OnlyhavenSavedPost>): Set<String> =
@@ -6746,442 +6692,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _savedPostKeys.value = buildSavedPostKeys(updated)
         persistSavedOnlyhavenPosts(updated)
 
-        if (_onlyhavenAccountState.value.isAuthenticated) {
-            val existingMatched = current.firstOrNull {
-                val s = it.creatorService
-                val pid = it.mediaItem.postId.ifEmpty { it.mediaItem.id }
-                val k = if (s.isNotEmpty()) "${s}_$pid" else pid
-                k == targetKey || pid == postId || it.id == targetKey || it.id == postId
-            }
-            val remoteService = creator?.service?.takeIf { it.isNotBlank() }
-                ?: existingMatched?.creatorService?.takeIf { it.isNotBlank() }
-                ?: "onlyfans"
-            val remoteCreatorId = creator?.id?.takeIf { it.isNotBlank() }
-                ?: existingMatched?.creatorId.orEmpty()
-            if (remoteCreatorId.isNotBlank() && postId.isNotBlank()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    if (exists) {
-                        com.example.network.OnlyhavenAccountService.removeFavoritePost(
-                            service = remoteService,
-                            creatorId = remoteCreatorId,
-                            postId = postId
-                        )
-                    } else {
-                        com.example.network.OnlyhavenAccountService.addFavoritePost(
-                            service = remoteService,
-                            creatorId = remoteCreatorId,
-                            postId = postId
-                        )
-                    }
-                }
-            }
-        } else {
-            scheduleAutoCloudSync()
-        }
-    }
-
-    // ==========================================
-    // ONLYHAVEN (cum.st) ACCOUNT & SYNC
-    // ==========================================
-    private fun onlyhavenAuthPrefs() =
-        getApplication<Application>().getSharedPreferences("onlyhaven_account_prefs", Context.MODE_PRIVATE)
-
-    private fun loadOnlyhavenAuthSession() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val prefs = onlyhavenAuthPrefs()
-                val rawSession = prefs.getString("oh_auth_session_json", null)
-                val lastSync = prefs.getLong("oh_last_synced_at", 0L)
-                val session = com.example.network.OnlyhavenAuthSession.fromJsonString(rawSession)
-                if (session != null) {
-                    activeOnlyhavenSession = session
-                    com.example.network.OnlyhavenAccountService.restoreSessionCookies(session)
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isAuthenticated = true,
-                            username = session.username,
-                            userId = session.userId,
-                            lastSyncedAt = lastSync,
-                            statusMessage = null,
-                            isError = false
-                        )
-                    }
-                    onlyhavenCreatorsHydratedSignal.await()
-                    onlyhavenPostsHydratedSignal.await()
-                    syncOnlyhavenAccountFavoritesInternal(silent = true)
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("MainViewModel", "Failed to load Onlyhaven auth session", e)
-            }
-        }
-    }
-
-    private fun persistOnlyhavenAuthSessionSync(session: com.example.network.OnlyhavenAuthSession?) {
-        val prefs = onlyhavenAuthPrefs()
-        if (session == null) {
-            prefs.edit()
-                .remove("oh_auth_session_json")
-                .remove("oh_last_synced_at")
-                .commit()
-        } else {
-            prefs.edit()
-                .putString("oh_auth_session_json", session.toJsonString())
-                .commit()
-        }
-    }
-
-    private fun applyRestoredOnlyhavenSession(
-        session: com.example.network.OnlyhavenAuthSession,
-        triggerRemoteSync: Boolean
-    ) {
-        activeOnlyhavenSession = session
-        persistOnlyhavenAuthSessionSync(session)
-        com.example.network.OnlyhavenAccountService.restoreSessionCookies(session)
-        _onlyhavenAccountState.update {
-            it.copy(
-                isAuthenticated = true,
-                username = session.username,
-                userId = session.userId,
-                needsBrowserVerification = false,
-                statusMessage = "Restored Onlyhaven session (${session.username})",
-                isError = false
-            )
-        }
-        if (triggerRemoteSync) {
-            viewModelScope.launch(Dispatchers.IO) {
-                syncOnlyhavenAccountFavoritesInternal(silent = true)
-            }
-        }
-    }
-
-    fun clearOnlyhavenAccountStatus() {
-        _onlyhavenAccountState.update { it.copy(statusMessage = null, isError = false) }
-    }
-
-    fun signInOnlyhavenAccount(
-        username: String,
-        password: String,
-        isSignUp: Boolean = false
-    ) {
-        if (_onlyhavenAccountState.value.isLoadingAuth) return
-        val cleanUser = username.trim()
-        if (cleanUser.isEmpty() || password.isEmpty()) {
-            _onlyhavenAccountState.update {
-                it.copy(
-                    statusMessage = "Please enter your cum.st username and password.",
-                    isError = true
-                )
-            }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _onlyhavenAccountState.update {
-                it.copy(
-                    isLoadingAuth = true,
-                    needsBrowserVerification = false,
-                    statusMessage = if (isSignUp) "Creating cum.st account…" else "Signing in to cum.st…",
-                    isError = false
-                )
-            }
-            val result = if (isSignUp) {
-                com.example.network.OnlyhavenAccountService.register(cleanUser, password)
-            } else {
-                com.example.network.OnlyhavenAccountService.login(cleanUser, password)
-            }
-            when (result) {
-                is com.example.network.OnlyhavenAuthResult.Success -> {
-                    activeOnlyhavenSession = result.session
-                    persistOnlyhavenAuthSessionSync(result.session)
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isAuthenticated = true,
-                            username = result.session.username,
-                            userId = result.session.userId,
-                            isLoadingAuth = false,
-                            needsBrowserVerification = false,
-                            statusMessage = "Signed in as ${result.session.username}. Syncing saved models…",
-                            isError = false
-                        )
-                    }
-                    syncOnlyhavenAccountFavoritesInternal(silent = false)
-                    scheduleAutoCloudSync(immediate = true)
-                }
-                is com.example.network.OnlyhavenAuthResult.NeedsBrowserVerification -> {
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isLoadingAuth = false,
-                            needsBrowserVerification = true,
-                            statusMessage = result.message,
-                            isError = true
-                        )
-                    }
-                }
-                is com.example.network.OnlyhavenAuthResult.Error -> {
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isLoadingAuth = false,
-                            statusMessage = result.message,
-                            isError = true
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun consumeOnlyhavenBrowserVerificationTrigger() {
-        _onlyhavenAccountState.update {
-            if (it.needsBrowserVerification) it.copy(needsBrowserVerification = false) else it
-        }
-    }
-
-    fun onOnlyhavenBrowserCookiesCaptured(
-        cookieHeader: String,
-        userAgent: String,
-        fallbackUsername: String = ""
-    ) {
-        onOnlyhavenBrowserSessionCaptured(
-            capture = com.example.network.OnlyhavenBrowserCapture(
-                cookieHeader = cookieHeader,
-                userAgent = userAgent,
-                detectedUsername = fallbackUsername
-            ),
-            fallbackUsername = fallbackUsername
-        )
-    }
-
-    fun onOnlyhavenBrowserSessionCaptured(
-        capture: com.example.network.OnlyhavenBrowserCapture,
-        fallbackUsername: String = ""
-    ) {
-        if (_onlyhavenAccountState.value.isLoadingAuth) return
-        if (capture.cookieHeader.isBlank() && capture.authToken.isBlank()) {
-            _onlyhavenAccountState.update {
-                it.copy(
-                    statusMessage = "No cum.st session was detected yet. Sign in inside the browser first, then tap Connect Session.",
-                    isError = true
-                )
-            }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _onlyhavenAccountState.update {
-                it.copy(
-                    isLoadingAuth = true,
-                    needsBrowserVerification = false,
-                    statusMessage = "Verifying cum.st session…",
-                    isError = false
-                )
-            }
-            when (val res = com.example.network.OnlyhavenAccountService.verifySessionFromCapture(
-                capture = capture,
-                fallbackUsername = fallbackUsername
-            )) {
-                is com.example.network.OnlyhavenAuthResult.Success -> {
-                    activeOnlyhavenSession = res.session
-                    persistOnlyhavenAuthSessionSync(res.session)
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isAuthenticated = true,
-                            username = res.session.username,
-                            userId = res.session.userId,
-                            isLoadingAuth = false,
-                            needsBrowserVerification = false,
-                            statusMessage = "Connected to cum.st as ${res.session.username}",
-                            isError = false
-                        )
-                    }
-                    syncOnlyhavenAccountFavoritesInternal(silent = false)
-                    scheduleAutoCloudSync(immediate = true)
-                }
-                is com.example.network.OnlyhavenAuthResult.NeedsBrowserVerification -> {
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isLoadingAuth = false,
-                            needsBrowserVerification = true,
-                            statusMessage = res.message,
-                            isError = true
-                        )
-                    }
-                }
-                is com.example.network.OnlyhavenAuthResult.Error -> {
-                    _onlyhavenAccountState.update {
-                        it.copy(
-                            isLoadingAuth = false,
-                            statusMessage = res.message,
-                            isError = true
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun syncOnlyhavenAccountFavorites() {
-        if (!_onlyhavenAccountState.value.isAuthenticated || _onlyhavenAccountState.value.isSyncingFavorites) return
-        viewModelScope.launch(Dispatchers.IO) {
-            syncOnlyhavenAccountFavoritesInternal(silent = false)
-        }
-    }
-
-    private suspend fun syncOnlyhavenAccountFavoritesInternal(silent: Boolean) = withContext(Dispatchers.IO) {
-        if (!_onlyhavenAccountState.value.isAuthenticated) return@withContext
-        _onlyhavenAccountState.update {
-            it.copy(
-                isSyncingFavorites = true,
-                statusMessage = if (silent) it.statusMessage else "Syncing saved models & posts with cum.st…",
-                isError = false
-            )
-        }
-        try {
-            val remoteCreatorsRes = com.example.network.OnlyhavenAccountService.fetchFavoriteCreators()
-            val remotePostsRes = com.example.network.OnlyhavenAccountService.fetchFavoritePosts()
-
-            if (remoteCreatorsRes.isFailure && remotePostsRes.isFailure) {
-                val err = remoteCreatorsRes.exceptionOrNull()?.localizedMessage ?: "Could not reach cum.st favorites API"
-                _onlyhavenAccountState.update {
-                    it.copy(
-                        isSyncingFavorites = false,
-                        statusMessage = if (silent) it.statusMessage else err,
-                        isError = !silent
-                    )
-                }
-                return@withContext
-            }
-
-            fun creatorKey(c: OnlyhavenCreator): String =
-                "${c.service.trim().lowercase().ifEmpty { "onlyfans" }}_${c.id.trim().lowercase()}"
-
-            val localCreators = _savedOnlyhavenCreators.value
-            val remoteCreators = remoteCreatorsRes.getOrDefault(emptyList())
-            val remoteCreatorKeys = remoteCreators.map { creatorKey(it) }.toHashSet()
-
-            // Push any local saved creators not yet on cum.st
-            var pushedCreatorsCount = 0
-            for (localCreator in localCreators) {
-                if (creatorKey(localCreator) !in remoteCreatorKeys) {
-                    val ok = com.example.network.OnlyhavenAccountService.addFavoriteCreator(
-                        service = localCreator.service,
-                        creatorId = localCreator.id
-                    )
-                    if (ok) pushedCreatorsCount++
-                }
-            }
-
-            // Merge creators preserving local savedAt order + new remote ones
-            val mergedCreatorsMap = LinkedHashMap<String, OnlyhavenCreator>()
-            for (c in localCreators) {
-                mergedCreatorsMap[creatorKey(c)] = c
-            }
-            var pulledCreatorsCount = 0
-            for (rc in remoteCreators) {
-                val k = creatorKey(rc)
-                val existing = mergedCreatorsMap[k]
-                if (existing == null) {
-                    mergedCreatorsMap[k] = rc
-                    pulledCreatorsCount++
-                } else {
-                    mergedCreatorsMap[k] = existing.copy(
-                        displayName = existing.displayName.ifBlank { rc.displayName },
-                        avatarUrl = existing.avatarUrl.ifBlank { rc.avatarUrl },
-                        headerUrl = existing.headerUrl.ifBlank { rc.headerUrl },
-                        postCount = maxOf(existing.postCount, rc.postCount),
-                        videoCount = maxOf(existing.videoCount, rc.videoCount),
-                        imageCount = maxOf(existing.imageCount, rc.imageCount)
-                    )
-                }
-            }
-            val mergedCreatorsList = mergedCreatorsMap.values.toList()
-            if (mergedCreatorsList != localCreators) {
-                _savedOnlyhavenCreators.value = mergedCreatorsList
-                _savedCreatorKeys.value = mergedCreatorsList.map { "${it.service}_${it.id}" }.toSet()
-                persistSavedOnlyhavenCreatorsSync(mergedCreatorsList)
-            }
-
-            fun postKey(p: OnlyhavenSavedPost): String {
-                val s = p.creatorService.trim().lowercase().ifEmpty { "onlyfans" }
-                val pid = p.mediaItem.postId.ifBlank { p.mediaItem.id.ifBlank { p.id } }.trim().lowercase()
-                return "${s}_$pid"
-            }
-
-            val localPosts = _savedOnlyhavenPosts.value
-            val remotePosts = remotePostsRes.getOrDefault(emptyList())
-            val remotePostKeys = remotePosts.map { postKey(it) }.toHashSet()
-
-            var pushedPostsCount = 0
-            for (localPost in localPosts) {
-                val pid = localPost.mediaItem.postId.ifBlank { localPost.mediaItem.id }
-                if (postKey(localPost) !in remotePostKeys && localPost.creatorId.isNotBlank() && pid.isNotBlank()) {
-                    val ok = com.example.network.OnlyhavenAccountService.addFavoritePost(
-                        service = localPost.creatorService.ifBlank { "onlyfans" },
-                        creatorId = localPost.creatorId,
-                        postId = pid
-                    )
-                    if (ok) pushedPostsCount++
-                }
-            }
-
-            val mergedPostsMap = LinkedHashMap<String, OnlyhavenSavedPost>()
-            for (p in localPosts) {
-                mergedPostsMap[postKey(p)] = p
-            }
-            var pulledPostsCount = 0
-            for (rp in remotePosts) {
-                val k = postKey(rp)
-                if (!mergedPostsMap.containsKey(k)) {
-                    mergedPostsMap[k] = rp
-                    pulledPostsCount++
-                }
-            }
-            val mergedPostsList = mergedPostsMap.values.toList()
-            if (mergedPostsList != localPosts) {
-                _savedOnlyhavenPosts.value = mergedPostsList
-                _savedPostKeys.value = buildSavedPostKeys(mergedPostsList)
-                persistSavedOnlyhavenPostsSync(mergedPostsList)
-            }
-
-            val now = System.currentTimeMillis()
-            onlyhavenAuthPrefs().edit().putLong("oh_last_synced_at", now).apply()
-            val summary = buildString {
-                append("Synced with cum.st: ${mergedCreatorsList.size} models, ${mergedPostsList.size} posts")
-                if (pushedCreatorsCount + pushedPostsCount > 0) {
-                    append(" (uploaded ${pushedCreatorsCount + pushedPostsCount})")
-                }
-                if (pulledCreatorsCount + pulledPostsCount > 0) {
-                    append(" (imported ${pulledCreatorsCount + pulledPostsCount})")
-                }
-            }
-            _onlyhavenAccountState.update {
-                it.copy(
-                    isSyncingFavorites = false,
-                    lastSyncedAt = now,
-                    statusMessage = if (silent) it.statusMessage else summary,
-                    isError = false
-                )
-            }
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            _onlyhavenAccountState.update {
-                it.copy(
-                    isSyncingFavorites = false,
-                    statusMessage = if (silent) it.statusMessage else (e.localizedMessage ?: "Sync error"),
-                    isError = !silent
-                )
-            }
-        }
-    }
-
-    fun signOutOnlyhavenAccount() {
-        viewModelScope.launch(Dispatchers.IO) {
-            com.example.network.OnlyhavenAccountService.logout()
-            activeOnlyhavenSession = null
-            persistOnlyhavenAuthSessionSync(null)
-            _onlyhavenAccountState.value = OnlyhavenAccountUiState(
-                statusMessage = "Signed out of cum.st account",
-                isError = false
-            )
-            scheduleAutoCloudSync(immediate = true)
-        }
+        scheduleAutoCloudSync()
     }
 
     fun isPostSaved(mediaItem: OnlyhavenMediaItem, service: String = ""): Boolean {
@@ -8151,6 +7662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _customPornhubCatalogScenes.value = _customPornhubCatalogScenes.value - catalogueId
         _customPornhubCatalogErrors.value = _customPornhubCatalogErrors.value - catalogueId
         _loadingCatalogIds.update { it - catalogueId }
+        NotificationSyncMetadata.removeDeletedCatalogueNotificationSelection(getApplication(), catalogueId)
         persistUiPreferencesToDisk()
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -8454,6 +7966,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _customXhamsterCatalogScenes.value = _customXhamsterCatalogScenes.value - catalogueId
         _customXhamsterCatalogErrors.value = _customXhamsterCatalogErrors.value - catalogueId
         _loadingCatalogIds.update { it - catalogueId }
+        NotificationSyncMetadata.removeDeletedCatalogueNotificationSelection(getApplication(), catalogueId)
         persistUiPreferencesToDisk()
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -8490,6 +8003,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> {
                 _deletedCatalogIds.update { it + cleanId }
                 _loadingCatalogIds.update { it - cleanId }
+                NotificationSyncMetadata.removeDeletedCatalogueNotificationSelection(getApplication(), cleanId)
                 persistUiPreferencesToDisk()
 
                 viewModelScope.launch(Dispatchers.IO) {
@@ -9766,6 +9280,129 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         NotificationSyncMetadata.setSmartPowerGuardEnabled(getApplication(), enabled)
     }
 
+    fun setSexMexNotificationsEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        NotificationSyncMetadata.setSexMexNotificationsEnabled(app, enabled)
+        if (enabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val cached = _rawHomeSexMexScenes.value.takeIf { it.isNotEmpty() }
+                    NotificationSyncEngine.syncBuiltInSexMexCatalogue(
+                        context = app,
+                        fetchedScenesOverride = cached
+                    )
+                }
+            }
+        }
+    }
+
+    fun setPornhubNotificationsEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        NotificationSyncMetadata.setPornhubNotificationsEnabled(app, enabled)
+        if (enabled) {
+            val deleted = _deletedCatalogIds.value
+            val targets = _customPornhubCatalogues.value.filter {
+                NotificationSyncMetadata.isPornhubCatalogueNotificationEnabled(app, it.id, deleted)
+            }
+            if (targets.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    targets.forEach { cat ->
+                        runCatching {
+                            NotificationSyncEngine.syncCustomPornhubCatalogue(
+                                context = app,
+                                catalogue = cat
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setPornhubCatalogueNotificationEnabled(catalogueId: String, enabled: Boolean) {
+        val app = getApplication<Application>()
+        NotificationSyncMetadata.setPornhubCatalogueNotificationEnabled(app, catalogueId, enabled)
+        if (enabled && NotificationSyncMetadata.state.value.pornhubNotificationsEnabled) {
+            val target = _customPornhubCatalogues.value.firstOrNull {
+                it.id.equals(catalogueId, ignoreCase = true)
+            }
+            if (target != null) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        NotificationSyncEngine.syncCustomPornhubCatalogue(
+                            context = app,
+                            catalogue = target
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setXhamsterNotificationsEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        NotificationSyncMetadata.setXhamsterNotificationsEnabled(app, enabled)
+        if (enabled) {
+            val deleted = _deletedCatalogIds.value
+            val targets = _customXhamsterCatalogues.value.filter {
+                NotificationSyncMetadata.isXhamsterCatalogueNotificationEnabled(app, it.id, deleted)
+            }
+            if (targets.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    targets.forEach { cat ->
+                        runCatching {
+                            NotificationSyncEngine.syncCustomXhamsterCatalogue(
+                                context = app,
+                                catalogue = cat
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setXhamsterCatalogueNotificationEnabled(catalogueId: String, enabled: Boolean) {
+        val app = getApplication<Application>()
+        NotificationSyncMetadata.setXhamsterCatalogueNotificationEnabled(app, catalogueId, enabled)
+        if (enabled && NotificationSyncMetadata.state.value.xhamsterNotificationsEnabled) {
+            val target = _customXhamsterCatalogues.value.firstOrNull {
+                it.id.equals(catalogueId, ignoreCase = true)
+            }
+            if (target != null) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        NotificationSyncEngine.syncCustomXhamsterCatalogue(
+                            context = app,
+                            catalogue = target
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setOnlyhavenNotificationsEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        NotificationSyncMetadata.setOnlyhavenNotificationsEnabled(app, enabled)
+        if (enabled) {
+            val creators = _savedOnlyhavenCreators.value
+            if (creators.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    creators.forEach { creator ->
+                        if (!NotificationSyncMetadata.isOnlyhavenNotificationEnabled(app)) return@launch
+                        runCatching {
+                            NotificationSyncEngine.syncSingleOnlyhavenCreator(
+                                context = app,
+                                creator = creator
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun isBatteryOptimizationIgnored(): Boolean =
         NotificationSyncMetadata.isBatteryOptimizationIgnored(getApplication())
 
@@ -10156,13 +9793,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             NotificationSyncEngine.deduplicateExistingNotificationsIfNeeded(getApplication(), repository)
             val actors = repository.allActors.first()
             val studios = repository.allStudios.first()
-            val disabled = settings.value.disabledCatalogIds.map { it.trim().lowercase() }.toSet()
-            val deleted = _deletedCatalogIds.value.map { it.trim().lowercase() }.toSet()
+            val app = getApplication<Application>()
+            val deleted = _deletedCatalogIds.value
             val hasMonitored = actors.isNotEmpty() ||
                 studios.isNotEmpty() ||
-                _customPornhubCatalogues.value.any { it.id.lowercase() !in disabled && it.id.lowercase() !in deleted } ||
-                _customXhamsterCatalogues.value.any { it.id.lowercase() !in disabled && it.id.lowercase() !in deleted } ||
-                (NotificationSyncEngine.SEXMEX_CATALOG_ID.lowercase() !in disabled && NotificationSyncEngine.SEXMEX_CATALOG_ID.lowercase() !in deleted)
+                (NotificationSyncMetadata.isOnlyhavenNotificationEnabled(app) && _savedOnlyhavenCreators.value.isNotEmpty()) ||
+                _customPornhubCatalogues.value.any {
+                    NotificationSyncMetadata.isPornhubCatalogueNotificationEnabled(app, it.id, deleted)
+                } ||
+                _customXhamsterCatalogues.value.any {
+                    NotificationSyncMetadata.isXhamsterCatalogueNotificationEnabled(app, it.id, deleted)
+                } ||
+                NotificationSyncMetadata.isSexMexNotificationEnabled(app, deleted)
 
             if (hasMonitored) {
                 NotificationSyncEngine.markRecentSyncActivity()
@@ -12220,7 +11862,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadHistoryScenes()
         loadSavedOnlyhavenCreators()
         loadSavedOnlyhavenPosts()
-        loadOnlyhavenAuthSession()
         loadSupabaseSyncPrefs()
         startPeriodicNotificationMonitor()
         startHomeNetworkRecoveryObserver()

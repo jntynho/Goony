@@ -110,10 +110,7 @@ private fun ColourAccentSwatchItem(
     )
     val innerSize by animateDpAsState(
         targetValue = if (isSelected) 34.dp else 44.dp,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
+        animationSpec = AppMotion.DefaultDpSpec,
         label = "colour_accent_inner_size"
     )
 

@@ -122,21 +122,10 @@ fun StudioDetailsDialog(
         AnimatedContent(
             targetState = isAdjustMode,
             transitionSpec = {
-                (fadeIn(
-                    animationSpec = tween(
-                        durationMillis = 220,
-                        delayMillis = 40,
-                        easing = FastOutSlowInEasing
-                    )
-                ) togetherWith fadeOut(
-                    animationSpec = tween(
-                        durationMillis = 140,
-                        easing = FastOutSlowInEasing
-                    )
-                )).using(
+                (AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut).using(
                     SizeTransform(
                         clip = false,
-                        sizeAnimationSpec = { _, _ -> SettingsMotion.ExpandSpringIntSize }
+                        sizeAnimationSpec = { _, _ -> AppMotion.DefaultIntSizeSpec }
                     )
                 )
             },
