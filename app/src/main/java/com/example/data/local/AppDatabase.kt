@@ -20,7 +20,7 @@ import com.example.data.local.entity.*
         PendingUpcomingReleaseEntity::class,
         DownloadEntity::class
     ],
-    version = 37,
+    version = 38,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -371,6 +371,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_37_38 = object : androidx.room.migration.Migration(37, 38) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN showSavedPerformerHeartBadge INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN animationDurationMs INTEGER NOT NULL DEFAULT 380")
+            }
+        }
+
         private const val INTEGRITY_PREFS_NAME = "db_integrity_prefs"
         private const val KEY_DB_EPOCH_ID = "db_epoch_id"
         private const val KEY_DB_DESTRUCTIVE_MIGRATION_COUNT = "db_destructive_migration_count"
@@ -429,7 +436,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_33_34,
                         MIGRATION_34_35,
                         MIGRATION_35_36,
-                        MIGRATION_36_37
+                        MIGRATION_36_37,
+                        MIGRATION_37_38
                     )
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {

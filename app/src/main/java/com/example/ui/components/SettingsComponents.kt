@@ -117,24 +117,30 @@ object SettingsTokens {
     val IconSize: Dp = 22.dp
     val IconTextGap: Dp = 16.dp
     val TopBarHeight: Dp = 60.dp
-    val TopBarButtonSize: Dp = 44.dp
+    val TopBarButtonSize: Dp = 36.dp
+    val TopBarButtonIconSize: Dp = 17.dp
 }
 
 /**
  * Unified, interruptible, jank-free motion system for all Settings screens and cards.
- * Uses critically-damped (NoBouncy) springs so layout height changes and horizontal
- * transitions settle smoothly without overshoot or visual jitter.
+ * Delegates dynamically to [AppMotion] so the user's chosen animation speed (in ms)
+ * applies immediately across all Settings transitions and expandable cards.
  */
 object SettingsMotion {
-    val ExpandSpringIntSize: FiniteAnimationSpec<IntSize> = AppMotion.DefaultIntSizeSpec
+    val ExpandSpringIntSize: FiniteAnimationSpec<IntSize>
+        get() = AppMotion.DefaultIntSizeSpec
 
-    val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset> = AppMotion.DefaultIntOffsetSpec
+    val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset>
+        get() = AppMotion.DefaultIntOffsetSpec
 
-    val MicroSpringFloat: FiniteAnimationSpec<Float> = AppMotion.DefaultFloatSpec
+    val MicroSpringFloat: FiniteAnimationSpec<Float>
+        get() = AppMotion.DefaultFloatSpec
 
-    val ExpandEnter: EnterTransition = AppMotion.DefaultExpandVertically
+    val ExpandEnter: EnterTransition
+        get() = AppMotion.DefaultExpandVertically
 
-    val CollapseExit: ExitTransition = AppMotion.DefaultShrinkVertically
+    val CollapseExit: ExitTransition
+        get() = AppMotion.DefaultShrinkVertically
 }
 
 fun Modifier.settingsAnimateContentSize(): Modifier =
@@ -274,7 +280,7 @@ fun SettingsCircleIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = if (enabled) colors.textPrimary else colors.textSecondary.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
             )
         }
     }

@@ -108,11 +108,12 @@ fun TopheadSearchActionButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     contentDescription: String = "Search",
-    iconSize: Dp = 22.dp,
+    iconSize: Dp = SettingsTokens.TopBarButtonIconSize,
     testTag: String = "search_action_button"
 ) {
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
     val haptic = LocalHapticFeedback.current
 
     val iconTint by animateColorAsState(
@@ -121,7 +122,7 @@ fun TopheadSearchActionButton(
         label = "tophead_search_btn_tint"
     )
     val pillBg by animateColorAsState(
-        targetValue = if (isExpanded) accent.copy(alpha = 0.14f) else Color.Transparent,
+        targetValue = if (isExpanded) accent.copy(alpha = 0.16f) else settingsColors.buttonContainer,
         animationSpec = AppMotion.DefaultColorSpec,
         label = "tophead_search_btn_bg"
     )
@@ -135,7 +136,7 @@ fun TopheadSearchActionButton(
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(SettingsTokens.TopBarButtonSize)
                 .clip(CircleShape)
                 .background(pillBg),
             contentAlignment = Alignment.Center
@@ -144,7 +145,7 @@ fun TopheadSearchActionButton(
                 imageVector = appIcon(AppIconRole.SEARCH, isActive = isExpanded),
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(iconSize)
+                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
             )
         }
     }
@@ -173,7 +174,7 @@ fun AppTophead(
     onNavClick: (() -> Unit)? = null,
     navContentDescription: String? = null,
     navTestTag: String = "back_button",
-    navIconSize: Dp = 24.dp,
+    navIconSize: Dp = SettingsTokens.TopBarButtonIconSize,
     customNavigationIcon: (@Composable () -> Unit)? = null,
     // Search capability (unified slide-down tray beneath TopAppBar)
     searchQuery: String? = null,
@@ -264,6 +265,7 @@ fun AppTophead(
         }
     }
 
+    val settingsColors = rememberSettingsColors()
     val navIconComposable: @Composable () -> Unit = {
         CompositionLocalProvider(LocalContentColor provides primaryColor) {
             when {
@@ -277,12 +279,20 @@ fun AppTophead(
                         },
                         modifier = Modifier.testTag(navTestTag)
                     ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.BACK),
-                            contentDescription = navContentDescription ?: "Back",
-                            tint = primaryColor,
-                            modifier = Modifier.size(navIconSize)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(SettingsTokens.TopBarButtonSize)
+                                .clip(CircleShape)
+                                .background(settingsColors.buttonContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.BACK),
+                                contentDescription = navContentDescription ?: "Back",
+                                tint = primaryColor,
+                                modifier = Modifier.size(navIconSize)
+                            )
+                        }
                     }
                 }
                 navIconType == NavIconType.CLOSE -> {
@@ -293,12 +303,20 @@ fun AppTophead(
                         },
                         modifier = Modifier.testTag(navTestTag.ifEmpty { "close_button" })
                     ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                            contentDescription = navContentDescription ?: "Close",
-                            tint = primaryColor,
-                            modifier = Modifier.size(navIconSize)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(SettingsTokens.TopBarButtonSize)
+                                .clip(CircleShape)
+                                .background(settingsColors.buttonContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                contentDescription = navContentDescription ?: "Close",
+                                tint = primaryColor,
+                                modifier = Modifier.size(navIconSize)
+                            )
+                        }
                     }
                 }
             }
@@ -393,12 +411,20 @@ fun AppTophead(
                             },
                             modifier = Modifier.testTag("close_search_button")
                         ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.BACK),
-                                contentDescription = "Close Search",
-                                tint = primaryColor,
-                                modifier = Modifier.size(navIconSize)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(SettingsTokens.TopBarButtonSize)
+                                    .clip(CircleShape)
+                                    .background(settingsColors.buttonContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.BACK),
+                                    contentDescription = "Close Search",
+                                    tint = primaryColor,
+                                    modifier = Modifier.size(navIconSize)
+                                )
+                            }
                         }
                     },
                     title = {
@@ -456,12 +482,20 @@ fun AppTophead(
                                 },
                                 modifier = Modifier.testTag("clear_search_button")
                             ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                Box(
+                                    modifier = Modifier
+                                        .size(SettingsTokens.TopBarButtonSize)
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                                     contentDescription = "Clear Search",
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                        tint = palette.textSecondary,
+                                        modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
+                                    )
+                                }
                             }
                         }
                     },

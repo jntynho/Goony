@@ -66,10 +66,15 @@ fun Miniplayer(
     val exoPlayer = remember(videoUrl) {
         PlayerFactory.createPlayer(context).apply {
             try {
+                val referer = if (videoUrl.contains("pawchive.pw", ignoreCase = true)) {
+                    "https://pawchive.pw/"
+                } else {
+                    "https://cum.st/creators"
+                }
                 val mediaSource = PlayerFactory.buildMediaSource(
                     context = context,
                     rawUrl = videoUrl,
-                    headers = mapOf("Referer" to "https://cum.st/creators")
+                    headers = mapOf("Referer" to referer)
                 )
                 setMediaSource(mediaSource)
                 prepare()

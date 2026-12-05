@@ -97,16 +97,54 @@ fun OnlyhavenPreviewOverlay(
     viewModel: MainViewModel,
     onCreatorClick: ((OnlyhavenCreator) -> Unit)? = null
 ) {
+    val isPawchiveSource = remember(parentPost?.thumbnailUrl, parentPost?.originalUrl, creator.service, creator.profileUrl, creator.avatarUrl) {
+        com.example.network.PawchiveScraper.isPawchiveCreator(creator) ||
+            (parentPost != null && com.example.network.PawchiveScraper.isPawchiveMedia(parentPost, creator.service))
+    }
+
+    if (isPawchiveSource) {
+        PawchiveVerticalPostPreview(
+            parentPost = parentPost,
+            creator = creator,
+            initialIndex = initialIndex,
+            onDismiss = onDismiss,
+            viewModel = viewModel,
+            onCreatorClick = onCreatorClick
+        )
+        return
+    }
+
     // 1. Reactive StateFlow subscription guarantees 100% immediate UI updates on save/unsave
     val savedPostKeys by viewModel.savedPostKeys.collectAsStateWithLifecycle()
+
+    var resolvedPostOverride by remember(parentPost?.id, parentPost?.postId) {
+        mutableStateOf<OnlyhavenMediaItem?>(null)
+    }
+
+    LaunchedEffect(parentPost?.id, parentPost?.postId, creator.service, creator.id) {
+        val target = parentPost ?: return@LaunchedEffect
+        if (com.example.network.PawchiveScraper.needsPostDetailResolution(target, creator.service)) {
+            val fullPost = com.example.network.PawchiveScraper.resolveFullPostMedia(
+                service = creator.service,
+                creatorId = creator.id,
+                postId = target.postId.ifEmpty { target.id },
+                fallback = target
+            )
+            if (fullPost != null) {
+                resolvedPostOverride = fullPost
+                viewModel.refreshSavedOnlyhavenPostIfPresent(fullPost, creator)
+            }
+        }
+    }
 
     AnimatedVisibility(
         visible = parentPost != null,
         enter = AppMotion.DefaultFadeIn,
         exit = AppMotion.DefaultFadeOut
     ) {
-        parentPost?.let { post ->
-            val postAttachments = remember(post.id, post.sha256) {
+        val effectivePost = resolvedPostOverride ?: parentPost
+        effectivePost?.let { post ->
+            val postAttachments = remember(post.id, post.sha256, post.postAttachments) {
                 post.postAttachments.ifEmpty { listOf(post) }
             }
             val safeInitialPage = initialIndex.coerceIn(0, (postAttachments.size - 1).coerceAtLeast(0))
@@ -160,7 +198,7 @@ fun OnlyhavenPreviewOverlay(
                             }
                             Miniplayer(
                                 videoUrl = videoUrl,
-                                title = pageItem.originalFilename.ifEmpty { "Onlyhaven Video" },
+                                title = pageItem.originalFilename.ifEmpty { "Video Preview" },
                                 isActiveInPager = pagerState.currentPage == page,
                                 onToggleControls = {
                                     showControlsOverlay = !showControlsOverlay
@@ -173,9 +211,12 @@ fun OnlyhavenPreviewOverlay(
                             } else {
                                 pageItem.originalUrl
                             }
+                            val fallbackThumb = pageItem.thumbnailUrl.takeIf {
+                                it.isNotBlank() && it != imgUrl
+                            }
                             ZoomableImage(
                                 model = imgUrl,
-                                thumbnailModel = null,
+                                thumbnailModel = fallbackThumb,
                                 useSimpleWhiteSpinner = true,
                                 contentDescription = "Original Quality Image",
                                 resetKey = "${page}_${resetZoomTrigger}",

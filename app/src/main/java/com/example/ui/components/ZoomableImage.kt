@@ -127,15 +127,19 @@ fun ZoomableImage(
         }
     }
 
-    val thumbRequest = remember(thumbnailModel, context) {
+    val thumbRequest = remember(thumbnailModel, useSimpleWhiteSpinner, context) {
         when (thumbnailModel) {
             null -> null
             is ImageRequest -> thumbnailModel
             is String -> ImageRequest.Builder(context)
                 .data(thumbnailModel)
-                .size(360, 480)
+                .size(if (useSimpleWhiteSpinner) 2048 else 360, if (useSimpleWhiteSpinner) 2048 else 480)
                 .precision(Precision.INEXACT)
-                .memoryCacheKey("photoset_thumb_$thumbnailModel")
+                .apply {
+                    if (!useSimpleWhiteSpinner) {
+                        memoryCacheKey("photoset_thumb_$thumbnailModel")
+                    }
+                }
                 .diskCacheKey(thumbnailModel)
                 .allowHardware(true)
                 .crossfade(false)
@@ -375,8 +379,8 @@ fun ZoomableImage(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Instant progressive thumbnail underlay (reuses Coil memory cache, zero extra decode cost)
-        if (thumbRequest != null && (!isImageLoaded || isImageError)) {
+        // Instant progressive thumbnail underlay or resilient fallback when temporary signed URL expires
+        if (thumbRequest != null && ((!useSimpleWhiteSpinner && !isImageLoaded) || isImageError)) {
             AsyncImage(
                 model = thumbRequest,
                 contentDescription = contentDescription,

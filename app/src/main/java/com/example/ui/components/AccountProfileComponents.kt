@@ -1571,7 +1571,7 @@ private fun SheetCircleIconButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(40.dp)
+            .size(SettingsTokens.TopBarButtonSize)
             .clip(CircleShape)
             .background(colors.buttonContainer)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -1580,7 +1580,7 @@ private fun SheetCircleIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = colors.textPrimary,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
         )
     }
 }

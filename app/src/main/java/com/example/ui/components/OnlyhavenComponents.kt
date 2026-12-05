@@ -1,13 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,11 +21,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,17 +39,15 @@ import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenSortMode
 import com.example.ui.theme.LocalAccentColor
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.VaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 
-val OnlyhavenModelRowFixedHeight = 84.dp
-private val OnlyhavenAvatarSize = 56.dp
+private val OnlyhavenAvatarSize = 52.dp
 
 /**
- * Clean, cardless, fixed-height Creator row used across OnlyhavenScreen and SavedCreatorsScreen.
- * Uses only a thin hairline divider between rows and preserves identical height regardless of metadata.
+ * Settings-styled Creator Row used inside a 24.dp GroupedCard across OnlyhavenScreen
+ * and SavedCreatorsScreen.
  */
 @Composable
 fun OnlyhavenModelRow(
@@ -63,75 +58,114 @@ fun OnlyhavenModelRow(
     isSaved: Boolean,
     onToggleSave: () -> Unit,
     onClick: () -> Unit,
+    itemShape: Shape = RectangleShape,
+    colors: SettingsColors = rememberSettingsColors(),
     showDivider: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val avatarRequest = remember(creator.avatarUrl, context) {
-        ImageRequest.Builder(context)
-            .data(creator.avatarUrl)
-            .size(200, 200)
-            .memoryCacheKey("${creator.avatarUrl}_200")
-            .crossfade(false)
-            .build()
+    val displayTitle = remember(creator.displayName, creator.name) {
+        creator.displayName.ifBlank { creator.name }
     }
-
-    var isPopAnimating by remember { mutableStateOf(false) }
-    val heartScale by animateFloatAsState(
-        targetValue = if (isPopAnimating) 1.14f else 1f,
-        animationSpec = AppMotion.DefaultFloatSpec,
-        label = "heart_soft_pulse",
-        finishedListener = { isPopAnimating = false }
-    )
-    val animatedHeartTint by animateColorAsState(
-        targetValue = if (isSaved) Color(0xFFFF3B5C) else palette.textSecondary,
-        animationSpec = AppMotion.DefaultColorSpec,
-        label = "heart_soft_tint"
-    )
-
-    val statsText = remember(creator.postCount, creator.videoCount, creator.imageCount) {
-        buildString {
-            if (creator.postCount > 0) append("${creator.postCount} posts")
-            if (creator.videoCount > 0) {
-                if (isNotEmpty()) append(" • ")
-                append("${creator.videoCount} videos")
-            }
+    val secondaryHandle = remember(creator.displayName, creator.name) {
+        if (creator.displayName.isNotBlank() && !creator.displayName.equals(creator.name, ignoreCase = true)) {
+            "@${creator.name}"
+        } else {
+            null
         }
+    }
+    val serviceLabel = remember(creator.service) {
+        formatOnlyhavenServiceLabel(creator.service)
+    }
+    val statsSummary = remember(
+        serviceLabel,
+        creator.postCount,
+        creator.imageCount,
+        creator.videoCount,
+        creator.favoritedCount
+    ) {
+        buildList {
+            add(serviceLabel)
+            if (creator.favoritedCount > 0) {
+                val formattedFavs = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US)
+                    .format(creator.favoritedCount)
+                add("$formattedFavs favorites")
+            }
+            if (creator.postCount > 0) add("${creator.postCount} posts")
+            if (creator.imageCount > 0) add("${creator.imageCount} photos")
+            if (creator.videoCount > 0) add("${creator.videoCount} videos")
+        }.joinToString(" · ")
+    }
+    val initials = remember(creator.name) {
+        creator.name.take(2).uppercase()
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .clip(itemShape)
+            .background(colors.cardContainer)
             .clickable(onClick = onClick)
-            .testTag("model_row_${creator.id}")
+            .testTag("onlyhaven_model_row_${creator.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(OnlyhavenModelRowFixedHeight)
-                .padding(horizontal = 16.dp),
+                .heightIn(min = SettingsTokens.RowMinHeightTwoLine)
+                .padding(
+                    horizontal = SettingsTokens.RowHorizontalPadding,
+                    vertical = 12.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Circular Avatar with fixed size & instant memory-cache reveal
+            // 1. Flat Circular Avatar
             Box(
                 modifier = Modifier
                     .size(OnlyhavenAvatarSize)
                     .clip(CircleShape)
-                    .background(palette.surface),
+                    .background(colors.buttonContainer)
+                    .border(1.dp, colors.divider, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (creator.avatarUrl.isNotEmpty()) {
+                    val avatarRequest = remember(creator.avatarUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(creator.avatarUrl)
+                            .size(168, 168)
+                            .crossfade(false)
+                            .build()
+                    }
                     var isAvatarLoaded by remember(creator.avatarUrl) { mutableStateOf(false) }
+                    var isAvatarError by remember(creator.avatarUrl) { mutableStateOf(false) }
                     var wasMemoryCacheHit by remember(creator.avatarUrl) { mutableStateOf(false) }
-                    val avatarAlpha by animateFloatAsState(
-                        targetValue = if (isAvatarLoaded) 1f else 0f,
-                        animationSpec = if (wasMemoryCacheHit) {
-                            androidx.compose.animation.core.snap()
-                        } else {
-                            AppMotion.DefaultFloatSpec
-                        },
-                        label = "avatar_alpha"
+
+                    val avatarAlpha = rememberSceneCoverRevealAlpha(
+                        isImageLoaded = isAvatarLoaded,
+                        isImageError = isAvatarError,
+                        wasMemoryCacheHit = wasMemoryCacheHit,
+                        label = "onlyhaven_row_avatar_alpha"
                     )
+
+                    if (avatarAlpha < 0.99f && !isAvatarError) {
+                        val shimmerBrush = ShimmerBrush(targetValue = 900f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = 1f - avatarAlpha }
+                                .background(colors.buttonContainer)
+                                .background(shimmerBrush)
+                        )
+                    }
+
+                    if (isAvatarError) {
+                        Text(
+                            text = initials,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+
                     AsyncImage(
                         model = avatarRequest,
                         contentDescription = creator.name,
@@ -141,78 +175,94 @@ fun OnlyhavenModelRow(
                                 wasMemoryCacheHit = true
                             }
                             isAvatarLoaded = true
+                            isAvatarError = false
+                        },
+                        onError = {
+                            isAvatarLoaded = true
+                            isAvatarError = true
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = if (wasMemoryCacheHit) 1f else avatarAlpha }
+                            .graphicsLayer { alpha = avatarAlpha }
                     )
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(palette.cardBg.copy(alpha = 0.85f)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Text(
+                        text = initials,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(SettingsTokens.IconTextGap))
+
+            // 2. Creator Info Stack (Settings typography hierarchy)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 16.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (secondaryHandle != null) {
                         Text(
-                            text = creator.name.take(2).uppercase(),
-                            color = accent,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
+                            text = secondaryHandle,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .border(1.dp, circleBorderColor.copy(alpha = 0.35f), CircleShape)
-                )
-            }
 
-            Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.height(3.dp))
 
-            // 2. Model Name, Handle & Stats
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                val label = creator.displayName.ifBlank { creator.name }
                 Text(
-                    text = label,
-                    color = palette.textPrimary,
-                    fontSize = 15.5.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = statsSummary,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    ),
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                Text(
-                    text = "@${creator.name}",
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (statsText.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = statsText,
-                        color = palette.textSecondary.copy(alpha = 0.78f),
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            // 3. Flat Circular Save/Favorite Button (36dp circle inside 48dp hit target)
+            var isPopAnimating by remember { mutableStateOf(false) }
+            val heartScale by animateFloatAsState(
+                targetValue = if (isPopAnimating) 1.16f else 1f,
+                animationSpec = AppMotion.DefaultFloatSpec,
+                label = "row_heart_pulse",
+                finishedListener = { isPopAnimating = false }
+            )
+            val heartTint by animateColorAsState(
+                targetValue = if (isSaved) accent else colors.textSecondary,
+                animationSpec = AppMotion.DefaultColorSpec,
+                label = "row_heart_tint"
+            )
 
-            // 3. Heart Save Button (48dp touch target)
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -220,77 +270,81 @@ fun OnlyhavenModelRow(
                         scaleX = heartScale
                         scaleY = heartScale
                     }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        isPopAnimating = true
-                        onToggleSave()
-                    }
-                    .testTag("toggle_save_model_${creator.id}"),
+                    .testTag("save_creator_button_${creator.id}"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = appIcon(AppIconRole.HEART, isActive = isSaved),
-                    contentDescription = if (isSaved) "Unsave Model" else "Save Model",
-                    tint = animatedHeartTint,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(SettingsTokens.TopBarButtonSize)
+                        .clip(CircleShape)
+                        .background(colors.buttonContainer)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                isPopAnimating = true
+                                onToggleSave()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = appIcon(AppIconRole.HEART, isActive = isSaved),
+                        contentDescription = if (isSaved) "Unsave ${creator.name}" else "Save ${creator.name}",
+                        tint = heartTint,
+                        modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
+                    )
+                }
             }
         }
 
         if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                thickness = 0.6.dp,
-                color = palette.border.copy(alpha = 0.55f)
-            )
+            SettingsDivider(colors = colors)
         }
     }
 }
 
 /**
- * Pixel-aligned skeleton loading row matching the exact 84dp height, avatar size, text line geometry,
- * action button slot, and hairline divider of [OnlyhavenModelRow].
+ * Shimmering skeleton placeholder row matching [OnlyhavenModelRow] inside a 24.dp GroupedCard.
  */
 @Composable
 fun OnlyhavenModelRowSkeleton(
     palette: VaultPalette,
     index: Int = 0,
+    itemShape: Shape = RectangleShape,
+    colors: SettingsColors = rememberSettingsColors(),
     showDivider: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val shimmer = ShimmerBrush(targetValue = 900f)
-    val baseFill = palette.surface.copy(alpha = 0.9f)
+    val baseFill = colors.buttonContainer
     val nameWidth = when (index % 3) {
         0 -> 148.dp
         1 -> 124.dp
         else -> 166.dp
     }
-    val handleWidth = when (index % 3) {
-        0 -> 104.dp
-        1 -> 118.dp
-        else -> 92.dp
-    }
     val statsWidth = when (index % 3) {
-        0 -> 126.dp
-        1 -> 108.dp
-        else -> 136.dp
+        0 -> 132.dp
+        1 -> 114.dp
+        else -> 144.dp
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .clip(itemShape)
+            .background(colors.cardContainer)
             .testTag("onlyhaven_model_skeleton_$index")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(OnlyhavenModelRowFixedHeight)
-                .padding(horizontal = 16.dp),
+                .heightIn(min = SettingsTokens.RowMinHeightTwoLine)
+                .padding(
+                    horizontal = SettingsTokens.RowHorizontalPadding,
+                    vertical = 12.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Avatar circle skeleton (exact 56dp match)
             Box(
                 modifier = Modifier
                     .size(OnlyhavenAvatarSize)
@@ -299,9 +353,8 @@ fun OnlyhavenModelRowSkeleton(
                     .background(shimmer)
             )
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(SettingsTokens.IconTextGap))
 
-            // 2. Text stack skeleton matching Name + @handle + stats geometry
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center
@@ -314,20 +367,11 @@ fun OnlyhavenModelRowSkeleton(
                         .background(baseFill)
                         .background(shimmer)
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .width(handleWidth)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(baseFill)
-                        .background(shimmer)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(7.dp))
                 Box(
                     modifier = Modifier
                         .width(statsWidth)
-                        .height(10.dp)
+                        .height(12.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(baseFill)
                         .background(shimmer)
@@ -336,14 +380,13 @@ fun OnlyhavenModelRowSkeleton(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // 3. Heart icon placeholder inside exact 48dp touch slot
             Box(
                 modifier = Modifier.size(48.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(SettingsTokens.TopBarButtonSize)
                         .clip(CircleShape)
                         .background(baseFill)
                         .background(shimmer)
@@ -352,11 +395,7 @@ fun OnlyhavenModelRowSkeleton(
         }
 
         if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                thickness = 0.6.dp,
-                color = palette.border.copy(alpha = 0.45f)
-            )
+            SettingsDivider(colors = colors)
         }
     }
 }
@@ -477,6 +516,8 @@ internal fun formatOnlyhavenServiceLabel(service: String): String {
         "onlyfans" -> "OnlyFans"
         "fansly" -> "Fansly"
         "patreon" -> "Patreon"
+        "fanbox" -> "Pixiv Fanbox"
+        "subscribestar" -> "SubscribeStar"
         else -> service.replaceFirstChar { it.uppercase() }.ifBlank { "Creator" }
     }
 }
@@ -542,6 +583,7 @@ fun OnlyhavenSortBottomSheet(
         colors = settingsColors,
         trailingAction = if (currentSort != OnlyhavenSortMode.POPULARITY) {
             {
+                val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
                 Box(
                     modifier = Modifier
                         .height(36.dp)
@@ -549,7 +591,7 @@ fun OnlyhavenSortBottomSheet(
                         .background(settingsColors.buttonContainer)
                         .clickable {
                             onSelectSort(OnlyhavenSortMode.POPULARITY)
-                            onDismiss()
+                            animatedDismiss()
                         }
                         .padding(horizontal = 14.dp)
                         .testTag("onlyhaven_sort_reset_button"),
@@ -568,6 +610,7 @@ fun OnlyhavenSortBottomSheet(
         },
         modifier = Modifier.testTag("onlyhaven_sort_bottom_sheet")
     ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -585,10 +628,10 @@ fun OnlyhavenSortBottomSheet(
                         colors = settingsColors,
                         modifier = Modifier.testTag("onlyhaven_sort_option_${mode.name.lowercase()}"),
                         onClick = {
-                            onDismiss()
                             if (currentSort != mode) {
                                 onSelectSort(mode)
                             }
+                            animatedDismiss()
                         }
                     )
                 }

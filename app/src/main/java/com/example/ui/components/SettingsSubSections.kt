@@ -208,7 +208,11 @@ fun SettingsDisplaySection(
     highQualityJavPhotoset: Boolean = false,
     onHighQualityJavPhotosetChange: (Boolean) -> Unit = {},
     showKanimeCatalogIcons: Boolean = false,
-    onShowKanimeCatalogIconsChange: (Boolean) -> Unit = {}
+    onShowKanimeCatalogIconsChange: (Boolean) -> Unit = {},
+    showSavedPerformerHeartBadge: Boolean = true,
+    onShowSavedPerformerHeartBadgeChange: (Boolean) -> Unit = {},
+    animationDurationMs: Int = AppMotion.DefaultNormalDurationMs,
+    onAnimationDurationMsChange: (Int) -> Unit = {}
 ) {
     val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
@@ -283,7 +287,158 @@ fun SettingsDisplaySection(
                     onClick = { onShowKanimeCatalogIconsChange(!showKanimeCatalogIcons) },
                     modifier = Modifier.testTag("settings_kanime_catalog_icons_row")
                 )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Saved Performer Heart Badge",
+                    subtitle = "Show a heart badge on performer circles in Scene Details when saved in favorites",
+                    trailing = {
+                        AppSwitch(
+                            checked = showSavedPerformerHeartBadge,
+                            onCheckedChange = onShowSavedPerformerHeartBadgeChange,
+                            modifier = Modifier.testTag("saved_performer_heart_badge_switch")
+                        )
+                    },
+                    onClick = { onShowSavedPerformerHeartBadgeChange(!showSavedPerformerHeartBadge) },
+                    modifier = Modifier.testTag("settings_saved_performer_heart_badge_row")
+                )
             }
+        }
+
+        // 3b. Animation & Navigation Speed Control (in ms)
+        val clampedAnimationMs = animationDurationMs.coerceIn(AppMotion.MinDurationMs, AppMotion.MaxDurationMs)
+        val isDefaultAnimationMs = clampedAnimationMs == AppMotion.DefaultNormalDurationMs
+        Column {
+            SettingsSectionHeader(text = "Animation & Navigation")
+            GroupedCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Animation & Transition Speed",
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 21.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = settingsColors.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (isDefaultAnimationMs) "Default normal speed (380 ms)" else "Custom transition duration",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                ),
+                                color = settingsColors.textSecondary
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isDefaultAnimationMs) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable {
+                                            AppMotion.updateDurationMs(AppMotion.DefaultNormalDurationMs)
+                                            onAnimationDurationMsChange(AppMotion.DefaultNormalDurationMs)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .testTag("animation_speed_reset_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Reset",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp
+                                        ),
+                                        color = settingsColors.textPrimary
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "$clampedAnimationMs ms",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.5.sp
+                                ),
+                                color = accent,
+                                modifier = Modifier.testTag("animation_speed_ms_value")
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp)
+                    ) {
+                        SmoothFluidSlider(
+                            value = clampedAnimationMs.toFloat(),
+                            onValueChange = { rawValue ->
+                                val roundedMs = ((rawValue.toInt() + 5) / 10 * 10)
+                                    .coerceIn(AppMotion.MinDurationMs, AppMotion.MaxDurationMs)
+                                AppMotion.updateDurationMs(roundedMs)
+                                if (roundedMs != clampedAnimationMs) {
+                                    onAnimationDurationMsChange(roundedMs)
+                                }
+                            },
+                            valueRange = AppMotion.MinDurationMs.toFloat()..AppMotion.MaxDurationMs.toFloat(),
+                            activeColor = accent,
+                            inactiveTrackColor = settingsColors.divider.copy(alpha = 0.25f),
+                            trackHeight = 7.dp,
+                            thumbDiameter = 18.dp,
+                            expandedThumbDiameter = 22.dp,
+                            testTag = "animation_speed_ms_slider",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${AppMotion.MinDurationMs} ms",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = settingsColors.textSecondary
+                        )
+                        Text(
+                            text = "${AppMotion.DefaultNormalDurationMs} ms (Default)",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.sp,
+                                fontWeight = if (isDefaultAnimationMs) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (isDefaultAnimationMs) settingsColors.textPrimary else settingsColors.textSecondary
+                        )
+                        Text(
+                            text = "${AppMotion.MaxDurationMs} ms",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = settingsColors.textSecondary
+                        )
+                    }
+                }
+            }
+            SettingsFooterCaption(
+                text = "Controls the global animation and screen transition duration in milliseconds across the entire app."
+            )
         }
 
         if (showIconStyleDialog) {

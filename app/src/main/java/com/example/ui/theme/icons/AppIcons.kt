@@ -136,7 +136,8 @@ enum class AppIconRole {
     CHECK_CIRCLE,
     CHECK_BOX,
     MULTI_SELECT,
-    STORAGE
+    STORAGE,
+    PAW
 }
 
 object AppIcons {
@@ -702,6 +703,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.ExternalDrive
                 AppIconStyle.BROKEN -> Iconsax.Broken.ExternalDrive
                 AppIconStyle.SOLID -> Iconsax.Bold.ExternalDrive
+            }
+            AppIconRole.PAW -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> Iconsax.Outline.Pet
+                AppIconStyle.BROKEN -> Iconsax.Broken.Pet
+                AppIconStyle.SOLID -> Iconsax.Bold.Pet
             }
         }
     }

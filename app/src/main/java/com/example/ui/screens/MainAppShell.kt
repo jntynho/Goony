@@ -117,6 +117,9 @@ fun MainAppShell(viewModel: MainViewModel) {
     val resolvingCardId by viewModel.resolvingCardId.collectAsStateWithLifecycle()
     val videoResolutionError by viewModel.videoResolutionError.collectAsStateWithLifecycle()
     val currentSettings by viewModel.settings.collectAsStateWithLifecycle()
+    SideEffect {
+        AppMotion.updateDurationMs(currentSettings.animationDurationMs)
+    }
     val activeInlineVideo by viewModel.activeInlineVideo.collectAsStateWithLifecycle()
     val activeSettingsSection by viewModel.activeSettingsSection.collectAsStateWithLifecycle()
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
@@ -327,8 +330,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     poppedScreen is ScreenState.KanimeEpisodes ||
                                     poppedScreen is ScreenState.AddEditLink
                                 if (isTransient) {
-                                    // Delay slightly past the 380ms exit transition before removing saved state
-                                    kotlinx.coroutines.delay(400L)
+                                    // Delay slightly past the active exit transition duration before removing saved state
+                                    kotlinx.coroutines.delay((AppMotion.DefaultDurationMs + 30).toLong())
                                     saveableStateHolder.removeState(resolveSaveableStateKey(poppedScreen))
                                 }
                             }
@@ -342,6 +345,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                             currentScreen !is ScreenState.Photoset &&
                             currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
                             currentScreen !is ScreenState.OnlyhavenSavedCreators &&
+                            currentScreen !is ScreenState.Pawchive &&
                             currentScreen !is ScreenState.KanimeCatalog &&
                             currentScreen !is ScreenState.KanimeEpisodes &&
                             !isSettingsSubScreen
@@ -725,6 +729,9 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 is ScreenState.OnlyhavenSavedCreators -> SavedCreatorsScreen(
                                                     viewModel = viewModel
                                                 )
+                                                is ScreenState.Pawchive -> PawchiveScreen(
+                                                    viewModel = viewModel
+                                                )
                                                 is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
                                                     viewModel = viewModel,
                                                     order = screen.order,
@@ -842,7 +849,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.StudioScenes -> "actor_studio"
                                 is ScreenState.Onlyhaven,
                                 is ScreenState.OnlyhavenCreatorDetails,
-                                is ScreenState.OnlyhavenSavedCreators -> "onlyhaven"
+                                is ScreenState.OnlyhavenSavedCreators,
+                                is ScreenState.Pawchive -> "onlyhaven"
                                 is ScreenState.Kanime,
                                 is ScreenState.KanimeCatalog,
                                 is ScreenState.KanimeEpisodes -> "kanime"
@@ -902,7 +910,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         }
                                         "onlyhaven" -> {
                                             if (currentScreen is ScreenState.OnlyhavenCreatorDetails ||
-                                                currentScreen is ScreenState.OnlyhavenSavedCreators
+                                                currentScreen is ScreenState.OnlyhavenSavedCreators ||
+                                                currentScreen is ScreenState.Pawchive
                                             ) {
                                                 viewModel.navigateBack()
                                             } else {

@@ -231,7 +231,8 @@ fun CreatorDetailsScreen(
                     creatorId = creator.id,
                     creatorName = creator.name,
                     page = page,
-                    sort = targetSort.apiValue
+                    sort = targetSort.apiValue,
+                    profileUrl = creator.profileUrl
                 )
                 val updated = if (append) {
                     val existingIds = mediaItems.map { it.postId.ifEmpty { it.id } }.toSet()
@@ -308,55 +309,91 @@ fun CreatorDetailsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        val settingsColors = com.example.ui.components.rememberSettingsColors()
+        val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         Scaffold(
             containerColor = palette.bg,
-            contentWindowInsets = WindowInsets.statusBars,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                com.example.ui.components.AppTophead(
-                    title = "Model Details",
-                    navIconType = com.example.ui.components.NavIconType.BACK,
-                    onNavClick = { viewModel.navigateBack() },
-                    showBorder = false,
-                    actions = {
-                        IconButton(
-                            onClick = { showSortSheet = true },
-                            modifier = Modifier.testTag("creator_details_sort_button")
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort & Display",
-                                tint = palette.textPrimary
-                            )
-                        }
-
-                        var isPopAnimating by remember { mutableStateOf(false) }
-                        val heartScale by animateFloatAsState(
-                            targetValue = if (isPopAnimating) 1.14f else 1f,
-                            animationSpec = AppMotion.DefaultFloatSpec,
-                            label = "heart_soft_pulse",
-                            finishedListener = { isPopAnimating = false }
-                        )
-                        IconButton(
-                            onClick = {
-                                isPopAnimating = true
-                                viewModel.toggleSaveOnlyhavenCreator(creator)
-                            },
+                val totalTopBarHeight = statusBarTopPadding + com.example.ui.components.SettingsTokens.TopBarHeight
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(totalTopBarHeight)
+                        .background(palette.bg)
+                        .testTag("tophead_bar")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = statusBarTopPadding)
+                            .height(com.example.ui.components.SettingsTokens.TopBarHeight)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        com.example.ui.components.SettingsCircleIconButton(
+                            icon = appIcon(AppIconRole.BACK),
+                            contentDescription = "Back",
+                            onClick = { viewModel.navigateBack() },
+                            colors = settingsColors,
                             modifier = Modifier
-                                .graphicsLayer {
-                                    scaleX = heartScale
-                                    scaleY = heartScale
-                                }
-                                .testTag("save_creator_details_button")
+                                .align(Alignment.CenterStart)
+                                .testTag("back_button")
+                        )
+
+                        Text(
+                            text = "Model Details",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp
+                            ),
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 96.dp)
+                                .testTag("tophead_title")
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.align(Alignment.CenterEnd)
                         ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.HEART, isActive = isSaved),
+                            com.example.ui.components.SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.SORT),
+                                contentDescription = "Sort & Display",
+                                onClick = { showSortSheet = true },
+                                colors = settingsColors,
+                                modifier = Modifier.testTag("creator_details_sort_button")
+                            )
+
+                            var isPopAnimating by remember { mutableStateOf(false) }
+                            val heartScale by animateFloatAsState(
+                                targetValue = if (isPopAnimating) 1.14f else 1f,
+                                animationSpec = AppMotion.DefaultFloatSpec,
+                                label = "heart_soft_pulse",
+                                finishedListener = { isPopAnimating = false }
+                            )
+                            com.example.ui.components.SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.HEART, isActive = isSaved),
                                 contentDescription = if (isSaved) "Unsave Model" else "Save Model",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(24.dp)
+                                onClick = {
+                                    isPopAnimating = true
+                                    viewModel.toggleSaveOnlyhavenCreator(creator)
+                                },
+                                colors = settingsColors,
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = heartScale
+                                        scaleY = heartScale
+                                    }
+                                    .testTag("save_creator_details_button")
                             )
                         }
                     }
-                )
+                }
             }
         ) { padding ->
             Column(

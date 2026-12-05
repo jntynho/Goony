@@ -1751,7 +1751,7 @@ fun SceneCardStudioActionsBottomSheet(
                                 leadingAction = {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
+                                            .size(SettingsTokens.TopBarButtonSize)
                                             .clip(CircleShape)
                                             .background(sheetColors.buttonContainer)
                                             .clickable { currentStep = SceneCardActionsStep.MENU }
@@ -1762,7 +1762,7 @@ fun SceneCardStudioActionsBottomSheet(
                                             imageVector = appIcon(AppIconRole.BACK),
                                             contentDescription = "Back",
                                             tint = sheetColors.textPrimary,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                                         )
                                     }
                                 },
@@ -2012,7 +2012,7 @@ fun StudioLogoCustomizerContent(
                 if (onBack != null) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(SettingsTokens.TopBarButtonSize)
                             .clip(CircleShape)
                             .clickable(onClick = onBack)
                             .testTag("studio_logo_customizer_back_button"),
@@ -2022,7 +2022,7 @@ fun StudioLogoCustomizerContent(
                             imageVector = appIcon(AppIconRole.BACK),
                             contentDescription = "Back",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                         )
                     }
                 }
@@ -2875,7 +2875,7 @@ private fun AddCatalogueBottomSheet(
                         leadingAction = {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(SettingsTokens.TopBarButtonSize)
                                     .clip(CircleShape)
                                     .background(settingsColors.buttonContainer)
                                     .clickable {
@@ -2889,7 +2889,7 @@ private fun AddCatalogueBottomSheet(
                                     imageVector = appIcon(AppIconRole.BACK),
                                     contentDescription = "Back",
                                     tint = settingsColors.textPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                                 )
                             }
                         },
@@ -3094,7 +3094,7 @@ private fun AddCatalogueBottomSheet(
                         leadingAction = {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(SettingsTokens.TopBarButtonSize)
                                     .clip(CircleShape)
                                     .background(settingsColors.buttonContainer)
                                     .clickable {
@@ -3108,7 +3108,7 @@ private fun AddCatalogueBottomSheet(
                                     imageVector = appIcon(AppIconRole.BACK),
                                     contentDescription = "Back",
                                     tint = settingsColors.textPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                                 )
                             }
                         },

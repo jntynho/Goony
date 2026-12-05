@@ -19,12 +19,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVaultPalette
 
-val SceneCoverRevealEasing = AppMotion.SmoothEaseOut
-val SceneCoverRevealScaleEasing = AppMotion.SmoothEaseOut
-const val SCENE_COVER_REVEAL_DURATION_MS = AppMotion.DefaultDurationMs
-const val SCENE_COVER_REVEAL_SCALE_DURATION_MS = AppMotion.DefaultDurationMs
-const val SCENE_COVER_CACHED_REVEAL_DURATION_MS = AppMotion.DefaultDurationMs
-const val SCENE_COVER_CACHED_SCALE_DURATION_MS = AppMotion.DefaultDurationMs
+val SceneCoverRevealEasing get() = AppMotion.SmoothEaseOut
+val SceneCoverRevealScaleEasing get() = AppMotion.SmoothEaseOut
+val SCENE_COVER_REVEAL_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
+val SCENE_COVER_REVEAL_SCALE_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
+val SCENE_COVER_CACHED_REVEAL_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
+val SCENE_COVER_CACHED_SCALE_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
 
 data class SceneCoverRevealState(
     val alpha: Float,

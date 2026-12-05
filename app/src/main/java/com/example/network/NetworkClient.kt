@@ -200,6 +200,10 @@ object NetworkClient {
                     if (original.header("Referer") == null) {
                         requestBuilder.header("Referer", "https://www.dmm.co.jp/")
                     }
+                } else if (host.contains("pawchive.pw", ignoreCase = true)) {
+                    if (original.header("Referer") == null) {
+                        requestBuilder.header("Referer", "https://pawchive.pw/")
+                    }
                 }
 
                 val request = requestBuilder.build()

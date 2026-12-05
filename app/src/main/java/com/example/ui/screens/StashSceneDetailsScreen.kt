@@ -1630,17 +1630,15 @@ fun StashSceneDetailsScreen(
                             val cleanedName = remember(perf.name) {
                                 cleanPerformerName(perf.name)
                             }
-                            val matchingActor = remember(perf.id, perf.name, cleanedName, allActors, isCatalogueNativeAvatarScene) {
-                                if (isCatalogueNativeAvatarScene) {
-                                    null
-                                } else {
-                                    com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
-                                        actors = allActors,
-                                        id = perf.id,
-                                        name = cleanedName.ifBlank { perf.name }
-                                    )
-                                }
+                            val savedActorMatch = remember(perf.id, perf.name, cleanedName, allActors) {
+                                com.example.data.util.ActorPhotoFraming.findMatchingSavedActor(
+                                    actors = allActors,
+                                    id = perf.id,
+                                    name = cleanedName.ifBlank { perf.name }
+                                )
                             }
+                            val matchingActor = if (isCatalogueNativeAvatarScene) null else savedActorMatch
+                            val isPerformerSavedInFavorites = savedActorMatch != null
                             val savedCustomAvatar = matchingActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
                             var resolvedStashAvatar by remember(perf.id, perf.name, perf.imageUrl, isCatalogueNativeAvatarScene) {
                                 if (isCatalogueNativeAvatarScene) {
@@ -1696,7 +1694,7 @@ fun StashSceneDetailsScreen(
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         if (isCurrentSceneSexMex) {
-                                            val displayPerfName = matchingActor?.name?.trim()?.takeIf { it.isNotEmpty() }
+                                            val displayPerfName = savedActorMatch?.name?.trim()?.takeIf { it.isNotEmpty() }
                                                 ?: cleanedName.ifBlank { perf.name }
                                             selectedSexMexPerformerForBrowse = SexMexPerformerBrowseTarget(
                                                 performer = perf.copy(
@@ -1714,47 +1712,73 @@ fun StashSceneDetailsScreen(
                                     .padding(vertical = 4.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(76.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.cardBg)
-                                        .border(1.5.dp, palette.border.copy(alpha = 0.5f), CircleShape)
-                                        .adaptiveSkeleton(
-                                            shape = CircleShape,
-                                            enabled = !isImageLoaded && avatarUrl.isNotEmpty()
-                                        ),
+                                    modifier = Modifier.size(76.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (avatarUrl.isNotEmpty()) {
-                                        val performerAvatarRequest = remember(avatarUrl, context) {
-                                            ImageRequest.Builder(context)
-                                                .data(avatarUrl)
-                                                .size(220, 220)
-                                                .precision(coil.size.Precision.INEXACT)
-                                                .allowHardware(true)
-                                                .memoryCacheKey(avatarUrl)
-                                                .diskCacheKey(avatarUrl)
-                                                .crossfade(true)
-                                                .build()
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .background(palette.cardBg)
+                                            .border(1.5.dp, palette.border.copy(alpha = 0.5f), CircleShape)
+                                            .adaptiveSkeleton(
+                                                shape = CircleShape,
+                                                enabled = !isImageLoaded && avatarUrl.isNotEmpty()
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (avatarUrl.isNotEmpty()) {
+                                            val performerAvatarRequest = remember(avatarUrl, context) {
+                                                ImageRequest.Builder(context)
+                                                    .data(avatarUrl)
+                                                    .size(220, 220)
+                                                    .precision(coil.size.Precision.INEXACT)
+                                                    .allowHardware(true)
+                                                    .memoryCacheKey(avatarUrl)
+                                                    .diskCacheKey(avatarUrl)
+                                                    .crossfade(true)
+                                                    .build()
+                                            }
+                                            AsyncImage(
+                                                model = performerAvatarRequest,
+                                                contentDescription = savedActorMatch?.name?.takeIf { it.isNotBlank() } ?: cleanedName,
+                                                contentScale = ContentScale.Crop,
+                                                alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                onSuccess = { isImageLoaded = true },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .privacyImageBlur(isBetaTest)
+                                                    .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.ACTOR),
+                                                contentDescription = cleanedName,
+                                                tint = palette.textSecondary.copy(alpha = 0.5f),
+                                                modifier = Modifier.size(36.dp)
+                                            )
                                         }
-                                        AsyncImage(
-                                            model = performerAvatarRequest,
-                                            contentDescription = matchingActor?.name?.takeIf { it.isNotBlank() } ?: cleanedName,
-                                            contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(framing.biasX, framing.biasY),
-                                            onSuccess = { isImageLoaded = true },
+                                    }
+
+                                    if (currentSettings.showSavedPerformerHeartBadge && isPerformerSavedInFavorites) {
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxSize()
-                                                .privacyImageBlur(isBetaTest)
-                                                .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.ACTOR),
-                                            contentDescription = cleanedName,
-                                            tint = palette.textSecondary.copy(alpha = 0.5f),
-                                            modifier = Modifier.size(36.dp)
-                                        )
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = 2.dp, y = 2.dp)
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.cardBg)
+                                                .border(1.5.dp, palette.bg, CircleShape)
+                                                .testTag("scene_performer_favorite_badge_${perf.id}"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.HEART, isActive = true),
+                                                contentDescription = "Favorite Performer",
+                                                tint = Color(0xFFFF4D6D),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
                                     }
                                 }
 

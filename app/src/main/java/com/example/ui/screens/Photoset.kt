@@ -148,7 +148,7 @@ fun PhotosetScreen(
                             // Left: Back Button + pill layer underneath
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(pillLayerColor)
                                     .border(1.dp, palette.border.copy(alpha = 0.45f), CircleShape)
@@ -160,7 +160,7 @@ fun PhotosetScreen(
                                     imageVector = appIcon(AppIconRole.BACK),
                                     contentDescription = "Back",
                                     tint = palette.textPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
 
@@ -509,7 +509,7 @@ internal fun PhotosetPreviewOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.14f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -521,7 +521,7 @@ internal fun PhotosetPreviewOverlay(
                         imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                         contentDescription = "Close Preview",
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
 
@@ -544,7 +544,7 @@ internal fun PhotosetPreviewOverlay(
 
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.14f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -559,7 +559,7 @@ internal fun PhotosetPreviewOverlay(
                         imageVector = appIcon(AppIconRole.MORE_VERT),
                         contentDescription = "Photo Options",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }

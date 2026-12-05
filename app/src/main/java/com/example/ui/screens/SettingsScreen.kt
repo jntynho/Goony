@@ -455,6 +455,16 @@ fun SettingsScreen(
                                 showKanimeCatalogIcons = currentSettings.showKanimeCatalogIcons,
                                 onShowKanimeCatalogIconsChange = {
                                     viewModel.updateSettings(currentSettings.copy(showKanimeCatalogIcons = it))
+                                },
+                                showSavedPerformerHeartBadge = currentSettings.showSavedPerformerHeartBadge,
+                                onShowSavedPerformerHeartBadgeChange = {
+                                    viewModel.updateSettings(currentSettings.copy(showSavedPerformerHeartBadge = it))
+                                },
+                                animationDurationMs = currentSettings.animationDurationMs,
+                                onAnimationDurationMsChange = {
+                                    val clamped = com.example.ui.components.AppMotion.clampDurationMs(it)
+                                    com.example.ui.components.AppMotion.updateDurationMs(clamped)
+                                    viewModel.updateSettings(currentSettings.copy(animationDurationMs = clamped))
                                 }
                             )
                         }

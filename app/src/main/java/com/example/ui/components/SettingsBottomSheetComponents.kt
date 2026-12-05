@@ -476,7 +476,7 @@ fun SettingsConfirmBottomSheet(
             {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(SettingsTokens.TopBarButtonSize)
                         .clip(CircleShape)
                         .background(
                             if (isDanger) colors.danger.copy(alpha = 0.14f) else colors.buttonContainer
@@ -487,7 +487,7 @@ fun SettingsConfirmBottomSheet(
                         imageVector = appIcon(iconRole),
                         contentDescription = null,
                         tint = if (isDanger) colors.danger else colors.textPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                     )
                 }
             }

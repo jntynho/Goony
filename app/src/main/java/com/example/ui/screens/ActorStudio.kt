@@ -585,7 +585,7 @@ internal fun DirectorySettingsTopBar(
                                 imageVector = appIcon(if (expanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
                                 contentDescription = if (expanded) "Close Search" else "Search",
                                 tint = searchTint,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                             )
                         }
                     }
@@ -611,7 +611,7 @@ internal fun DirectorySettingsTopBar(
                                 imageVector = appIcon(AppIconRole.SORT),
                                 contentDescription = "Sort",
                                 tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
                             )
                             if (hasActiveFilterOrSort) {
                                 Box(
@@ -726,8 +726,8 @@ internal fun DirectoryEmptyStateCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    actionLabel: String?,
-    onActionClick: (() -> Unit)?,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
     usePrimaryCta: Boolean = true,
     actionTestTag: String? = null,
     colors: SettingsColors = rememberSettingsColors(),
@@ -811,10 +811,13 @@ internal fun DirectoryEmptyStateCard(
     }
 }
 
-// Unified motion specs matched to AppMotion (380ms SmoothEaseOut)
-private val DirectoryElasticSlideSpring = AppMotion.DefaultFloatSpec
-private val DirectoryElasticPressSpring = AppMotion.DefaultFloatSpec
-private val DirectoryLabelBounceSpring = AppMotion.DefaultFloatSpec
+// Unified motion specs matched to AppMotion
+private val DirectoryElasticSlideSpring
+    get() = AppMotion.DefaultFloatSpec
+private val DirectoryElasticPressSpring
+    get() = AppMotion.DefaultFloatSpec
+private val DirectoryLabelBounceSpring
+    get() = AppMotion.DefaultFloatSpec
 
 @Composable
 private fun ActorStudioSegmentedSwitcher(

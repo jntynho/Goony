@@ -85,6 +85,7 @@ sealed class ScreenState {
     object Onlyhaven : ScreenState()
     data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
     object OnlyhavenSavedCreators : ScreenState()
+    object Pawchive : ScreenState()
     object Settings : ScreenState()
     object Kanime : ScreenState()
     data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState()
@@ -379,12 +380,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 navBarTransparency = prefs.getFloat("startup_nav_transparency", 0.65f),
                 navBarBlurDp = prefs.getInt("startup_nav_blur_dp", 24),
                 navBarActiveTabBlurDp = prefs.getInt("startup_nav_active_blur_dp", 16),
-                navBarActiveTabIntensity = prefs.getFloat("startup_nav_active_intensity", 0.6f)
-            )
+                navBarActiveTabIntensity = prefs.getFloat("startup_nav_active_intensity", 0.6f),
+                showSavedPerformerHeartBadge = prefs.getBoolean("startup_saved_performer_heart_badge", true),
+                animationDurationMs = prefs.getInt("startup_animation_duration_ms", 380).coerceIn(100, 700)
+            ).also {
+                com.example.ui.components.AppMotion.updateDurationMs(it.animationDurationMs)
+            }
         }.getOrElse { SettingsEntity() }
     }
 
     private fun persistStartupSettingsSnapshot(sett: SettingsEntity) {
+        com.example.ui.components.AppMotion.updateDurationMs(sett.animationDurationMs)
         runCatching {
             val prefs = getApplication<Application>().getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
             prefs.edit()
@@ -399,6 +405,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putInt("startup_nav_blur_dp", sett.navBarBlurDp)
                 .putInt("startup_nav_active_blur_dp", sett.navBarActiveTabBlurDp)
                 .putFloat("startup_nav_active_intensity", sett.navBarActiveTabIntensity)
+                .putBoolean("startup_saved_performer_heart_badge", sett.showSavedPerformerHeartBadge)
+                .putInt("startup_animation_duration_ms", sett.animationDurationMs.coerceIn(100, 700))
                 .apply()
         }
     }
@@ -441,6 +449,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 activeSettings = loadedSettings
+                com.example.ui.components.AppMotion.updateDurationMs(activeSettings.animationDurationMs)
                 linksSnapshot = existingLinks
                 actorsSnapshot = existingActors
                 studiosSnapshot = existingStudios
@@ -6609,6 +6618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 postCount = obj.optInt("postCount", 0),
                                 videoCount = obj.optInt("videoCount", 0),
                                 imageCount = obj.optInt("imageCount", 0),
+                                favoritedCount = obj.optInt("favoritedCount", 0),
                                 savedAt = obj.optLong("savedAt", System.currentTimeMillis() - i * 1000L)
                             )
                         )
@@ -6640,6 +6650,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 obj.put("postCount", c.postCount)
                 obj.put("videoCount", c.videoCount)
                 obj.put("imageCount", c.imageCount)
+                obj.put("favoritedCount", c.favoritedCount)
                 obj.put("savedAt", c.savedAt)
                 jsonArray.put(obj)
             }
@@ -6799,7 +6810,313 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _savedPostKeys.value = buildSavedPostKeys(updated)
         persistSavedOnlyhavenPosts(updated)
 
+        if (!exists && com.example.network.PawchiveScraper.isPawchiveMedia(mediaItem, service)) {
+            val creatorId = creator?.id ?: ""
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val persistedMedia = com.example.network.PawchiveScraper.persistTemporaryMediaForSavedPost(
+                        context = getApplication(),
+                        mediaItem = mediaItem,
+                        service = service,
+                        creatorId = creatorId
+                    )
+                    refreshSavedOnlyhavenPostIfPresent(persistedMedia, creator)
+                }
+            }
+        }
+
         scheduleAutoCloudSync()
+    }
+
+    fun refreshSavedOnlyhavenPostIfPresent(
+        updatedMediaItem: OnlyhavenMediaItem,
+        creator: OnlyhavenCreator? = null
+    ) {
+        val service = creator?.service ?: ""
+        val postId = updatedMediaItem.postId.ifEmpty { updatedMediaItem.id }
+        val targetKey = if (service.isNotEmpty()) "${service}_$postId" else postId
+        val current = _savedOnlyhavenPosts.value
+        var changed = false
+        val updatedList = current.map { entry ->
+            val s = entry.creatorService
+            val pid = entry.mediaItem.postId.ifEmpty { entry.mediaItem.id }
+            val k = if (s.isNotEmpty()) "${s}_$pid" else pid
+            if (k == targetKey || pid == postId || entry.id == targetKey || entry.id == postId) {
+                changed = true
+                entry.copy(mediaItem = updatedMediaItem)
+            } else {
+                entry
+            }
+        }
+        if (changed) {
+            _savedOnlyhavenPosts.value = updatedList
+            _savedPostKeys.value = buildSavedPostKeys(updatedList)
+            persistSavedOnlyhavenPosts(updatedList)
+        }
+    }
+
+    // Pawchive State & Pagination (Creators & Posts)
+    private val _pawchiveActiveTab = MutableStateFlow(0) // 0 = Creators, 1 = Posts
+    val pawchiveActiveTab: StateFlow<Int> = _pawchiveActiveTab.asStateFlow()
+
+    private val _pawchiveCreators = MutableStateFlow<List<OnlyhavenCreator>>(emptyList())
+    val pawchiveCreators: StateFlow<List<OnlyhavenCreator>> = _pawchiveCreators.asStateFlow()
+
+    private val _pawchiveCreatorSearchQuery = MutableStateFlow("")
+    val pawchiveCreatorSearchQuery: StateFlow<String> = _pawchiveCreatorSearchQuery.asStateFlow()
+
+    private val _isPawchiveCreatorsLoading = MutableStateFlow(false)
+    val isPawchiveCreatorsLoading: StateFlow<Boolean> = _isPawchiveCreatorsLoading.asStateFlow()
+
+    private val _isPawchiveCreatorsLoadingMore = MutableStateFlow(false)
+    val isPawchiveCreatorsLoadingMore: StateFlow<Boolean> = _isPawchiveCreatorsLoadingMore.asStateFlow()
+
+    private val _pawchiveCreatorsCanLoadMore = MutableStateFlow(true)
+    val pawchiveCreatorsCanLoadMore: StateFlow<Boolean> = _pawchiveCreatorsCanLoadMore.asStateFlow()
+
+    private val _pawchiveCreatorsCurrentPage = MutableStateFlow(1)
+    val pawchiveCreatorsCurrentPage: StateFlow<Int> = _pawchiveCreatorsCurrentPage.asStateFlow()
+
+    private val _pawchiveCreatorsError = MutableStateFlow<String?>(null)
+    val pawchiveCreatorsError: StateFlow<String?> = _pawchiveCreatorsError.asStateFlow()
+
+    private val _pawchiveCreatorSortMode = MutableStateFlow(com.example.network.PawchiveCreatorSortMode.POPULARITY)
+    val pawchiveCreatorSortMode: StateFlow<com.example.network.PawchiveCreatorSortMode> = _pawchiveCreatorSortMode.asStateFlow()
+
+    private val _pawchiveCreatorServiceFilter = MutableStateFlow(com.example.network.PawchiveServiceFilter.ALL)
+    val pawchiveCreatorServiceFilter: StateFlow<com.example.network.PawchiveServiceFilter> = _pawchiveCreatorServiceFilter.asStateFlow()
+
+    private val _pawchivePosts = MutableStateFlow<List<com.example.network.PawchivePostEntry>>(emptyList())
+    val pawchivePosts: StateFlow<List<com.example.network.PawchivePostEntry>> = _pawchivePosts.asStateFlow()
+
+    private val _pawchivePostSearchQuery = MutableStateFlow("")
+    val pawchivePostSearchQuery: StateFlow<String> = _pawchivePostSearchQuery.asStateFlow()
+
+    private val _isPawchivePostsLoading = MutableStateFlow(false)
+    val isPawchivePostsLoading: StateFlow<Boolean> = _isPawchivePostsLoading.asStateFlow()
+
+    private val _isPawchivePostsLoadingMore = MutableStateFlow(false)
+    val isPawchivePostsLoadingMore: StateFlow<Boolean> = _isPawchivePostsLoadingMore.asStateFlow()
+
+    private val _pawchivePostsCanLoadMore = MutableStateFlow(true)
+    val pawchivePostsCanLoadMore: StateFlow<Boolean> = _pawchivePostsCanLoadMore.asStateFlow()
+
+    private val _pawchivePostsCurrentPage = MutableStateFlow(1)
+    val pawchivePostsCurrentPage: StateFlow<Int> = _pawchivePostsCurrentPage.asStateFlow()
+
+    private val _pawchivePostsError = MutableStateFlow<String?>(null)
+    val pawchivePostsError: StateFlow<String?> = _pawchivePostsError.asStateFlow()
+
+    private val _pawchivePostSortMode = MutableStateFlow(com.example.network.PawchivePostSortMode.RECENT)
+    val pawchivePostSortMode: StateFlow<com.example.network.PawchivePostSortMode> = _pawchivePostSortMode.asStateFlow()
+
+    private val _pawchivePostServiceFilter = MutableStateFlow(com.example.network.PawchiveServiceFilter.ALL)
+    val pawchivePostServiceFilter: StateFlow<com.example.network.PawchiveServiceFilter> = _pawchivePostServiceFilter.asStateFlow()
+
+    private val _pawchivePostGridColumns = MutableStateFlow(
+        runCatching {
+            getApplication<Application>()
+                .getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
+                .getInt("pawchive_post_grid_columns_v2", 3)
+                .coerceIn(2, 4)
+        }.getOrDefault(3)
+    )
+    val pawchivePostGridColumns: StateFlow<Int> = _pawchivePostGridColumns.asStateFlow()
+
+    private var pawchiveCreatorsJob: Job? = null
+    private var pawchivePostsJob: Job? = null
+
+    fun setPawchiveActiveTab(tab: Int) {
+        _pawchiveActiveTab.value = tab.coerceIn(0, 1)
+    }
+
+    fun setPawchivePostGridColumns(columns: Int) {
+        val coerced = columns.coerceIn(2, 4)
+        if (_pawchivePostGridColumns.value != coerced) {
+            _pawchivePostGridColumns.value = coerced
+            runCatching {
+                getApplication<Application>()
+                    .getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt("pawchive_post_grid_columns_v2", coerced)
+                    .apply()
+            }
+        }
+    }
+
+    fun setPawchiveCreatorSortMode(sortMode: com.example.network.PawchiveCreatorSortMode) {
+        if (_pawchiveCreatorSortMode.value != sortMode) {
+            _pawchiveCreatorSortMode.value = sortMode
+            _pawchiveCreators.value = emptyList()
+            loadPawchiveCreators(page = 1, append = false)
+        }
+    }
+
+    fun setPawchiveCreatorServiceFilter(filter: com.example.network.PawchiveServiceFilter) {
+        if (_pawchiveCreatorServiceFilter.value != filter) {
+            _pawchiveCreatorServiceFilter.value = filter
+            _pawchiveCreators.value = emptyList()
+            loadPawchiveCreators(page = 1, append = false)
+        }
+    }
+
+    fun setPawchiveCreatorSearchQuery(query: String) {
+        _pawchiveCreatorSearchQuery.value = query
+        loadPawchiveCreators(query = query, page = 1, append = false, isUserTyping = true)
+    }
+
+    fun resetPawchiveCreatorFilters() {
+        val changed = _pawchiveCreatorSortMode.value != com.example.network.PawchiveCreatorSortMode.POPULARITY ||
+            _pawchiveCreatorServiceFilter.value != com.example.network.PawchiveServiceFilter.ALL
+        _pawchiveCreatorSortMode.value = com.example.network.PawchiveCreatorSortMode.POPULARITY
+        _pawchiveCreatorServiceFilter.value = com.example.network.PawchiveServiceFilter.ALL
+        if (changed) {
+            _pawchiveCreators.value = emptyList()
+            loadPawchiveCreators(page = 1, append = false)
+        }
+    }
+
+    fun loadPawchiveCreators(
+        query: String = _pawchiveCreatorSearchQuery.value,
+        sortMode: com.example.network.PawchiveCreatorSortMode = _pawchiveCreatorSortMode.value,
+        serviceFilter: com.example.network.PawchiveServiceFilter = _pawchiveCreatorServiceFilter.value,
+        page: Int = 1,
+        append: Boolean = false,
+        isUserTyping: Boolean = false
+    ) {
+        if (append && (_isPawchiveCreatorsLoading.value || _isPawchiveCreatorsLoadingMore.value || !_pawchiveCreatorsCanLoadMore.value)) {
+            return
+        }
+        if (!append) {
+            pawchiveCreatorsJob?.cancel()
+        }
+        pawchiveCreatorsJob = viewModelScope.launch(Dispatchers.IO) {
+            if (isUserTyping && query.isNotBlank()) {
+                delay(280L)
+            }
+            if (append) {
+                _isPawchiveCreatorsLoadingMore.value = true
+            } else {
+                _isPawchiveCreatorsLoading.value = true
+                _pawchiveCreatorsError.value = null
+            }
+
+            try {
+                val (results, hasMore) = com.example.network.PawchiveScraper.getCreators(
+                    page = page,
+                    query = query,
+                    sortMode = sortMode,
+                    serviceFilter = serviceFilter
+                )
+                if (append) {
+                    val existingIds = _pawchiveCreators.value.map { "${it.service}_${it.id}" }.toSet()
+                    val newUnique = results.filter { "${it.service}_${it.id}" !in existingIds }
+                    _pawchiveCreators.value = _pawchiveCreators.value + newUnique
+                } else {
+                    _pawchiveCreators.value = results
+                }
+                _pawchiveCreatorsCurrentPage.value = page
+                _pawchiveCreatorsCanLoadMore.value = hasMore
+                _pawchiveCreatorsError.value = null
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.e("MainViewModel", "Error fetching Pawchive creators", e)
+                if (!append) {
+                    _pawchiveCreatorsError.value = e.message ?: "Failed to connect to Pawchive"
+                }
+            } finally {
+                _isPawchiveCreatorsLoading.value = false
+                _isPawchiveCreatorsLoadingMore.value = false
+            }
+        }
+    }
+
+    fun setPawchivePostSortMode(sortMode: com.example.network.PawchivePostSortMode) {
+        if (_pawchivePostSortMode.value != sortMode) {
+            _pawchivePostSortMode.value = sortMode
+            _pawchivePosts.value = emptyList()
+            loadPawchivePosts(page = 1, append = false)
+        }
+    }
+
+    fun setPawchivePostServiceFilter(filter: com.example.network.PawchiveServiceFilter) {
+        if (_pawchivePostServiceFilter.value != filter) {
+            _pawchivePostServiceFilter.value = filter
+            _pawchivePosts.value = emptyList()
+            loadPawchivePosts(page = 1, append = false)
+        }
+    }
+
+    fun setPawchivePostSearchQuery(query: String) {
+        _pawchivePostSearchQuery.value = query
+        loadPawchivePosts(query = query, page = 1, append = false, isUserTyping = true)
+    }
+
+    fun resetPawchivePostFilters() {
+        val changed = _pawchivePostSortMode.value != com.example.network.PawchivePostSortMode.RECENT ||
+            _pawchivePostServiceFilter.value != com.example.network.PawchiveServiceFilter.ALL
+        _pawchivePostSortMode.value = com.example.network.PawchivePostSortMode.RECENT
+        _pawchivePostServiceFilter.value = com.example.network.PawchiveServiceFilter.ALL
+        setPawchivePostGridColumns(3)
+        if (changed) {
+            _pawchivePosts.value = emptyList()
+            loadPawchivePosts(page = 1, append = false)
+        }
+    }
+
+    fun loadPawchivePosts(
+        query: String = _pawchivePostSearchQuery.value,
+        sortMode: com.example.network.PawchivePostSortMode = _pawchivePostSortMode.value,
+        serviceFilter: com.example.network.PawchiveServiceFilter = _pawchivePostServiceFilter.value,
+        page: Int = 1,
+        append: Boolean = false,
+        isUserTyping: Boolean = false
+    ) {
+        if (append && (_isPawchivePostsLoading.value || _isPawchivePostsLoadingMore.value || !_pawchivePostsCanLoadMore.value)) {
+            return
+        }
+        if (!append) {
+            pawchivePostsJob?.cancel()
+        }
+        pawchivePostsJob = viewModelScope.launch(Dispatchers.IO) {
+            if (isUserTyping && query.isNotBlank()) {
+                delay(320L)
+            }
+            if (append) {
+                _isPawchivePostsLoadingMore.value = true
+            } else {
+                _isPawchivePostsLoading.value = true
+                _pawchivePostsError.value = null
+            }
+
+            try {
+                val (results, hasMore) = com.example.network.PawchiveScraper.getPosts(
+                    page = page,
+                    query = query,
+                    sortMode = sortMode,
+                    serviceFilter = serviceFilter
+                )
+                if (append) {
+                    val existingIds = _pawchivePosts.value.map { "${it.service}_${it.postId}" }.toSet()
+                    val newUnique = results.filter { "${it.service}_${it.postId}" !in existingIds }
+                    _pawchivePosts.value = _pawchivePosts.value + newUnique
+                } else {
+                    _pawchivePosts.value = results
+                }
+                _pawchivePostsCurrentPage.value = page
+                _pawchivePostsCanLoadMore.value = hasMore
+                _pawchivePostsError.value = null
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.e("MainViewModel", "Error fetching Pawchive posts", e)
+                if (!append) {
+                    _pawchivePostsError.value = e.message ?: "Failed to load Pawchive posts"
+                }
+            } finally {
+                _isPawchivePostsLoading.value = false
+                _isPawchivePostsLoadingMore.value = false
+            }
+        }
     }
 
     fun isPostSaved(mediaItem: OnlyhavenMediaItem, service: String = ""): Boolean {

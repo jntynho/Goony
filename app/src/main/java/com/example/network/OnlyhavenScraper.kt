@@ -18,6 +18,7 @@ data class OnlyhavenCreator(
     val postCount: Int = 0,
     val videoCount: Int = 0,
     val imageCount: Int = 0,
+    val favoritedCount: Int = 0,
     val savedAt: Long = System.currentTimeMillis(),
     val gender: String = ""
 )
@@ -214,8 +215,18 @@ object OnlyhavenScraper {
         creatorName: String = "",
         page: Int = 1,
         limit: Int = 40,
-        sort: String = OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue
+        sort: String = OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue,
+        profileUrl: String = ""
     ): List<OnlyhavenMediaItem> {
+        if (profileUrl.contains("pawchive.pw", ignoreCase = true) ||
+            PawchiveScraper.isPawchiveService(service)
+        ) {
+            return PawchiveScraper.getCreatorMedia(
+                service = service,
+                creatorId = creatorId,
+                page = page
+            )
+        }
         val items = mutableListOf<OnlyhavenMediaItem>()
         val offset = (page - 1).coerceAtLeast(0) * limit
         val cleanId = creatorId.trim()

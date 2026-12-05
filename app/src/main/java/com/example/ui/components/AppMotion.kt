@@ -16,6 +16,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -30,14 +31,114 @@ import kotlinx.coroutines.flow.first
  *
  * Every screen transition, bottom sheet, settings sub-page, dropdown menu, dialog, overlay,
  * inline expansion, button/toggle state change, and list placement animation shares this
- * single symmetric 380ms [SmoothEaseOut] motion language (identical speed on enter and exit).
+ * single symmetric [SmoothEaseOut] motion language (identical speed on enter and exit),
+ * dynamically configurable in Settings -> Display between [MinDurationMs] and [MaxDurationMs]
+ * (default [DefaultNormalDurationMs] = 380ms).
  */
 object AppMotion {
-    // Master unified speed & deceleration curve (exact reference screen transition feel)
-    const val DefaultDurationMs = 380
+    const val DefaultNormalDurationMs = 380
+    const val MinDurationMs = 100
+    const val MaxDurationMs = 700
+
     val SmoothEaseOut = CubicBezierEasing(0.20f, 0.90f, 0.28f, 1.0f)
     val FadeInEasing = SmoothEaseOut
     val FadeOutEasing = SmoothEaseOut
+
+    private data class MotionSpecBundle(
+        val durationMs: Int,
+        val floatSpec: FiniteAnimationSpec<Float>,
+        val dpSpec: FiniteAnimationSpec<Dp>,
+        val colorSpec: FiniteAnimationSpec<Color>,
+        val intOffsetSpec: FiniteAnimationSpec<IntOffset>,
+        val intSizeSpec: FiniteAnimationSpec<IntSize>,
+        val intSpec: FiniteAnimationSpec<Int>,
+        val fadeIn: EnterTransition,
+        val fadeOut: ExitTransition,
+        val expandVertically: EnterTransition,
+        val shrinkVertically: ExitTransition,
+        val expandHorizontally: EnterTransition,
+        val shrinkHorizontally: ExitTransition
+    )
+
+    private fun createBundle(durationMs: Int): MotionSpecBundle {
+        val clamped = durationMs.coerceIn(MinDurationMs, MaxDurationMs)
+        val floatSpec: FiniteAnimationSpec<Float> =
+            tween(durationMillis = clamped, easing = SmoothEaseOut)
+        val dpSpec: FiniteAnimationSpec<Dp> =
+            tween(durationMillis = clamped, easing = SmoothEaseOut)
+        val colorSpec: FiniteAnimationSpec<Color> =
+            tween(durationMillis = clamped, easing = SmoothEaseOut)
+        val intOffsetSpec: FiniteAnimationSpec<IntOffset> =
+            tween(durationMillis = clamped, easing = SmoothEaseOut)
+        val intSizeSpec: FiniteAnimationSpec<IntSize> =
+            tween(durationMillis = clamped, easing = SmoothEaseOut)
+        val intSpec: FiniteAnimationSpec<Int> =
+            tween(durationMillis = clamped, easing = SmoothEaseOut)
+
+        val fadeInTransition = fadeIn(animationSpec = floatSpec)
+        val fadeOutTransition = fadeOut(animationSpec = floatSpec)
+
+        return MotionSpecBundle(
+            durationMs = clamped,
+            floatSpec = floatSpec,
+            dpSpec = dpSpec,
+            colorSpec = colorSpec,
+            intOffsetSpec = intOffsetSpec,
+            intSizeSpec = intSizeSpec,
+            intSpec = intSpec,
+            fadeIn = fadeInTransition,
+            fadeOut = fadeOutTransition,
+            expandVertically = expandVertically(
+                animationSpec = intSizeSpec,
+                expandFrom = Alignment.Top,
+                clip = true
+            ) + fadeInTransition,
+            shrinkVertically = shrinkVertically(
+                animationSpec = intSizeSpec,
+                shrinkTowards = Alignment.Top,
+                clip = true
+            ) + fadeOutTransition,
+            expandHorizontally = expandHorizontally(
+                animationSpec = intSizeSpec,
+                expandFrom = Alignment.Start,
+                clip = true
+            ) + fadeInTransition,
+            shrinkHorizontally = shrinkHorizontally(
+                animationSpec = intSizeSpec,
+                shrinkTowards = Alignment.Start,
+                clip = true
+            ) + fadeOutTransition
+        )
+    }
+
+    private val durationState = mutableIntStateOf(DefaultNormalDurationMs)
+
+    @Volatile
+    private var activeBundle: MotionSpecBundle = createBundle(DefaultNormalDurationMs)
+
+    fun clampDurationMs(durationMs: Int): Int =
+        durationMs.coerceIn(MinDurationMs, MaxDurationMs)
+
+    fun updateDurationMs(newDurationMs: Int) {
+        val clamped = clampDurationMs(newDurationMs)
+        if (activeBundle.durationMs != clamped) {
+            activeBundle = createBundle(clamped)
+        }
+        if (durationState.intValue != clamped) {
+            durationState.intValue = clamped
+        }
+    }
+
+    private fun currentBundle(): MotionSpecBundle {
+        // Observe Compose state so callers recompose if duration changes while active
+        val observed = durationState.intValue
+        val bundle = activeBundle
+        return if (bundle.durationMs == observed) bundle else createBundle(observed).also { activeBundle = it }
+    }
+
+    // Master unified speed & deceleration curve
+    val DefaultDurationMs: Int
+        get() = currentBundle().durationMs
 
     fun <T> defaultTween(delayMillis: Int = 0): TweenSpec<T> =
         tween(
@@ -47,50 +148,36 @@ object AppMotion {
         )
 
     // Pre-allocated typed specs for zero-churn recompositions across the entire UI
-    val DefaultFloatSpec: FiniteAnimationSpec<Float> =
-        tween(durationMillis = DefaultDurationMs, easing = SmoothEaseOut)
-    val DefaultDpSpec: FiniteAnimationSpec<Dp> =
-        tween(durationMillis = DefaultDurationMs, easing = SmoothEaseOut)
-    val DefaultColorSpec: FiniteAnimationSpec<Color> =
-        tween(durationMillis = DefaultDurationMs, easing = SmoothEaseOut)
-    val DefaultIntOffsetSpec: FiniteAnimationSpec<IntOffset> =
-        tween(durationMillis = DefaultDurationMs, easing = SmoothEaseOut)
-    val DefaultIntSizeSpec: FiniteAnimationSpec<IntSize> =
-        tween(durationMillis = DefaultDurationMs, easing = SmoothEaseOut)
-    val DefaultIntSpec: FiniteAnimationSpec<Int> =
-        tween(durationMillis = DefaultDurationMs, easing = SmoothEaseOut)
+    val DefaultFloatSpec: FiniteAnimationSpec<Float>
+        get() = currentBundle().floatSpec
+    val DefaultDpSpec: FiniteAnimationSpec<Dp>
+        get() = currentBundle().dpSpec
+    val DefaultColorSpec: FiniteAnimationSpec<Color>
+        get() = currentBundle().colorSpec
+    val DefaultIntOffsetSpec: FiniteAnimationSpec<IntOffset>
+        get() = currentBundle().intOffsetSpec
+    val DefaultIntSizeSpec: FiniteAnimationSpec<IntSize>
+        get() = currentBundle().intSizeSpec
+    val DefaultIntSpec: FiniteAnimationSpec<Int>
+        get() = currentBundle().intSpec
 
     // Standardized symmetric Enter/Exit building blocks
-    val DefaultFadeIn: EnterTransition = fadeIn(animationSpec = DefaultFloatSpec)
-    val DefaultFadeOut: ExitTransition = fadeOut(animationSpec = DefaultFloatSpec)
+    val DefaultFadeIn: EnterTransition
+        get() = currentBundle().fadeIn
+    val DefaultFadeOut: ExitTransition
+        get() = currentBundle().fadeOut
 
-    val DefaultExpandVertically: EnterTransition =
-        expandVertically(
-            animationSpec = DefaultIntSizeSpec,
-            expandFrom = Alignment.Top,
-            clip = true
-        ) + DefaultFadeIn
+    val DefaultExpandVertically: EnterTransition
+        get() = currentBundle().expandVertically
 
-    val DefaultShrinkVertically: ExitTransition =
-        shrinkVertically(
-            animationSpec = DefaultIntSizeSpec,
-            shrinkTowards = Alignment.Top,
-            clip = true
-        ) + DefaultFadeOut
+    val DefaultShrinkVertically: ExitTransition
+        get() = currentBundle().shrinkVertically
 
-    val DefaultExpandHorizontally: EnterTransition =
-        expandHorizontally(
-            animationSpec = DefaultIntSizeSpec,
-            expandFrom = Alignment.Start,
-            clip = true
-        ) + DefaultFadeIn
+    val DefaultExpandHorizontally: EnterTransition
+        get() = currentBundle().expandHorizontally
 
-    val DefaultShrinkHorizontally: ExitTransition =
-        shrinkHorizontally(
-            animationSpec = DefaultIntSizeSpec,
-            shrinkTowards = Alignment.Start,
-            clip = true
-        ) + DefaultFadeOut
+    val DefaultShrinkHorizontally: ExitTransition
+        get() = currentBundle().shrinkHorizontally
 
     fun defaultScaleFadeIn(initialScale: Float = 0.94f): EnterTransition =
         scaleIn(initialScale = initialScale, animationSpec = DefaultFloatSpec) + DefaultFadeIn
@@ -99,40 +186,56 @@ object AppMotion {
         scaleOut(targetScale = targetScale, animationSpec = DefaultFloatSpec) + DefaultFadeOut
 
     // Group A: Primary 5 Bottom Tabs (Prominent Directional Full-Width Horizontal Slide + Parallax)
-    const val TabSlideDurationMs = DefaultDurationMs
-    const val TabFadeOutDurationMs = DefaultDurationMs
+    val TabSlideDurationMs: Int
+        get() = DefaultDurationMs
+    val TabFadeOutDurationMs: Int
+        get() = DefaultDurationMs
     const val TabOutgoingParallaxRatio = 0.35f
     const val TabOutgoingScaleEnd = 0.975f
     const val TabIncomingAlphaStart = 0.15f
 
     // Group B & C: Secondary Detail, Profile, Feed & List Screens (Symmetric Enter & Back)
-    const val SecondarySlideForwardMs = DefaultDurationMs
-    const val SecondarySlideBackMs = DefaultDurationMs
-    const val SecondaryFadeInMs = DefaultDurationMs
-    const val SecondaryFadeOutForwardMs = DefaultDurationMs
-    const val SecondaryFadeOutBackMs = DefaultDurationMs
+    val SecondarySlideForwardMs: Int
+        get() = DefaultDurationMs
+    val SecondarySlideBackMs: Int
+        get() = DefaultDurationMs
+    val SecondaryFadeInMs: Int
+        get() = DefaultDurationMs
+    val SecondaryFadeOutForwardMs: Int
+        get() = DefaultDurationMs
+    val SecondaryFadeOutBackMs: Int
+        get() = DefaultDurationMs
     const val SecondaryParallaxRatio = 0.30f
     const val SecondaryParallaxScale = 0.975f
 
     // Group D1: Fullscreen Media Viewer (Photoset — Symmetric Zoom-Fade)
-    const val ViewerZoomFadeEnterMs = DefaultDurationMs
-    const val ViewerZoomFadeExitMs = DefaultDurationMs
+    val ViewerZoomFadeEnterMs: Int
+        get() = DefaultDurationMs
+    val ViewerZoomFadeExitMs: Int
+        get() = DefaultDurationMs
     const val ViewerScaleStart = 0.94f
 
     // Group D2: Fullscreen Creation/Edit Form (AddEditLink — Symmetric Vertical Rise)
-    const val FormRiseEnterMs = DefaultDurationMs
-    const val FormRiseExitMs = DefaultDurationMs
+    val FormRiseEnterMs: Int
+        get() = DefaultDurationMs
+    val FormRiseExitMs: Int
+        get() = DefaultDurationMs
     const val FormRiseOffsetFraction = 0.10f
 
     // Unified Inline Header Search Bar (AppTophead single-row horizontal cross-slide)
-    const val HeaderSearchEnterMs = DefaultDurationMs
-    const val HeaderSearchFadeInMs = DefaultDurationMs
-    const val HeaderSearchExitMs = DefaultDurationMs
-    const val HeaderSearchFadeOutMs = DefaultDurationMs
+    val HeaderSearchEnterMs: Int
+        get() = DefaultDurationMs
+    val HeaderSearchFadeInMs: Int
+        get() = DefaultDurationMs
+    val HeaderSearchExitMs: Int
+        get() = DefaultDurationMs
+    val HeaderSearchFadeOutMs: Int
+        get() = DefaultDurationMs
     const val HeaderSearchSlideOffsetFraction = 0.12f
     const val HeaderSearchCounterSlideFraction = 0.08f
     // Focus & IME open right after the horizontal cross-slide settles to prevent frame drops
-    const val HeaderSearchFocusDelayMs = 390L
+    val HeaderSearchFocusDelayMs: Long
+        get() = (DefaultDurationMs + 10).toLong()
 }
 
 private val DefaultSettledState: State<Boolean> = mutableStateOf(true)

@@ -113,7 +113,9 @@ data class SettingsEntity(
     val descriptionTargetLang: String = "ar",
     val hideUpcomingJavScenes: Boolean = false,
     val highQualityJavPhotoset: Boolean = false,
-    val showKanimeCatalogIcons: Boolean = false
+    val showKanimeCatalogIcons: Boolean = false,
+    val showSavedPerformerHeartBadge: Boolean = true,
+    val animationDurationMs: Int = 380
 )
 
 enum class StudioLogoCorner(val label: String, val defaultX: Float, val defaultY: Float) {
