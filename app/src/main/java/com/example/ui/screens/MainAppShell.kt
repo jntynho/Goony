@@ -304,6 +304,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                             is ScreenState.PornhubPerformer -> "PornhubPerformer_${screen.performer.id}_${screen.performer.name}"
                             is ScreenState.PornhubFeed -> "PornhubFeed"
                             is ScreenState.XhamsterPerformer -> "XhamsterPerformer_${screen.performer.id}_${screen.performer.name}"
+                            is ScreenState.XhamsterFeed -> "XhamsterFeed"
                             is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
                             is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
                             else -> screen::class.simpleName ?: "screen"
@@ -319,6 +320,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     poppedScreen is ScreenState.PornhubPerformer ||
                                     poppedScreen is ScreenState.PornhubFeed ||
                                     poppedScreen is ScreenState.XhamsterPerformer ||
+                                    poppedScreen is ScreenState.XhamsterFeed ||
                                     poppedScreen is ScreenState.HomeStudio ||
                                     poppedScreen is ScreenState.HomeSearchScenes ||
                                     poppedScreen is ScreenState.OnlyhavenCreatorDetails ||
@@ -775,6 +777,10 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                     performer = screen.performer,
                                                     onBack = { viewModel.navigateBack() }
                                                 )
+                                                is ScreenState.XhamsterFeed -> XhamsterFeedScreen(
+                                                    viewModel = viewModel,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
                                                 is ScreenState.HomeStudio -> StudioScreen(
                                                     viewModel = viewModel,
                                                     studioId = screen.studioId,
@@ -823,6 +829,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.PornhubPerformer,
                                 is ScreenState.PornhubFeed,
                                 is ScreenState.XhamsterPerformer,
+                                is ScreenState.XhamsterFeed,
                                 is ScreenState.HomeStudio,
                                 is ScreenState.HomeSearchScenes,
                                 is ScreenState.Saved,
@@ -868,6 +875,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 currentScreen is ScreenState.PornhubPerformer ||
                                                 currentScreen is ScreenState.PornhubFeed ||
                                                 currentScreen is ScreenState.XhamsterPerformer ||
+                                                currentScreen is ScreenState.XhamsterFeed ||
                                                 currentScreen is ScreenState.HomeStudio ||
                                                 currentScreen is ScreenState.HomeSearchScenes ||
                                                 currentScreen is ScreenState.Saved ||

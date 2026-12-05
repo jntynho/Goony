@@ -41,6 +41,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.LocalBottomSheetDismiss
 import com.example.ui.components.NavIconType
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
@@ -470,6 +471,25 @@ fun XhamsterPerformerScreen(
                 onSearchSubmit = { focusManager.clearFocus() },
                 showBorder = false,
                 actions = {
+                    // Web Icon Button -> Opens full live xHamster Website Feed (Xhamsterfeed.kt)
+                    IconButton(
+                        onClick = {
+                            activeSwipeTrailerCardId = null
+                            activeOverlayCardId = null
+                            focusManager.clearFocus()
+                            viewModel.navigateTo(ScreenState.XhamsterFeed)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("xhamster_performer_web_feed_button")
+                    ) {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.LANGUAGE_WEB),
+                            contentDescription = "Open xHamster Feed",
+                            tint = palette.textPrimary
+                        )
+                    }
+
                     IconButton(
                         onClick = { showSortQualitySheet = true },
                         modifier = Modifier
@@ -776,6 +796,7 @@ private fun XhamsterPerformerSortQualitySheet(
         colors = settingsColors,
         trailingAction = if (hasNonDefaultState) {
             {
+                val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
                 Box(
                     modifier = Modifier
                         .height(36.dp)
@@ -783,7 +804,7 @@ private fun XhamsterPerformerSortQualitySheet(
                         .background(settingsColors.buttonContainer)
                         .clickable {
                             onReset()
-                            onDismiss()
+                            animatedDismiss()
                         }
                         .padding(horizontal = 14.dp)
                         .testTag("xhamster_performer_reset_filters_button"),
@@ -801,6 +822,7 @@ private fun XhamsterPerformerSortQualitySheet(
             null
         }
     ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -877,7 +899,7 @@ private fun XhamsterPerformerSortQualitySheet(
                             modifier = Modifier.testTag("xhamster_sort_option_${mode.name.lowercase()}"),
                             onClick = {
                                 onSelectSort(mode)
-                                onDismiss()
+                                animatedDismiss()
                             }
                         )
                     }

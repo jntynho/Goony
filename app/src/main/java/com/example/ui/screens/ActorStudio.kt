@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,8 +15,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,14 +28,20 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,18 +53,25 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -66,35 +81,43 @@ import com.example.ui.ActorStudioTab
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppMotion
-import com.example.ui.components.AppTophead
-import com.example.ui.components.NavIconType
+import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsCapsuleTextField
+import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
-import com.example.ui.components.TopheadSearchActionButton
+import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsTokens
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
-import com.example.ui.components.topheadBackground
 import com.example.ui.theme.LocalAccentColor
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.AppIconStyle
+import com.example.ui.theme.icons.LocalAppIconStyle
 import com.example.ui.theme.icons.appIcon
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
  * Unified Directory management screen combining Actors and Studios into a single
- * primary bottom-navigation tab with a synchronized segmented top switcher and
- * horizontal swipeable pager.
+ * primary bottom-navigation tab styled strictly in the Settings design language
+ * (flat matte surfaces, circular top bar controls, capsule search input, 24dp grouped
+ * cards with hairline dividers, and a synchronized elastic Actor/Studio pill switcher).
  */
 @Composable
 fun ActorStudioScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalVaultPalette.current
+    val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+
+    val currentIconStyle = LocalAppIconStyle.current
+    val settingsSafeIconStyle = remember(currentIconStyle) {
+        if (currentIconStyle == AppIconStyle.SOLID) AppIconStyle.OUTLINE else currentIconStyle
+    }
 
     val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
     val isActorStudioActive = currentScreen is ScreenState.ActorStudio ||
@@ -147,7 +170,7 @@ fun ActorStudioScreen(
 
     val activePageTab = if (pagerState.currentPage == 0) ActorStudioTab.ACTORS else ActorStudioTab.STUDIOS
 
-    // Independent per-page search queries with shared slide-down tray
+    // Independent per-page search queries with shared slide-down capsule search tray
     var actorsSearchQuery by rememberSaveable { mutableStateOf("") }
     var studiosSearchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -169,6 +192,7 @@ fun ActorStudioScreen(
                 studiosSearchQuery = ""
             }
         } else {
+            focusManager.clearFocus(force = true)
             isSearchExpanded = false
         }
     }
@@ -205,6 +229,7 @@ fun ActorStudioScreen(
                 val currentQuery = if (isActorsPage) actorsSearchQuery else studiosSearchQuery
                 if (isSearchExpanded || currentQuery.isNotEmpty()) {
                     if (isActorsPage) actorsSearchQuery = "" else studiosSearchQuery = ""
+                    focusManager.clearFocus(force = true)
                     isSearchExpanded = false
                 } else if (isActorsPage) {
                     actorsListState.scrollToTopAndReset(actorsScrollKey, viewModel)
@@ -237,233 +262,552 @@ fun ActorStudioScreen(
         studioSortOption != ManagementSortOption.NAME_AZ
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = palette.bg,
-        contentWindowInsets = WindowInsets.statusBars,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .topheadBackground(showBorder = false)
-            ) {
-                AppTophead(
-                    title = "Directory",
-                    navIconType = NavIconType.NONE,
-                    searchQuery = activeSearchQuery,
-                    onSearchQueryChange = { newValue ->
-                        if (activePageTab == ActorStudioTab.ACTORS) {
-                            actorsSearchQuery = newValue
-                        } else {
-                            studiosSearchQuery = newValue
-                        }
-                    },
-                    isSearchExpanded = isSearchExpanded,
-                    onSearchExpandedChange = { isSearchExpanded = it },
-                    searchPlaceholder = if (activePageTab == ActorStudioTab.ACTORS) {
-                        "Search actors..."
-                    } else {
-                        "Search studios..."
-                    },
-                    searchTestTag = if (activePageTab == ActorStudioTab.ACTORS) {
-                        "search_actors_input"
-                    } else {
-                        "search_studios_input"
-                    },
-                    enableBackHandler = false,
-                    showBorder = false,
-                    actions = {
-                        TopheadSearchActionButton(
-                            isExpanded = isSearchExpanded || activeSearchQuery.isNotEmpty(),
-                            onToggle = {
-                                if (isSearchExpanded) {
-                                    isSearchExpanded = false
-                                    if (activePageTab == ActorStudioTab.ACTORS) {
-                                        actorsSearchQuery = ""
-                                    } else {
-                                        studiosSearchQuery = ""
-                                    }
-                                } else {
-                                    isSearchExpanded = true
-                                }
-                            },
-                            contentDescription = "Search",
-                            iconSize = 22.dp,
-                            testTag = if (activePageTab == ActorStudioTab.ACTORS) {
-                                "search_actors_action_button"
+    CompositionLocalProvider(LocalAppIconStyle provides settingsSafeIconStyle) {
+        Scaffold(
+            modifier = modifier.fillMaxSize(),
+            containerColor = settingsColors.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(settingsColors.background)
+                ) {
+                    DirectorySettingsTopBar(
+                        title = "Directory",
+                        searchQuery = activeSearchQuery,
+                        onSearchQueryChange = { newValue ->
+                            if (activePageTab == ActorStudioTab.ACTORS) {
+                                actorsSearchQuery = newValue
                             } else {
-                                "search_studios_action_button"
+                                studiosSearchQuery = newValue
                             }
-                        )
+                        },
+                        isSearchExpanded = isSearchExpanded,
+                        onToggleSearch = {
+                            if (isSearchExpanded) {
+                                focusManager.clearFocus(force = true)
+                                isSearchExpanded = false
+                                if (activePageTab == ActorStudioTab.ACTORS) {
+                                    actorsSearchQuery = ""
+                                } else {
+                                    studiosSearchQuery = ""
+                                }
+                            } else {
+                                isSearchExpanded = true
+                            }
+                        },
+                        searchPlaceholder = if (activePageTab == ActorStudioTab.ACTORS) {
+                            "Search actors..."
+                        } else {
+                            "Search studios..."
+                        },
+                        searchInputTestTag = if (activePageTab == ActorStudioTab.ACTORS) {
+                            "search_actors_input"
+                        } else {
+                            "search_studios_input"
+                        },
+                        searchButtonTestTag = if (activePageTab == ActorStudioTab.ACTORS) {
+                            "search_actors_action_button"
+                        } else {
+                            "search_studios_action_button"
+                        },
+                        hasActiveFilterOrSort = hasActiveFilterOrSort,
+                        onSortClick = {
+                            focusManager.clearFocus()
+                            if (activePageTab == ActorStudioTab.ACTORS) {
+                                showActorsSortSheet = true
+                            } else {
+                                showStudiosSortSheet = true
+                            }
+                        },
+                        sortButtonTestTag = if (activePageTab == ActorStudioTab.ACTORS) {
+                            "sort_actors_button"
+                        } else {
+                            "sort_studios_button"
+                        },
+                        onAddClick = {
+                            focusManager.clearFocus()
+                            if (activePageTab == ActorStudioTab.ACTORS) {
+                                showAddActorDialog = true
+                            } else {
+                                showAddStudioDialog = true
+                            }
+                        },
+                        addButtonTestTag = if (activePageTab == ActorStudioTab.ACTORS) {
+                            "add_actor_button"
+                        } else {
+                            "add_studio_button"
+                        },
+                        addContentDescription = if (activePageTab == ActorStudioTab.ACTORS) {
+                            "Add Actor"
+                        } else {
+                            "Add Studio"
+                        },
+                        accent = accent,
+                        colors = settingsColors
+                    )
 
-                        IconButton(
-                            onClick = {
-                                if (activePageTab == ActorStudioTab.ACTORS) {
-                                    showActorsSortSheet = true
-                                } else {
-                                    showStudiosSortSheet = true
-                                }
-                            },
-                            modifier = Modifier.testTag(
-                                if (activePageTab == ActorStudioTab.ACTORS) {
-                                    "sort_actors_button"
-                                } else {
-                                    "sort_studios_button"
-                                }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 600.dp)
+                            .padding(
+                                start = SettingsTokens.PageGutter,
+                                end = SettingsTokens.PageGutter,
+                                top = 4.dp,
+                                bottom = 12.dp
                             )
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.SORT),
-                                    contentDescription = "Sort",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                if (hasActiveFilterOrSort) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 3.dp, y = (-2).dp)
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(accent)
+                    ) {
+                        ActorStudioSegmentedSwitcher(
+                            actorsCount = javFilteredActors.size,
+                            studiosCount = studios.size,
+                            pagerProgressProvider = {
+                                (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                            },
+                            isPagerScrollInProgress = pagerState.isScrollInProgress,
+                            pagerInteractionSource = pagerState.interactionSource,
+                            activeTab = activePageTab,
+                            onSelectTab = { targetTab ->
+                                viewModel.setActorStudioActiveTab(targetTab)
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(
+                                        page = targetTab.ordinal,
+                                        animationSpec = AppMotion.DefaultFloatSpec
                                     )
                                 }
-                            }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                if (activePageTab == ActorStudioTab.ACTORS) {
-                                    showAddActorDialog = true
-                                } else {
-                                    showAddStudioDialog = true
-                                }
                             },
-                            modifier = Modifier.testTag(
-                                if (activePageTab == ActorStudioTab.ACTORS) {
-                                    "add_actor_button"
-                                } else {
-                                    "add_studio_button"
-                                }
-                            )
-                        ) {
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(settingsColors.background)
+                    .padding(top = padding.calculateTopPadding())
+                    .testTag("actor_studio_pager")
+            ) { page ->
+                when (page) {
+                    0 -> ActorsManagementPageContent(
+                        viewModel = viewModel,
+                        actors = actors,
+                        javFilteredActors = javFilteredActors,
+                        filteredActors = filteredActors,
+                        sortOption = actorSortOption,
+                        javOnly = actorJavOnly,
+                        searchQuery = actorsSearchQuery,
+                        listState = actorsListState,
+                        topPadding = 0.dp,
+                        onClearSearch = {
+                            actorsSearchQuery = ""
+                            focusManager.clearFocus(force = true)
+                            isSearchExpanded = false
+                        },
+                        onOpenAddDialog = { showAddActorDialog = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    else -> StudiosManagementPageContent(
+                        viewModel = viewModel,
+                        studios = studios,
+                        filteredStudios = filteredStudios,
+                        studioLogoConfigs = studioLogoConfigs,
+                        sortOption = studioSortOption,
+                        searchQuery = studiosSearchQuery,
+                        listState = studiosListState,
+                        topPadding = 0.dp,
+                        onClearSearch = {
+                            studiosSearchQuery = ""
+                            focusManager.clearFocus(force = true)
+                            isSearchExpanded = false
+                        },
+                        onOpenAddDialog = { showAddStudioDialog = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        if (showActorsSortSheet) {
+            ActorsSortBottomSheet(
+                viewModel = viewModel,
+                sortOption = actorSortOption,
+                javOnly = actorJavOnly,
+                onDismiss = { showActorsSortSheet = false }
+            )
+        }
+
+        if (showStudiosSortSheet) {
+            StudiosSortBottomSheet(
+                viewModel = viewModel,
+                sortOption = studioSortOption,
+                onDismiss = { showStudiosSortSheet = false }
+            )
+        }
+
+        if (showAddActorDialog) {
+            AddActorDialog(
+                viewModel = viewModel,
+                actors = actors,
+                onDismiss = { showAddActorDialog = false }
+            )
+        }
+
+        if (showAddStudioDialog) {
+            AddStudioDialog(
+                viewModel = viewModel,
+                studios = studios,
+                onDismiss = { showAddStudioDialog = false }
+            )
+        }
+    }
+}
+
+/**
+ * Shared Settings-language top bar for Directory and standalone Actors/Studios routes:
+ * flat surface, 44dp circular action pills (48dp hit target), accent sort badge dot,
+ * and smoothly expanding 50dp capsule search input.
+ */
+@Composable
+internal fun DirectorySettingsTopBar(
+    title: String,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    isSearchExpanded: Boolean,
+    onToggleSearch: () -> Unit,
+    searchPlaceholder: String,
+    searchInputTestTag: String,
+    searchButtonTestTag: String,
+    hasActiveFilterOrSort: Boolean,
+    onSortClick: () -> Unit,
+    sortButtonTestTag: String,
+    onAddClick: () -> Unit,
+    addButtonTestTag: String,
+    addContentDescription: String,
+    accent: Color,
+    colors: SettingsColors = rememberSettingsColors(),
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.background)
+            .padding(top = statusBarTopPadding)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .height(SettingsTokens.TopBarHeight)
+                .padding(
+                    start = if (onBack != null) 10.dp else SettingsTokens.PageGutter,
+                    end = 10.dp
+                )
+        ) {
+            if (onBack != null) {
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.BACK),
+                    contentDescription = "Back",
+                    onClick = onBack,
+                    colors = colors,
+                    modifier = Modifier.testTag("back_button")
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    lineHeight = 24.sp
+                ),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // Search circular toggle pill
+                val searchActive = isSearchExpanded || searchQuery.isNotEmpty()
+                val searchBg by animateColorAsState(
+                    targetValue = if (searchActive) colors.primaryButtonBg else colors.buttonContainer,
+                    animationSpec = AppMotion.DefaultColorSpec,
+                    label = "directory_search_btn_bg"
+                )
+                val searchTint by animateColorAsState(
+                    targetValue = if (searchActive) colors.primaryButtonText else colors.textPrimary,
+                    animationSpec = AppMotion.DefaultColorSpec,
+                    label = "directory_search_btn_tint"
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag(searchButtonTestTag)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(SettingsTokens.TopBarButtonSize)
+                            .clip(CircleShape)
+                            .background(searchBg)
+                            .clickable(role = Role.Button, onClick = onToggleSearch)
+                    ) {
+                        AnimatedContent(
+                            targetState = isSearchExpanded,
+                            transitionSpec = { AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut },
+                            label = "directory_search_icon_swap"
+                        ) { expanded ->
                             Icon(
-                                imageVector = appIcon(AppIconRole.ADD),
-                                contentDescription = if (activePageTab == ActorStudioTab.ACTORS) {
-                                    "Add Actor"
-                                } else {
-                                    "Add Studio"
-                                },
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
+                                imageVector = appIcon(if (expanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
+                                contentDescription = if (expanded) "Close Search" else "Search",
+                                tint = searchTint,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                )
+                }
 
-                ActorStudioSegmentedSwitcher(
-                    actorsCount = javFilteredActors.size,
-                    studiosCount = studios.size,
-                    pagerProgressProvider = {
-                        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-                    },
-                    isPagerScrollInProgress = pagerState.isScrollInProgress,
-                    pagerInteractionSource = pagerState.interactionSource,
-                    activeTab = activePageTab,
-                    onSelectTab = { targetTab ->
-                        viewModel.setActorStudioActiveTab(targetTab)
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(
-                                page = targetTab.ordinal,
-                                animationSpec = AppMotion.DefaultFloatSpec
+                // Sort circular pill with optional accent indicator dot
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag(sortButtonTestTag)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(SettingsTokens.TopBarButtonSize)
+                            .clip(CircleShape)
+                            .background(colors.buttonContainer)
+                            .clickable(role = Role.Button, onClick = onSortClick)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SORT),
+                                contentDescription = "Sort",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
+                            if (hasActiveFilterOrSort) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 4.dp, y = (-3).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                            }
                         }
+                    }
+                }
+
+                // Add circular pill
+                SettingsCircleIconButton(
+                    icon = appIcon(AppIconRole.ADD),
+                    contentDescription = addContentDescription,
+                    onClick = onAddClick,
+                    colors = colors,
+                    modifier = Modifier.testTag(addButtonTestTag)
+                )
+            }
+        }
+
+        SettingsExpandableVisibility(
+            visible = isSearchExpanded,
+            label = "directory_capsule_search_expand"
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .padding(
+                        start = SettingsTokens.PageGutter,
+                        end = SettingsTokens.PageGutter,
+                        top = 2.dp,
+                        bottom = 8.dp
+                    )
+            ) {
+                SettingsCapsuleTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = searchPlaceholder,
+                    colors = colors,
+                    containerColor = colors.cardContainer,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SEARCH),
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
                     },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.buttonContainer)
+                                    .clickable(role = Role.Button) { onSearchQueryChange("") }
+                                    .testTag("${searchInputTestTag}_clear")
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                    contentDescription = "Clear search",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() },
+                        onDone = { focusManager.clearFocus() }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
+                        .focusRequester(searchFocusRequester)
+                        .testTag(searchInputTestTag)
                 )
             }
         }
-    ) { padding ->
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
+    }
+}
+
+/**
+ * Computes edge-aware corner rounding for virtualized LazyColumn items so the entire
+ * list renders as a single continuous 24dp Settings GroupedCard with zero virtualization loss.
+ */
+internal fun directoryGroupedItemShape(index: Int, totalCount: Int): Shape {
+    val r = SettingsTokens.CardRadius
+    return when {
+        totalCount <= 1 -> RoundedCornerShape(r)
+        index == 0 -> RoundedCornerShape(topStart = r, topEnd = r)
+        index == totalCount - 1 -> RoundedCornerShape(bottomStart = r, bottomEnd = r)
+        else -> RectangleShape
+    }
+}
+
+/**
+ * Unified Settings-language empty / zero-results card for Directory lists.
+ */
+@Composable
+internal fun DirectoryEmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    actionLabel: String?,
+    onActionClick: (() -> Unit)?,
+    usePrimaryCta: Boolean = true,
+    actionTestTag: String? = null,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalAccentColor.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = SettingsTokens.PageGutter, vertical = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        GroupedCard(
+            colors = colors,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
             modifier = Modifier
-                .fillMaxSize()
-                .padding(top = padding.calculateTopPadding())
-                .testTag("actor_studio_pager")
-        ) { page ->
-            when (page) {
-                0 -> ActorsManagementPageContent(
-                    viewModel = viewModel,
-                    actors = actors,
-                    javFilteredActors = javFilteredActors,
-                    filteredActors = filteredActors,
-                    sortOption = actorSortOption,
-                    javOnly = actorJavOnly,
-                    searchQuery = actorsSearchQuery,
-                    listState = actorsListState,
-                    topPadding = 0.dp,
-                    onClearSearch = {
-                        actorsSearchQuery = ""
-                        isSearchExpanded = false
-                    },
-                    onOpenAddDialog = { showAddActorDialog = true },
-                    modifier = Modifier.fillMaxSize()
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(colors.buttonContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
                 )
-                else -> StudiosManagementPageContent(
-                    viewModel = viewModel,
-                    studios = studios,
-                    filteredStudios = filteredStudios,
-                    studioLogoConfigs = studioLogoConfigs,
-                    sortOption = studioSortOption,
-                    searchQuery = studiosSearchQuery,
-                    listState = studiosListState,
-                    topPadding = 0.dp,
-                    onClearSearch = {
-                        studiosSearchQuery = ""
-                        isSearchExpanded = false
-                    },
-                    onOpenAddDialog = { showAddStudioDialog = true },
-                    modifier = Modifier.fillMaxSize()
+
+                Text(
+                    text = subtitle,
+                    color = colors.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
                 )
+
+                if (!actionLabel.isNullOrBlank() && onActionClick != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(if (usePrimaryCta) colors.primaryButtonBg else colors.buttonContainer)
+                            .clickable(role = Role.Button, onClick = onActionClick)
+                            .padding(horizontal = 24.dp)
+                            .then(if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier)
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            color = if (usePrimaryCta) colors.primaryButtonText else accent,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
-    }
-
-    if (showActorsSortSheet) {
-        ActorsSortBottomSheet(
-            viewModel = viewModel,
-            sortOption = actorSortOption,
-            javOnly = actorJavOnly,
-            onDismiss = { showActorsSortSheet = false }
-        )
-    }
-
-    if (showStudiosSortSheet) {
-        StudiosSortBottomSheet(
-            viewModel = viewModel,
-            sortOption = studioSortOption,
-            onDismiss = { showStudiosSortSheet = false }
-        )
-    }
-
-    if (showAddActorDialog) {
-        AddActorDialog(
-            viewModel = viewModel,
-            actors = actors,
-            onDismiss = { showAddActorDialog = false }
-        )
-    }
-
-    if (showAddStudioDialog) {
-        AddStudioDialog(
-            viewModel = viewModel,
-            studios = studios,
-            onDismiss = { showAddStudioDialog = false }
-        )
     }
 }
 

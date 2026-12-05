@@ -61,6 +61,89 @@ enum class XhamsterQualityFilter(
     }
 }
 
+/**
+ * Official xHamster main website feed sort modes matching xhamster.com's server-side routes.
+ */
+enum class XhamsterFeedSort(
+    val displayName: String,
+    val subtitle: String,
+    val pathSegment: String,
+    val supportsTimeFilter: Boolean = false,
+    val searchSortParam: String? = null
+) {
+    TRENDING(
+        displayName = "Trending",
+        subtitle = "xHamster's default website algorithm",
+        pathSegment = "",
+        supportsTimeFilter = false,
+        searchSortParam = null
+    ),
+    NEWEST(
+        displayName = "Newest",
+        subtitle = "Most recently uploaded videos",
+        pathSegment = "newest",
+        supportsTimeFilter = false,
+        searchSortParam = "newest"
+    ),
+    BEST(
+        displayName = "Best Videos",
+        subtitle = "Top-rated videos across xHamster",
+        pathSegment = "best",
+        supportsTimeFilter = true,
+        searchSortParam = "best"
+    ),
+    MOST_VIEWED(
+        displayName = "Most Viewed",
+        subtitle = "Most watched videos on xHamster",
+        pathSegment = "most-viewed",
+        supportsTimeFilter = true,
+        searchSortParam = "views"
+    ),
+    MOST_COMMENTED(
+        displayName = "Most Commented",
+        subtitle = "Videos with the most community comments",
+        pathSegment = "most-commented",
+        supportsTimeFilter = false,
+        searchSortParam = null
+    );
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): XhamsterFeedSort {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    (it.pathSegment.isNotEmpty() && it.pathSegment.equals(clean, ignoreCase = true)) ||
+                    it.displayName.equals(clean, ignoreCase = true)
+            } ?: TRENDING
+        }
+    }
+}
+
+/**
+ * Official xHamster time period filters for Best Videos and Most Viewed website feeds.
+ */
+enum class XhamsterFeedTimeFilter(
+    val displayName: String,
+    val pathSegment: String
+) {
+    DAILY("Today", "daily"),
+    WEEKLY("This Week", "weekly"),
+    MONTHLY("This Month", "monthly"),
+    YEARLY("This Year", "yearly"),
+    ALL_TIME("All Time", "");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): XhamsterFeedTimeFilter {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    (it.pathSegment.isNotEmpty() && it.pathSegment.equals(clean, ignoreCase = true)) ||
+                    it.displayName.equals(clean, ignoreCase = true)
+            } ?: WEEKLY
+        }
+    }
+}
+
 data class XhamsterPerformerChip(
     val name: String,
     val profileUrl: String? = null,
@@ -1157,6 +1240,436 @@ object XhamsterCatalogScraper {
         XhamsterFeedPage(items = emptyList(), hasNextPage = false)
     }
 
+    /**
+     * Builds the exact official xHamster website feed or search URL:
+     * - Homepage / Trending: `https://xhamster.com/` (page 2+: `/2`), `/hd`, `/hd/2`, `/4k`, `/4k/2`
+     * - Newest / Most Commented: `/newest`, `/newest/2`, `/hd/newest/2`, `/4k/newest/2`
+     * - Best / Most Viewed: `/best/{daily|weekly|monthly|yearly}`, `/best/{period}/2`, `/hd/best/{period}/2`
+     * - 1080p+ filter: uses `/hd` path + `?quality=1080p`
+     * - Live Site Search: `/search/<query>` with `sort`, `quality`, and `page` query params
+     */
+    fun buildWebsiteFeedUrl(
+        sort: XhamsterFeedSort = XhamsterFeedSort.TRENDING,
+        quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL,
+        timeFilter: XhamsterFeedTimeFilter = XhamsterFeedTimeFilter.WEEKLY,
+        page: Int = 1,
+        searchQuery: String = ""
+    ): String {
+        val safePage = page.coerceAtLeast(1)
+        val trimmedQuery = searchQuery.trim()
+        if (trimmedQuery.isNotEmpty()) {
+            val encodedQuery = URLEncoder.encode(trimmedQuery, "UTF-8")
+            val params = mutableListOf<String>()
+            sort.searchSortParam?.let { params.add("sort=$it") }
+            if (quality.queryValue.isNotBlank()) {
+                params.add("quality=${quality.queryValue}")
+            }
+            if (safePage > 1) {
+                params.add("page=$safePage")
+            }
+            val querySuffix = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
+            return "$BASE_URL/search/$encodedQuery$querySuffix"
+        }
+
+        val sb = StringBuilder(BASE_URL)
+        when (quality) {
+            XhamsterQualityFilter.ALL -> Unit
+            XhamsterQualityFilter.Q720P, XhamsterQualityFilter.Q1080P -> sb.append("/hd")
+            XhamsterQualityFilter.Q2160P -> sb.append("/4k")
+        }
+        if (sort.pathSegment.isNotBlank()) {
+            sb.append('/').append(sort.pathSegment)
+            if (sort.supportsTimeFilter && timeFilter.pathSegment.isNotBlank()) {
+                sb.append('/').append(timeFilter.pathSegment)
+            }
+        }
+        if (safePage > 1) {
+            sb.append('/').append(safePage)
+        } else if (sb.length == BASE_URL.length) {
+            sb.append('/')
+        }
+        if (quality == XhamsterQualityFilter.Q1080P) {
+            sb.append("?quality=1080p")
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Fetches xHamster's live main website feed preserving xHamster's exact server-side ordering,
+     * session cookies, regional mirror redirects, official Sort/Quality/Time filters, and search.
+     */
+    suspend fun fetchMainWebsiteFeed(
+        sort: XhamsterFeedSort = XhamsterFeedSort.TRENDING,
+        quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL,
+        timeFilter: XhamsterFeedTimeFilter = XhamsterFeedTimeFilter.WEEKLY,
+        page: Int = 1,
+        searchQuery: String = ""
+    ): XhamsterFeedPage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceAtLeast(1)
+        val trimmedQuery = searchQuery.trim()
+        val isSearch = trimmedQuery.isNotEmpty()
+        val primaryUrl = buildWebsiteFeedUrl(
+            sort = sort,
+            quality = quality,
+            timeFilter = timeFilter,
+            page = safePage,
+            searchQuery = trimmedQuery
+        )
+
+        suspend fun fetchUrlOnce(targetUrl: String): HttpPageResponse {
+            val firstResp = requestPage(targetUrl, acceptJson = false)
+            if ((isBlockedResponse(firstResp.statusCode, firstResp.body) || firstResp.statusCode >= 500) &&
+                activeBaseUrl != BASE_URL
+            ) {
+                // Mirror may have rotated or expired; reset to canonical domain and retry once
+                activeBaseUrl = BASE_URL
+                return requestPage(targetUrl, acceptJson = false)
+            }
+            return firstResp
+        }
+
+        val primaryResp = fetchUrlOnce(primaryUrl)
+        if (primaryResp.statusCode == 404 && !isSearch && sort.supportsTimeFilter && timeFilter != XhamsterFeedTimeFilter.ALL_TIME) {
+            val fallbackUrl = buildWebsiteFeedUrl(
+                sort = sort,
+                quality = quality,
+                timeFilter = XhamsterFeedTimeFilter.ALL_TIME,
+                page = safePage,
+                searchQuery = ""
+            )
+            val fallbackResp = fetchUrlOnce(fallbackUrl)
+            if (isBlockedResponse(fallbackResp.statusCode, fallbackResp.body)) {
+                throw Exception("xHamster blocked or rate-limited request (HTTP ${fallbackResp.statusCode})")
+            }
+            if (fallbackResp.statusCode !in 200..299 || fallbackResp.body.isBlank()) {
+                throw Exception("Failed to load xHamster feed (HTTP ${fallbackResp.statusCode})")
+            }
+            return@withContext parseMainWebsiteFeedFromHtml(
+                html = fallbackResp.body,
+                sort = sort,
+                isSearch = false,
+                currentPage = safePage
+            )
+        }
+
+        if (isBlockedResponse(primaryResp.statusCode, primaryResp.body)) {
+            throw Exception("xHamster blocked or rate-limited request (HTTP ${primaryResp.statusCode})")
+        }
+        if (primaryResp.statusCode !in 200..299 || primaryResp.body.isBlank()) {
+            throw Exception("Failed to load xHamster feed (HTTP ${primaryResp.statusCode})")
+        }
+
+        val parsed = parseMainWebsiteFeedFromHtml(
+            html = primaryResp.body,
+            sort = sort,
+            isSearch = isSearch,
+            currentPage = safePage
+        )
+        if (parsed.items.isNotEmpty() || isSearch || safePage > 1) {
+            return@withContext parsed
+        }
+
+        // If a time-filtered page 1 returned 0 items (e.g. narrow 4K + Today combination),
+        // fall back cleanly to the timeless route for that sort/quality so the feed stays usable.
+        if (sort.supportsTimeFilter && timeFilter != XhamsterFeedTimeFilter.ALL_TIME) {
+            val fallbackUrl = buildWebsiteFeedUrl(
+                sort = sort,
+                quality = quality,
+                timeFilter = XhamsterFeedTimeFilter.ALL_TIME,
+                page = 1,
+                searchQuery = ""
+            )
+            val fallbackResp = runCatching { fetchUrlOnce(fallbackUrl) }.getOrNull()
+            if (fallbackResp != null && fallbackResp.statusCode in 200..299 && fallbackResp.body.isNotBlank()) {
+                val fallbackParsed = parseMainWebsiteFeedFromHtml(
+                    html = fallbackResp.body,
+                    sort = sort,
+                    isSearch = false,
+                    currentPage = 1
+                )
+                if (fallbackParsed.items.isNotEmpty()) {
+                    return@withContext fallbackParsed
+                }
+            }
+        }
+
+        parsed
+    }
+
+    internal fun parseMainWebsiteFeedFromHtml(
+        html: String,
+        sort: XhamsterFeedSort,
+        isSearch: Boolean,
+        currentPage: Int = 1
+    ): XhamsterFeedPage {
+        val initials = XhamsterScraper.extractWindowInitialsJson(html)
+        val doc = Jsoup.parse(html, BASE_URL)
+
+        val itemsFromJson = if (initials != null) {
+            extractMainFeedVideosFromInitialsJson(
+                initials = initials,
+                sort = sort,
+                isSearch = isSearch
+            )
+        } else {
+            emptyList()
+        }
+
+        val rawItems = if (itemsFromJson.isNotEmpty()) {
+            itemsFromJson
+        } else {
+            extractWebsiteFeedVideosFromHtmlDom(doc = doc)
+        }
+
+        val videoCoverUrls = rawItems
+            .flatMap { listOfNotNull(it.coverUrl, it.fallbackCoverUrl) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val items = rawItems.map { video ->
+            val sanitizedPerformers = video.performers.map { chip ->
+                val chipAvatar = chip.avatarUrl?.trim().orEmpty()
+                if (chipAvatar.isNotEmpty() && chipAvatar in videoCoverUrls) {
+                    chip.copy(avatarUrl = null)
+                } else {
+                    chip
+                }
+            }
+            video.copy(performers = sanitizedPerformers)
+        }
+
+        val hasNextPage = detectHasNextPage(initials, doc, currentPage, items.size)
+        return XhamsterFeedPage(
+            items = items,
+            hasNextPage = hasNextPage,
+            pageTitle = "xHamster"
+        )
+    }
+
+    private fun extractMainFeedVideosFromInitialsJson(
+        initials: JSONObject,
+        sort: XhamsterFeedSort,
+        isSearch: Boolean
+    ): List<XhamsterVideoItem> {
+        fun parseVideoArray(arr: JSONArray): List<XhamsterVideoItem> {
+            val result = mutableListOf<XhamsterVideoItem>()
+            val seenIds = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val vObj = arr.optJSONObject(i) ?: continue
+                val item = parseVideoJsonObject(
+                    vObj = vObj,
+                    fallbackProfileName = "",
+                    fallbackProfileUrl = "",
+                    fallbackProfileAvatar = ""
+                ) ?: continue
+                if (seenIds.add(item.id)) {
+                    result.add(item)
+                }
+            }
+            return result
+        }
+
+        fun extractArrayFromComponent(componentName: String): JSONArray? {
+            val comp = initials.optJSONObject(componentName) ?: return null
+            return comp.optJSONObject("videoListProps")?.optJSONArray("videoThumbProps")
+                ?: comp.optJSONObject("trendingVideoListProps")?.optJSONArray("videoThumbProps")
+                ?: comp.optJSONArray("videoThumbProps")
+        }
+
+        val prioritizedCandidates = mutableListOf<JSONArray>()
+        if (isSearch) {
+            listOfNotNull(
+                extractArrayFromComponent("searchResult"),
+                initials.optJSONObject("searchResult")?.optJSONArray("videoThumbProps"),
+                extractArrayFromComponent("layoutPage"),
+                extractArrayFromComponent("pagesCategoryComponent"),
+                extractArrayFromComponent("videoListProps")
+            ).forEach { prioritizedCandidates.add(it) }
+        } else {
+            val primaryComponents = when (sort) {
+                XhamsterFeedSort.TRENDING -> listOf(
+                    "trendingVideoSectionComponent",
+                    "pagesCategoryComponent",
+                    "layoutPage",
+                    "recommendedVideoSectionComponent",
+                    "videoListProps",
+                    "newestVideoSectionComponent"
+                )
+                XhamsterFeedSort.NEWEST -> listOf(
+                    "newestVideoSectionComponent",
+                    "pagesCategoryComponent",
+                    "layoutPage",
+                    "trendingVideoSectionComponent",
+                    "videoListProps"
+                )
+                XhamsterFeedSort.BEST -> listOf(
+                    "bestVideoSectionComponent",
+                    "pagesCategoryComponent",
+                    "layoutPage",
+                    "trendingVideoSectionComponent",
+                    "videoListProps"
+                )
+                XhamsterFeedSort.MOST_VIEWED -> listOf(
+                    "mostViewedVideoSectionComponent",
+                    "pagesCategoryComponent",
+                    "layoutPage",
+                    "trendingVideoSectionComponent",
+                    "videoListProps"
+                )
+                XhamsterFeedSort.MOST_COMMENTED -> listOf(
+                    "mostCommentedVideoSectionComponent",
+                    "pagesCategoryComponent",
+                    "layoutPage",
+                    "trendingVideoSectionComponent",
+                    "videoListProps"
+                )
+            }
+            for (comp in primaryComponents) {
+                extractArrayFromComponent(comp)?.let { prioritizedCandidates.add(it) }
+            }
+            initials.optJSONObject("trendingVideoListProps")?.optJSONArray("videoThumbProps")
+                ?.let { prioritizedCandidates.add(it) }
+            initials.optJSONArray("videoThumbProps")?.let { prioritizedCandidates.add(it) }
+        }
+
+        for (candidate in prioritizedCandidates) {
+            val parsed = parseVideoArray(candidate)
+            if (parsed.isNotEmpty()) return parsed
+        }
+
+        // Recursive fallback across window.initials skipping shorts, galleries, cams, promos, and sidebars
+        val fallbackArrays = mutableListOf<JSONArray>()
+        fun findVideoThumbArrays(node: Any?, depth: Int) {
+            if (node == null || depth > 6) return
+            when (node) {
+                is JSONObject -> {
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k.contains("related", ignoreCase = true) ||
+                            k.contains("promo", ignoreCase = true) ||
+                            k.contains("sidebar", ignoreCase = true) ||
+                            k.contains("moments", ignoreCase = true) ||
+                            k.contains("shorts", ignoreCase = true) ||
+                            k.contains("galler", ignoreCase = true) ||
+                            k.contains("photo", ignoreCase = true) ||
+                            k.contains("live", ignoreCase = true) ||
+                            k.contains("cams", ignoreCase = true)
+                        ) {
+                            continue
+                        }
+                        val v = node.opt(k)
+                        if (k == "videoThumbProps" && v is JSONArray && v.length() > 0) {
+                            fallbackArrays.add(v)
+                        } else if (v is JSONObject || v is JSONArray) {
+                            findVideoThumbArrays(v, depth + 1)
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val el = node.opt(i)
+                        if (el is JSONObject) findVideoThumbArrays(el, depth + 1)
+                    }
+                }
+            }
+        }
+        findVideoThumbArrays(initials, 0)
+
+        return fallbackArrays
+            .map { parseVideoArray(it) }
+            .maxByOrNull { it.size }
+            .orEmpty()
+    }
+
+    private fun extractWebsiteFeedVideosFromHtmlDom(doc: Document): List<XhamsterVideoItem> {
+        val cards = doc.select("div.video-thumb, div[data-video-id], article[data-video-id]")
+        val items = mutableListOf<XhamsterVideoItem>()
+        val seen = HashSet<String>()
+
+        for (card in cards) {
+            if (card.closest(".related-videos, [class*='moments'], [class*='shorts'], [class*='promo'], [class*='cams'], aside") != null) {
+                continue
+            }
+            val anchor = card.selectFirst("a[href*='/videos/']") ?: continue
+            val rawHref = anchor.attr("href").trim()
+            if (rawHref.contains("/shorts/", ignoreCase = true) || rawHref.contains("/moments/", ignoreCase = true)) {
+                continue
+            }
+            val videoUrl = when {
+                rawHref.startsWith("http", ignoreCase = true) -> rawHref
+                rawHref.startsWith("//") -> "https:$rawHref"
+                rawHref.startsWith("/") -> "$BASE_URL$rawHref"
+                else -> "$BASE_URL/$rawHref"
+            }
+            val id = card.attr("data-video-id").trim()
+                .ifBlank {
+                    Regex("""-([a-zA-Z0-9]+)$""").find(videoUrl.substringBefore('?').trimEnd('/'))?.groupValues?.getOrNull(1).orEmpty()
+                }
+                .ifBlank { videoUrl.hashCode().toUInt().toString(16) }
+            if (!seen.add(id)) continue
+
+            val titleEl = card.selectFirst("a.video-thumb-info__name, .video-thumb__title, a[title]")
+            val title = Parser.unescapeEntities(
+                titleEl?.text()?.trim()?.ifBlank { titleEl.attr("title").trim() }
+                    ?: anchor.attr("title").trim()
+                    ?: card.selectFirst("img")?.attr("alt")?.trim().orEmpty(),
+                false
+            ).replace(Regex("""\s+"""), " ").trim()
+            if (title.isBlank()) continue
+
+            val imgEl = card.selectFirst("img")
+            val coverUrl = listOfNotNull(
+                imgEl?.attr("data-src"),
+                imgEl?.attr("data-original"),
+                imgEl?.attr("src")
+            ).map { decodeMediaUrl(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
+
+            val previewUrl = decodeMediaUrl(
+                card.attr("data-previewvideo").ifBlank { anchor.attr("data-previewvideo") }
+            ).takeIf { it.isNotBlank() }
+
+            val durText = card.selectFirst("[data-role=video-duration], .thumb-image-container__duration, .duration")
+                ?.text()?.trim().orEmpty()
+            val durSec = parseDurationToSeconds(durText)
+
+            val uploaderAnchor = card.selectFirst(
+                "a[href*='/pornstars/'], a[href*='/creators/'], a[href*='/channels/'], a.video-thumb-uploader__link"
+            )
+            val uploaderName = uploaderAnchor?.text()?.trim()?.takeIf { it.isNotBlank() } ?: "xHamster"
+            val uploaderUrl = normalizeProfileBaseUrl(uploaderAnchor?.attr("href"))
+            val chips = if (!uploaderName.equals("xHamster", ignoreCase = true)) {
+                listOf(
+                    XhamsterPerformerChip(
+                        name = uploaderName,
+                        profileUrl = uploaderUrl,
+                        avatarUrl = null
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+            items.add(
+                XhamsterVideoItem(
+                    id = id,
+                    title = title,
+                    videoUrl = videoUrl,
+                    coverUrl = coverUrl,
+                    previewVideoUrl = previewUrl,
+                    duration = durText,
+                    durationSeconds = durSec,
+                    studioName = "xHamster",
+                    uploaderName = uploaderName,
+                    uploaderUrl = uploaderUrl,
+                    performers = chips
+                )
+            )
+        }
+        return items
+    }
+
     internal fun parseProfileFeedFromHtml(
         html: String,
         fallbackName: String,
@@ -1677,8 +2190,14 @@ object XhamsterCatalogScraper {
         if (initials != null) {
             val pagObj = initials.optJSONObject("paginationComponent")
                 ?: initials.optJSONObject("layoutPage")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("layoutPage")?.optJSONObject("pagination")
                 ?: initials.optJSONObject("pagesCategoryComponent")?.optJSONObject("paginationProps")
                 ?: initials.optJSONObject("trendingVideoSectionComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("newestVideoSectionComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("bestVideoSectionComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("mostViewedVideoSectionComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("mostCommentedVideoSectionComponent")?.optJSONObject("paginationProps")
+                ?: initials.optJSONObject("searchResult")?.optJSONObject("paginationProps")
                 ?: initials.optJSONObject("pagination")
                 ?: initials.optJSONObject("paginationProps")
             if (pagObj != null) {
@@ -1691,10 +2210,14 @@ object XhamsterCatalogScraper {
                 if (pagObj.has("next") && pagObj.optString("next").isNotBlank()) return true
             }
         }
-        if (doc.selectFirst("link[rel=next], a[rel=next], a[data-page=${currentPage + 1}], li.next a") != null) {
+        val nextPage = currentPage + 1
+        if (doc.selectFirst(
+                "link[rel=next], a[rel=next], a[data-page=$nextPage], li.next a, a[href*='page=$nextPage'], a[href$='/$nextPage']"
+            ) != null
+        ) {
             return true
         }
-        return parsedItemsCount >= 24
+        return parsedItemsCount >= 12
     }
 
     private fun extractAvatarFromJsonObject(obj: JSONObject): String {

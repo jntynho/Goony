@@ -104,6 +104,7 @@ sealed class ScreenState {
     data class PornhubPerformer(val performer: StashPerformer) : ScreenState()
     object PornhubFeed : ScreenState()
     data class XhamsterPerformer(val performer: StashPerformer) : ScreenState()
+    object XhamsterFeed : ScreenState()
     data class HomeStudio(val studioId: String?, val studioName: String, val isJavStash: Boolean = false) : ScreenState()
     data class HomeSearchScenes(val query: String, val isJavStash: Boolean) : ScreenState()
     object Saved : ScreenState()
@@ -1004,12 +1005,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL
     )
 
+    data class XhamsterFeedCacheEntry(
+        val scenes: List<StashScene> = emptyList(),
+        val currentPage: Int = 1,
+        val canLoadMore: Boolean = false,
+        val sort: XhamsterFeedSort = XhamsterFeedSort.TRENDING,
+        val quality: XhamsterQualityFilter = XhamsterQualityFilter.ALL,
+        val timeFilter: XhamsterFeedTimeFilter = XhamsterFeedTimeFilter.WEEKLY,
+        val searchQuery: String = ""
+    )
+
     private val actorScreenCache = ConcurrentHashMap<String, ActorScreenCacheEntry>()
     private val studioScreenCache = ConcurrentHashMap<String, StudioScreenCacheEntry>()
     private val sexMexPerformerCache = ConcurrentHashMap<String, SexMexPerformerCacheEntry>()
     private val pornhubPerformerCache = ConcurrentHashMap<String, PornhubPerformerCacheEntry>()
     private val pornhubFeedCache = ConcurrentHashMap<String, PornhubFeedCacheEntry>()
     private val xhamsterPerformerCache = ConcurrentHashMap<String, XhamsterPerformerCacheEntry>()
+    private val xhamsterFeedCache = ConcurrentHashMap<String, XhamsterFeedCacheEntry>()
     private val resolvedSceneMetadataMap = ConcurrentHashMap<String, StashScene>()
 
     fun updateResolvedSceneMetadata(scene: StashScene) {
@@ -1100,6 +1112,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             xhamsterPerformerCache.keys.firstOrNull()?.let { xhamsterPerformerCache.remove(it) }
         }
         xhamsterPerformerCache[key] = entry
+    }
+
+    fun getXhamsterFeedCache(key: String): XhamsterFeedCacheEntry? = xhamsterFeedCache[key]
+
+    fun putXhamsterFeedCache(key: String, entry: XhamsterFeedCacheEntry) {
+        if (xhamsterFeedCache.size >= 24 && !xhamsterFeedCache.containsKey(key)) {
+            xhamsterFeedCache.keys.firstOrNull()?.let { xhamsterFeedCache.remove(it) }
+        }
+        xhamsterFeedCache[key] = entry
+    }
+
+    fun clearXhamsterFeedCache(key: String? = null) {
+        if (key == null) {
+            xhamsterFeedCache.clear()
+        } else {
+            xhamsterFeedCache.remove(key)
+        }
+    }
+
+    private val _xhamsterFeedSort = MutableStateFlow(XhamsterFeedSort.TRENDING)
+    val xhamsterFeedSort: StateFlow<XhamsterFeedSort> = _xhamsterFeedSort.asStateFlow()
+
+    private val _xhamsterFeedQuality = MutableStateFlow(XhamsterQualityFilter.ALL)
+    val xhamsterFeedQuality: StateFlow<XhamsterQualityFilter> = _xhamsterFeedQuality.asStateFlow()
+
+    private val _xhamsterFeedTimeFilter = MutableStateFlow(XhamsterFeedTimeFilter.WEEKLY)
+    val xhamsterFeedTimeFilter: StateFlow<XhamsterFeedTimeFilter> = _xhamsterFeedTimeFilter.asStateFlow()
+
+    fun setXhamsterFeedSort(sort: XhamsterFeedSort) {
+        _xhamsterFeedSort.value = sort
+    }
+
+    fun setXhamsterFeedQuality(quality: XhamsterQualityFilter) {
+        _xhamsterFeedQuality.value = quality
+    }
+
+    fun setXhamsterFeedTimeFilter(timeFilter: XhamsterFeedTimeFilter) {
+        _xhamsterFeedTimeFilter.value = timeFilter
+    }
+
+    fun resetXhamsterFeedFilters() {
+        _xhamsterFeedSort.value = XhamsterFeedSort.TRENDING
+        _xhamsterFeedQuality.value = XhamsterQualityFilter.ALL
+        _xhamsterFeedTimeFilter.value = XhamsterFeedTimeFilter.WEEKLY
     }
 
     private val _actorSceneSortMode = MutableStateFlow(StashSceneSortMode.RELEASE_DATE)
@@ -1285,6 +1341,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 next is ScreenState.PornhubFeed ||
                 previous is ScreenState.XhamsterPerformer ||
                 next is ScreenState.XhamsterPerformer ||
+                previous is ScreenState.XhamsterFeed ||
+                next is ScreenState.XhamsterFeed ||
                 previous is ScreenState.HomeStudio ||
                 next is ScreenState.HomeStudio ||
                 previous is ScreenState.HomeSearchScenes ||
