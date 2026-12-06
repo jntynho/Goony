@@ -640,31 +640,33 @@ fun StashSceneDetailsScreen(
                 actions = {
                     // If this scene was created via Add Scene, provide a direct Edit button
                     if (manualLinkForScene != null) {
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 viewModel.navigateTo(ScreenState.AddEditLink(linkId = manualLinkForScene.id))
                             },
                             modifier = Modifier.testTag("scene_details_edit_manual_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.EDIT),
                                 contentDescription = "Edit Scene",
-                                tint = palette.textPrimary
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
 
                     // Add / Embed Stream Links (+) button in top bar
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             showStreamLinksSheet = true
                         },
                         modifier = Modifier.testTag("scene_details_add_streams_button")
-                    ) {
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.EDIT, isActive = embeddedStreams.hasAnyStream),
                             contentDescription = "Add Stream Links",
-                            tint = palette.textPrimary
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
 
@@ -673,7 +675,7 @@ fun StashSceneDetailsScreen(
                         com.example.data.local.entity.DownloadStatus.isPendingOrActive(sceneDownload.status)
                     val isDownloadCompleted = sceneDownload?.status == com.example.data.local.entity.DownloadStatus.COMPLETED
 
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             when {
@@ -690,16 +692,16 @@ fun StashSceneDetailsScreen(
                             }
                         },
                         modifier = Modifier.testTag("scene_details_download_top_button")
-                    ) {
+                    ) { iconSize, showCircles ->
                         Box(
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(if (showCircles) 28.dp else 32.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             if (sceneDownload?.status == com.example.data.local.entity.DownloadStatus.DOWNLOADING) {
                                 val frac = (sceneDownload.progressPercent / 100f).coerceIn(0f, 1f)
                                 CircularProgressIndicator(
                                     progress = { frac },
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(if (showCircles) 24.dp else 28.dp),
                                     color = accent,
                                     trackColor = palette.border,
                                     strokeWidth = 2.4.dp
@@ -713,7 +715,7 @@ fun StashSceneDetailsScreen(
                                 )
                             } else if (isDownloadActive) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(if (showCircles) 22.dp else 26.dp),
                                     color = accent,
                                     trackColor = palette.border,
                                     strokeWidth = 2.dp
@@ -722,7 +724,7 @@ fun StashSceneDetailsScreen(
                                     imageVector = appIcon(AppIconRole.DOWNLOAD, isActive = true),
                                     contentDescription = "Download Queued",
                                     tint = accent,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(if (showCircles) 12.dp else 14.dp)
                                 )
                             } else {
                                 Icon(
@@ -733,23 +735,24 @@ fun StashSceneDetailsScreen(
                                     },
                                     contentDescription = if (isDownloadCompleted) "Downloaded Offline" else "Download Scene",
                                     tint = if (isDownloadCompleted) accent else palette.textPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(iconSize)
                                 )
                             }
                         }
                     }
 
                     // Quick Save / Bookmark button in top bar
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             viewModel.quickSaveHomeCatalogScene(currentScene)
                         },
                         modifier = Modifier.testTag("scene_details_save_top_button")
-                    ) {
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.BOOKMARK, isActive = isSaved),
                             contentDescription = if (isSaved) "Saved" else "Save to Vault",
-                            tint = palette.textPrimary
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                 }

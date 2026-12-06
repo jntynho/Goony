@@ -52,6 +52,8 @@ class ScrollPositionStore(
             key.startsWith("downloads_") ||
             key.startsWith("onlyhaven_creators_") ||
             key.startsWith("onlyhaven_saved_") ||
+            key.startsWith("pawchive_") ||
+            key.startsWith("pawchive_saved_") ||
             key.startsWith("kanime_main_") ||
             key.startsWith("notifications_") ||
             key.startsWith("settings_")

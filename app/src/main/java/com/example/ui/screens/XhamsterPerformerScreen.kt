@@ -472,47 +472,48 @@ fun XhamsterPerformerScreen(
                 showBorder = false,
                 actions = {
                     // Web Icon Button -> Opens full live xHamster Website Feed (Xhamsterfeed.kt)
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             activeSwipeTrailerCardId = null
                             activeOverlayCardId = null
                             focusManager.clearFocus()
                             viewModel.navigateTo(ScreenState.XhamsterFeed)
                         },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("xhamster_performer_web_feed_button")
-                    ) {
+                        modifier = Modifier.testTag("xhamster_performer_web_feed_button")
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.LANGUAGE_WEB),
                             contentDescription = "Open xHamster Feed",
-                            tint = palette.textPrimary
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
 
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = { showSortQualitySheet = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("xhamster_performer_sort_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort & Quality Filters",
-                                tint = palette.textPrimary
-                            )
-                            if (hasActiveFilterBadge) {
+                        modifier = Modifier.testTag("xhamster_performer_sort_button"),
+                        overlay = if (hasActiveFilterBadge) {
+                            { circles ->
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .offset(
+                                            x = if (circles) (-8).dp else (-10).dp,
+                                            y = if (circles) 8.dp else 10.dp
+                                        )
                                         .size(7.dp)
                                         .clip(CircleShape)
                                         .background(accent)
                                 )
                             }
-                        }
+                        } else null
+                    ) { iconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SORT),
+                            contentDescription = "Sort & Quality Filters",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
 
                     com.example.ui.components.TopheadSearchActionButton(

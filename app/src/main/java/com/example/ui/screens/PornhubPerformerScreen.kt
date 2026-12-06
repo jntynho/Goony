@@ -433,46 +433,47 @@ fun PornhubPerformerScreen(
                 onSearchSubmit = { focusManager.clearFocus() },
                 showBorder = false,
                 actions = {
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             activeSwipeTrailerCardId = null
                             activeOverlayCardId = null
                             viewModel.navigateTo(ScreenState.PornhubFeed)
                         },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pornhub_performer_web_feed_button")
-                    ) {
+                        modifier = Modifier.testTag("pornhub_performer_web_feed_button")
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.LANGUAGE_WEB),
                             contentDescription = "Open Pornhub Feed",
-                            tint = palette.textPrimary
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
 
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = { showSortMenu = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pornhub_performer_sort_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort Pornhub Scenes",
-                                tint = palette.textPrimary
-                            )
-                            if (hasSortBadge) {
+                        modifier = Modifier.testTag("pornhub_performer_sort_button"),
+                        overlay = if (hasSortBadge) {
+                            { circles ->
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .offset(
+                                            x = if (circles) (-8).dp else (-10).dp,
+                                            y = if (circles) 8.dp else 10.dp
+                                        )
                                         .size(7.dp)
                                         .clip(CircleShape)
                                         .background(accent)
                                 )
                             }
-                        }
+                        } else null
+                    ) { iconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SORT),
+                            contentDescription = "Sort Pornhub Scenes",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
 
                     com.example.ui.components.TopheadSearchActionButton(

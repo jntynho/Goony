@@ -60,6 +60,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.ActorDetailsDialog
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsModalBottomSheet
@@ -145,24 +146,15 @@ fun PhotosetScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Left: Back Button + pill layer underneath
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(pillLayerColor)
-                                    .border(1.dp, palette.border.copy(alpha = 0.45f), CircleShape)
-                                    .clickable(onClick = onBack)
-                                    .testTag("photoset_back_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.BACK),
-                                    contentDescription = "Back",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
+                            // Left: Back Button (respects Header Icon Circles setting)
+                            SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.BACK),
+                                contentDescription = "Back",
+                                onClick = onBack,
+                                tint = palette.textPrimary,
+                                containerColor = pillLayerColor,
+                                modifier = Modifier.testTag("photoset_back_button")
+                            )
 
                             Spacer(modifier = Modifier.width(10.dp))
 

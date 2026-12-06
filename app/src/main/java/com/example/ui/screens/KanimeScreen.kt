@@ -245,17 +245,18 @@ fun KanimeScreen(
                 showBorder = false,
                 actions = {
                     if (isSearchMode) {
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 searchInput = ""
                                 viewModel.setKanimeSearchQuery("")
                             },
                             modifier = Modifier.testTag("kanime_clear_active_search_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                                 contentDescription = "Clear active search",
-                                tint = palette.textSecondary
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }

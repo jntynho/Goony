@@ -131,6 +131,8 @@ object CloudSyncSafetyEngine {
         historyScenes: List<StashScene>,
         savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
         savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
+        savedPawchiveCreators: List<OnlyhavenCreator> = emptyList(),
+        savedPawchivePosts: List<OnlyhavenSavedPost> = emptyList(),
         customPornhubCataloguesCount: Int = 0,
         customXhamsterCataloguesCount: Int = 0
     ): Int {
@@ -146,6 +148,8 @@ object CloudSyncSafetyEngine {
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
+            savedPawchiveCreators.size +
+            savedPawchivePosts.size +
             customPornhubCataloguesCount +
             customXhamsterCataloguesCount
     }
@@ -536,56 +540,100 @@ object CloudSyncSafetyEngine {
             }
         }
 
-        // 6. Merge Saved Onlyhaven Creators
+        // 6. Merge Saved Onlyhaven & Pawchive Creators (strictly partitioned)
         val creatorsByKey = LinkedHashMap<String, OnlyhavenCreator>()
+        val pawchiveCreatorsByKey = LinkedHashMap<String, OnlyhavenCreator>()
         fun creatorKey(c: OnlyhavenCreator): String =
             "${c.service.trim().lowercase()}_${c.id.trim().lowercase()}"
 
+        fun mergeCreatorEntry(existing: OnlyhavenCreator, incoming: OnlyhavenCreator): OnlyhavenCreator =
+            existing.copy(
+                displayName = existing.displayName.ifBlank { incoming.displayName },
+                profileUrl = existing.profileUrl.ifBlank { incoming.profileUrl },
+                avatarUrl = existing.avatarUrl.ifBlank { incoming.avatarUrl },
+                headerUrl = existing.headerUrl.ifBlank { incoming.headerUrl },
+                postCount = maxOf(existing.postCount, incoming.postCount),
+                videoCount = maxOf(existing.videoCount, incoming.videoCount),
+                imageCount = maxOf(existing.imageCount, incoming.imageCount),
+                savedAt = minOf(
+                    existing.savedAt.takeIf { it > 0L } ?: incoming.savedAt,
+                    incoming.savedAt.takeIf { it > 0L } ?: existing.savedAt
+                )
+            )
+
         for (c in local.savedOnlyhavenCreators) {
-            creatorsByKey[creatorKey(c)] = c
+            val targetMap = if (com.example.network.PawchiveScraper.isPawchiveCreator(c)) pawchiveCreatorsByKey else creatorsByKey
+            targetMap[creatorKey(c)] = c
+        }
+        for (c in local.savedPawchiveCreators) {
+            pawchiveCreatorsByKey[creatorKey(c)] = c
         }
         for (c in remote.savedOnlyhavenCreators) {
             val key = creatorKey(c)
-            val existing = creatorsByKey[key]
+            val targetMap = if (com.example.network.PawchiveScraper.isPawchiveCreator(c)) pawchiveCreatorsByKey else creatorsByKey
+            val existing = targetMap[key]
             if (existing == null) {
-                creatorsByKey[key] = c
+                targetMap[key] = c
                 addedFromRemote++
             } else {
-                creatorsByKey[key] = existing.copy(
-                    displayName = existing.displayName.ifBlank { c.displayName },
-                    profileUrl = existing.profileUrl.ifBlank { c.profileUrl },
-                    avatarUrl = existing.avatarUrl.ifBlank { c.avatarUrl },
-                    headerUrl = existing.headerUrl.ifBlank { c.headerUrl },
-                    postCount = maxOf(existing.postCount, c.postCount),
-                    videoCount = maxOf(existing.videoCount, c.videoCount),
-                    imageCount = maxOf(existing.imageCount, c.imageCount),
-                    savedAt = minOf(existing.savedAt.takeIf { it > 0L } ?: c.savedAt, c.savedAt.takeIf { it > 0L } ?: existing.savedAt)
-                )
+                targetMap[key] = mergeCreatorEntry(existing, c)
+            }
+        }
+        for (c in remote.savedPawchiveCreators) {
+            val key = creatorKey(c)
+            val existing = pawchiveCreatorsByKey[key]
+            if (existing == null) {
+                pawchiveCreatorsByKey[key] = c
+                addedFromRemote++
+            } else {
+                pawchiveCreatorsByKey[key] = mergeCreatorEntry(existing, c)
             }
         }
 
-        // 6c. Merge Saved Onlyhaven Posts
+        // 6c. Merge Saved Onlyhaven & Pawchive Posts (strictly partitioned)
         val postsByKey = LinkedHashMap<String, OnlyhavenSavedPost>()
+        val pawchivePostsByKey = LinkedHashMap<String, OnlyhavenSavedPost>()
         fun postKey(p: OnlyhavenSavedPost): String {
             val pid = p.mediaItem.postId.ifBlank { p.mediaItem.id.ifBlank { p.id } }
             return "${p.creatorService.trim().lowercase()}_${pid.trim().lowercase()}"
         }
 
+        fun mergePostEntry(existing: OnlyhavenSavedPost, incoming: OnlyhavenSavedPost): OnlyhavenSavedPost =
+            existing.copy(
+                creatorAvatarUrl = existing.creatorAvatarUrl.ifBlank { incoming.creatorAvatarUrl },
+                creatorDisplayName = existing.creatorDisplayName.ifBlank { incoming.creatorDisplayName },
+                savedAt = minOf(
+                    existing.savedAt.takeIf { it > 0L } ?: incoming.savedAt,
+                    incoming.savedAt.takeIf { it > 0L } ?: existing.savedAt
+                )
+            )
+
         for (p in local.savedOnlyhavenPosts) {
-            postsByKey[postKey(p)] = p
+            val targetMap = if (com.example.network.PawchiveScraper.isPawchiveSavedPost(p)) pawchivePostsByKey else postsByKey
+            targetMap[postKey(p)] = p
+        }
+        for (p in local.savedPawchivePosts) {
+            pawchivePostsByKey[postKey(p)] = p
         }
         for (p in remote.savedOnlyhavenPosts) {
             val key = postKey(p)
-            val existing = postsByKey[key]
+            val targetMap = if (com.example.network.PawchiveScraper.isPawchiveSavedPost(p)) pawchivePostsByKey else postsByKey
+            val existing = targetMap[key]
             if (existing == null) {
-                postsByKey[key] = p
+                targetMap[key] = p
                 addedFromRemote++
             } else {
-                postsByKey[key] = existing.copy(
-                    creatorAvatarUrl = existing.creatorAvatarUrl.ifBlank { p.creatorAvatarUrl },
-                    creatorDisplayName = existing.creatorDisplayName.ifBlank { p.creatorDisplayName },
-                    savedAt = minOf(existing.savedAt.takeIf { it > 0L } ?: p.savedAt, p.savedAt.takeIf { it > 0L } ?: existing.savedAt)
-                )
+                targetMap[key] = mergePostEntry(existing, p)
+            }
+        }
+        for (p in remote.savedPawchivePosts) {
+            val key = postKey(p)
+            val existing = pawchivePostsByKey[key]
+            if (existing == null) {
+                pawchivePostsByKey[key] = p
+                addedFromRemote++
+            } else {
+                pawchivePostsByKey[key] = mergePostEntry(existing, p)
             }
         }
 
@@ -630,6 +678,8 @@ object CloudSyncSafetyEngine {
                 historyScenes = mergedHistory,
                 savedOnlyhavenCreators = creatorsByKey.values.toList(),
                 savedOnlyhavenPosts = postsByKey.values.toList(),
+                savedPawchiveCreators = pawchiveCreatorsByKey.values.toList(),
+                savedPawchivePosts = pawchivePostsByKey.values.toList(),
                 settings = mergedSettings,
                 uiPrefs = mergedUiPrefs
             ),
@@ -890,6 +940,7 @@ object CloudSyncSafetyEngine {
             vaultSortMode = pickStr(primary.vaultSortMode, secondary.vaultSortMode, def.vaultSortMode),
             bookmarksSortMode = pickStr(primary.bookmarksSortMode, secondary.bookmarksSortMode, def.bookmarksSortMode),
             savedCreatorsSortOption = pickStr(primary.savedCreatorsSortOption, secondary.savedCreatorsSortOption, def.savedCreatorsSortOption),
+            pawchiveSavedSortOption = pickStr(primary.pawchiveSavedSortOption, secondary.pawchiveSavedSortOption, def.pawchiveSavedSortOption),
             customPornhubCatalogues = mergedPhCatalogues.values.toList(),
             customXhamsterCatalogues = mergedXhCatalogues.values.toList()
         )

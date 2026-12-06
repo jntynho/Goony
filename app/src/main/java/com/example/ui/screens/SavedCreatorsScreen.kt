@@ -73,8 +73,14 @@ fun SavedCreatorsScreen(
     val settingsColors = rememberSettingsColors()
     val coroutineScope = rememberCoroutineScope()
 
-    val savedCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
-    val savedPosts by viewModel.savedOnlyhavenPosts.collectAsStateWithLifecycle()
+    val allSavedCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
+    val allSavedPosts by viewModel.savedOnlyhavenPosts.collectAsStateWithLifecycle()
+    val savedCreators = remember(allSavedCreators) {
+        allSavedCreators.filterNot { com.example.network.PawchiveScraper.isPawchiveCreator(it) }
+    }
+    val savedPosts = remember(allSavedPosts) {
+        allSavedPosts.filterNot { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) }
+    }
     val currentSort by viewModel.savedSortOption.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Model, 1 = Image, 2 = Video
@@ -210,7 +216,7 @@ fun SavedCreatorsScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 val searchPlaceholder = when (selectedTab) {
-                    0 -> "Search saved models..."
+                    0 -> "Search saved creators..."
                     1 -> "Search saved images..."
                     else -> "Search saved videos..."
                 }
@@ -285,7 +291,7 @@ fun SavedCreatorsScreen(
 
                         Row(modifier = Modifier.fillMaxSize()) {
                             val tabs = listOf(
-                                Triple(0, "Model", AppIconRole.ACTOR),
+                                Triple(0, "Creator", AppIconRole.ACTOR),
                                 Triple(1, "Image", AppIconRole.GALLERY),
                                 Triple(2, "Video", AppIconRole.VIDEOCAM)
                             )
@@ -355,11 +361,11 @@ fun SavedCreatorsScreen(
                                     ) {
                                         DirectoryEmptyStateCard(
                                             icon = appIcon(AppIconRole.HEART),
-                                            title = if (searchQuery.isNotBlank()) "No matching saved models" else "No saved models yet",
+                                            title = if (searchQuery.isNotBlank()) "No matching saved creators" else "No saved creators yet",
                                             subtitle = if (searchQuery.isNotBlank()) {
-                                                "Try searching with a different model name or handle."
+                                                "Try searching with a different creator name or handle."
                                             } else {
-                                                "Tap the heart button on any Onlyhaven model to save them here."
+                                                "Tap the heart button on any Onlyhaven creator to save them here."
                                             },
                                             colors = settingsColors,
                                             modifier = Modifier
@@ -388,7 +394,7 @@ fun SavedCreatorsScreen(
                                                     .widthIn(max = 600.dp)
                                             ) {
                                                 SettingsSectionHeader(
-                                                    text = "Saved Models (${filteredCreators.size}) · ${currentSort.label}"
+                                                    text = "Saved Creators (${filteredCreators.size}) · ${currentSort.label}"
                                                 )
                                             }
                                         }
@@ -436,7 +442,7 @@ fun SavedCreatorsScreen(
                                             subtitle = if (searchQuery.isNotBlank()) {
                                                 "Try a different search query."
                                             } else {
-                                                "Images you save from model profiles will appear here."
+                                                "Images you save from creator profiles will appear here."
                                             },
                                             colors = settingsColors,
                                             modifier = Modifier
@@ -492,7 +498,7 @@ fun SavedCreatorsScreen(
                                             subtitle = if (searchQuery.isNotBlank()) {
                                                 "Try a different search query."
                                             } else {
-                                                "Videos you save from model profiles will appear here."
+                                                "Videos you save from creator profiles will appear here."
                                             },
                                             colors = settingsColors,
                                             modifier = Modifier

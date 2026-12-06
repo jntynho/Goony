@@ -324,7 +324,7 @@ fun OnlyhavenPreviewOverlay(
                                         )
                                         Icon(
                                             imageVector = appIcon(AppIconRole.CHEVRON_FORWARD),
-                                            contentDescription = "Open Model Details",
+                                            contentDescription = "Open Creator Details",
                                             tint = Color.White.copy(alpha = 0.8f),
                                             modifier = Modifier.size(13.dp)
                                         )

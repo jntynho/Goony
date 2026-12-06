@@ -108,7 +108,7 @@ fun TopheadSearchActionButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     contentDescription: String = "Search",
-    iconSize: Dp = SettingsTokens.TopBarButtonIconSize,
+    iconSize: Dp = SettingsTokens.TopBarOpenIconSize,
     testTag: String = "search_action_button"
 ) {
     val palette = LocalVaultPalette.current
@@ -127,27 +127,22 @@ fun TopheadSearchActionButton(
         label = "tophead_search_btn_bg"
     )
 
-    IconButton(
+    HeaderActionIconButton(
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onToggle()
         },
+        containerColor = pillBg,
+        openIconSize = iconSize,
+        colors = settingsColors,
         modifier = modifier.testTag(testTag)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(SettingsTokens.TopBarButtonSize)
-                .clip(CircleShape)
-                .background(pillBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = appIcon(AppIconRole.SEARCH, isActive = isExpanded),
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
-            )
-        }
+    ) { resolvedIconSize, _ ->
+        Icon(
+            imageVector = appIcon(AppIconRole.SEARCH, isActive = isExpanded),
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(resolvedIconSize)
+        )
     }
 }
 
@@ -272,51 +267,41 @@ fun AppTophead(
                 customNavigationIcon != null -> customNavigationIcon()
                 navIconType == NavIconType.NONE || onNavClick == null -> Unit
                 navIconType == NavIconType.BACK -> {
-                    IconButton(
+                    HeaderActionIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onNavClick.invoke()
                         },
+                        circleIconSize = navIconSize,
+                        openIconSize = SettingsTokens.TopBarOpenIconSize,
+                        colors = settingsColors,
                         modifier = Modifier.testTag(navTestTag)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(SettingsTokens.TopBarButtonSize)
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.BACK),
-                                contentDescription = navContentDescription ?: "Back",
-                                tint = primaryColor,
-                                modifier = Modifier.size(navIconSize)
-                            )
-                        }
+                    ) { resolvedIconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(AppIconRole.BACK),
+                            contentDescription = navContentDescription ?: "Back",
+                            tint = primaryColor,
+                            modifier = Modifier.size(resolvedIconSize)
+                        )
                     }
                 }
                 navIconType == NavIconType.CLOSE -> {
-                    IconButton(
+                    HeaderActionIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onNavClick.invoke()
                         },
+                        circleIconSize = navIconSize,
+                        openIconSize = SettingsTokens.TopBarOpenIconSize,
+                        colors = settingsColors,
                         modifier = Modifier.testTag(navTestTag.ifEmpty { "close_button" })
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(SettingsTokens.TopBarButtonSize)
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                contentDescription = navContentDescription ?: "Close",
-                                tint = primaryColor,
-                                modifier = Modifier.size(navIconSize)
-                            )
-                        }
+                    ) { resolvedIconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                            contentDescription = navContentDescription ?: "Close",
+                            tint = primaryColor,
+                            modifier = Modifier.size(resolvedIconSize)
+                        )
                     }
                 }
             }
@@ -401,7 +386,7 @@ fun AppTophead(
             if (searching && searchQuery != null && onSearchQueryChange != null) {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(
+                        HeaderActionIconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 focusManager.clearFocus(force = true)
@@ -409,22 +394,17 @@ fun AppTophead(
                                 onSearchQueryChange("")
                                 onSearchExpandedChange?.invoke(false)
                             },
+                            circleIconSize = navIconSize,
+                            openIconSize = SettingsTokens.TopBarOpenIconSize,
+                            colors = settingsColors,
                             modifier = Modifier.testTag("close_search_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(SettingsTokens.TopBarButtonSize)
-                                    .clip(CircleShape)
-                                    .background(settingsColors.buttonContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.BACK),
-                                    contentDescription = "Close Search",
-                                    tint = primaryColor,
-                                    modifier = Modifier.size(navIconSize)
-                                )
-                            }
+                        ) { resolvedIconSize, _ ->
+                            Icon(
+                                imageVector = appIcon(AppIconRole.BACK),
+                                contentDescription = "Close Search",
+                                tint = primaryColor,
+                                modifier = Modifier.size(resolvedIconSize)
+                            )
                         }
                     },
                     title = {
@@ -475,27 +455,20 @@ fun AppTophead(
                             exit = AppMotion.defaultScaleFadeOut(0.82f),
                             label = "tophead_inline_clear_btn_anim"
                         ) {
-                            IconButton(
+                            HeaderActionIconButton(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSearchQueryChange("")
                                 },
+                                colors = settingsColors,
                                 modifier = Modifier.testTag("clear_search_button")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(SettingsTokens.TopBarButtonSize)
-                                        .clip(CircleShape)
-                                        .background(settingsColors.buttonContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                            ) { resolvedIconSize, _ ->
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
                                     contentDescription = "Clear Search",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
-                                    )
-                                }
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(resolvedIconSize)
+                                )
                             }
                         }
                     },

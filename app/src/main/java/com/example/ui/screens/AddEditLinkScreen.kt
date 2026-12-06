@@ -496,7 +496,7 @@ fun AddEditLinkScreen(
                 },
                 showBorder = false,
                 actions = {
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             if (title.isNotBlank()) {
                                 val targetId = linkId ?: existingLink?.id ?: UUID.randomUUID().toString()
@@ -527,11 +527,12 @@ fun AddEditLinkScreen(
                         },
                         enabled = title.isNotBlank(),
                         modifier = Modifier.testTag("save_scene_button")
-                    ) {
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.SAVE_CHECK, isActive = title.isNotBlank()),
                             contentDescription = "Save",
-                            tint = if (title.isNotBlank()) palette.textPrimary else palette.textMuted
+                            tint = if (title.isNotBlank()) palette.textPrimary else palette.textMuted,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                 }

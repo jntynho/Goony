@@ -392,7 +392,7 @@ fun KanimeEpisodesScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             val currentInline = viewModel.activeInlineVideo.value
                             if (currentInline != null && currentInline.cardId.startsWith("kanime_ep_")) {
@@ -401,11 +401,12 @@ fun KanimeEpisodesScreen(
                             viewModel.navigateBack()
                         },
                         modifier = Modifier.testTag("kanime_episodes_back_button")
-                    ) {
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.BACK),
                             contentDescription = "Back",
-                            tint = palette.textPrimary
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                 },

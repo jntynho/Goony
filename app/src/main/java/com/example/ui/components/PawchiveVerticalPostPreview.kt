@@ -87,7 +87,7 @@ fun PawchiveVerticalPostPreview(
     viewModel: MainViewModel,
     onCreatorClick: ((OnlyhavenCreator) -> Unit)? = null
 ) {
-    val savedPostKeys by viewModel.savedPostKeys.collectAsStateWithLifecycle()
+    val savedPostKeys by viewModel.savedPawchivePostKeys.collectAsStateWithLifecycle()
     val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     val coroutineScope = rememberCoroutineScope()
@@ -139,7 +139,7 @@ fun PawchiveVerticalPostPreview(
             isResolvingPostDetail = false
             if (fullPost != null) {
                 resolvedPostOverride = fullPost
-                viewModel.refreshSavedOnlyhavenPostIfPresent(fullPost, creator)
+                viewModel.refreshSavedPawchivePostIfPresent(fullPost, creator)
             }
         }
     }
@@ -199,7 +199,7 @@ fun PawchiveVerticalPostPreview(
 
                 if (freshPost != null) {
                     resolvedPostOverride = freshPost
-                    viewModel.refreshSavedOnlyhavenPostIfPresent(freshPost, creator)
+                    viewModel.refreshSavedPawchivePostIfPresent(freshPost, creator)
                     val freshAttachments = freshPost.postAttachments.ifEmpty { listOf(freshPost) }
                     val freshAtt = freshAttachments.getOrNull(index) ?: freshAttachments.firstOrNull()
                     if (freshAtt != null && freshAtt.originalUrl.isNotBlank()) {
@@ -234,7 +234,7 @@ fun PawchiveVerticalPostPreview(
                     savedPostKeys.contains(k2) ||
                     savedPostKeys.contains(pid) ||
                     savedPostKeys.contains(post.id) ||
-                    viewModel.isPostSaved(post, service)
+                    viewModel.isPawchivePostSaved(post, service)
             }
 
             val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -265,7 +265,7 @@ fun PawchiveVerticalPostPreview(
                                 }
                             } else null,
                             onToggleSave = {
-                                viewModel.toggleSaveOnlyhavenPost(
+                                viewModel.toggleSavePawchivePost(
                                     mediaItem = post.copy(postAttachments = postAttachments),
                                     creator = creator
                                 )

@@ -80,4 +80,82 @@ class OnlyhavenScraperUnitTest {
             assertTrue("URL should contain sort=${mode.apiValue}", sortedUrl.contains("sort=${mode.apiValue}"))
         }
     }
+
+    @Test
+    fun testBuildCreatorsUrlWithServiceAndGenderFilters() {
+        val url = OnlyhavenScraper.buildCreatorsUrl(
+            page = 2,
+            limit = 50,
+            query = "luna",
+            sort = OnlyhavenSortMode.POST_COUNT.apiValue,
+            gender = OnlyhavenGenderFilter.ALL.apiValue,
+            service = OnlyhavenServiceFilter.FANSLY.apiValue
+        )
+        assertTrue(url.contains("o=50"))
+        assertTrue(url.contains("n=50"))
+        assertFalse("gender=all should omit gender param", url.contains("gender="))
+        assertTrue(url.contains("service=fansly"))
+        assertTrue(url.contains("sort=post_count"))
+        assertTrue(url.contains("q=luna"))
+    }
+
+    @Test
+    fun testBuildGlobalPostsUrlSupportsFilters() {
+        val url = OnlyhavenScraper.buildPostsUrl(
+            page = 1,
+            limit = 40,
+            query = "beach",
+            sort = OnlyhavenCreatorPostSortMode.MOST_POPULAR.apiValue,
+            service = OnlyhavenServiceFilter.ONLYFANS.apiValue,
+            gender = OnlyhavenGenderFilter.WOMAN.apiValue,
+            media = OnlyhavenPostMediaFilter.VIDEOS.apiValue
+        )
+        assertTrue(url.startsWith("https://cum.st/api/v1/posts?"))
+        assertTrue(url.contains("compact=1"))
+        assertTrue(url.contains("sort=popular"))
+        assertTrue(url.contains("service=onlyfans"))
+        assertTrue(url.contains("gender=woman"))
+        assertTrue(url.contains("media=video"))
+        assertTrue(url.contains("q=beach"))
+    }
+
+    @Test
+    fun testParseGlobalPostObjectExtractsCreatorAndMedia() {
+        val json = org.json.JSONObject(
+            """
+            {
+              "id": "post_99",
+              "captionText": "Sunset set",
+              "published": 1730000000,
+              "creator": {
+                "id": "39740564",
+                "name": "demon_mika",
+                "displayName": "Demon Mika",
+                "service": "onlyfans",
+                "updated": 1730000100
+              },
+              "attachments": [
+                {
+                  "id": "att_1",
+                  "sha256": "abc123def456",
+                  "kind": "image",
+                  "mimeType": "image/jpeg",
+                  "width": 1080,
+                  "height": 1350
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val parsed = OnlyhavenScraper.parseGlobalPostObject(json)
+        assertNotNull(parsed)
+        assertEquals("post_99", parsed?.postId)
+        assertEquals("39740564", parsed?.creatorId)
+        assertEquals("demon_mika", parsed?.creatorName)
+        assertEquals("Demon Mika", parsed?.creatorDisplayName)
+        assertEquals("onlyfans", parsed?.creatorService)
+        assertTrue(parsed?.creatorAvatarUrl?.contains("avatar.webp") == true)
+        assertEquals("Sunset set", parsed?.mediaItem?.postCaption)
+        assertEquals("abc123def456", parsed?.mediaItem?.sha256)
+    }
 }

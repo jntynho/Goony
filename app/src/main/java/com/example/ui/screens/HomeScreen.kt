@@ -439,23 +439,20 @@ fun HomeScreen(
                 enableBackHandler = false,
                 navIconType = NavIconType.NONE,
                 actions = {
-                    IconButton(
+                    HeaderActionIconButton(
                         onClick = { viewModel.navigateTo(ScreenState.Notifications) },
-                        modifier = Modifier.testTag("home_notifications_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.NOTIFICATION),
-                                contentDescription = "Notifications",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            if (unreadNotificationsCount > 0) {
+                        openIconSize = 22.dp,
+                        modifier = Modifier.testTag("home_notifications_button"),
+                        overlay = if (unreadNotificationsCount > 0) {
+                            { showCircles ->
                                 val badgeText = if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString()
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 6.dp, y = (-5).dp)
+                                        .offset(
+                                            x = if (showCircles) (-3).dp else (-7).dp,
+                                            y = if (showCircles) 4.dp else 7.dp
+                                        )
                                         .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(Color(0xFFEF4444))
@@ -476,29 +473,30 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                        }
+                        } else null
+                    ) { iconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(AppIconRole.NOTIFICATION),
+                            contentDescription = "Notifications",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
 
-                    IconButton(
+                    HeaderActionIconButton(
                         onClick = { viewModel.navigateTo(ScreenState.Downloads) },
-                        modifier = Modifier.testTag("home_downloads_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(
-                                    AppIconRole.DOWNLOAD,
-                                    isActive = activeDownloadsCount > 0
-                                ),
-                                contentDescription = "Downloads",
-                                tint = if (activeDownloadsCount > 0) accent else palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            if (activeDownloadsCount > 0) {
+                        openIconSize = 22.dp,
+                        modifier = Modifier.testTag("home_downloads_button"),
+                        overlay = if (activeDownloadsCount > 0) {
+                            { showCircles ->
                                 val dlBadgeText = if (activeDownloadsCount > 99) "99+" else activeDownloadsCount.toString()
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 6.dp, y = (-5).dp)
+                                        .offset(
+                                            x = if (showCircles) (-3).dp else (-7).dp,
+                                            y = if (showCircles) 4.dp else 7.dp
+                                        )
                                         .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(accent)
@@ -518,30 +516,42 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                        }
+                        } else null
+                    ) { iconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(
+                                AppIconRole.DOWNLOAD,
+                                isActive = activeDownloadsCount > 0
+                            ),
+                            contentDescription = "Downloads",
+                            tint = if (activeDownloadsCount > 0) accent else palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
 
-                    IconButton(
+                    HeaderActionIconButton(
                         onClick = { viewModel.navigateTo(ScreenState.History) },
+                        openIconSize = 23.dp,
                         modifier = Modifier.testTag("home_history_button")
-                    ) {
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.HISTORY),
                             contentDescription = "Watch History",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(23.5.dp)
+                            modifier = Modifier.size(iconSize)
                         )
                     }
 
-                    IconButton(
+                    HeaderActionIconButton(
                         onClick = { viewModel.navigateTo(ScreenState.Saved) },
+                        openIconSize = 21.5.dp,
                         modifier = Modifier.testTag("home_saved_scenes_button")
-                    ) {
+                    ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.BOOKMARK),
                             contentDescription = "Saved Scenes",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(21.5.dp)
+                            modifier = Modifier.size(iconSize)
                         )
                     }
 

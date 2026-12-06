@@ -550,7 +550,7 @@ internal fun DirectorySettingsTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // Search circular toggle pill
+                val showCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
                 val searchActive = isSearchExpanded || searchQuery.isNotEmpty()
                 val searchBg by animateColorAsState(
                     targetValue = if (searchActive) colors.primaryButtonBg else colors.buttonContainer,
@@ -558,76 +558,64 @@ internal fun DirectorySettingsTopBar(
                     label = "directory_search_btn_bg"
                 )
                 val searchTint by animateColorAsState(
-                    targetValue = if (searchActive) colors.primaryButtonText else colors.textPrimary,
+                    targetValue = when {
+                        searchActive && showCircles -> colors.primaryButtonText
+                        searchActive && !showCircles -> accent
+                        else -> colors.textPrimary
+                    },
                     animationSpec = AppMotion.DefaultColorSpec,
                     label = "directory_search_btn_tint"
                 )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag(searchButtonTestTag)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(SettingsTokens.TopBarButtonSize)
-                            .clip(CircleShape)
-                            .background(searchBg)
-                            .clickable(role = Role.Button, onClick = onToggleSearch)
-                    ) {
-                        AnimatedContent(
-                            targetState = isSearchExpanded,
-                            transitionSpec = { AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut },
-                            label = "directory_search_icon_swap"
-                        ) { expanded ->
-                            Icon(
-                                imageVector = appIcon(if (expanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
-                                contentDescription = if (expanded) "Close Search" else "Search",
-                                tint = searchTint,
-                                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
-                            )
-                        }
+                com.example.ui.components.HeaderActionIconButton(
+                    onClick = onToggleSearch,
+                    containerColor = searchBg,
+                    colors = colors,
+                    modifier = Modifier.testTag(searchButtonTestTag)
+                ) { iconSize, _ ->
+                    AnimatedContent(
+                        targetState = isSearchExpanded,
+                        transitionSpec = { AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut },
+                        label = "directory_search_icon_swap"
+                    ) { expanded ->
+                        Icon(
+                            imageVector = appIcon(if (expanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
+                            contentDescription = if (expanded) "Close Search" else "Search",
+                            tint = searchTint,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
                 }
 
-                // Sort circular pill with optional accent indicator dot
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag(sortButtonTestTag)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(SettingsTokens.TopBarButtonSize)
-                            .clip(CircleShape)
-                            .background(colors.buttonContainer)
-                            .clickable(role = Role.Button, onClick = onSortClick)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
+                // Sort action with optional accent indicator dot
+                com.example.ui.components.HeaderActionIconButton(
+                    onClick = onSortClick,
+                    colors = colors,
+                    modifier = Modifier.testTag(sortButtonTestTag),
+                    overlay = if (hasActiveFilterOrSort) {
+                        { circles ->
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(
+                                        x = if (circles) (-8).dp else (-10).dp,
+                                        y = if (circles) 8.dp else 10.dp
+                                    )
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
                             )
-                            if (hasActiveFilterOrSort) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 4.dp, y = (-3).dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(accent)
-                                )
-                            }
                         }
-                    }
+                    } else null
+                ) { iconSize, _ ->
+                    Icon(
+                        imageVector = appIcon(AppIconRole.SORT),
+                        contentDescription = "Sort",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(iconSize)
+                    )
                 }
 
-                // Add circular pill
+                // Add action
                 SettingsCircleIconButton(
                     icon = appIcon(AppIconRole.ADD),
                     contentDescription = addContentDescription,
@@ -821,7 +809,9 @@ private val DirectoryLabelBounceSpring
 
 @Composable
 private fun ActorStudioSegmentedSwitcher(
+    @Suppress("UNUSED_PARAMETER")
     actorsCount: Int,
+    @Suppress("UNUSED_PARAMETER")
     studiosCount: Int,
     pagerProgressProvider: () -> Float,
     isPagerScrollInProgress: Boolean,
@@ -832,45 +822,32 @@ private fun ActorStudioSegmentedSwitcher(
 ) {
     val settingsColors = rememberSettingsColors()
     val haptic = LocalHapticFeedback.current
-
-    val actorsInteraction = remember { MutableInteractionSource() }
-    val studiosInteraction = remember { MutableInteractionSource() }
-    val isActorsPressed by actorsInteraction.collectIsPressedAsState()
-    val isStudiosPressed by studiosInteraction.collectIsPressedAsState()
-    val isAnyPressed = isActorsPressed || isStudiosPressed
     val isUserDraggingPager by pagerInteractionSource.collectIsDraggedAsState()
 
-    // Single GPU-driven Animatable matching AppSwitch elastic stretch & rebound physics
     val slideProgress = remember { Animatable(activeTab.ordinal.toFloat()) }
-    val pressProgress = remember { Animatable(0f) }
     var tapTargetTab by remember { mutableStateOf<ActorStudioTab?>(null) }
-
     val effectiveSelectedTab = tapTargetTab ?: activeTab
 
-    // If the user starts manually dragging the pager mid-tap, hand control cleanly to finger tracking
     LaunchedEffect(isUserDraggingPager) {
         if (isUserDraggingPager && tapTargetTab != null) {
             tapTargetTab = null
         }
     }
 
-    // 1. Instant 0ms elastic stretch + rebound when tapping a segment (identical spring to AppSwitch)
     LaunchedEffect(tapTargetTab) {
         val targetTab = tapTargetTab ?: return@LaunchedEffect
         slideProgress.animateTo(
             targetValue = targetTab.ordinal.toFloat(),
-            animationSpec = DirectoryElasticSlideSpring
+            animationSpec = AppMotion.DefaultFloatSpec
         )
     }
 
-    // Clear tap lock once pager settles on target
     LaunchedEffect(isPagerScrollInProgress, activeTab) {
         if (!isPagerScrollInProgress && tapTargetTab != null && activeTab == tapTargetTab) {
             tapTargetTab = null
         }
     }
 
-    // 2. Real-time 1:1 finger swipe tracking (strictly during manual pager drag)
     LaunchedEffect(isUserDraggingPager, tapTargetTab) {
         if (isUserDraggingPager && tapTargetTab == null) {
             snapshotFlow { pagerProgressProvider() }
@@ -881,229 +858,91 @@ private fun ActorStudioSegmentedSwitcher(
         }
     }
 
-    // 3. Elastic settle rebound after manual swipe release or external tab change
     LaunchedEffect(activeTab, isUserDraggingPager, tapTargetTab) {
         if (!isUserDraggingPager && tapTargetTab == null) {
             val target = activeTab.ordinal.toFloat()
             if (kotlin.math.abs(slideProgress.value - target) > 0.001f) {
                 slideProgress.animateTo(
                     targetValue = target,
-                    animationSpec = DirectoryElasticSlideSpring
+                    animationSpec = AppMotion.DefaultFloatSpec
                 )
             }
         }
     }
 
-    // Subtle silicone press squeeze/stretch while finger is held on a segment (same spring as AppSwitch)
-    LaunchedEffect(isAnyPressed) {
-        pressProgress.animateTo(
-            targetValue = if (isAnyPressed) 1f else 0f,
-            animationSpec = DirectoryElasticPressSpring
-        )
-    }
-
-    // Flat, borderless Settings-language tonal surfaces
-    val trackColor = if (settingsColors.isLight) {
-        settingsColors.buttonContainer
-    } else {
-        settingsColors.cardContainer
-    }
-    val activePillColor = settingsColors.primaryButtonBg
+    // Identical flat 44dp Settings-styled capsule pill switcher used in Pawchive & Onlyhaven
+    val indicatorBias = (slideProgress.value.coerceIn(0f, 1f) * 2f) - 1f
 
     Box(
         modifier = modifier
-            .height(48.dp)
+            .fillMaxWidth()
+            .height(44.dp)
             .clip(CircleShape)
+            .background(settingsColors.cardContainer)
+            .padding(4.dp)
     ) {
-        // GPU-only track + elastic capsule pill (2 drawRoundRect calls per frame, matching AppSwitch math)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val trackW = size.width
-            val trackH = size.height
-            val inset = 4.dp.toPx()
-            val innerW = (trackW - inset * 2f).coerceAtLeast(0f)
-            val basePillH = (trackH - inset * 2f).coerceAtLeast(0f)
-            val basePillW = innerW * 0.5f
-            val maxTravel = (innerW - basePillW).coerceAtLeast(0f)
-
-            val p = slideProgress.value
-            val clampedP = p.coerceIn(0f, 1f)
-            val press = pressProgress.value.coerceIn(0f, 1f)
-
-            // Smooth parabolic bell curve peaking at 1f mid-flight, 0f at both rest ends (same as AppSwitch)
-            val midFlight = (4f * clampedP * (1f - clampedP)).coerceIn(0f, 1f)
-
-            // Elastic horizontal elongation + volume-preserving vertical squash matched to AppSwitch
-            val stretchAmount = (midFlight * 0.34f + press * 0.10f) * maxTravel
-            val currentPillW = (basePillW + stretchAmount).coerceAtMost(innerW)
-            val squashFactor = (1f - midFlight * 0.09f - press * 0.04f).coerceIn(0.84f, 1f)
-            val currentPillH = basePillH * squashFactor
-
-            // Position pill with gentle elastic rebound safely bounded inside the capsule (same as AppSwitch)
-            val availableTravel = (innerW - currentPillW).coerceAtLeast(0f)
-            val rawLeft = inset + availableTravel * p
-            val minBound = inset * 0.7f
-            val maxBound = (trackW - currentPillW - inset * 0.7f).coerceAtLeast(minBound)
-            val pillLeftLtr = rawLeft.coerceIn(minBound, maxBound)
-            val pillLeft = if (layoutDirection == LayoutDirection.Rtl) {
-                trackW - pillLeftLtr - currentPillW
-            } else {
-                pillLeftLtr
-            }
-            val pillTop = (trackH - currentPillH) * 0.5f
-
-            // Subtle silicone track micro-stretch during peak elastic travel (same feel as AppSwitch)
-            val trackScaleX = 1f + midFlight * 0.018f
-            val trackScaleY = 1f - midFlight * 0.016f
-
-            scale(scaleX = trackScaleX, scaleY = trackScaleY) {
-                val trackRadius = trackH * 0.5f
-                drawRoundRect(
-                    color = trackColor,
-                    topLeft = Offset.Zero,
-                    size = Size(trackW, trackH),
-                    cornerRadius = CornerRadius(trackRadius, trackRadius)
-                )
-
-                val pillRadius = currentPillH * 0.5f
-                drawRoundRect(
-                    color = activePillColor,
-                    topLeft = Offset(pillLeft, pillTop),
-                    size = Size(currentPillW, currentPillH),
-                    cornerRadius = CornerRadius(pillRadius, pillRadius)
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DirectorySegmentItem(
-                label = "Actors",
-                count = actorsCount,
-                iconRole = AppIconRole.ACTOR,
-                selected = effectiveSelectedTab == ActorStudioTab.ACTORS,
-                settingsColors = settingsColors,
-                interactionSource = actorsInteraction,
-                onClick = {
-                    if (effectiveSelectedTab != ActorStudioTab.ACTORS) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        tapTargetTab = ActorStudioTab.ACTORS
-                        onSelectTab(ActorStudioTab.ACTORS)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("actor_studio_tab_actors")
-            )
-
-            DirectorySegmentItem(
-                label = "Studios",
-                count = studiosCount,
-                iconRole = AppIconRole.STUDIO,
-                selected = effectiveSelectedTab == ActorStudioTab.STUDIOS,
-                settingsColors = settingsColors,
-                interactionSource = studiosInteraction,
-                onClick = {
-                    if (effectiveSelectedTab != ActorStudioTab.STUDIOS) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        tapTargetTab = ActorStudioTab.STUDIOS
-                        onSelectTab(ActorStudioTab.STUDIOS)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("actor_studio_tab_studios")
-            )
-        }
-    }
-}
-
-@Composable
-private fun DirectorySegmentItem(
-    label: String,
-    count: Int,
-    iconRole: AppIconRole,
-    selected: Boolean,
-    settingsColors: SettingsColors,
-    interactionSource: MutableInteractionSource,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) settingsColors.primaryButtonText else settingsColors.textSecondary,
-        animationSpec = AppMotion.DefaultColorSpec,
-        label = "directory_segment_content_color"
-    )
-    val badgeBg by animateColorAsState(
-        targetValue = if (selected) {
-            settingsColors.primaryButtonText.copy(alpha = 0.13f)
-        } else {
-            settingsColors.textPrimary.copy(alpha = if (settingsColors.isLight) 0.08f else 0.09f)
-        },
-        animationSpec = AppMotion.DefaultColorSpec,
-        label = "directory_segment_badge_bg"
-    )
-    val badgeTextColor by animateColorAsState(
-        targetValue = if (selected) settingsColors.primaryButtonText else settingsColors.textSecondary,
-        animationSpec = AppMotion.DefaultColorSpec,
-        label = "directory_segment_badge_text"
-    )
-    val labelScale by animateFloatAsState(
-        targetValue = if (selected) 1.0f else 0.96f,
-        animationSpec = DirectoryLabelBounceSpring,
-        label = "directory_segment_scale"
-    )
-
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick
-            )
-            .graphicsLayer {
-                scaleX = labelScale
-                scaleY = labelScale
-            }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
-    ) {
-        Icon(
-            imageVector = appIcon(iconRole, isActive = selected),
-            contentDescription = label,
-            tint = contentColor,
-            modifier = Modifier.size(17.dp)
-        )
-        Text(
-            text = label,
-            color = contentColor,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
         Box(
             modifier = Modifier
+                .fillMaxWidth(0.5f)
+                .fillMaxHeight()
+                .align(androidx.compose.ui.BiasAlignment(indicatorBias, 0f))
                 .clip(CircleShape)
-                .background(badgeBg)
-                .padding(horizontal = 7.dp, vertical = 2.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = count.toString(),
-                color = badgeTextColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+                .background(settingsColors.buttonContainer)
+        )
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            val tabs = listOf(
+                Triple(ActorStudioTab.ACTORS, "Actors", AppIconRole.ACTOR),
+                Triple(ActorStudioTab.STUDIOS, "Studios", AppIconRole.STUDIO)
             )
+            tabs.forEach { (tab, label, iconRole) ->
+                val isSelected = effectiveSelectedTab == tab
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) settingsColors.textPrimary else settingsColors.textSecondary,
+                    animationSpec = AppMotion.DefaultColorSpec,
+                    label = "directory_pill_tab_color_${tab.name}"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = {
+                                if (effectiveSelectedTab != tab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    tapTargetTab = tab
+                                    onSelectTab(tab)
+                                }
+                            }
+                        )
+                        .testTag("actor_studio_tab_${label.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(iconRole, isActive = isSelected),
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = label,
+                            color = contentColor,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

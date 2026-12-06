@@ -496,7 +496,7 @@ fun SavedScreen(
                     },
                     showBorder = false,
                     actions = {
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 selectedSceneIds = if (allVisibleSelected) {
                                     emptySet()
@@ -506,16 +506,16 @@ fun SavedScreen(
                             },
                             enabled = activeVisibleScenes.isNotEmpty(),
                             modifier = Modifier.testTag("saved_screen_select_all_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.CHECK_CIRCLE, isActive = allVisibleSelected),
                                 contentDescription = if (allVisibleSelected) "Deselect All" else "Select All",
                                 tint = if (allVisibleSelected) accent else palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSize)
                             )
                         }
 
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 val targets = savedCatalogScenes.filter { it.id in selectedSceneIds }
                                 if (targets.isNotEmpty()) {
@@ -524,7 +524,7 @@ fun SavedScreen(
                             },
                             enabled = selectedSceneIds.isNotEmpty(),
                             modifier = Modifier.testTag("saved_screen_delete_selected_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.DELETE),
                                 contentDescription = "Delete Selected Scenes",
@@ -533,7 +533,7 @@ fun SavedScreen(
                                 } else {
                                     palette.textMuted.copy(alpha = 0.45f)
                                 },
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
@@ -565,7 +565,7 @@ fun SavedScreen(
                     showBorder = false,
                     actions = {
                         // Multi-Select Button
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 activeOverlayCardId = null
                                 isSearchExpanded = false
@@ -574,7 +574,7 @@ fun SavedScreen(
                             },
                             enabled = savedCatalogScenes.isNotEmpty(),
                             modifier = Modifier.testTag("saved_screen_multi_select_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.MULTI_SELECT),
                                 contentDescription = "Multi-Select Saved Scenes",
@@ -583,49 +583,52 @@ fun SavedScreen(
                                 } else {
                                     palette.textMuted.copy(alpha = 0.45f)
                                 },
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSize)
                             )
                         }
 
-                        // Add Scene (+) Button - unified visual size (22.dp) with balanced vector
-                        IconButton(
+                        // Add Scene (+) Button
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 viewModel.navigateTo(ScreenState.AddEditLink(linkId = null))
                             },
                             modifier = Modifier.testTag("saved_screen_add_scene_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.ADD),
                                 contentDescription = "Add Scene",
                                 tint = palette.textPrimary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSize)
                             )
                         }
 
                         // Sort Button -> Opens ModalBottomSheet
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = { showSortSheet = true },
-                            modifier = Modifier.testTag("saved_screen_sort_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.SORT),
-                                    contentDescription = "Sort Saved Scenes",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                if (currentSort != SavedSceneSortOption.RECENTLY_SAVED) {
+                            modifier = Modifier.testTag("saved_screen_sort_button"),
+                            overlay = if (currentSort != SavedSceneSortOption.RECENTLY_SAVED) {
+                                { circles ->
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .offset(x = 2.dp, y = (-2).dp)
+                                            .offset(
+                                                x = if (circles) (-8).dp else (-10).dp,
+                                                y = if (circles) 8.dp else 10.dp
+                                            )
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(accent)
                                             .border(1.dp, palette.surface, CircleShape)
                                     )
                                 }
-                            }
+                            } else null
+                        ) { iconSize, _ ->
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SORT),
+                                contentDescription = "Sort Saved Scenes",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(iconSize)
+                            )
                         }
 
                         com.example.ui.components.TopheadSearchActionButton(

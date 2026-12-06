@@ -14,6 +14,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -119,6 +120,7 @@ object SettingsTokens {
     val TopBarHeight: Dp = 60.dp
     val TopBarButtonSize: Dp = 36.dp
     val TopBarButtonIconSize: Dp = 17.dp
+    val TopBarOpenIconSize: Dp = 22.dp
 }
 
 /**
@@ -249,7 +251,60 @@ fun museSwitchColors(): SwitchColors {
 }
 
 /**
- * Flat circular top bar action button (no blur, no drop shadow, 48dp accessible hit target).
+ * Unified top bar action button wrapper obeying [com.example.ui.theme.LocalShowHeaderIconCircles].
+ * - When circles are ON: renders a 36dp circular container with 17dp icons inside.
+ * - When circles are OFF (default): renders a clean frameless button matching Home's 22dp visual scale.
+ * Always preserves a 48dp accessible touch target and optional unclipped overlay (e.g., count badge or dot).
+ */
+@Composable
+fun HeaderActionIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color? = null,
+    openIconSize: Dp = SettingsTokens.TopBarOpenIconSize,
+    circleIconSize: Dp = SettingsTokens.TopBarButtonIconSize,
+    colors: SettingsColors = rememberSettingsColors(),
+    overlay: (@Composable androidx.compose.foundation.layout.BoxScope.(showCircles: Boolean) -> Unit)? = null,
+    content: @Composable (iconSize: Dp, showCircles: Boolean) -> Unit
+) {
+    val showCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
+    val resolvedContainer = containerColor ?: colors.buttonContainer
+    val bgColor by animateColorAsState(
+        targetValue = if (showCircles) resolvedContainer else Color.Transparent,
+        animationSpec = AppMotion.DefaultColorSpec,
+        label = "header_action_circle_bg"
+    )
+    val iconSize by animateDpAsState(
+        targetValue = if (showCircles) circleIconSize else openIconSize,
+        animationSpec = AppMotion.DefaultDpSpec,
+        label = "header_action_icon_size"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(48.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(if (showCircles) SettingsTokens.TopBarButtonSize else 42.dp)
+                .clip(CircleShape)
+                .background(bgColor)
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick
+                )
+        ) {
+            content(iconSize, showCircles)
+        }
+        overlay?.invoke(this, showCircles)
+    }
+}
+
+/**
+ * Flat top bar action button (48dp accessible hit target) obeying [com.example.ui.theme.LocalShowHeaderIconCircles].
  */
 @Composable
 fun SettingsCircleIconButton(
@@ -258,31 +313,26 @@ fun SettingsCircleIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    tint: Color? = null,
+    containerColor: Color? = null,
+    openIconSize: Dp = SettingsTokens.TopBarOpenIconSize,
     colors: SettingsColors = rememberSettingsColors()
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(48.dp)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(SettingsTokens.TopBarButtonSize)
-                .clip(CircleShape)
-                .background(colors.buttonContainer)
-                .clickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick
-                )
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (enabled) colors.textPrimary else colors.textSecondary.copy(alpha = 0.5f),
-                modifier = Modifier.size(SettingsTokens.TopBarButtonIconSize)
-            )
-        }
+    val resolvedTint = tint ?: if (enabled) colors.textPrimary else colors.textSecondary.copy(alpha = 0.5f)
+    HeaderActionIconButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        containerColor = containerColor,
+        openIconSize = openIconSize,
+        colors = colors
+    ) { iconSize, _ ->
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = resolvedTint,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
 

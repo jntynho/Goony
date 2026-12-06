@@ -211,6 +211,8 @@ fun SettingsDisplaySection(
     onShowKanimeCatalogIconsChange: (Boolean) -> Unit = {},
     showSavedPerformerHeartBadge: Boolean = true,
     onShowSavedPerformerHeartBadgeChange: (Boolean) -> Unit = {},
+    showHeaderIconCircles: Boolean = false,
+    onShowHeaderIconCirclesChange: (Boolean) -> Unit = {},
     animationDurationMs: Int = AppMotion.DefaultNormalDurationMs,
     onAnimationDurationMsChange: (Int) -> Unit = {}
 ) {
@@ -303,6 +305,22 @@ fun SettingsDisplaySection(
                     onClick = { onShowSavedPerformerHeartBadgeChange(!showSavedPerformerHeartBadge) },
                     modifier = Modifier.testTag("settings_saved_performer_heart_badge_row")
                 )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Header Icon Circles",
+                    subtitle = "Show circular backgrounds behind top bar icons across all screens",
+                    trailing = {
+                        AppSwitch(
+                            checked = showHeaderIconCircles,
+                            onCheckedChange = onShowHeaderIconCirclesChange,
+                            modifier = Modifier.testTag("header_icon_circles_switch")
+                        )
+                    },
+                    onClick = { onShowHeaderIconCirclesChange(!showHeaderIconCircles) },
+                    modifier = Modifier.testTag("settings_header_icon_circles_row")
+                )
             }
         }
 
@@ -335,7 +353,7 @@ fun SettingsDisplaySection(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (isDefaultAnimationMs) "Default normal speed (380 ms)" else "Custom transition duration",
+                                text = if (isDefaultAnimationMs) "Default normal speed (${AppMotion.DefaultNormalDurationMs} ms)" else "Custom transition duration",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 13.sp,
                                     lineHeight = 18.sp

@@ -31,17 +31,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.network.OnlyhavenCreator
+import com.example.network.OnlyhavenCreatorPostSortMode
+import com.example.network.OnlyhavenGenderFilter
+import com.example.network.OnlyhavenGlobalPost
 import com.example.network.OnlyhavenMediaItem
+import com.example.network.OnlyhavenPostMediaFilter
+import com.example.network.OnlyhavenServiceFilter
 import com.example.network.OnlyhavenSortMode
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.VaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val OnlyhavenAvatarSize = 52.dp
 
@@ -638,4 +647,736 @@ fun OnlyhavenSortBottomSheet(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OnlyhavenCreatorsFilterBottomSheet(
+    currentSort: OnlyhavenSortMode,
+    currentService: OnlyhavenServiceFilter,
+    currentGender: OnlyhavenGenderFilter,
+    onSelectSort: (OnlyhavenSortMode) -> Unit,
+    onSelectService: (OnlyhavenServiceFilter) -> Unit,
+    onSelectGender: (OnlyhavenGenderFilter) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isNonDefault = currentSort != OnlyhavenSortMode.POPULARITY ||
+        currentService != OnlyhavenServiceFilter.ALL ||
+        currentGender != OnlyhavenGenderFilter.WOMAN
+
+    SettingsModalBottomSheet(
+        title = "Sort & Filter Creators",
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        colors = settingsColors,
+        trailingAction = if (isNonDefault) {
+            {
+                val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            onReset()
+                            animatedDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("onlyhaven_creators_sort_reset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+            }
+        } else null,
+        modifier = Modifier.testTag("onlyhaven_creators_sort_sheet")
+    ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            SettingsSectionHeader(text = "Sort By")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenSortMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = mode.displayName,
+                        selected = currentSort == mode,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_creator_sort_${mode.name.lowercase()}"),
+                        onClick = {
+                            onSelectSort(mode)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsSectionHeader(text = "Service")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenServiceFilter.entries.forEachIndexed { index, filter ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = filter.displayName,
+                        selected = currentService == filter,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_creator_service_${filter.name.lowercase()}"),
+                        onClick = {
+                            onSelectService(filter)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsSectionHeader(text = "Gender")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenGenderFilter.entries.forEachIndexed { index, filter ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = filter.displayName,
+                        selected = currentGender == filter,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_creator_gender_${filter.name.lowercase()}"),
+                        onClick = {
+                            onSelectGender(filter)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OnlyhavenPostsFilterBottomSheet(
+    currentSort: OnlyhavenCreatorPostSortMode,
+    currentService: OnlyhavenServiceFilter,
+    currentMediaFilter: OnlyhavenPostMediaFilter,
+    currentGender: OnlyhavenGenderFilter,
+    currentGridColumns: Int,
+    onSelectSort: (OnlyhavenCreatorPostSortMode) -> Unit,
+    onSelectService: (OnlyhavenServiceFilter) -> Unit,
+    onSelectMediaFilter: (OnlyhavenPostMediaFilter) -> Unit,
+    onSelectGender: (OnlyhavenGenderFilter) -> Unit,
+    onSelectGridColumns: (Int) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val settingsColors = rememberSettingsColors()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isNonDefault = currentSort != OnlyhavenCreatorPostSortMode.MOST_RECENT ||
+        currentService != OnlyhavenServiceFilter.ALL ||
+        currentMediaFilter != OnlyhavenPostMediaFilter.ALL ||
+        currentGender != OnlyhavenGenderFilter.WOMAN ||
+        currentGridColumns != 3
+
+    SettingsModalBottomSheet(
+        title = "Sort & Filter Posts",
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        colors = settingsColors,
+        trailingAction = if (isNonDefault) {
+            {
+                val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(settingsColors.buttonContainer)
+                        .clickable {
+                            onReset()
+                            animatedDismiss()
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("onlyhaven_posts_sort_reset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+            }
+        } else null,
+        modifier = Modifier.testTag("onlyhaven_posts_sort_sheet")
+    ) {
+        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            SettingsSectionHeader(text = "Grid Columns")
+            GroupedCard(colors = settingsColors) {
+                listOf(
+                    2 to "2 Columns",
+                    3 to "3 Columns",
+                    4 to "4 Columns"
+                ).forEachIndexed { index, (colCount, label) ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = label,
+                        selected = currentGridColumns == colCount,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_post_sheet_col_$colCount"),
+                        onClick = {
+                            onSelectGridColumns(colCount)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsSectionHeader(text = "Sort By")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenCreatorPostSortMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = mode.displayName,
+                        selected = currentSort == mode,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_post_sort_${mode.name.lowercase()}"),
+                        onClick = {
+                            onSelectSort(mode)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsSectionHeader(text = "Service")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenServiceFilter.entries.forEachIndexed { index, filter ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = filter.displayName,
+                        selected = currentService == filter,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_post_service_${filter.name.lowercase()}"),
+                        onClick = {
+                            onSelectService(filter)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsSectionHeader(text = "Media Type")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenPostMediaFilter.entries.forEachIndexed { index, filter ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = filter.displayName,
+                        selected = currentMediaFilter == filter,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_post_media_${filter.name.lowercase()}"),
+                        onClick = {
+                            onSelectMediaFilter(filter)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsSectionHeader(text = "Gender")
+            GroupedCard(colors = settingsColors) {
+                OnlyhavenGenderFilter.entries.forEachIndexed { index, filter ->
+                    if (index > 0) {
+                        SettingsDivider(colors = settingsColors)
+                    }
+                    SettingsBottomSheetOptionRow(
+                        title = filter.displayName,
+                        selected = currentGender == filter,
+                        colors = settingsColors,
+                        modifier = Modifier.testTag("onlyhaven_post_gender_${filter.name.lowercase()}"),
+                        onClick = {
+                            onSelectGender(filter)
+                            animatedDismiss()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OnlyhavenPostGridCard(
+    entry: OnlyhavenGlobalPost,
+    gridColumns: Int,
+    cornerRadius: Dp,
+    accent: Color,
+    onOpenCreator: () -> Unit,
+    onClick: () -> Unit,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val cardShape = RoundedCornerShape(cornerRadius)
+    val thumbUrl = entry.mediaItem.thumbnailUrl.ifBlank { entry.mediaItem.originalUrl }
+    val isVideo = entry.mediaItem.kind.equals("video", ignoreCase = true)
+    val displayTitle = remember(entry.mediaItem.postCaption, entry.creatorDisplayName, entry.creatorName) {
+        entry.mediaItem.postCaption
+            ?.replace("\n", " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: entry.creatorDisplayName.ifBlank { entry.creatorName.ifBlank { "Post" } }
+    }
+    val serviceLabel = remember(entry.creatorService) {
+        when (entry.creatorService.lowercase()) {
+            "onlyfans" -> "OnlyFans"
+            "fansly" -> "Fansly"
+            "candfans" -> "CandFans"
+            else -> entry.creatorService.replaceFirstChar { it.uppercase() }
+        }
+    }
+    val dateLabel = remember(entry.mediaItem.publishedAt) {
+        formatOnlyhavenShortDate(entry.mediaItem.publishedAt)
+    }
+    val decodePx = remember(gridColumns) {
+        when (gridColumns) {
+            2 -> 540
+            3 -> 380
+            else -> 280
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.cardContainer)
+            .clickable(onClick = onClick)
+            .testTag("onlyhaven_post_card_${entry.postId}")
+    ) {
+        // 1. Portrait Media Frame (4:5 aspect ratio matching Pawchive Posts grid)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 5f)
+                .background(colors.buttonContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            if (thumbUrl.isNotEmpty()) {
+                val thumbRequest = remember(thumbUrl, decodePx, context) {
+                    ImageRequest.Builder(context)
+                        .data(thumbUrl)
+                        .size(decodePx, (decodePx * 5) / 4)
+                        .crossfade(false)
+                        .build()
+                }
+                var isLoaded by remember(thumbUrl) { mutableStateOf(false) }
+                var isError by remember(thumbUrl) { mutableStateOf(false) }
+                var wasMemoryCacheHit by remember(thumbUrl) { mutableStateOf(false) }
+
+                val thumbAlpha = rememberSceneCoverRevealAlpha(
+                    isImageLoaded = isLoaded,
+                    isImageError = isError,
+                    wasMemoryCacheHit = wasMemoryCacheHit,
+                    label = "onlyhaven_grid_thumb_alpha"
+                )
+
+                if (thumbAlpha < 0.99f && !isError) {
+                    val shimmer = ShimmerBrush(targetValue = 900f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = 1f - thumbAlpha }
+                            .background(colors.buttonContainer)
+                            .background(shimmer)
+                    )
+                }
+
+                if (isError) {
+                    Icon(
+                        imageVector = appIcon(if (isVideo) AppIconRole.VIDEOCAM else AppIconRole.GALLERY),
+                        contentDescription = null,
+                        tint = colors.textSecondary.copy(alpha = 0.55f),
+                        modifier = Modifier.size(if (gridColumns >= 4) 18.dp else 24.dp)
+                    )
+                }
+
+                AsyncImage(
+                    model = thumbRequest,
+                    contentDescription = displayTitle,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                            wasMemoryCacheHit = true
+                        }
+                        isLoaded = true
+                        isError = false
+                    },
+                    onError = {
+                        isLoaded = true
+                        isError = true
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = thumbAlpha }
+                )
+            } else {
+                Icon(
+                    imageVector = appIcon(if (isVideo) AppIconRole.VIDEOCAM else AppIconRole.GALLERY),
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(if (gridColumns >= 4) 18.dp else 24.dp)
+                )
+            }
+
+            // Top-right media badge (Video or Multi-attachment count)
+            if (isVideo || entry.attachmentCount > 1) {
+                val badgePadding = when (gridColumns) {
+                    2 -> 7.dp
+                    3 -> 5.dp
+                    else -> 4.dp
+                }
+                if (gridColumns <= 3 && entry.attachmentCount > 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(badgePadding)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(
+                                role = if (isVideo) AppIconRole.VIDEOCAM else AppIconRole.CAROUSEL,
+                                isActive = true
+                            ),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "${entry.attachmentCount}",
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                } else {
+                    val badgeSize = if (gridColumns >= 4) 19.dp else 22.dp
+                    val iconSize = if (gridColumns >= 4) 10.5.dp else 12.dp
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(badgePadding)
+                            .size(badgeSize)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.62f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = appIcon(
+                                role = if (isVideo) AppIconRole.VIDEOCAM else AppIconRole.CAROUSEL,
+                                isActive = true
+                            ),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Adaptive Card Footer (scales cleanly for 2, 3, and 4 columns)
+        val handleText = remember(entry.creatorName, entry.creatorDisplayName) {
+            val clean = entry.creatorName.ifBlank { entry.creatorDisplayName }
+            if (clean.isNotBlank()) "@$clean" else ""
+        }
+        when (gridColumns) {
+            2 -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (handleText.isNotEmpty() && entry.creatorId.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(colors.buttonContainer)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = onOpenCreator
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("onlyhaven_post_creator_chip_${entry.postId}")
+                            ) {
+                                Text(
+                                    text = handleText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 98.dp)
+                                )
+                            }
+                        }
+
+                        val subMeta = remember(serviceLabel, dateLabel) {
+                            if (dateLabel.isNotEmpty()) "$serviceLabel · $dateLabel" else serviceLabel
+                        }
+                        Text(
+                            text = subMeta,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp
+                            ),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            3 -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 7.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (handleText.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = handleText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (entry.creatorId.isNotBlank()) {
+                                Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = onOpenCreator
+                                    )
+                                    .testTag("onlyhaven_post_creator_chip_${entry.postId}")
+                            } else Modifier
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OnlyhavenPostGridCardSkeleton(
+    index: Int = 0,
+    gridColumns: Int = 3,
+    cornerRadius: Dp = 7.dp,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier
+) {
+    val shimmer = ShimmerBrush(targetValue = 900f)
+    val baseFill = colors.buttonContainer
+    val cardShape = RoundedCornerShape(cornerRadius)
+    val titleFraction = when (index % 3) {
+        0 -> 0.78f
+        1 -> 0.64f
+        else -> 0.86f
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.cardContainer)
+            .testTag("onlyhaven_post_skeleton_$index")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 5f)
+                .background(baseFill)
+                .background(shimmer)
+        )
+
+        when (gridColumns) {
+            2 -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(titleFraction)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(baseFill)
+                            .background(shimmer)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(baseFill)
+                            .background(shimmer)
+                    )
+                }
+            }
+
+            3 -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 7.dp, vertical = 6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(titleFraction)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(baseFill)
+                            .background(shimmer)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.52f)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(baseFill)
+                            .background(shimmer)
+                    )
+                }
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(titleFraction)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(baseFill)
+                            .background(shimmer)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatOnlyhavenShortDate(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    return runCatching {
+        SimpleDateFormat("MMM d", Locale.US).format(Date(timestampMs))
+    }.getOrDefault("")
 }

@@ -142,7 +142,8 @@ class MainActivity : ComponentActivity() {
                 paletteName = settings.currentTheme,
                 accentColorHex = settings.accentColorHex,
                 betaTestPrivacy = settings.betaTestPrivacy,
-                iconStyle = settings.iconStyle
+                iconStyle = settings.iconStyle,
+                showHeaderIconCircles = settings.showHeaderIconCircles
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {

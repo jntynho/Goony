@@ -21,6 +21,7 @@ import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenCreatorPostSortMode
 import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenScraper
+import com.example.network.PawchiveScraper
 import com.example.network.PornhubProfileSort
 import com.example.network.PornhubScraper
 import com.example.network.PornhubVideoItem
@@ -89,6 +90,7 @@ object NotificationSyncEngine {
     const val SEXMEX_CATALOG_ID = "SEXMEX_LATEST"
     private const val VAULT_PREFS_NAME = "vault_prefs"
     private const val ONLYHAVEN_SAVED_CREATORS_PREFS = "onlyhaven_saved_creators_prefs"
+    private const val PAWCHIVE_SAVED_CREATORS_PREFS = "pawchive_saved_creators_prefs"
     private const val DEDUP_PREFS_NAME = "background_notif_sync_prefs"
     private const val KEY_INBOX_DEDUP_V1_DONE = "inbox_dedup_v1_done"
 
@@ -240,8 +242,8 @@ object NotificationSyncEngine {
     }
 
     internal fun readSavedOnlyhavenCreators(context: Context): List<OnlyhavenCreator> {
-        return runCatching {
-            val prefs = context.applicationContext.getSharedPreferences(ONLYHAVEN_SAVED_CREATORS_PREFS, Context.MODE_PRIVATE)
+        fun readFromPrefs(prefsName: String): List<OnlyhavenCreator> = runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
             val raw = prefs.getString("saved_creators_json", null).orEmpty()
             if (raw.isBlank()) return@runCatching emptyList()
             val arr = JSONArray(raw)
@@ -253,6 +255,7 @@ object NotificationSyncEngine {
                     val service = obj.optString("service", "onlyfans").trim().ifBlank { "onlyfans" }
                     if (id.isNotEmpty()) {
                         val displayName = obj.optString("displayName", name).trim().ifBlank { name.ifBlank { id } }
+                        val isPawchive = PawchiveScraper.isPawchiveService(service)
                         add(
                             OnlyhavenCreator(
                                 id = id,
@@ -260,13 +263,25 @@ object NotificationSyncEngine {
                                 displayName = displayName,
                                 service = service,
                                 profileUrl = obj.optString("profileUrl").trim().ifBlank {
-                                    "https://cum.st/creators/$service/$id?display=collages"
+                                    if (isPawchive) {
+                                        PawchiveScraper.buildCreatorProfileUrl(service, id)
+                                    } else {
+                                        "https://cum.st/creators/$service/$id?display=collages"
+                                    }
                                 },
                                 avatarUrl = obj.optString("avatarUrl").trim().ifBlank {
-                                    "https://img.cum.st/creator/$service/$id/avatar.webp"
+                                    if (isPawchive) {
+                                        PawchiveScraper.buildCreatorAvatarUrl(service, id)
+                                    } else {
+                                        "https://img.cum.st/creator/$service/$id/avatar.webp"
+                                    }
                                 },
                                 headerUrl = obj.optString("headerUrl").trim().ifBlank {
-                                    "https://img.cum.st/creator/$service/$id/header.webp"
+                                    if (isPawchive) {
+                                        PawchiveScraper.buildCreatorBannerUrl(service, id)
+                                    } else {
+                                        "https://img.cum.st/creator/$service/$id/header.webp"
+                                    }
                                 },
                                 postCount = obj.optInt("postCount", 0),
                                 videoCount = obj.optInt("videoCount", 0),
@@ -278,6 +293,9 @@ object NotificationSyncEngine {
                 }
             }
         }.getOrDefault(emptyList())
+
+        return (readFromPrefs(ONLYHAVEN_SAVED_CREATORS_PREFS) + readFromPrefs(PAWCHIVE_SAVED_CREATORS_PREFS))
+            .distinctBy { "${it.service.trim().lowercase()}_${it.id.trim().lowercase()}" }
     }
 
     internal fun isCatalogEnabledOnHome(

@@ -40,6 +40,7 @@ data class VaultUiPreferences(
     val vaultSortMode: String = "CARD_NEWEST",
     val bookmarksSortMode: String = "CARD_NEWEST",
     val savedCreatorsSortOption: String = "RECENTLY_ADDED",
+    val pawchiveSavedSortOption: String = "RECENTLY_ADDED",
     val customPornhubCatalogues: List<CustomPornhubCatalogue> = emptyList(),
     val customXhamsterCatalogues: List<CustomXhamsterCatalogue> = emptyList()
 )
@@ -60,6 +61,8 @@ data class BackupEncodingResult(
     val historyScenesCount: Int = 0,
     val savedOnlyhavenCreatorsCount: Int = 0,
     val savedOnlyhavenPostsCount: Int = 0,
+    val savedPawchiveCreatorsCount: Int = 0,
+    val savedPawchivePostsCount: Int = 0,
     val customPornhubCataloguesCount: Int = 0,
     val customXhamsterCataloguesCount: Int = 0,
     val includesSettings: Boolean = false
@@ -73,6 +76,8 @@ data class BackupEncodingResult(
             historyScenesCount +
             savedOnlyhavenCreatorsCount +
             savedOnlyhavenPostsCount +
+            savedPawchiveCreatorsCount +
+            savedPawchivePostsCount +
             customPornhubCataloguesCount +
             customXhamsterCataloguesCount
 }
@@ -86,6 +91,8 @@ data class DecodedBackupData(
     val historyScenes: List<StashScene> = emptyList(),
     val savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
     val savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
+    val savedPawchiveCreators: List<OnlyhavenCreator> = emptyList(),
+    val savedPawchivePosts: List<OnlyhavenSavedPost> = emptyList(),
     val settings: SettingsEntity? = null,
     val uiPrefs: VaultUiPreferences? = null
 ) {
@@ -98,6 +105,8 @@ data class DecodedBackupData(
             historyScenes.size +
             savedOnlyhavenCreators.size +
             savedOnlyhavenPosts.size +
+            savedPawchiveCreators.size +
+            savedPawchivePosts.size +
             (uiPrefs?.customPornhubCatalogues?.size ?: 0) +
             (uiPrefs?.customXhamsterCatalogues?.size ?: 0)
 }
@@ -330,6 +339,8 @@ object CloudBackupCodec {
         historyScenes: List<StashScene> = emptyList(),
         savedOnlyhavenCreators: List<OnlyhavenCreator> = emptyList(),
         savedOnlyhavenPosts: List<OnlyhavenSavedPost> = emptyList(),
+        savedPawchiveCreators: List<OnlyhavenCreator> = emptyList(),
+        savedPawchivePosts: List<OnlyhavenSavedPost> = emptyList(),
         uiPrefs: VaultUiPreferences? = null
     ): BackupEncodingResult {
         var strippedImages = 0
@@ -592,10 +603,10 @@ object CloudBackupCodec {
             compactRoot.put("hs", encodeStashSceneArray(historyScenes))
         }
 
-        // 6. Saved Onlyhaven Creators (compact URL-only metadata + prefix compression)
-        if (savedOnlyhavenCreators.isNotEmpty()) {
-            val ocArr = JSONArray()
-            for (c in savedOnlyhavenCreators) {
+        // 6. Saved Onlyhaven & Pawchive Creators (compact URL-only metadata + prefix compression)
+        fun encodeCreatorArray(creators: List<OnlyhavenCreator>): JSONArray {
+            val arr = JSONArray()
+            for (c in creators) {
                 val obj = JSONObject()
                 obj.put("i", c.id)
                 obj.put("n", c.name)
@@ -609,12 +620,19 @@ object CloudBackupCodec {
                 if (c.imageCount > 0) obj.put("ic", c.imageCount)
                 if (c.savedAt > 0L) obj.put("sa", c.savedAt)
                 if (c.gender.isNotBlank()) obj.put("g", c.gender)
-                ocArr.put(obj)
+                arr.put(obj)
             }
-            compactRoot.put("oc", ocArr)
+            return arr
         }
 
-        // 6b. Saved Onlyhaven Posts (compact URL-only metadata + prefix compression)
+        if (savedOnlyhavenCreators.isNotEmpty()) {
+            compactRoot.put("oc", encodeCreatorArray(savedOnlyhavenCreators))
+        }
+        if (savedPawchiveCreators.isNotEmpty()) {
+            compactRoot.put("pc", encodeCreatorArray(savedPawchiveCreators))
+        }
+
+        // 6b. Saved Onlyhaven & Pawchive Posts (compact URL-only metadata + prefix compression)
         fun encodeOnlyhavenMediaItem(item: OnlyhavenMediaItem): JSONObject {
             val mObj = JSONObject()
             mObj.put("i", item.id)
@@ -640,9 +658,9 @@ object CloudBackupCodec {
             return mObj
         }
 
-        if (savedOnlyhavenPosts.isNotEmpty()) {
-            val opArr = JSONArray()
-            for (p in savedOnlyhavenPosts) {
+        fun encodeSavedPostArray(posts: List<OnlyhavenSavedPost>): JSONArray {
+            val arr = JSONArray()
+            for (p in posts) {
                 val obj = JSONObject()
                 obj.put("i", p.id)
                 if (p.creatorId.isNotBlank()) obj.put("ci", p.creatorId)
@@ -654,9 +672,16 @@ object CloudBackupCodec {
                 compressUrlToken(sanitizeExternalUrl(p.creatorAvatarUrl, onStrip), prefixes)?.let { obj.put("ca", it) }
                 if (p.savedAt > 0L) obj.put("sa", p.savedAt)
                 obj.put("m", encodeOnlyhavenMediaItem(p.mediaItem))
-                opArr.put(obj)
+                arr.put(obj)
             }
-            compactRoot.put("op", opArr)
+            return arr
+        }
+
+        if (savedOnlyhavenPosts.isNotEmpty()) {
+            compactRoot.put("op", encodeSavedPostArray(savedOnlyhavenPosts))
+        }
+        if (savedPawchivePosts.isNotEmpty()) {
+            compactRoot.put("pp", encodeSavedPostArray(savedPawchivePosts))
         }
 
         // 7. Complete App Settings & Customizations (delta-encoded against defaults)
@@ -704,6 +729,7 @@ object CloudBackupCodec {
             if (settings.showKanimeCatalogIcons != def.showKanimeCatalogIcons) stObj.put("kci", settings.showKanimeCatalogIcons)
             if (settings.showSavedPerformerHeartBadge != def.showSavedPerformerHeartBadge) stObj.put("sphb", settings.showSavedPerformerHeartBadge)
             if (settings.animationDurationMs != def.animationDurationMs) stObj.put("adm", settings.animationDurationMs)
+            if (settings.showHeaderIconCircles != def.showHeaderIconCircles) stObj.put("hic", settings.showHeaderIconCircles)
             if (settings.betaTestPrivacy != def.betaTestPrivacy) stObj.put("bp", settings.betaTestPrivacy)
             if (settings.torboxApiKey.isNotBlank() && settings.torboxApiKey != def.torboxApiKey) stObj.put("tk", settings.torboxApiKey)
             if (settings.realDebridApiKey.isNotBlank() && settings.realDebridApiKey != def.realDebridApiKey) stObj.put("rk", settings.realDebridApiKey)
@@ -753,6 +779,9 @@ object CloudBackupCodec {
             if (uiPrefs.savedCreatorsSortOption != defUi.savedCreatorsSortOption && uiPrefs.savedCreatorsSortOption.isNotBlank()) {
                 upfObj.put("scs", uiPrefs.savedCreatorsSortOption)
             }
+            if (uiPrefs.pawchiveSavedSortOption != defUi.pawchiveSavedSortOption && uiPrefs.pawchiveSavedSortOption.isNotBlank()) {
+                upfObj.put("pss", uiPrefs.pawchiveSavedSortOption)
+            }
             if (uiPrefs.customPornhubCatalogues.isNotEmpty()) {
                 val phcArr = JSONArray()
                 for (cat in uiPrefs.customPornhubCatalogues) {
@@ -797,7 +826,9 @@ object CloudBackupCodec {
         // Estimate legacy pretty-printed payload size (uncompressed, with full URLs, nulls & indentation)
         val prettyOverheadEstimate = (minifiedBytes.size * 1.65).toInt() +
             (links.size * 210) + (actors.size * 110) + (studios.size * 95) +
-            (savedCatalogScenes.size * 160) + (savedOnlyhavenCreators.size * 130) + (savedOnlyhavenPosts.size * 180)
+            (savedCatalogScenes.size * 160) +
+            ((savedOnlyhavenCreators.size + savedPawchiveCreators.size) * 130) +
+            ((savedOnlyhavenPosts.size + savedPawchivePosts.size) * 180)
 
         val finalPayload: String
         val compressedByteCount: Int
@@ -850,6 +881,8 @@ object CloudBackupCodec {
             historyScenesCount = historyScenes.size,
             savedOnlyhavenCreatorsCount = savedOnlyhavenCreators.size,
             savedOnlyhavenPostsCount = savedOnlyhavenPosts.size,
+            savedPawchiveCreatorsCount = savedPawchiveCreators.size,
+            savedPawchivePostsCount = savedPawchivePosts.size,
             customPornhubCataloguesCount = uiPrefs?.customPornhubCatalogues?.size ?: 0,
             customXhamsterCataloguesCount = uiPrefs?.customXhamsterCatalogues?.size ?: 0,
             includesSettings = settings != null
@@ -1269,15 +1302,16 @@ object CloudBackupCodec {
         val savedScenes = parseStashSceneArray(root.optJSONArray("sc"))
         val historyScenes = parseStashSceneArray(root.optJSONArray("hs"))
 
-        val onlyhavenCreators = mutableListOf<OnlyhavenCreator>()
-        root.optJSONArray("oc")?.let { arr ->
+        fun parseCreatorArray(arr: JSONArray?): List<OnlyhavenCreator> {
+            if (arr == null || arr.length() == 0) return emptyList()
+            val list = ArrayList<OnlyhavenCreator>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("i").trim()
                 val name = obj.optString("n").trim()
                 if (id.isEmpty() && name.isEmpty()) continue
                 val disp = obj.optString("dn").trim().ifEmpty { name }
-                onlyhavenCreators.add(
+                list.add(
                     OnlyhavenCreator(
                         id = id.ifEmpty { name },
                         name = name.ifEmpty { id },
@@ -1294,7 +1328,17 @@ object CloudBackupCodec {
                     )
                 )
             }
+            return list
         }
+
+        val rawOcCreators = parseCreatorArray(root.optJSONArray("oc"))
+        val rawPcCreators = parseCreatorArray(root.optJSONArray("pc"))
+        val onlyhavenCreators = rawOcCreators
+            .filterNot { com.example.network.PawchiveScraper.isPawchiveCreator(it) }
+            .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+        val pawchiveCreators = (rawPcCreators + rawOcCreators.filter {
+            com.example.network.PawchiveScraper.isPawchiveCreator(it)
+        }).distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
 
         fun decodeOnlyhavenMediaItem(mObj: JSONObject): OnlyhavenMediaItem {
             val attList = mutableListOf<OnlyhavenMediaItem>()
@@ -1323,14 +1367,15 @@ object CloudBackupCodec {
             )
         }
 
-        val onlyhavenPosts = mutableListOf<OnlyhavenSavedPost>()
-        root.optJSONArray("op")?.let { arr ->
+        fun parseSavedPostArray(arr: JSONArray?): List<OnlyhavenSavedPost> {
+            if (arr == null || arr.length() == 0) return emptyList()
+            val list = ArrayList<OnlyhavenSavedPost>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val mObj = obj.optJSONObject("m") ?: continue
                 val mediaItem = decodeOnlyhavenMediaItem(mObj)
                 val cName = obj.optString("cn", "")
-                onlyhavenPosts.add(
+                list.add(
                     OnlyhavenSavedPost(
                         id = obj.optString("i", mediaItem.id).ifBlank { mediaItem.id },
                         mediaItem = mediaItem,
@@ -1343,7 +1388,23 @@ object CloudBackupCodec {
                     )
                 )
             }
+            return list
         }
+
+        fun decodedPostKey(p: OnlyhavenSavedPost): String {
+            val s = p.creatorService.trim().lowercase()
+            val pid = p.mediaItem.postId.ifBlank { p.mediaItem.id.ifBlank { p.id } }.trim().lowercase()
+            return if (s.isNotEmpty()) "${s}_$pid" else pid
+        }
+
+        val rawOpPosts = parseSavedPostArray(root.optJSONArray("op"))
+        val rawPpPosts = parseSavedPostArray(root.optJSONArray("pp"))
+        val onlyhavenPosts = rawOpPosts
+            .filterNot { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) }
+            .distinctBy { decodedPostKey(it) }
+        val pawchivePosts = (rawPpPosts + rawOpPosts.filter {
+            com.example.network.PawchiveScraper.isPawchiveSavedPost(it)
+        }).distinctBy { decodedPostKey(it) }
 
         val restoredSettings: SettingsEntity? = root.optJSONObject("st")?.let { stObj ->
             val base = baseSettings ?: SettingsEntity()
@@ -1385,6 +1446,7 @@ object CloudBackupCodec {
                 showKanimeCatalogIcons = if (stObj.has("kci")) stObj.optBoolean("kci", base.showKanimeCatalogIcons) else base.showKanimeCatalogIcons,
                 showSavedPerformerHeartBadge = if (stObj.has("sphb")) stObj.optBoolean("sphb", base.showSavedPerformerHeartBadge) else base.showSavedPerformerHeartBadge,
                 animationDurationMs = if (stObj.has("adm")) stObj.optInt("adm", base.animationDurationMs).coerceIn(100, 700) else base.animationDurationMs,
+                showHeaderIconCircles = if (stObj.has("hic")) stObj.optBoolean("hic", base.showHeaderIconCircles) else base.showHeaderIconCircles,
                 betaTestPrivacy = if (stObj.has("bp")) stObj.optBoolean("bp", base.betaTestPrivacy) else base.betaTestPrivacy,
                 torboxApiKey = stObj.optString("tk", base.torboxApiKey).ifBlank { base.torboxApiKey },
                 realDebridApiKey = stObj.optString("rk", base.realDebridApiKey).ifBlank { base.realDebridApiKey },
@@ -1461,6 +1523,7 @@ object CloudBackupCodec {
                 vaultSortMode = upfObj.optString("vsm", defUi.vaultSortMode).ifBlank { defUi.vaultSortMode },
                 bookmarksSortMode = upfObj.optString("bsm", defUi.bookmarksSortMode).ifBlank { defUi.bookmarksSortMode },
                 savedCreatorsSortOption = upfObj.optString("scs", defUi.savedCreatorsSortOption).ifBlank { defUi.savedCreatorsSortOption },
+                pawchiveSavedSortOption = upfObj.optString("pss", defUi.pawchiveSavedSortOption).ifBlank { defUi.pawchiveSavedSortOption },
                 customPornhubCatalogues = phcList.distinctBy { it.id.lowercase() },
                 customXhamsterCatalogues = xhcList.distinctBy { it.id.lowercase() }
             )
@@ -1475,6 +1538,8 @@ object CloudBackupCodec {
             historyScenes = historyScenes,
             savedOnlyhavenCreators = onlyhavenCreators,
             savedOnlyhavenPosts = onlyhavenPosts,
+            savedPawchiveCreators = pawchiveCreators,
+            savedPawchivePosts = pawchivePosts,
             settings = restoredSettings,
             uiPrefs = restoredUiPrefs
         )

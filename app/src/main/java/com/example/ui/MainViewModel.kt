@@ -86,6 +86,7 @@ sealed class ScreenState {
     data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
     object OnlyhavenSavedCreators : ScreenState()
     object Pawchive : ScreenState()
+    object PawchiveSaved : ScreenState()
     object Settings : ScreenState()
     object Kanime : ScreenState()
     data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState()
@@ -294,6 +295,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _savedPostKeys = MutableStateFlow<Set<String>>(emptySet())
     val savedPostKeys: StateFlow<Set<String>> = _savedPostKeys.asStateFlow()
 
+    // Saved Pawchive Creators (independent from Onlyhaven)
+    private val _savedPawchiveCreators = MutableStateFlow<List<OnlyhavenCreator>>(emptyList())
+    val savedPawchiveCreators: StateFlow<List<OnlyhavenCreator>> = _savedPawchiveCreators.asStateFlow()
+
+    private val _savedPawchiveCreatorKeys = MutableStateFlow<Set<String>>(emptySet())
+    val savedPawchiveCreatorKeys: StateFlow<Set<String>> = _savedPawchiveCreatorKeys.asStateFlow()
+
+    // Saved Pawchive Posts (independent from Onlyhaven)
+    private val _savedPawchivePosts = MutableStateFlow<List<OnlyhavenSavedPost>>(emptyList())
+    val savedPawchivePosts: StateFlow<List<OnlyhavenSavedPost>> = _savedPawchivePosts.asStateFlow()
+
+    private val _savedPawchivePostKeys = MutableStateFlow<Set<String>>(emptySet())
+    val savedPawchivePostKeys: StateFlow<Set<String>> = _savedPawchivePostKeys.asStateFlow()
+
     // Saved Catalog Scenes (for Saved.kt screen)
     private val _savedCatalogScenes = MutableStateFlow<List<StashScene>>(emptyList())
     val savedCatalogScenes: StateFlow<List<StashScene>> = _savedCatalogScenes.asStateFlow()
@@ -316,6 +331,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val historyHydratedSignal = CompletableDeferred<Unit>()
     private val onlyhavenCreatorsHydratedSignal = CompletableDeferred<Unit>()
     private val onlyhavenPostsHydratedSignal = CompletableDeferred<Unit>()
+    private val pawchiveCreatorsHydratedSignal = CompletableDeferred<Unit>()
+    private val pawchivePostsHydratedSignal = CompletableDeferred<Unit>()
     private val bookmarksHydratedSignal = CompletableDeferred<Unit>()
     private val uiPrefsHydratedSignal = CompletableDeferred<Unit>()
     private val _isUiPrefsHydrated = MutableStateFlow(false)
@@ -382,7 +399,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 navBarActiveTabBlurDp = prefs.getInt("startup_nav_active_blur_dp", 16),
                 navBarActiveTabIntensity = prefs.getFloat("startup_nav_active_intensity", 0.6f),
                 showSavedPerformerHeartBadge = prefs.getBoolean("startup_saved_performer_heart_badge", true),
-                animationDurationMs = prefs.getInt("startup_animation_duration_ms", 380).coerceIn(100, 700)
+                animationDurationMs = prefs.getInt(
+                    "startup_animation_duration_ms",
+                    com.example.ui.components.AppMotion.DefaultNormalDurationMs
+                ).coerceIn(100, 700),
+                showHeaderIconCircles = prefs.getBoolean("startup_header_icon_circles", false)
             ).also {
                 com.example.ui.components.AppMotion.updateDurationMs(it.animationDurationMs)
             }
@@ -407,6 +428,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putFloat("startup_nav_active_intensity", sett.navBarActiveTabIntensity)
                 .putBoolean("startup_saved_performer_heart_badge", sett.showSavedPerformerHeartBadge)
                 .putInt("startup_animation_duration_ms", sett.animationDurationMs.coerceIn(100, 700))
+                .putBoolean("startup_header_icon_circles", sett.showHeaderIconCircles)
                 .apply()
         }
     }
@@ -2525,6 +2547,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val sortMode = MutableStateFlow(SortMode.CARD_NEWEST)
     val bookmarksSortMode = MutableStateFlow(SortMode.CARD_NEWEST)
     val savedSortOption = MutableStateFlow(com.example.ui.screens.SavedSortOption.RECENTLY_ADDED)
+    val pawchiveSavedSortOption = MutableStateFlow(com.example.ui.screens.SavedSortOption.RECENTLY_ADDED)
     val bookmarkedIds = MutableStateFlow<Set<String>>(emptySet())
 
     private fun loadBookmarkedIds() {
@@ -2734,6 +2757,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { com.example.ui.screens.SavedSortOption.valueOf(raw) }
                     .getOrNull()?.let { savedSortOption.value = it }
             }
+            prefs.getString("pawchive_saved_sort_option", null)?.let { raw ->
+                runCatching { com.example.ui.screens.SavedSortOption.valueOf(raw) }
+                    .getOrNull()?.let { pawchiveSavedSortOption.value = it }
+            }
             prefs.getString("per_entity_scene_sorts_json", null)?.takeIf { it.isNotBlank() }?.let { jsonStr ->
                 val obj = JSONObject(jsonStr)
                 val keys = obj.keys()
@@ -2857,6 +2884,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             vaultSortMode = sortMode.value.name,
             bookmarksSortMode = bookmarksSortMode.value.name,
             savedCreatorsSortOption = savedSortOption.value.name,
+            pawchiveSavedSortOption = pawchiveSavedSortOption.value.name,
             customPornhubCatalogues = _customPornhubCatalogues.value,
             customXhamsterCatalogues = _customXhamsterCatalogues.value
         )
@@ -2931,6 +2959,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putString("vault_sort_mode", snap.vaultSortMode)
                 .putString("bookmarks_sort_mode", snap.bookmarksSortMode)
                 .putString("saved_sort_option", snap.savedCreatorsSortOption)
+                .putString("pawchive_saved_sort_option", snap.pawchiveSavedSortOption)
                 .putString("per_entity_scene_sorts_json", perEntityJson.toString())
                 .putString("per_pornhub_profile_sorts_json", phProfileSortsJson.toString())
                 .putString("custom_pornhub_catalogues_json", phCataloguesArr.toString())
@@ -2970,6 +2999,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .getOrNull()?.let { bookmarksSortMode.value = it }
         runCatching { com.example.ui.screens.SavedSortOption.valueOf(uiPrefs.savedCreatorsSortOption) }
             .getOrNull()?.let { savedSortOption.value = it }
+        runCatching { com.example.ui.screens.SavedSortOption.valueOf(uiPrefs.pawchiveSavedSortOption) }
+            .getOrNull()?.let { pawchiveSavedSortOption.value = it }
         if (replaceAll) {
             perEntitySceneSortModes.clear()
         }
@@ -3698,6 +3729,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyHydratedSignal.await()
             onlyhavenCreatorsHydratedSignal.await()
             onlyhavenPostsHydratedSignal.await()
+            pawchiveCreatorsHydratedSignal.await()
+            pawchivePostsHydratedSignal.await()
             bookmarksHydratedSignal.await()
             uiPrefsHydratedSignal.await()
             true
@@ -3866,6 +3899,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val watchedHistory = _historyScenes.value
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
+        val savedPawchiveCreators = _savedPawchiveCreators.value
+        val savedPawchivePosts = _savedPawchivePosts.value
         val currentSett = repository.settings.first() ?: settings.value
         com.example.util.DecodedBackupData(
             links = links,
@@ -3876,6 +3911,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyScenes = watchedHistory,
             savedOnlyhavenCreators = savedCreators,
             savedOnlyhavenPosts = savedPosts,
+            savedPawchiveCreators = savedPawchiveCreators,
+            savedPawchivePosts = savedPawchivePosts,
             settings = currentSett,
             uiPrefs = captureCurrentUiPreferences()
         )
@@ -3894,6 +3931,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyScenes = _historyScenes.value,
             savedOnlyhavenCreators = _savedOnlyhavenCreators.value,
             savedOnlyhavenPosts = _savedOnlyhavenPosts.value,
+            savedPawchiveCreators = _savedPawchiveCreators.value,
+            savedPawchivePosts = _savedPawchivePosts.value,
             customPornhubCataloguesCount = _customPornhubCatalogues.value.size,
             customXhamsterCataloguesCount = _customXhamsterCatalogues.value.size
         )
@@ -3984,20 +4023,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 persistHistoryScenesSync(distinctHistory)
             }
             if (merged.savedOnlyhavenCreators.isNotEmpty() || replaceAll) {
-                val distinctCreators = merged.savedOnlyhavenCreators.distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
-                _savedOnlyhavenCreators.value = distinctCreators
-                _savedCreatorKeys.value = distinctCreators.map { "${it.service}_${it.id}" }.toSet()
-                persistSavedOnlyhavenCreatorsSync(distinctCreators)
+                val cleanOnlyhavenCreators = merged.savedOnlyhavenCreators
+                    .filterNot { com.example.network.PawchiveScraper.isPawchiveCreator(it) }
+                    .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+                _savedOnlyhavenCreators.value = cleanOnlyhavenCreators
+                _savedCreatorKeys.value = cleanOnlyhavenCreators.map { "${it.service}_${it.id}" }.toSet()
+                persistSavedOnlyhavenCreatorsSync(cleanOnlyhavenCreators)
             }
             if (merged.savedOnlyhavenPosts.isNotEmpty() || replaceAll) {
-                val distinctPosts = merged.savedOnlyhavenPosts.distinctBy { post ->
+                val cleanOnlyhavenPosts = merged.savedOnlyhavenPosts
+                    .filterNot { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) }
+                    .distinctBy { post ->
+                        val s = post.creatorService.lowercase()
+                        val pid = post.mediaItem.postId.ifEmpty { post.mediaItem.id }.lowercase()
+                        if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { post.id.lowercase() }
+                    }
+                _savedOnlyhavenPosts.value = cleanOnlyhavenPosts
+                _savedPostKeys.value = buildSavedPostKeys(cleanOnlyhavenPosts)
+                persistSavedOnlyhavenPostsSync(cleanOnlyhavenPosts)
+            }
+            val combinedPawchiveCreators = (merged.savedPawchiveCreators +
+                merged.savedOnlyhavenCreators.filter { com.example.network.PawchiveScraper.isPawchiveCreator(it) })
+                .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+            if (combinedPawchiveCreators.isNotEmpty() || replaceAll) {
+                _savedPawchiveCreators.value = combinedPawchiveCreators
+                _savedPawchiveCreatorKeys.value = combinedPawchiveCreators.map { "${it.service}_${it.id}" }.toSet()
+                persistSavedPawchiveCreatorsSync(combinedPawchiveCreators)
+            }
+            val combinedPawchivePosts = (merged.savedPawchivePosts +
+                merged.savedOnlyhavenPosts.filter { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) })
+                .distinctBy { post ->
                     val s = post.creatorService.lowercase()
                     val pid = post.mediaItem.postId.ifEmpty { post.mediaItem.id }.lowercase()
                     if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { post.id.lowercase() }
                 }
-                _savedOnlyhavenPosts.value = distinctPosts
-                _savedPostKeys.value = buildSavedPostKeys(distinctPosts)
-                persistSavedOnlyhavenPostsSync(distinctPosts)
+            if (combinedPawchivePosts.isNotEmpty() || replaceAll) {
+                _savedPawchivePosts.value = combinedPawchivePosts
+                _savedPawchivePostKeys.value = buildSavedPostKeys(combinedPawchivePosts)
+                persistSavedPawchivePostsSync(combinedPawchivePosts)
             }
             merged.uiPrefs?.let { restoredUi ->
                 applyRestoredUiPreferences(restoredUi, replaceAll = replaceAll, commitSynchronously = true)
@@ -4478,6 +4541,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val watchedHistory = _historyScenes.value
         val savedCreators = _savedOnlyhavenCreators.value
         val savedPosts = _savedOnlyhavenPosts.value
+        val savedPawchiveCreators = _savedPawchiveCreators.value
+        val savedPawchivePosts = _savedPawchivePosts.value
         val currentSett = repository.settings.first() ?: settings.value
 
         com.example.util.CloudBackupCodec.encode(
@@ -4491,6 +4556,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             historyScenes = watchedHistory,
             savedOnlyhavenCreators = savedCreators,
             savedOnlyhavenPosts = savedPosts,
+            savedPawchiveCreators = savedPawchiveCreators,
+            savedPawchivePosts = savedPawchivePosts,
             uiPrefs = captureCurrentUiPreferences()
         )
     }
@@ -6194,27 +6261,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _historyScenes.value = mergedHistory
                 persistHistoryScenes(mergedHistory)
             }
-            if (data.savedOnlyhavenCreators.isNotEmpty()) {
+            val importedOnlyhavenCreators = data.savedOnlyhavenCreators.filterNot {
+                com.example.network.PawchiveScraper.isPawchiveCreator(it)
+            }
+            if (importedOnlyhavenCreators.isNotEmpty()) {
                 val existingCreatorKeys = _savedOnlyhavenCreators.value.map { "${it.service.lowercase()}_${it.id.lowercase()}" }.toSet()
-                val newCreators = data.savedOnlyhavenCreators.filter { "${it.service.lowercase()}_${it.id.lowercase()}" !in existingCreatorKeys }
+                val newCreators = importedOnlyhavenCreators.filter { "${it.service.lowercase()}_${it.id.lowercase()}" !in existingCreatorKeys }
                 val mergedCreators = (_savedOnlyhavenCreators.value + newCreators)
                     .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
                 _savedOnlyhavenCreators.value = mergedCreators
                 _savedCreatorKeys.value = mergedCreators.map { "${it.service}_${it.id}" }.toSet()
                 persistSavedOnlyhavenCreators(mergedCreators)
             }
-            if (data.savedOnlyhavenPosts.isNotEmpty()) {
-                fun postKey(p: OnlyhavenSavedPost): String {
-                    val s = p.creatorService.lowercase()
-                    val pid = p.mediaItem.postId.ifEmpty { p.mediaItem.id }.lowercase()
-                    return if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { p.id.lowercase() }
-                }
-                val existingPostKeys = _savedOnlyhavenPosts.value.map { postKey(it) }.toSet()
-                val newPosts = data.savedOnlyhavenPosts.filter { postKey(it) !in existingPostKeys }
-                val mergedPosts = (_savedOnlyhavenPosts.value + newPosts).distinctBy { postKey(it) }
+            val importedPawchiveCreators = (data.savedPawchiveCreators +
+                data.savedOnlyhavenCreators.filter { com.example.network.PawchiveScraper.isPawchiveCreator(it) })
+            if (importedPawchiveCreators.isNotEmpty()) {
+                val existingCreatorKeys = _savedPawchiveCreators.value.map { "${it.service.lowercase()}_${it.id.lowercase()}" }.toSet()
+                val newCreators = importedPawchiveCreators.filter { "${it.service.lowercase()}_${it.id.lowercase()}" !in existingCreatorKeys }
+                val mergedCreators = (_savedPawchiveCreators.value + newCreators)
+                    .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+                _savedPawchiveCreators.value = mergedCreators
+                _savedPawchiveCreatorKeys.value = mergedCreators.map { "${it.service}_${it.id}" }.toSet()
+                persistSavedPawchiveCreators(mergedCreators)
+            }
+            fun savedPostUniqueKey(p: OnlyhavenSavedPost): String {
+                val s = p.creatorService.lowercase()
+                val pid = p.mediaItem.postId.ifEmpty { p.mediaItem.id }.lowercase()
+                return if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { p.id.lowercase() }
+            }
+            val importedOnlyhavenPosts = data.savedOnlyhavenPosts.filterNot {
+                com.example.network.PawchiveScraper.isPawchiveSavedPost(it)
+            }
+            if (importedOnlyhavenPosts.isNotEmpty()) {
+                val existingPostKeys = _savedOnlyhavenPosts.value.map { savedPostUniqueKey(it) }.toSet()
+                val newPosts = importedOnlyhavenPosts.filter { savedPostUniqueKey(it) !in existingPostKeys }
+                val mergedPosts = (_savedOnlyhavenPosts.value + newPosts).distinctBy { savedPostUniqueKey(it) }
                 _savedOnlyhavenPosts.value = mergedPosts
                 _savedPostKeys.value = buildSavedPostKeys(mergedPosts)
                 persistSavedOnlyhavenPosts(mergedPosts)
+            }
+            val importedPawchivePosts = (data.savedPawchivePosts +
+                data.savedOnlyhavenPosts.filter { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) })
+            if (importedPawchivePosts.isNotEmpty()) {
+                val existingPostKeys = _savedPawchivePosts.value.map { savedPostUniqueKey(it) }.toSet()
+                val newPosts = importedPawchivePosts.filter { savedPostUniqueKey(it) !in existingPostKeys }
+                val mergedPosts = (_savedPawchivePosts.value + newPosts).distinctBy { savedPostUniqueKey(it) }
+                _savedPawchivePosts.value = mergedPosts
+                _savedPawchivePostKeys.value = buildSavedPostKeys(mergedPosts)
+                persistSavedPawchivePosts(mergedPosts)
             }
             data.uiPrefs?.let { importedUiPrefs ->
                 applyRestoredUiPreferences(importedUiPrefs, replaceAll = false)
@@ -6480,7 +6574,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Onlyhaven State & Pagination
+    // Onlyhaven State & Pagination (Creators + Posts)
+    private val _onlyhavenActiveTab = MutableStateFlow(0) // 0 = Creators, 1 = Posts
+    val onlyhavenActiveTab: StateFlow<Int> = _onlyhavenActiveTab.asStateFlow()
+
     private val _onlyhavenCreators = MutableStateFlow<List<OnlyhavenCreator>>(emptyList())
     val onlyhavenCreators: StateFlow<List<OnlyhavenCreator>> = _onlyhavenCreators.asStateFlow()
 
@@ -6505,7 +6602,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _onlyhavenSortMode = MutableStateFlow(OnlyhavenSortMode.POPULARITY)
     val onlyhavenSortMode: StateFlow<OnlyhavenSortMode> = _onlyhavenSortMode.asStateFlow()
 
+    private val _onlyhavenCreatorServiceFilter = MutableStateFlow(OnlyhavenServiceFilter.ALL)
+    val onlyhavenCreatorServiceFilter: StateFlow<OnlyhavenServiceFilter> = _onlyhavenCreatorServiceFilter.asStateFlow()
+
+    private val _onlyhavenCreatorGenderFilter = MutableStateFlow(OnlyhavenGenderFilter.WOMAN)
+    val onlyhavenCreatorGenderFilter: StateFlow<OnlyhavenGenderFilter> = _onlyhavenCreatorGenderFilter.asStateFlow()
+
     private var onlyhavenSearchJob: Job? = null
+
+    // Onlyhaven Posts Tab State & Pagination
+    private val _onlyhavenPosts = MutableStateFlow<List<OnlyhavenGlobalPost>>(emptyList())
+    val onlyhavenPosts: StateFlow<List<OnlyhavenGlobalPost>> = _onlyhavenPosts.asStateFlow()
+
+    private val _onlyhavenPostSearchQuery = MutableStateFlow("")
+    val onlyhavenPostSearchQuery: StateFlow<String> = _onlyhavenPostSearchQuery.asStateFlow()
+
+    private val _isOnlyhavenPostsLoading = MutableStateFlow(false)
+    val isOnlyhavenPostsLoading: StateFlow<Boolean> = _isOnlyhavenPostsLoading.asStateFlow()
+
+    private val _isOnlyhavenPostsLoadingMore = MutableStateFlow(false)
+    val isOnlyhavenPostsLoadingMore: StateFlow<Boolean> = _isOnlyhavenPostsLoadingMore.asStateFlow()
+
+    private val _onlyhavenPostsCanLoadMore = MutableStateFlow(true)
+    val onlyhavenPostsCanLoadMore: StateFlow<Boolean> = _onlyhavenPostsCanLoadMore.asStateFlow()
+
+    private val _onlyhavenPostsCurrentPage = MutableStateFlow(1)
+    val onlyhavenPostsCurrentPage: StateFlow<Int> = _onlyhavenPostsCurrentPage.asStateFlow()
+
+    private val _onlyhavenPostsErrorMessage = MutableStateFlow<String?>(null)
+    val onlyhavenPostsErrorMessage: StateFlow<String?> = _onlyhavenPostsErrorMessage.asStateFlow()
+
+    private val _onlyhavenPostSortMode = MutableStateFlow(OnlyhavenCreatorPostSortMode.MOST_RECENT)
+    val onlyhavenPostSortMode: StateFlow<OnlyhavenCreatorPostSortMode> = _onlyhavenPostSortMode.asStateFlow()
+
+    private val _onlyhavenPostServiceFilter = MutableStateFlow(OnlyhavenServiceFilter.ALL)
+    val onlyhavenPostServiceFilter: StateFlow<OnlyhavenServiceFilter> = _onlyhavenPostServiceFilter.asStateFlow()
+
+    private val _onlyhavenPostGenderFilter = MutableStateFlow(OnlyhavenGenderFilter.WOMAN)
+    val onlyhavenPostGenderFilter: StateFlow<OnlyhavenGenderFilter> = _onlyhavenPostGenderFilter.asStateFlow()
+
+    private val _onlyhavenPostMediaFilter = MutableStateFlow(OnlyhavenPostMediaFilter.ALL)
+    val onlyhavenPostMediaFilter: StateFlow<OnlyhavenPostMediaFilter> = _onlyhavenPostMediaFilter.asStateFlow()
+
+    private val _onlyhavenPostGridColumns = MutableStateFlow(
+        getApplication<Application>()
+            .getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
+            .getInt("onlyhaven_posts_grid_columns", 3)
+            .coerceIn(2, 4)
+    )
+    val onlyhavenPostGridColumns: StateFlow<Int> = _onlyhavenPostGridColumns.asStateFlow()
+
+    private var onlyhavenPostsJob: Job? = null
+
+    fun setOnlyhavenActiveTab(tab: Int) {
+        val coerced = tab.coerceIn(0, 1)
+        _onlyhavenActiveTab.value = coerced
+        if (coerced == 1 && _onlyhavenPosts.value.isEmpty() && !_isOnlyhavenPostsLoading.value) {
+            loadOnlyhavenPosts(page = 1, append = false)
+        }
+    }
 
     fun setOnlyhavenSortMode(sortMode: OnlyhavenSortMode) {
         if (_onlyhavenSortMode.value != sortMode) {
@@ -6514,9 +6669,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loadOnlyhavenCreators(
                 query = _onlyhavenSearchQuery.value,
                 sort = sortMode.apiValue,
+                service = _onlyhavenCreatorServiceFilter.value.apiValue,
+                gender = _onlyhavenCreatorGenderFilter.value.apiValue,
                 page = 1,
                 append = false
             )
+        }
+    }
+
+    fun setOnlyhavenCreatorServiceFilter(filter: OnlyhavenServiceFilter) {
+        if (_onlyhavenCreatorServiceFilter.value != filter) {
+            _onlyhavenCreatorServiceFilter.value = filter
+            _onlyhavenCreators.value = emptyList()
+            loadOnlyhavenCreators(
+                query = _onlyhavenSearchQuery.value,
+                sort = _onlyhavenSortMode.value.apiValue,
+                service = filter.apiValue,
+                gender = _onlyhavenCreatorGenderFilter.value.apiValue,
+                page = 1,
+                append = false
+            )
+        }
+    }
+
+    fun setOnlyhavenCreatorGenderFilter(filter: OnlyhavenGenderFilter) {
+        if (_onlyhavenCreatorGenderFilter.value != filter) {
+            _onlyhavenCreatorGenderFilter.value = filter
+            _onlyhavenCreators.value = emptyList()
+            loadOnlyhavenCreators(
+                query = _onlyhavenSearchQuery.value,
+                sort = _onlyhavenSortMode.value.apiValue,
+                service = _onlyhavenCreatorServiceFilter.value.apiValue,
+                gender = filter.apiValue,
+                page = 1,
+                append = false
+            )
+        }
+    }
+
+    fun resetOnlyhavenCreatorsFilters() {
+        val changed = _onlyhavenSortMode.value != OnlyhavenSortMode.POPULARITY ||
+            _onlyhavenCreatorServiceFilter.value != OnlyhavenServiceFilter.ALL ||
+            _onlyhavenCreatorGenderFilter.value != OnlyhavenGenderFilter.WOMAN
+        _onlyhavenSortMode.value = OnlyhavenSortMode.POPULARITY
+        _onlyhavenCreatorServiceFilter.value = OnlyhavenServiceFilter.ALL
+        _onlyhavenCreatorGenderFilter.value = OnlyhavenGenderFilter.WOMAN
+        if (changed) {
+            _onlyhavenCreators.value = emptyList()
+            loadOnlyhavenCreators(page = 1, append = false)
         }
     }
 
@@ -6528,6 +6728,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadOnlyhavenCreators(
         query: String = _onlyhavenSearchQuery.value,
         sort: String = _onlyhavenSortMode.value.apiValue,
+        service: String = _onlyhavenCreatorServiceFilter.value.apiValue,
+        gender: String = _onlyhavenCreatorGenderFilter.value.apiValue,
         page: Int = 1,
         append: Boolean = false,
         isUserTyping: Boolean = false
@@ -6551,7 +6753,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     page = page,
                     query = query,
                     sort = sort,
-                    gender = OnlyhavenScraper.DEFAULT_GENDER
+                    gender = gender,
+                    service = service
                 )
                 if (append) {
                     val existingIds = _onlyhavenCreators.value.map { "${it.service}_${it.id}" }.toSet()
@@ -6576,6 +6779,129 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setOnlyhavenPostGridColumns(columns: Int) {
+        val coerced = columns.coerceIn(2, 4)
+        if (_onlyhavenPostGridColumns.value != coerced) {
+            _onlyhavenPostGridColumns.value = coerced
+            getApplication<Application>()
+                .getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putInt("onlyhaven_posts_grid_columns", coerced)
+                .apply()
+        }
+    }
+
+    fun setOnlyhavenPostSortMode(sortMode: OnlyhavenCreatorPostSortMode) {
+        if (_onlyhavenPostSortMode.value != sortMode) {
+            _onlyhavenPostSortMode.value = sortMode
+            _onlyhavenPosts.value = emptyList()
+            loadOnlyhavenPosts(page = 1, append = false)
+        }
+    }
+
+    fun setOnlyhavenPostServiceFilter(filter: OnlyhavenServiceFilter) {
+        if (_onlyhavenPostServiceFilter.value != filter) {
+            _onlyhavenPostServiceFilter.value = filter
+            _onlyhavenPosts.value = emptyList()
+            loadOnlyhavenPosts(page = 1, append = false)
+        }
+    }
+
+    fun setOnlyhavenPostGenderFilter(filter: OnlyhavenGenderFilter) {
+        if (_onlyhavenPostGenderFilter.value != filter) {
+            _onlyhavenPostGenderFilter.value = filter
+            _onlyhavenPosts.value = emptyList()
+            loadOnlyhavenPosts(page = 1, append = false)
+        }
+    }
+
+    fun setOnlyhavenPostMediaFilter(filter: OnlyhavenPostMediaFilter) {
+        if (_onlyhavenPostMediaFilter.value != filter) {
+            _onlyhavenPostMediaFilter.value = filter
+            _onlyhavenPosts.value = emptyList()
+            loadOnlyhavenPosts(page = 1, append = false)
+        }
+    }
+
+    fun resetOnlyhavenPostsFilters() {
+        val changed = _onlyhavenPostSortMode.value != OnlyhavenCreatorPostSortMode.MOST_RECENT ||
+            _onlyhavenPostServiceFilter.value != OnlyhavenServiceFilter.ALL ||
+            _onlyhavenPostGenderFilter.value != OnlyhavenGenderFilter.WOMAN ||
+            _onlyhavenPostMediaFilter.value != OnlyhavenPostMediaFilter.ALL
+        _onlyhavenPostSortMode.value = OnlyhavenCreatorPostSortMode.MOST_RECENT
+        _onlyhavenPostServiceFilter.value = OnlyhavenServiceFilter.ALL
+        _onlyhavenPostGenderFilter.value = OnlyhavenGenderFilter.WOMAN
+        _onlyhavenPostMediaFilter.value = OnlyhavenPostMediaFilter.ALL
+        setOnlyhavenPostGridColumns(3)
+        if (changed) {
+            _onlyhavenPosts.value = emptyList()
+            loadOnlyhavenPosts(page = 1, append = false)
+        }
+    }
+
+    fun setOnlyhavenPostSearchQuery(query: String) {
+        _onlyhavenPostSearchQuery.value = query
+        loadOnlyhavenPosts(query = query, page = 1, append = false, isUserTyping = true)
+    }
+
+    fun loadOnlyhavenPosts(
+        query: String = _onlyhavenPostSearchQuery.value,
+        sort: String = _onlyhavenPostSortMode.value.apiValue,
+        service: String = _onlyhavenPostServiceFilter.value.apiValue,
+        gender: String = _onlyhavenPostGenderFilter.value.apiValue,
+        media: String = _onlyhavenPostMediaFilter.value.apiValue,
+        page: Int = 1,
+        append: Boolean = false,
+        isUserTyping: Boolean = false
+    ) {
+        if (!append) {
+            onlyhavenPostsJob?.cancel()
+        }
+        onlyhavenPostsJob = viewModelScope.launch(Dispatchers.IO) {
+            if (isUserTyping && query.isNotBlank()) {
+                delay(350L)
+            }
+            if (append) {
+                _isOnlyhavenPostsLoadingMore.value = true
+            } else {
+                _isOnlyhavenPostsLoading.value = true
+                _onlyhavenPostsErrorMessage.value = null
+            }
+
+            try {
+                val results = OnlyhavenScraper.getGlobalPosts(
+                    page = page,
+                    limit = 40,
+                    query = query,
+                    sort = sort,
+                    service = service,
+                    gender = gender,
+                    media = media
+                )
+                if (append) {
+                    val existingKeys = _onlyhavenPosts.value.map { "${it.creatorService}_${it.postId}_${it.mediaItem.sha256}" }.toSet()
+                    val newUnique = results.filter { "${it.creatorService}_${it.postId}_${it.mediaItem.sha256}" !in existingKeys }
+                    _onlyhavenPosts.value = _onlyhavenPosts.value + newUnique
+                    _onlyhavenPostsCanLoadMore.value = newUnique.isNotEmpty()
+                } else {
+                    _onlyhavenPosts.value = results
+                    _onlyhavenPostsCanLoadMore.value = results.isNotEmpty()
+                }
+                _onlyhavenPostsCurrentPage.value = page
+                _onlyhavenPostsErrorMessage.value = null
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.e("MainViewModel", "Error fetching Onlyhaven posts", e)
+                if (!append) {
+                    _onlyhavenPostsErrorMessage.value = e.message ?: "Failed to load Onlyhaven posts"
+                }
+            } finally {
+                _isOnlyhavenPostsLoading.value = false
+                _isOnlyhavenPostsLoadingMore.value = false
+            }
+        }
+    }
+
     // In-memory cache for Onlyhaven Creator Details so rotating or navigating back/forth is instant
     private val onlyhavenCreatorMediaCache = ConcurrentHashMap<String, Pair<OnlyhavenCreator, List<OnlyhavenMediaItem>>>()
 
@@ -6594,42 +6920,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onlyhavenCreatorMediaCache[creatorKey] = creator to mediaItems
     }
 
-    // Saved Onlyhaven Creators
+    // Saved Onlyhaven & Pawchive Creators (Independent Stores + Automatic Startup Migration)
+
+    private fun parseCreatorsJsonArray(jsonStr: String?): List<OnlyhavenCreator> {
+        if (jsonStr.isNullOrBlank()) return emptyList()
+        val jsonArray = JSONArray(jsonStr)
+        val list = mutableListOf<OnlyhavenCreator>()
+        for (i in 0 until jsonArray.length()) {
+            val obj = jsonArray.getJSONObject(i)
+            list.add(
+                OnlyhavenCreator(
+                    id = obj.optString("id"),
+                    name = obj.optString("name"),
+                    displayName = obj.optString("displayName"),
+                    service = obj.optString("service"),
+                    profileUrl = obj.optString("profileUrl"),
+                    avatarUrl = obj.optString("avatarUrl"),
+                    headerUrl = obj.optString("headerUrl"),
+                    postCount = obj.optInt("postCount", 0),
+                    videoCount = obj.optInt("videoCount", 0),
+                    imageCount = obj.optInt("imageCount", 0),
+                    favoritedCount = obj.optInt("favoritedCount", 0),
+                    savedAt = obj.optLong("savedAt", System.currentTimeMillis() - i * 1000L)
+                )
+            )
+        }
+        return list
+    }
+
+    private fun serializeCreatorsJsonArray(list: List<OnlyhavenCreator>): String {
+        val jsonArray = JSONArray()
+        for (c in list) {
+            val obj = JSONObject()
+            obj.put("id", c.id)
+            obj.put("name", c.name)
+            obj.put("displayName", c.displayName)
+            obj.put("service", c.service)
+            obj.put("profileUrl", c.profileUrl)
+            obj.put("avatarUrl", c.avatarUrl)
+            obj.put("headerUrl", c.headerUrl)
+            obj.put("postCount", c.postCount)
+            obj.put("videoCount", c.videoCount)
+            obj.put("imageCount", c.imageCount)
+            obj.put("favoritedCount", c.favoritedCount)
+            obj.put("savedAt", c.savedAt)
+            jsonArray.put(obj)
+        }
+        return jsonArray.toString()
+    }
 
     private fun loadSavedOnlyhavenCreators() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val prefs = getApplication<Application>().getSharedPreferences("onlyhaven_saved_creators_prefs", Context.MODE_PRIVATE)
-                val jsonStr = prefs.getString("saved_creators_json", null)
-                if (!jsonStr.isNullOrBlank()) {
-                    val jsonArray = JSONArray(jsonStr)
-                    val list = mutableListOf<OnlyhavenCreator>()
-                    for (i in 0 until jsonArray.length()) {
-                        val obj = jsonArray.getJSONObject(i)
-                        list.add(
-                            OnlyhavenCreator(
-                                id = obj.optString("id"),
-                                name = obj.optString("name"),
-                                displayName = obj.optString("displayName"),
-                                service = obj.optString("service"),
-                                profileUrl = obj.optString("profileUrl"),
-                                avatarUrl = obj.optString("avatarUrl"),
-                                headerUrl = obj.optString("headerUrl"),
-                                postCount = obj.optInt("postCount", 0),
-                                videoCount = obj.optInt("videoCount", 0),
-                                imageCount = obj.optInt("imageCount", 0),
-                                favoritedCount = obj.optInt("favoritedCount", 0),
-                                savedAt = obj.optLong("savedAt", System.currentTimeMillis() - i * 1000L)
-                            )
-                        )
-                    }
-                    _savedOnlyhavenCreators.value = list
-                    _savedCreatorKeys.value = list.map { "${it.service}_${it.id}" }.toSet()
+                val app = getApplication<Application>()
+                val ohPrefs = app.getSharedPreferences("onlyhaven_saved_creators_prefs", Context.MODE_PRIVATE)
+                val pawPrefs = app.getSharedPreferences("pawchive_saved_creators_prefs", Context.MODE_PRIVATE)
+
+                val rawOnlyhaven = parseCreatorsJsonArray(ohPrefs.getString("saved_creators_json", null))
+                val rawPawchive = parseCreatorsJsonArray(pawPrefs.getString("saved_creators_json", null))
+
+                val migratedToPawchive = rawOnlyhaven.filter { com.example.network.PawchiveScraper.isPawchiveCreator(it) }
+                val cleanOnlyhaven = rawOnlyhaven
+                    .filterNot { com.example.network.PawchiveScraper.isPawchiveCreator(it) }
+                    .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+
+                val cleanPawchive = (rawPawchive + migratedToPawchive)
+                    .distinctBy { "${it.service.lowercase()}_${it.id.lowercase()}" }
+
+                _savedOnlyhavenCreators.value = cleanOnlyhaven
+                _savedCreatorKeys.value = cleanOnlyhaven.map { "${it.service}_${it.id}" }.toSet()
+
+                _savedPawchiveCreators.value = cleanPawchive
+                _savedPawchiveCreatorKeys.value = cleanPawchive.map { "${it.service}_${it.id}" }.toSet()
+
+                if (migratedToPawchive.isNotEmpty()) {
+                    persistSavedOnlyhavenCreatorsSync(cleanOnlyhaven)
+                    persistSavedPawchiveCreatorsSync(cleanPawchive)
                 }
             } catch (e: Exception) {
                 android.util.Log.e("MainViewModel", "Error loading saved creators", e)
             } finally {
                 onlyhavenCreatorsHydratedSignal.complete(Unit)
+                pawchiveCreatorsHydratedSignal.complete(Unit)
             }
         }
     }
@@ -6637,24 +7009,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun persistSavedOnlyhavenCreatorsSync(list: List<OnlyhavenCreator>) {
         try {
             val prefs = getApplication<Application>().getSharedPreferences("onlyhaven_saved_creators_prefs", Context.MODE_PRIVATE)
-            val jsonArray = JSONArray()
-            for (c in list) {
-                val obj = JSONObject()
-                obj.put("id", c.id)
-                obj.put("name", c.name)
-                obj.put("displayName", c.displayName)
-                obj.put("service", c.service)
-                obj.put("profileUrl", c.profileUrl)
-                obj.put("avatarUrl", c.avatarUrl)
-                obj.put("headerUrl", c.headerUrl)
-                obj.put("postCount", c.postCount)
-                obj.put("videoCount", c.videoCount)
-                obj.put("imageCount", c.imageCount)
-                obj.put("favoritedCount", c.favoritedCount)
-                obj.put("savedAt", c.savedAt)
-                jsonArray.put(obj)
-            }
-            prefs.edit().putString("saved_creators_json", jsonArray.toString()).commit()
+            prefs.edit().putString("saved_creators_json", serializeCreatorsJsonArray(list)).commit()
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error saving creators", e)
         }
@@ -6666,7 +7021,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun persistSavedPawchiveCreatorsSync(list: List<OnlyhavenCreator>) {
+        try {
+            val prefs = getApplication<Application>().getSharedPreferences("pawchive_saved_creators_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("saved_creators_json", serializeCreatorsJsonArray(list)).commit()
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "Error saving Pawchive creators", e)
+        }
+    }
+
+    private fun persistSavedPawchiveCreators(list: List<OnlyhavenCreator>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            persistSavedPawchiveCreatorsSync(list)
+        }
+    }
+
+    fun isCreatorSaved(creator: OnlyhavenCreator): Boolean {
+        val key = "${creator.service}_${creator.id}"
+        return if (com.example.network.PawchiveScraper.isPawchiveCreator(creator)) {
+            _savedPawchiveCreatorKeys.value.contains(key) ||
+                _savedPawchiveCreators.value.any { it.id == creator.id && it.service == creator.service }
+        } else {
+            _savedCreatorKeys.value.contains(key) ||
+                _savedOnlyhavenCreators.value.any { it.id == creator.id && it.service == creator.service }
+        }
+    }
+
+    fun toggleSavePawchiveCreator(creator: OnlyhavenCreator) {
+        val key = "${creator.service}_${creator.id}"
+        val current = _savedPawchiveCreators.value
+        val exists = current.any { "${it.service}_${it.id}" == key || (it.id == creator.id && it.service == creator.service) }
+        val addedEntry = if (!exists) creator.copy(savedAt = System.currentTimeMillis()) else null
+        val updated = if (exists) {
+            current.filterNot { "${it.service}_${it.id}" == key || (it.id == creator.id && it.service == creator.service) }
+        } else {
+            listOf(addedEntry!!) + current
+        }
+        _savedPawchiveCreators.value = updated
+        _savedPawchiveCreatorKeys.value = updated.map { "${it.service}_${it.id}" }.toSet()
+        persistSavedPawchiveCreators(updated)
+
+        if (addedEntry != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    com.example.notifications.NotificationSyncEngine.syncSingleOnlyhavenCreator(
+                        context = getApplication(),
+                        creator = addedEntry
+                    )
+                }
+            }
+        }
+
+        scheduleAutoCloudSync()
+    }
+
     fun toggleSaveOnlyhavenCreator(creator: OnlyhavenCreator) {
+        if (com.example.network.PawchiveScraper.isPawchiveCreator(creator)) {
+            toggleSavePawchiveCreator(creator)
+            return
+        }
         val key = "${creator.service}_${creator.id}"
         val current = _savedOnlyhavenCreators.value
         val exists = current.any { "${it.service}_${it.id}" == key || (it.id == creator.id && it.service == creator.service) }
@@ -6708,38 +7121,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }.toSet()
 
+    private fun parseSavedPostsJsonArray(jsonStr: String?): List<OnlyhavenSavedPost> {
+        if (jsonStr.isNullOrBlank()) return emptyList()
+        val jsonArray = JSONArray(jsonStr)
+        val list = mutableListOf<OnlyhavenSavedPost>()
+        for (i in 0 until jsonArray.length()) {
+            val obj = jsonArray.getJSONObject(i)
+            val mediaObj = obj.optJSONObject("mediaItem") ?: continue
+            val mediaItem = jsonToMediaItem(mediaObj)
+            list.add(
+                OnlyhavenSavedPost(
+                    id = obj.optString("id", mediaItem.id),
+                    mediaItem = mediaItem,
+                    creatorId = obj.optString("creatorId"),
+                    creatorName = obj.optString("creatorName"),
+                    creatorDisplayName = obj.optString("creatorDisplayName"),
+                    creatorService = obj.optString("creatorService"),
+                    creatorAvatarUrl = obj.optString("creatorAvatarUrl"),
+                    savedAt = obj.optLong("savedAt", System.currentTimeMillis())
+                )
+            )
+        }
+        return list
+    }
+
+    private fun serializeSavedPostsJsonArray(list: List<OnlyhavenSavedPost>): String {
+        val jsonArray = JSONArray()
+        for (p in list) {
+            val obj = JSONObject()
+            obj.put("id", p.id)
+            obj.put("creatorId", p.creatorId)
+            obj.put("creatorName", p.creatorName)
+            obj.put("creatorDisplayName", p.creatorDisplayName)
+            obj.put("creatorService", p.creatorService)
+            obj.put("creatorAvatarUrl", p.creatorAvatarUrl)
+            obj.put("savedAt", p.savedAt)
+            obj.put("mediaItem", mediaItemToJson(p.mediaItem))
+            jsonArray.put(obj)
+        }
+        return jsonArray.toString()
+    }
+
+    private fun savedPostIdentityKey(p: OnlyhavenSavedPost): String {
+        val s = p.creatorService.lowercase()
+        val pid = p.mediaItem.postId.ifEmpty { p.mediaItem.id }.lowercase()
+        return if (s.isNotEmpty()) "${s}_$pid" else pid.ifEmpty { p.id.lowercase() }
+    }
+
     private fun loadSavedOnlyhavenPosts() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val prefs = getApplication<Application>().getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
-                val jsonStr = prefs.getString("saved_posts_json", null)
-                if (!jsonStr.isNullOrBlank()) {
-                    val jsonArray = JSONArray(jsonStr)
-                    val list = mutableListOf<OnlyhavenSavedPost>()
-                    for (i in 0 until jsonArray.length()) {
-                        val obj = jsonArray.getJSONObject(i)
-                        val mediaObj = obj.optJSONObject("mediaItem") ?: continue
-                        val mediaItem = jsonToMediaItem(mediaObj)
-                        list.add(
-                            OnlyhavenSavedPost(
-                                id = obj.optString("id", mediaItem.id),
-                                mediaItem = mediaItem,
-                                creatorId = obj.optString("creatorId"),
-                                creatorName = obj.optString("creatorName"),
-                                creatorDisplayName = obj.optString("creatorDisplayName"),
-                                creatorService = obj.optString("creatorService"),
-                                creatorAvatarUrl = obj.optString("creatorAvatarUrl"),
-                                savedAt = obj.optLong("savedAt", System.currentTimeMillis())
-                            )
-                        )
-                    }
-                    _savedOnlyhavenPosts.value = list
-                    _savedPostKeys.value = buildSavedPostKeys(list)
+                val app = getApplication<Application>()
+                val ohPrefs = app.getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
+                val pawPrefs = app.getSharedPreferences("pawchive_saved_posts_prefs", Context.MODE_PRIVATE)
+
+                val rawOnlyhaven = parseSavedPostsJsonArray(ohPrefs.getString("saved_posts_json", null))
+                val rawPawchive = parseSavedPostsJsonArray(pawPrefs.getString("saved_posts_json", null))
+
+                val migratedToPawchive = rawOnlyhaven.filter { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) }
+                val cleanOnlyhaven = rawOnlyhaven
+                    .filterNot { com.example.network.PawchiveScraper.isPawchiveSavedPost(it) }
+                    .distinctBy { savedPostIdentityKey(it) }
+
+                val cleanPawchive = (rawPawchive + migratedToPawchive)
+                    .distinctBy { savedPostIdentityKey(it) }
+
+                _savedOnlyhavenPosts.value = cleanOnlyhaven
+                _savedPostKeys.value = buildSavedPostKeys(cleanOnlyhaven)
+
+                _savedPawchivePosts.value = cleanPawchive
+                _savedPawchivePostKeys.value = buildSavedPostKeys(cleanPawchive)
+
+                if (migratedToPawchive.isNotEmpty()) {
+                    persistSavedOnlyhavenPostsSync(cleanOnlyhaven)
+                    persistSavedPawchivePostsSync(cleanPawchive)
                 }
             } catch (e: Exception) {
                 android.util.Log.e("MainViewModel", "Error loading saved posts", e)
             } finally {
                 onlyhavenPostsHydratedSignal.complete(Unit)
+                pawchivePostsHydratedSignal.complete(Unit)
             }
         }
     }
@@ -6747,20 +7208,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun persistSavedOnlyhavenPostsSync(list: List<OnlyhavenSavedPost>) {
         try {
             val prefs = getApplication<Application>().getSharedPreferences("onlyhaven_saved_posts_prefs", Context.MODE_PRIVATE)
-            val jsonArray = JSONArray()
-            for (p in list) {
-                val obj = JSONObject()
-                obj.put("id", p.id)
-                obj.put("creatorId", p.creatorId)
-                obj.put("creatorName", p.creatorName)
-                obj.put("creatorDisplayName", p.creatorDisplayName)
-                obj.put("creatorService", p.creatorService)
-                obj.put("creatorAvatarUrl", p.creatorAvatarUrl)
-                obj.put("savedAt", p.savedAt)
-                obj.put("mediaItem", mediaItemToJson(p.mediaItem))
-                jsonArray.put(obj)
-            }
-            prefs.edit().putString("saved_posts_json", jsonArray.toString()).commit()
+            prefs.edit().putString("saved_posts_json", serializeSavedPostsJsonArray(list)).commit()
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "Error saving posts", e)
         }
@@ -6772,8 +7220,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun persistSavedPawchivePostsSync(list: List<OnlyhavenSavedPost>) {
+        try {
+            val prefs = getApplication<Application>().getSharedPreferences("pawchive_saved_posts_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("saved_posts_json", serializeSavedPostsJsonArray(list)).commit()
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "Error saving Pawchive posts", e)
+        }
+    }
+
+    private fun persistSavedPawchivePosts(list: List<OnlyhavenSavedPost>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            persistSavedPawchivePostsSync(list)
+        }
+    }
+
+    fun toggleSavePawchivePost(mediaItem: OnlyhavenMediaItem, creator: OnlyhavenCreator? = null) {
+        val service = creator?.service ?: ""
+        val postId = mediaItem.postId.ifEmpty { mediaItem.id }
+        val targetKey = if (service.isNotEmpty()) "${service}_$postId" else postId
+
+        val current = _savedPawchivePosts.value
+        val exists = current.any {
+            val s = it.creatorService
+            val pid = it.mediaItem.postId.ifEmpty { it.mediaItem.id }
+            val k = if (s.isNotEmpty()) "${s}_$pid" else pid
+            k == targetKey || pid == postId || it.id == targetKey || it.id == postId
+        }
+
+        val updated = if (exists) {
+            current.filterNot {
+                val s = it.creatorService
+                val pid = it.mediaItem.postId.ifEmpty { it.mediaItem.id }
+                val k = if (s.isNotEmpty()) "${s}_$pid" else pid
+                k == targetKey || pid == postId || it.id == targetKey || it.id == postId
+            }
+        } else {
+            val newEntry = OnlyhavenSavedPost(
+                id = targetKey,
+                mediaItem = mediaItem,
+                creatorId = creator?.id ?: "",
+                creatorName = creator?.name ?: "",
+                creatorDisplayName = creator?.displayName ?: creator?.name ?: "",
+                creatorService = creator?.service ?: "",
+                creatorAvatarUrl = creator?.avatarUrl ?: "",
+                savedAt = System.currentTimeMillis()
+            )
+            listOf(newEntry) + current
+        }
+
+        _savedPawchivePosts.value = updated
+        _savedPawchivePostKeys.value = buildSavedPostKeys(updated)
+        persistSavedPawchivePosts(updated)
+
+        if (!exists && com.example.network.PawchiveScraper.isPawchiveMedia(mediaItem, service)) {
+            val creatorId = creator?.id ?: ""
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val persistedMedia = com.example.network.PawchiveScraper.persistTemporaryMediaForSavedPost(
+                        context = getApplication(),
+                        mediaItem = mediaItem,
+                        service = service,
+                        creatorId = creatorId
+                    )
+                    refreshSavedPawchivePostIfPresent(persistedMedia, creator)
+                }
+            }
+        }
+
+        scheduleAutoCloudSync()
+    }
+
     fun toggleSaveOnlyhavenPost(mediaItem: OnlyhavenMediaItem, creator: OnlyhavenCreator? = null) {
         val service = creator?.service ?: ""
+        if (com.example.network.PawchiveScraper.isPawchiveMedia(mediaItem, service)) {
+            toggleSavePawchivePost(mediaItem, creator)
+            return
+        }
         val postId = mediaItem.postId.ifEmpty { mediaItem.id }
         val targetKey = if (service.isNotEmpty()) "${service}_$postId" else postId
 
@@ -6810,22 +7333,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _savedPostKeys.value = buildSavedPostKeys(updated)
         persistSavedOnlyhavenPosts(updated)
 
-        if (!exists && com.example.network.PawchiveScraper.isPawchiveMedia(mediaItem, service)) {
-            val creatorId = creator?.id ?: ""
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching {
-                    val persistedMedia = com.example.network.PawchiveScraper.persistTemporaryMediaForSavedPost(
-                        context = getApplication(),
-                        mediaItem = mediaItem,
-                        service = service,
-                        creatorId = creatorId
-                    )
-                    refreshSavedOnlyhavenPostIfPresent(persistedMedia, creator)
-                }
+        scheduleAutoCloudSync()
+    }
+
+    fun refreshSavedPawchivePostIfPresent(
+        updatedMediaItem: OnlyhavenMediaItem,
+        creator: OnlyhavenCreator? = null
+    ) {
+        val service = creator?.service ?: ""
+        val postId = updatedMediaItem.postId.ifEmpty { updatedMediaItem.id }
+        val targetKey = if (service.isNotEmpty()) "${service}_$postId" else postId
+        val current = _savedPawchivePosts.value
+        var changed = false
+        val updatedList = current.map { entry ->
+            val s = entry.creatorService
+            val pid = entry.mediaItem.postId.ifEmpty { entry.mediaItem.id }
+            val k = if (s.isNotEmpty()) "${s}_$pid" else pid
+            if (k == targetKey || pid == postId || entry.id == targetKey || entry.id == postId) {
+                changed = true
+                entry.copy(mediaItem = updatedMediaItem)
+            } else {
+                entry
             }
         }
-
-        scheduleAutoCloudSync()
+        if (changed) {
+            _savedPawchivePosts.value = updatedList
+            _savedPawchivePostKeys.value = buildSavedPostKeys(updatedList)
+            persistSavedPawchivePosts(updatedList)
+        }
     }
 
     fun refreshSavedOnlyhavenPostIfPresent(
@@ -6833,6 +7368,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         creator: OnlyhavenCreator? = null
     ) {
         val service = creator?.service ?: ""
+        if (com.example.network.PawchiveScraper.isPawchiveMedia(updatedMediaItem, service)) {
+            refreshSavedPawchivePostIfPresent(updatedMediaItem, creator)
+            return
+        }
         val postId = updatedMediaItem.postId.ifEmpty { updatedMediaItem.id }
         val targetKey = if (service.isNotEmpty()) "${service}_$postId" else postId
         val current = _savedOnlyhavenPosts.value
@@ -7119,7 +7658,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun isPawchivePostSaved(mediaItem: OnlyhavenMediaItem, service: String = ""): Boolean {
+        val postId = mediaItem.postId.ifEmpty { mediaItem.id }
+        val key = if (service.isNotEmpty()) "${service}_$postId" else postId
+        val idKey = if (service.isNotEmpty()) "${service}_${mediaItem.id}" else mediaItem.id
+        return _savedPawchivePostKeys.value.contains(key) ||
+                _savedPawchivePostKeys.value.contains(postId) ||
+                _savedPawchivePostKeys.value.contains(idKey) ||
+                _savedPawchivePostKeys.value.contains(mediaItem.id) ||
+                _savedPawchivePosts.value.any {
+                    val s = it.creatorService
+                    val pid = it.mediaItem.postId.ifEmpty { it.mediaItem.id }
+                    (if (s.isNotEmpty()) "${s}_$pid" else pid) == key || pid == postId || it.mediaItem.id == mediaItem.id || it.id == key
+                }
+    }
+
     fun isPostSaved(mediaItem: OnlyhavenMediaItem, service: String = ""): Boolean {
+        if (com.example.network.PawchiveScraper.isPawchiveMedia(mediaItem, service)) {
+            return isPawchivePostSaved(mediaItem, service)
+        }
         val postId = mediaItem.postId.ifEmpty { mediaItem.id }
         val key = if (service.isNotEmpty()) "${service}_$postId" else postId
         val idKey = if (service.isNotEmpty()) "${service}_${mediaItem.id}" else mediaItem.id
@@ -9810,7 +10367,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         NotificationSyncMetadata.setOnlyhavenNotificationsEnabled(app, enabled)
         if (enabled) {
-            val creators = _savedOnlyhavenCreators.value
+            val creators = (_savedOnlyhavenCreators.value + _savedPawchiveCreators.value).distinctBy {
+                "${it.service.lowercase()}_${it.id.lowercase()}"
+            }
             if (creators.isNotEmpty()) {
                 viewModelScope.launch(Dispatchers.IO) {
                     creators.forEach { creator ->
@@ -10221,7 +10780,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val deleted = _deletedCatalogIds.value
             val hasMonitored = actors.isNotEmpty() ||
                 studios.isNotEmpty() ||
-                (NotificationSyncMetadata.isOnlyhavenNotificationEnabled(app) && _savedOnlyhavenCreators.value.isNotEmpty()) ||
+                (NotificationSyncMetadata.isOnlyhavenNotificationEnabled(app) && (_savedOnlyhavenCreators.value.isNotEmpty() || _savedPawchiveCreators.value.isNotEmpty())) ||
                 _customPornhubCatalogues.value.any {
                     NotificationSyncMetadata.isPornhubCatalogueNotificationEnabled(app, it.id, deleted)
                 } ||
@@ -10447,7 +11006,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (notification.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)) {
             val creator = com.example.data.local.entity.deserializeOnlyhavenCreatorFromNotification(notification)
             if (creator != null) {
-                val latestSaved = _savedOnlyhavenCreators.value.firstOrNull {
+                val latestSaved = (_savedOnlyhavenCreators.value + _savedPawchiveCreators.value).firstOrNull {
                     it.id.equals(creator.id, ignoreCase = true) &&
                         it.service.equals(creator.service, ignoreCase = true)
                 } ?: creator
@@ -12300,9 +12859,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ) { aSort, sSort, vSort, bSort, scSort ->
                     "$aSort|$sSort|$vSort|$bSort|$scSort"
                 },
-                actorManagementJavOnly
-            ) { base, aJavOnly ->
-                "$base|$aJavOnly"
+                combine(
+                    actorManagementJavOnly,
+                    pawchiveSavedSortOption
+                ) { aJavOnly, pwSort ->
+                    "$aJavOnly|$pwSort"
+                }
+            ) { base, extra ->
+                "$base|$extra"
             }.drop(1).distinctUntilChanged().collect {
                 if (!isApplyingRemoteRestore) {
                     persistUiPreferencesToDisk()

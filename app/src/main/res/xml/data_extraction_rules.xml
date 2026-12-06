@@ -11,6 +11,8 @@
         <exclude domain="sharedpref" path="vault_bookmarks_prefs.xml" />
         <exclude domain="sharedpref" path="onlyhaven_saved_creators_prefs.xml" />
         <exclude domain="sharedpref" path="onlyhaven_saved_posts_prefs.xml" />
+        <exclude domain="sharedpref" path="pawchive_saved_creators_prefs.xml" />
+        <exclude domain="sharedpref" path="pawchive_saved_posts_prefs.xml" />
         <exclude domain="database" path="goony_database" />
         <exclude domain="database" path="goony_database-wal" />
         <exclude domain="database" path="goony_database-shm" />
@@ -22,6 +24,8 @@
         <exclude domain="sharedpref" path="vault_bookmarks_prefs.xml" />
         <exclude domain="sharedpref" path="onlyhaven_saved_creators_prefs.xml" />
         <exclude domain="sharedpref" path="onlyhaven_saved_posts_prefs.xml" />
+        <exclude domain="sharedpref" path="pawchive_saved_creators_prefs.xml" />
+        <exclude domain="sharedpref" path="pawchive_saved_posts_prefs.xml" />
         <exclude domain="database" path="goony_database" />
         <exclude domain="database" path="goony_database-wal" />
         <exclude domain="database" path="goony_database-shm" />

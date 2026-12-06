@@ -16,8 +16,6 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
@@ -33,10 +31,10 @@ import kotlinx.coroutines.flow.first
  * inline expansion, button/toggle state change, and list placement animation shares this
  * single symmetric [SmoothEaseOut] motion language (identical speed on enter and exit),
  * dynamically configurable in Settings -> Display between [MinDurationMs] and [MaxDurationMs]
- * (default [DefaultNormalDurationMs] = 380ms).
+ * (default [DefaultNormalDurationMs] = 500ms).
  */
 object AppMotion {
-    const val DefaultNormalDurationMs = 380
+    const val DefaultNormalDurationMs = 500
     const val MinDurationMs = 100
     const val MaxDurationMs = 700
 
@@ -111,8 +109,6 @@ object AppMotion {
         )
     }
 
-    private val durationState = mutableIntStateOf(DefaultNormalDurationMs)
-
     @Volatile
     private var activeBundle: MotionSpecBundle = createBundle(DefaultNormalDurationMs)
 
@@ -124,17 +120,9 @@ object AppMotion {
         if (activeBundle.durationMs != clamped) {
             activeBundle = createBundle(clamped)
         }
-        if (durationState.intValue != clamped) {
-            durationState.intValue = clamped
-        }
     }
 
-    private fun currentBundle(): MotionSpecBundle {
-        // Observe Compose state so callers recompose if duration changes while active
-        val observed = durationState.intValue
-        val bundle = activeBundle
-        return if (bundle.durationMs == observed) bundle else createBundle(observed).also { activeBundle = it }
-    }
+    private fun currentBundle(): MotionSpecBundle = activeBundle
 
     // Master unified speed & deceleration curve
     val DefaultDurationMs: Int
@@ -238,7 +226,9 @@ object AppMotion {
         get() = (DefaultDurationMs + 10).toLong()
 }
 
-private val DefaultSettledState: State<Boolean> = mutableStateOf(true)
+private val DefaultSettledState: State<Boolean> = object : State<Boolean> {
+    override val value: Boolean = true
+}
 
 /**
  * Provides a stable [State]<Boolean> indicating whether the active screen transition has settled.

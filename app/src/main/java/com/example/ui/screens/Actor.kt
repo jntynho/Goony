@@ -798,44 +798,49 @@ fun ActorScreen(
                 actions = {
                     // Edit Button (Opens ActorDetailsDialog for favorited actors only)
                     if (isFavorited) {
-                        IconButton(
+                        com.example.ui.components.HeaderActionIconButton(
                             onClick = { showEditDialog = true },
                             modifier = Modifier.testTag("actor_screen_edit_button")
-                        ) {
+                        ) { iconSize, _ ->
                             Icon(
                                 imageVector = appIcon(AppIconRole.EDIT),
                                 contentDescription = "Edit Actor",
-                                tint = palette.textPrimary
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
 
                     // Sort & Filter Button (Opens clean BottomSheet)
-                    IconButton(
+                    val hasActorFilterDot = currentSort != StashSceneSortMode.RELEASE_DATE ||
+                        effectiveHideCompilations ||
+                        effectiveHideVr ||
+                        effectiveHideUpcoming
+                    com.example.ui.components.HeaderActionIconButton(
                         onClick = { showSortMenu = true },
-                        modifier = Modifier.testTag("actor_screen_sort_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SORT),
-                                contentDescription = "Sort Scenes",
-                                tint = palette.textPrimary
-                            )
-                            if (currentSort != StashSceneSortMode.RELEASE_DATE ||
-                                effectiveHideCompilations ||
-                                effectiveHideVr ||
-                                effectiveHideUpcoming
-                            ) {
+                        modifier = Modifier.testTag("actor_screen_sort_button"),
+                        overlay = if (hasActorFilterDot) {
+                            { circles ->
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .offset(
+                                            x = if (circles) (-8).dp else (-10).dp,
+                                            y = if (circles) 8.dp else 10.dp
+                                        )
                                         .size(7.dp)
                                         .clip(CircleShape)
                                         .background(palette.textPrimary)
                                 )
                             }
-                        }
+                        } else null
+                    ) { iconSize, _ ->
+                        Icon(
+                            imageVector = appIcon(AppIconRole.SORT),
+                            contentDescription = "Sort Scenes",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(iconSize)
+                        )
                     }
 
                     com.example.ui.components.TopheadSearchActionButton(

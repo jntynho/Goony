@@ -22,6 +22,7 @@ val LocalVaultPalette = LocalGoonyPalette
 typealias VaultPalette = GoonyThemePalette
 val LocalAccentColor = compositionLocalOf { Color(0xFF7C4DFF) }
 val LocalBetaTestPrivacy = compositionLocalOf { false }
+val LocalShowHeaderIconCircles = compositionLocalOf { false }
 
 fun Modifier.privacyImageBlur(enabled: Boolean, radius: Dp = 80.dp): Modifier {
     return if (enabled) {
@@ -54,6 +55,7 @@ fun GoonyTheme(
     accentColorHex: String = "solarized_dark",
     betaTestPrivacy: Boolean = false,
     iconStyle: String = "OUTLINE",
+    showHeaderIconCircles: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -156,6 +158,7 @@ fun GoonyTheme(
         LocalGoonyPalette provides animatedPalette,
         LocalAccentColor provides activeAccent,
         LocalBetaTestPrivacy provides betaTestPrivacy,
+        LocalShowHeaderIconCircles provides showHeaderIconCircles,
         com.example.ui.theme.icons.LocalAppIconStyle provides resolvedIconStyle
     ) {
         MaterialTheme(
@@ -173,8 +176,9 @@ fun GVJVaultTheme(
     accentColorHex: String = "solarized_dark",
     betaTestPrivacy: Boolean = false,
     iconStyle: String = "OUTLINE",
+    showHeaderIconCircles: Boolean = false,
     content: @Composable () -> Unit
-) = GoonyTheme(paletteName, accentColorHex, betaTestPrivacy, iconStyle, content)
+) = GoonyTheme(paletteName, accentColorHex, betaTestPrivacy, iconStyle, showHeaderIconCircles, content)
 
 object GoonyScrims {
     val Overlay = Color.Black.copy(alpha = 0.65f)

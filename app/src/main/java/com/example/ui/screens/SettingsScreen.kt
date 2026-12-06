@@ -460,6 +460,10 @@ fun SettingsScreen(
                                 onShowSavedPerformerHeartBadgeChange = {
                                     viewModel.updateSettings(currentSettings.copy(showSavedPerformerHeartBadge = it))
                                 },
+                                showHeaderIconCircles = currentSettings.showHeaderIconCircles,
+                                onShowHeaderIconCirclesChange = {
+                                    viewModel.updateSettings(currentSettings.copy(showHeaderIconCircles = it))
+                                },
                                 animationDurationMs = currentSettings.animationDurationMs,
                                 onAnimationDurationMsChange = {
                                     val clamped = com.example.ui.components.AppMotion.clampDurationMs(it)

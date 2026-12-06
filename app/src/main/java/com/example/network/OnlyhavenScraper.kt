@@ -79,6 +79,60 @@ enum class OnlyhavenDisplayMode(val apiValue: String, val displayName: String) {
     SEPARATE("separate", "Separate")
 }
 
+enum class OnlyhavenServiceFilter(val apiValue: String, val displayName: String) {
+    ALL("", "All Services"),
+    ONLYFANS("onlyfans", "OnlyFans"),
+    FANSLY("fansly", "Fansly"),
+    CANDFANS("candfans", "CandFans")
+}
+
+enum class OnlyhavenGenderFilter(val apiValue: String, val displayName: String) {
+    WOMAN("woman", "Woman"),
+    ALL("all", "All"),
+    MAN("man", "Man"),
+    TRANS("trans", "Trans"),
+    COUPLE("couple", "Couple"),
+    OTHER("other", "Other")
+}
+
+enum class OnlyhavenPostMediaFilter(val apiValue: String, val displayName: String) {
+    ALL("", "All Media"),
+    IMAGES("image", "Images"),
+    VIDEOS("video", "Videos"),
+    GIFS("gif", "GIFs")
+}
+
+data class OnlyhavenGlobalPost(
+    val mediaItem: OnlyhavenMediaItem,
+    val creatorId: String,
+    val creatorName: String,
+    val creatorDisplayName: String,
+    val creatorService: String,
+    val creatorAvatarUrl: String,
+    val creatorProfileUrl: String
+) {
+    val postId: String get() = mediaItem.postId.ifEmpty { mediaItem.id }
+    val attachmentCount: Int get() = mediaItem.totalAttachmentsCount
+
+    fun toCreator(): OnlyhavenCreator {
+        val safeService = creatorService.ifBlank { "onlyfans" }
+        val safeName = creatorName.ifBlank { creatorDisplayName.ifBlank { creatorId } }
+        return OnlyhavenCreator(
+            id = creatorId,
+            name = safeName,
+            displayName = creatorDisplayName.ifBlank { safeName },
+            service = safeService,
+            profileUrl = creatorProfileUrl.ifBlank {
+                if (creatorId.isNotBlank()) "https://cum.st/creators/$safeService/$creatorId?display=collages" else ""
+            },
+            avatarUrl = creatorAvatarUrl,
+            headerUrl = if (creatorId.isNotBlank()) {
+                "https://img.cum.st/creator/$safeService/$creatorId/header.webp"
+            } else ""
+        )
+    }
+}
+
 object OnlyhavenScraper {
     private const val TAG = "OnlyhavenScraper"
     private const val API_BASE = "https://cum.st/api/v1/creators"
@@ -93,7 +147,8 @@ object OnlyhavenScraper {
         limit: Int = 50,
         query: String = "",
         sort: String = "bookmarked",
-        gender: String = DEFAULT_GENDER
+        gender: String = DEFAULT_GENDER,
+        service: String = ""
     ): String {
         val cleanQuery = query.trim()
         val offset = (page - 1).coerceAtLeast(0) * limit
@@ -104,8 +159,47 @@ object OnlyhavenScraper {
         if (cleanGender.isNotEmpty() && cleanGender != "all") {
             urlBuilder.append("&gender=").append(URLEncoder.encode(cleanGender, "UTF-8"))
         }
+        val cleanService = service.trim().lowercase()
+        if (cleanService.isNotEmpty() && cleanService != "all") {
+            urlBuilder.append("&service=").append(URLEncoder.encode(cleanService, "UTF-8"))
+        }
         if (sort.isNotBlank()) {
             urlBuilder.append("&sort=").append(URLEncoder.encode(sort.trim(), "UTF-8"))
+        }
+        if (cleanQuery.isNotEmpty()) {
+            urlBuilder.append("&q=").append(URLEncoder.encode(cleanQuery, "UTF-8"))
+        }
+        return urlBuilder.toString()
+    }
+
+    internal fun buildPostsUrl(
+        page: Int = 1,
+        limit: Int = 40,
+        query: String = "",
+        sort: String = OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue,
+        service: String = "",
+        gender: String = DEFAULT_GENDER,
+        media: String = ""
+    ): String {
+        val cleanQuery = query.trim()
+        val offset = (page - 1).coerceAtLeast(0) * limit
+        val urlBuilder = StringBuilder(POSTS_API)
+        urlBuilder.append("?o=").append(offset)
+        urlBuilder.append("&n=").append(limit)
+        urlBuilder.append("&compact=1")
+        val cleanSort = sort.trim().ifEmpty { OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue }
+        urlBuilder.append("&sort=").append(URLEncoder.encode(cleanSort, "UTF-8"))
+        val cleanService = service.trim().lowercase()
+        if (cleanService.isNotEmpty() && cleanService != "all") {
+            urlBuilder.append("&service=").append(URLEncoder.encode(cleanService, "UTF-8"))
+        }
+        val cleanGender = gender.trim().lowercase()
+        if (cleanGender.isNotEmpty() && cleanGender != "all") {
+            urlBuilder.append("&gender=").append(URLEncoder.encode(cleanGender, "UTF-8"))
+        }
+        val cleanMedia = media.trim().lowercase()
+        if (cleanMedia.isNotEmpty() && cleanMedia != "all") {
+            urlBuilder.append("&media=").append(URLEncoder.encode(cleanMedia, "UTF-8"))
         }
         if (cleanQuery.isNotEmpty()) {
             urlBuilder.append("&q=").append(URLEncoder.encode(cleanQuery, "UTF-8"))
@@ -131,7 +225,8 @@ object OnlyhavenScraper {
         page: Int = 1,
         query: String = "",
         sort: String = "bookmarked",
-        gender: String = DEFAULT_GENDER
+        gender: String = DEFAULT_GENDER,
+        service: String = ""
     ): List<OnlyhavenCreator> {
         val creators = mutableListOf<OnlyhavenCreator>()
 
@@ -141,7 +236,8 @@ object OnlyhavenScraper {
                 limit = 50,
                 query = query,
                 sort = sort,
-                gender = gender
+                gender = gender,
+                service = service
             )
             Log.d(TAG, "Fetching Onlyhaven API: $requestUrl")
 
@@ -207,6 +303,126 @@ object OnlyhavenScraper {
         }
 
         return creators
+    }
+
+    suspend fun getGlobalPosts(
+        page: Int = 1,
+        limit: Int = 40,
+        query: String = "",
+        sort: String = OnlyhavenCreatorPostSortMode.MOST_RECENT.apiValue,
+        service: String = "",
+        gender: String = DEFAULT_GENDER,
+        media: String = ""
+    ): List<OnlyhavenGlobalPost> {
+        val results = mutableListOf<OnlyhavenGlobalPost>()
+        try {
+            val requestUrl = buildPostsUrl(
+                page = page,
+                limit = limit,
+                query = query,
+                sort = sort,
+                service = service,
+                gender = gender,
+                media = media
+            )
+            Log.d(TAG, "Fetching Onlyhaven global posts API: $requestUrl")
+
+            val headers = mapOf(
+                "Accept" to "application/json",
+                "Referer" to "$WEB_BASE/posts"
+            )
+            val jsonStr = NetworkClient.getHtml(requestUrl, headers)
+            if (jsonStr.isEmpty()) return emptyList()
+
+            val jsonObject = JSONObject(jsonStr)
+            val postsArray = jsonObject.optJSONArray("posts") ?: return emptyList()
+            val cleanMedia = media.trim().lowercase()
+
+            for (i in 0 until postsArray.length()) {
+                val postObj = postsArray.optJSONObject(i) ?: continue
+                val parsed = parseGlobalPostObject(postObj) ?: continue
+                val matched = when (cleanMedia) {
+                    "video" -> {
+                        val atts = parsed.mediaItem.postAttachments.ifEmpty { listOf(parsed.mediaItem) }
+                        val firstVid = atts.firstOrNull { it.kind.equals("video", ignoreCase = true) }
+                        firstVid?.let { cover ->
+                            parsed.copy(mediaItem = cover.copy(postAttachments = atts))
+                        }
+                    }
+                    "gif" -> {
+                        val atts = parsed.mediaItem.postAttachments.ifEmpty { listOf(parsed.mediaItem) }
+                        val firstGif = atts.firstOrNull {
+                            it.kind.equals("gif", ignoreCase = true) ||
+                                it.mimeType.contains("gif", ignoreCase = true) ||
+                                it.originalFilename.endsWith(".gif", ignoreCase = true)
+                        }
+                        firstGif?.let { cover ->
+                            parsed.copy(mediaItem = cover.copy(postAttachments = atts))
+                        }
+                    }
+                    "image" -> {
+                        val atts = parsed.mediaItem.postAttachments.ifEmpty { listOf(parsed.mediaItem) }
+                        val firstImg = atts.firstOrNull { it.kind.equals("image", ignoreCase = true) }
+                        firstImg?.let { cover ->
+                            parsed.copy(mediaItem = cover.copy(postAttachments = atts))
+                        }
+                    }
+                    else -> parsed
+                }
+                if (matched != null) {
+                    results.add(matched)
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Error fetching Onlyhaven global posts", e)
+        }
+        return results
+    }
+
+    internal fun parseGlobalPostObject(post: JSONObject): OnlyhavenGlobalPost? {
+        val mediaItem = parsePostObject(post) ?: return null
+        val creatorObj = post.optJSONObject("creator")
+        val service = creatorObj?.optString("service", "")?.takeIf { it.isNotBlank() }
+            ?: post.optString("service", "").takeIf { it.isNotBlank() }
+            ?: post.optString("creatorService", "").takeIf { it.isNotBlank() }
+            ?: "onlyfans"
+        val creatorId = creatorObj?.optString("id", "")?.takeIf { it.isNotBlank() }
+            ?: post.optString("creatorId", "").takeIf { it.isNotBlank() }
+            ?: post.optString("creator_id", "").takeIf { it.isNotBlank() }
+            ?: post.optString("user", "").takeIf { it.isNotBlank() }
+            ?: ""
+        val creatorName = creatorObj?.optString("name", "")?.takeIf { it.isNotBlank() }
+            ?: post.optString("creatorName", "").takeIf { it.isNotBlank() }
+            ?: post.optString("creator_name", "").takeIf { it.isNotBlank() }
+            ?: post.optString("username", "").takeIf { it.isNotBlank() }
+            ?: creatorId
+        val creatorDisplayName = creatorObj?.optString("displayName", "")?.takeIf { it.isNotBlank() }
+            ?: creatorObj?.optString("display_name", "")?.takeIf { it.isNotBlank() }
+            ?: post.optString("creatorDisplayName", "").takeIf { it.isNotBlank() }
+            ?: post.optString("displayName", "").takeIf { it.isNotBlank() }
+            ?: creatorName
+        val updated = creatorObj?.optLong("updated", 0L) ?: 0L
+        val avatarUrl = if (creatorId.isNotBlank()) {
+            if (updated > 0L) {
+                "$IMG_BASE/creator/$service/$creatorId/avatar.webp?v=$updated"
+            } else {
+                "$IMG_BASE/creator/$service/$creatorId/avatar.webp"
+            }
+        } else ""
+        val profileUrl = if (creatorId.isNotBlank()) {
+            "$WEB_BASE/creators/$service/$creatorId?display=collages"
+        } else ""
+
+        return OnlyhavenGlobalPost(
+            mediaItem = mediaItem,
+            creatorId = creatorId,
+            creatorName = creatorName,
+            creatorDisplayName = creatorDisplayName,
+            creatorService = service,
+            creatorAvatarUrl = avatarUrl,
+            creatorProfileUrl = profileUrl
+        )
     }
 
     suspend fun getCreatorMedia(

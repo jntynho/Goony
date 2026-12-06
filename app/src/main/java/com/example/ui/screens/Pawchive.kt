@@ -134,12 +134,9 @@ fun PawchiveScreen(
     val postServiceFilter by viewModel.pawchivePostServiceFilter.collectAsStateWithLifecycle()
     val postGridColumns by viewModel.pawchivePostGridColumns.collectAsStateWithLifecycle()
 
-    // Saved State
-    val savedCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
-    val savedCreatorKeys = remember(savedCreators) {
-        savedCreators.map { "${it.service}_${it.id}" }.toSet()
-    }
-    val savedPostKeys by viewModel.savedPostKeys.collectAsStateWithLifecycle()
+    // Saved State (independent Pawchive store)
+    val savedCreators by viewModel.savedPawchiveCreators.collectAsStateWithLifecycle()
+    val savedCreatorKeys by viewModel.savedPawchiveCreatorKeys.collectAsStateWithLifecycle()
 
     val currentSearchQuery = if (activeTab == 0) creatorSearchQuery else postSearchQuery
     var isSearchExpanded by remember { mutableStateOf(currentSearchQuery.isNotEmpty()) }
@@ -324,7 +321,7 @@ fun PawchiveScreen(
                         }
                     },
                     onOpenSort = { showSortSheet = true },
-                    onOpenSaved = { viewModel.navigateTo(ScreenState.OnlyhavenSavedCreators) },
+                    onOpenSaved = { viewModel.navigateTo(ScreenState.PawchiveSaved) },
                     onBack = { viewModel.navigateBack() },
                     searchPlaceholder = if (activeTab == 0) "Search creators..." else "Search posts...",
                     searchToggleTestTag = "pawchive_search_toggle_button",
@@ -593,7 +590,7 @@ fun PawchiveScreen(
                                                     accent = accent,
                                                     circleBorderColor = settingsColors.divider,
                                                     isSaved = isSaved,
-                                                    onToggleSave = { viewModel.toggleSaveOnlyhavenCreator(creator) },
+                                                    onToggleSave = { viewModel.toggleSavePawchiveCreator(creator) },
                                                     onClick = {
                                                         viewModel.navigateTo(ScreenState.OnlyhavenCreatorDetails(creator))
                                                     },
@@ -942,7 +939,7 @@ fun PawchiveScreen(
  * [AnimatedVisibility] clear button, and [SizeTransform] horizontal cross-slide animation as Home ([com.example.ui.components.AppTophead]).
  */
 @Composable
-private fun PawchiveTopBar(
+internal fun PawchiveTopBar(
     title: String,
     statusBarTopPadding: Dp,
     isSearchExpanded: Boolean,
@@ -950,7 +947,7 @@ private fun PawchiveTopBar(
     onSearchQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onOpenSort: () -> Unit,
-    onOpenSaved: () -> Unit,
+    onOpenSaved: (() -> Unit)? = null,
     onBack: () -> Unit,
     searchPlaceholder: String,
     searchToggleTestTag: String,
@@ -1185,13 +1182,15 @@ private fun PawchiveTopBar(
                                 modifier = Modifier.testTag("pawchive_sort_button")
                             )
 
-                            SettingsCircleIconButton(
-                                icon = appIcon(AppIconRole.BOOKMARK),
-                                contentDescription = "Saved Models & Media",
-                                onClick = onOpenSaved,
-                                colors = colors,
-                                modifier = Modifier.testTag("pawchive_saved_button")
-                            )
+                            if (onOpenSaved != null) {
+                                SettingsCircleIconButton(
+                                    icon = appIcon(AppIconRole.BOOKMARK),
+                                    contentDescription = "Saved Creators & Posts",
+                                    onClick = onOpenSaved,
+                                    colors = colors,
+                                    modifier = Modifier.testTag("pawchive_saved_button")
+                                )
+                            }
                         }
                     }
                 }
@@ -1202,10 +1201,10 @@ private fun PawchiveTopBar(
 
 /**
  * Adaptive Settings-styled Post Grid Card without borders, with subtle corner roundness,
- * and without inline heart button (saving is handled inside OnlyhavenPreviewOverlay).
+ * and without inline heart button (saving is handled inside PawchiveVerticalPostPreview).
  */
 @Composable
-private fun LazyGridItemScope.PawchivePostGridCard(
+internal fun LazyGridItemScope.PawchivePostGridCard(
     entry: PawchivePostEntry,
     gridColumns: Int,
     cornerRadius: androidx.compose.ui.unit.Dp,

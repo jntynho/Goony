@@ -346,6 +346,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                             currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
                             currentScreen !is ScreenState.OnlyhavenSavedCreators &&
                             currentScreen !is ScreenState.Pawchive &&
+                            currentScreen !is ScreenState.PawchiveSaved &&
                             currentScreen !is ScreenState.KanimeCatalog &&
                             currentScreen !is ScreenState.KanimeEpisodes &&
                             !isSettingsSubScreen
@@ -732,6 +733,9 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 is ScreenState.Pawchive -> PawchiveScreen(
                                                     viewModel = viewModel
                                                 )
+                                                is ScreenState.PawchiveSaved -> PawchiveSavedScreen(
+                                                    viewModel = viewModel
+                                                )
                                                 is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
                                                     viewModel = viewModel,
                                                     order = screen.order,
@@ -850,7 +854,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 is ScreenState.Onlyhaven,
                                 is ScreenState.OnlyhavenCreatorDetails,
                                 is ScreenState.OnlyhavenSavedCreators,
-                                is ScreenState.Pawchive -> "onlyhaven"
+                                is ScreenState.Pawchive,
+                                is ScreenState.PawchiveSaved -> "onlyhaven"
                                 is ScreenState.Kanime,
                                 is ScreenState.KanimeCatalog,
                                 is ScreenState.KanimeEpisodes -> "kanime"
@@ -911,7 +916,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         "onlyhaven" -> {
                                             if (currentScreen is ScreenState.OnlyhavenCreatorDetails ||
                                                 currentScreen is ScreenState.OnlyhavenSavedCreators ||
-                                                currentScreen is ScreenState.Pawchive
+                                                currentScreen is ScreenState.Pawchive ||
+                                                currentScreen is ScreenState.PawchiveSaved
                                             ) {
                                                 viewModel.navigateBack()
                                             } else {

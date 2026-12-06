@@ -101,8 +101,16 @@ fun CreatorDetailsScreen(
     var isLoadingMore by remember(creatorCacheKey) { mutableStateOf(false) }
     var currentPage by rememberSaveable(creatorCacheKey) { mutableStateOf(1) }
     var canLoadMore by rememberSaveable(creatorCacheKey) { mutableStateOf(true) }
-    val savedKeys by viewModel.savedCreatorKeys.collectAsStateWithLifecycle()
-    val isSaved = savedKeys.contains("${creator.service}_${creator.id}")
+    val isPawchiveCreator = remember(creator) {
+        com.example.network.PawchiveScraper.isPawchiveCreator(creator)
+    }
+    val onlyhavenSavedKeys by viewModel.savedCreatorKeys.collectAsStateWithLifecycle()
+    val pawchiveSavedKeys by viewModel.savedPawchiveCreatorKeys.collectAsStateWithLifecycle()
+    val isSaved = if (isPawchiveCreator) {
+        pawchiveSavedKeys.contains("${creator.service}_${creator.id}")
+    } else {
+        onlyhavenSavedKeys.contains("${creator.service}_${creator.id}")
+    }
     var errorMessage by remember(creatorCacheKey) { mutableStateOf<String?>(null) }
 
     var selectedPreviewItem by remember { mutableStateOf<OnlyhavenMediaItem?>(null) }
@@ -252,7 +260,7 @@ fun CreatorDetailsScreen(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (targetSort == sortMode && !append && mediaItems.isEmpty()) {
-                    errorMessage = e.message ?: "Failed to load model media"
+                    errorMessage = e.message ?: "Failed to load creator media"
                 }
             } finally {
                 if (targetSort == sortMode) {
@@ -341,7 +349,7 @@ fun CreatorDetailsScreen(
                         )
 
                         Text(
-                            text = "Model Details",
+                            text = "Creator Details",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 18.sp,
@@ -378,10 +386,14 @@ fun CreatorDetailsScreen(
                             )
                             com.example.ui.components.SettingsCircleIconButton(
                                 icon = appIcon(AppIconRole.HEART, isActive = isSaved),
-                                contentDescription = if (isSaved) "Unsave Model" else "Save Model",
+                                contentDescription = if (isSaved) "Unsave Creator" else "Save Creator",
                                 onClick = {
                                     isPopAnimating = true
-                                    viewModel.toggleSaveOnlyhavenCreator(creator)
+                                    if (isPawchiveCreator) {
+                                        viewModel.toggleSavePawchiveCreator(creator)
+                                    } else {
+                                        viewModel.toggleSaveOnlyhavenCreator(creator)
+                                    }
                                 },
                                 colors = settingsColors,
                                 modifier = Modifier

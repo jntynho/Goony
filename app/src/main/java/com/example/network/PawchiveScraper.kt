@@ -168,19 +168,41 @@ object PawchiveScraper {
     }
 
     fun isPawchiveCreator(creator: OnlyhavenCreator): Boolean {
-        return creator.profileUrl.contains("pawchive.pw", ignoreCase = true) ||
+        if (creator.profileUrl.contains("pawchive.pw", ignoreCase = true) ||
             creator.avatarUrl.contains("pawchive.pw", ignoreCase = true) ||
-            creator.service.trim().lowercase() in setOf("fanbox", "subscribestar")
+            creator.headerUrl.contains("pawchive.pw", ignoreCase = true)
+        ) {
+            return true
+        }
+        val isExplicitOnlyhavenHost = creator.profileUrl.contains("cum.st", ignoreCase = true) ||
+            creator.profileUrl.contains("coomer.st", ignoreCase = true) ||
+            creator.avatarUrl.contains("cum.st", ignoreCase = true)
+        if (isExplicitOnlyhavenHost) return false
+        return isPawchiveService(creator.service)
     }
 
     fun isPawchiveMedia(item: OnlyhavenMediaItem, service: String = ""): Boolean {
         if (item.thumbnailUrl.contains("pawchive.pw", ignoreCase = true) ||
             item.originalUrl.contains("pawchive.pw", ignoreCase = true) ||
-            item.originalUrl.startsWith("file://") && item.originalUrl.contains("pawchive_saved_media")
+            (item.originalUrl.startsWith("file://") && item.originalUrl.contains("pawchive_saved_media")) ||
+            item.sha256.startsWith("pawchive_") ||
+            item.sha256.startsWith("temp_") ||
+            item.sha256.startsWith("deferred_") ||
+            item.sha256.startsWith("popular_stub_")
         ) {
             return true
         }
-        return service.trim().lowercase() in setOf("fanbox", "subscribestar")
+        val isExplicitOnlyhavenHost = item.thumbnailUrl.contains("cum.st", ignoreCase = true) ||
+            item.originalUrl.contains("cum.st", ignoreCase = true) ||
+            item.thumbnailUrl.contains("coomer.st", ignoreCase = true) ||
+            item.originalUrl.contains("coomer.st", ignoreCase = true)
+        if (isExplicitOnlyhavenHost) return false
+        return isPawchiveService(service)
+    }
+
+    fun isPawchiveSavedPost(post: OnlyhavenSavedPost): Boolean {
+        if (post.creatorAvatarUrl.contains("pawchive.pw", ignoreCase = true)) return true
+        return isPawchiveMedia(post.mediaItem, post.creatorService)
     }
 
     fun buildCreatorAvatarUrl(service: String, creatorId: String): String {
