@@ -66,10 +66,35 @@ data class StudioCircleBgResolution(
  */
 object StudioLogoContrastAnalyzer {
 
-    private val autoBgCache = ConcurrentHashMap<String, Color>()
+    private const val PREFS_NAME = "studio_logo_contrast_cache_v1"
+    private val autoBgCache = android.util.LruCache<String, Color>(128)
     private val inFlightUrlTasks = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Color>>()
 
-    fun getCachedAutoColor(key: String): Color? = autoBgCache[key]
+    fun getCachedAutoColor(key: String): Color? = autoBgCache.get(key)
+
+    fun clearMemoryCache() {
+        autoBgCache.evictAll()
+    }
+
+    private fun readPersistedColor(context: android.content.Context, key: String): Color? {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            if (prefs.contains(key)) {
+                Color(prefs.getInt(key, android.graphics.Color.BLACK))
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun persistColor(context: android.content.Context, key: String, color: Color) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            prefs.edit().putInt(key, color.toArgb()).apply()
+        } catch (_: Exception) {}
+    }
 
     fun colorToHex(color: Color): String {
         val argb = color.toArgb()
@@ -203,7 +228,7 @@ object StudioLogoContrastAnalyzer {
         val cleanUrl = logoUrl.trim().replace("http://", "https://")
         if (cleanUrl.isEmpty()) return Color.Black
 
-        autoBgCache[cleanUrl]?.let { return it }
+        autoBgCache.get(cleanUrl)?.let { return it }
 
         val newDeferred = kotlinx.coroutines.CompletableDeferred<Color>()
         val existing = inFlightUrlTasks.putIfAbsent(cleanUrl, newDeferred)
@@ -213,10 +238,11 @@ object StudioLogoContrastAnalyzer {
 
         try {
             val computed = withContext(Dispatchers.IO) {
+                readPersistedColor(context, cleanUrl)?.let { return@withContext it }
                 try {
                     val request = ImageRequest.Builder(context.applicationContext)
                         .data(cleanUrl)
-                        .size(96, 96)
+                        .size(64, 64)
                         .precision(Precision.INEXACT)
                         .allowHardware(false)
                         .build()
@@ -224,13 +250,15 @@ object StudioLogoContrastAnalyzer {
                     if (result is SuccessResult) {
                         val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
                             ?: result.drawable.toBitmap(
-                                width = result.drawable.intrinsicWidth.coerceIn(1, 96),
-                                height = result.drawable.intrinsicHeight.coerceIn(1, 96),
+                                width = result.drawable.intrinsicWidth.coerceIn(1, 64),
+                                height = result.drawable.intrinsicHeight.coerceIn(1, 64),
                                 config = Bitmap.Config.ARGB_8888
                             )
-                        withContext(Dispatchers.Default) {
+                        val color = withContext(Dispatchers.Default) {
                             analyzeBitmap(bitmap)
                         }
+                        persistColor(context, cleanUrl, color)
+                        color
                     } else {
                         Color.Black
                     }
@@ -238,7 +266,7 @@ object StudioLogoContrastAnalyzer {
                     Color.Black
                 }
             }
-            autoBgCache[cleanUrl] = computed
+            autoBgCache.put(cleanUrl, computed)
             newDeferred.complete(computed)
             return computed
         } catch (t: Throwable) {
@@ -254,22 +282,25 @@ object StudioLogoContrastAnalyzer {
         @DrawableRes drawableRes: Int
     ): Color {
         val cacheKey = "res:$drawableRes"
-        autoBgCache[cacheKey]?.let { return it }
+        autoBgCache.get(cacheKey)?.let { return it }
 
-        val computed = withContext(Dispatchers.Default) {
-            try {
-                val drawable = ContextCompat.getDrawable(context, drawableRes) ?: return@withContext Color.Black
-                val bitmap = drawable.toBitmap(
-                    width = drawable.intrinsicWidth.coerceIn(1, 96),
-                    height = drawable.intrinsicHeight.coerceIn(1, 96),
-                    config = Bitmap.Config.ARGB_8888
-                )
-                analyzeBitmap(bitmap)
-            } catch (_: Exception) {
-                Color.Black
+        val computed = withContext(Dispatchers.IO) {
+            readPersistedColor(context, cacheKey)?.let { return@withContext it }
+            withContext(Dispatchers.Default) {
+                try {
+                    val drawable = ContextCompat.getDrawable(context, drawableRes) ?: return@withContext Color.Black
+                    val bitmap = drawable.toBitmap(
+                        width = drawable.intrinsicWidth.coerceIn(1, 64),
+                        height = drawable.intrinsicHeight.coerceIn(1, 64),
+                        config = Bitmap.Config.ARGB_8888
+                    )
+                    analyzeBitmap(bitmap).also { persistColor(context, cacheKey, it) }
+                } catch (_: Exception) {
+                    Color.Black
+                }
             }
         }
-        autoBgCache[cacheKey] = computed
+        autoBgCache.put(cacheKey, computed)
         return computed
     }
 

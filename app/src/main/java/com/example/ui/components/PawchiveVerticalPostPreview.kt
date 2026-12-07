@@ -110,8 +110,8 @@ fun PawchiveVerticalPostPreview(
     val attachmentResolvedUrlMap = remember(postIdentityKey) {
         mutableStateMapOf<Int, String>()
     }
-    val activeVideoPlayers = remember(postIdentityKey) {
-        mutableStateMapOf<Int, Boolean>()
+    var activeVideoIndex by remember(postIdentityKey) {
+        mutableStateOf<Int?>(null)
     }
     var fullscreenZoomAttachmentIndex by remember(postIdentityKey) {
         mutableStateOf<Int?>(null)
@@ -347,7 +347,7 @@ fun PawchiveVerticalPostPreview(
                                 val loadState = attachmentLoadStates[index]
                                     ?: PawchiveOriginalLoadState.THUMBNAIL_ONLY
                                 val resolvedOriginalUrl = attachmentResolvedUrlMap[index]
-                                val isVideoPlaying = activeVideoPlayers[index] == true
+                                val isVideoPlaying = activeVideoIndex == index
 
                                 PawchiveVerticalAttachmentCard(
                                     attachment = attachment,
@@ -386,7 +386,7 @@ fun PawchiveVerticalPostPreview(
                                             if (url.isNotBlank()) {
                                                 attachmentResolvedUrlMap[index] = url
                                             }
-                                            activeVideoPlayers[index] = true
+                                            activeVideoIndex = index
                                         }
                                     }
                                 )

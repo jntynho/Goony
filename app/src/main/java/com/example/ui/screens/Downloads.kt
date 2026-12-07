@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -166,13 +167,46 @@ private object DownloadsFilterEngine {
         """(?i)\b\d{4,5}\s*x\s*(5400|4320|4096|3840|3630|3600|3200|3000|2880|2700|2160|1920)\b"""
     )
 
+    private const val DURATION_PREFS_NAME = "downloads_duration_cache_v1"
     private val probedDurationCache = ConcurrentHashMap<String, Int>()
+    @Volatile
+    private var prefsLoaded = false
+
+    private fun ensurePrefsLoaded(context: Context) {
+        if (prefsLoaded) return
+        synchronized(this) {
+            if (prefsLoaded) return
+            runCatching {
+                val prefs = context.applicationContext.getSharedPreferences(DURATION_PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.all.forEach { (k, v) ->
+                    val secs = (v as? Int) ?: return@forEach
+                    if (secs > 0) probedDurationCache[k] = secs
+                }
+            }
+            prefsLoaded = true
+        }
+    }
 
     fun getCachedDurationSeconds(downloadId: String): Int? = probedDurationCache[downloadId]
 
-    fun cacheProbedDurationSeconds(downloadId: String, seconds: Int) {
+    fun getCachedDurationSeconds(context: Context, downloadId: String): Int? {
+        probedDurationCache[downloadId]?.let { return it }
+        ensurePrefsLoaded(context)
+        return probedDurationCache[downloadId]
+    }
+
+    fun cacheProbedDurationSeconds(downloadId: String, seconds: Int, context: Context? = null) {
         if (seconds > 0) {
             probedDurationCache[downloadId] = seconds
+            context?.let { ctx ->
+                runCatching {
+                    ctx.applicationContext
+                        .getSharedPreferences(DURATION_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putInt(downloadId, seconds)
+                        .apply()
+                }
+            }
         }
     }
 
@@ -1353,6 +1387,13 @@ private fun DownloadSceneRowCard(
             item.status == DownloadStatus.COMPLETED &&
             item.localFilePath.isNotBlank()
         ) {
+            val persisted = withContext(Dispatchers.IO) {
+                DownloadsFilterEngine.getCachedDurationSeconds(context, item.id)
+            }
+            if (persisted != null && persisted > 0) {
+                resolvedDurationSeconds = persisted
+                return@LaunchedEffect
+            }
             com.example.ui.components.awaitScreenTransitionSettled(cardTransitionSettledState)
             val probed = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1369,7 +1410,7 @@ private fun DownloadSceneRowCard(
                 }.getOrDefault(0)
             }
             if (probed > 0) {
-                DownloadsFilterEngine.cacheProbedDurationSeconds(item.id, probed)
+                DownloadsFilterEngine.cacheProbedDurationSeconds(item.id, probed, context)
                 resolvedDurationSeconds = probed
             }
         }

@@ -17,6 +17,7 @@ import com.example.notifications.NotificationSyncScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Lightweight process-wide memory pressure monitor driven by [Application.onTrimMemory].
@@ -48,10 +49,14 @@ class GoonyApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         StashDbApiService.initialize(this)
         NotificationSyncMetadata.initialize(this)
-        Thread {
+        com.example.util.CentralCacheRegistry.registerClearable {
+            com.example.ui.components.StudioLogoContrastAnalyzer.clearMemoryCache()
+            NetworkClient.clearTransientCaches()
+        }
+        appScope.launch {
             runCatching {
                 // One-time cleanup of legacy pre-v2 Coil cache folder (avoids touching disk on every cold start)
-                val prefs = getSharedPreferences("vault_prefs", Context.MODE_PRIVATE)
+                val prefs = getSharedPreferences("startup_prefs_v1", Context.MODE_PRIVATE)
                 if (!prefs.getBoolean(KEY_LEGACY_IMAGE_CACHE_PURGED, false)) {
                     val legacyDir = applicationContext.cacheDir.resolve("image_cache")
                     if (legacyDir.exists()) {
@@ -59,17 +64,30 @@ class GoonyApplication : Application(), ImageLoaderFactory {
                     }
                     prefs.edit().putBoolean(KEY_LEGACY_IMAGE_CACHE_PURGED, true).apply()
                 }
-                SceneNotificationHelper.ensureChannelCreated(this)
-                NotificationSyncScheduler.ensurePeriodicSyncScheduled(this)
-                com.example.downloads.DownloadNotificationHelper.ensureChannelCreated(this)
-                com.example.downloads.DownloadQueueController.recoverInterruptedDownloadsOnLaunch(this)
+                // Warm SexMexCoverCache directory index once off the main thread (AUD-019)
+                com.example.util.SexMexCoverCache.warmIndexAsync(applicationContext)
+                // Lightweight idle maintenance for stale orphaned .part files & oversized WebView cache (AUD-030)
+                runCatching {
+                    val webViewCacheDir = java.io.File(applicationContext.dataDir, "app_webview/Default/Cache")
+                    if (webViewCacheDir.exists()) {
+                        val sizeBytes = webViewCacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                        if (sizeBytes > 50L * 1024L * 1024L) {
+                            webViewCacheDir.deleteRecursively()
+                        }
+                    }
+                }
+                SceneNotificationHelper.ensureChannelCreated(this@GoonyApplication)
+                NotificationSyncScheduler.ensurePeriodicSyncScheduled(this@GoonyApplication)
+                com.example.downloads.DownloadNotificationHelper.ensureChannelCreated(this@GoonyApplication)
+                com.example.downloads.DownloadQueueController.recoverInterruptedDownloadsOnLaunch(this@GoonyApplication)
             }
-        }.start()
+        }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         AppMemoryGuard.onMemoryTrim(level)
+        com.example.util.CentralCacheRegistry.onTrimMemory(level)
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
@@ -83,6 +101,7 @@ class GoonyApplication : Application(), ImageLoaderFactory {
     override fun onLowMemory() {
         super.onLowMemory()
         AppMemoryGuard.onMemoryTrim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        com.example.util.CentralCacheRegistry.clearAll()
         runCatching {
             Coil.imageLoader(this).memoryCache?.clear()
         }
@@ -93,7 +112,7 @@ class GoonyApplication : Application(), ImageLoaderFactory {
             .okHttpClient(NetworkClient.okHttpClient)
             .memoryCache {
                 MemoryCache.Builder(applicationContext)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.18)
                     .build()
             }
             .diskCache {
@@ -115,5 +134,9 @@ class GoonyApplication : Application(), ImageLoaderFactory {
 
     companion object {
         private const val KEY_LEGACY_IMAGE_CACHE_PURGED = "legacy_image_cache_purged_v1"
+
+        val appScope: kotlinx.coroutines.CoroutineScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        )
     }
 }

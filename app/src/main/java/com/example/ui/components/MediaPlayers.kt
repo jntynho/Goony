@@ -829,7 +829,8 @@ fun CoreMediaPlayer(
                 update = { playerView ->
                     @Suppress("UNCHECKED_CAST")
                     val existingListener = playerView.tag as? androidx.media3.common.Player.Listener
-                    if (playerView.player != activeExoPlayer) {
+                    val playerChanged = playerView.player != activeExoPlayer
+                    if (playerChanged) {
                         existingListener?.let { (playerView.player as? ExoPlayer)?.removeListener(it) }
                         playerView.player = activeExoPlayer
                         existingListener?.let {
@@ -837,14 +838,20 @@ fun CoreMediaPlayer(
                             activeExoPlayer.addListener(it)
                         }
                     }
-                    playerView.keepScreenOn = true
-                    playerView.subtitleView?.apply {
-                        setApplyEmbeddedStyles(false)
-                        setApplyEmbeddedFontSizes(false)
-                        setStyle(resolvedCaptionStyle)
-                        setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale)
-                        setBottomPaddingFraction(subtitleBottomPadding)
-                        setCues(sanitizeCuesForVerticalPosition(activeExoPlayer.currentCues.cues))
+                    if (!playerView.keepScreenOn) {
+                        playerView.keepScreenOn = true
+                    }
+                    playerView.subtitleView?.let { subView ->
+                        val styleKey = Triple(resolvedCaptionStyle, subtitleScale, subtitleBottomPadding)
+                        if (playerChanged || subView.tag != styleKey) {
+                            subView.tag = styleKey
+                            subView.setApplyEmbeddedStyles(false)
+                            subView.setApplyEmbeddedFontSizes(false)
+                            subView.setStyle(resolvedCaptionStyle)
+                            subView.setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale)
+                            subView.setBottomPaddingFraction(subtitleBottomPadding)
+                            subView.setCues(sanitizeCuesForVerticalPosition(activeExoPlayer.currentCues.cues))
+                        }
                     }
                 },
                 onRelease = { playerView ->

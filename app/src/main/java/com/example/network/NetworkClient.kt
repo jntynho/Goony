@@ -20,19 +20,19 @@ object NetworkClient {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
-    private val sharedConnectionPool = ConnectionPool(32, 10, TimeUnit.MINUTES)
+    private val sharedConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
 
     private val defaultDispatcher: Dispatcher by lazy {
         Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 16
+            maxRequests = 40
+            maxRequestsPerHost = 10
         }
     }
 
     private val graphqlDispatcher: Dispatcher by lazy {
         Dispatcher().apply {
-            maxRequests = 48
-            maxRequestsPerHost = 16
+            maxRequests = 24
+            maxRequestsPerHost = 8
         }
     }
 
@@ -70,17 +70,44 @@ object NetworkClient {
         val cachedAtMs: Long = System.currentTimeMillis()
     )
 
-    private val conditionalHttpCache = ConcurrentHashMap<String, ConditionalHttpCacheEntry>()
-    private const val MAX_CONDITIONAL_CACHE_ENTRIES = 80
+    private val conditionalHttpCache = com.example.util.BoundedTtlCache<String, ConditionalHttpCacheEntry>(
+        maxEntries = 48,
+        ttlMs = 15L * 60L * 1000L
+    )
+
+    fun clearTransientCaches() {
+        conditionalHttpCache.clear()
+        val now = System.currentTimeMillis()
+        val iter = cookieStore.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            synchronized(entry.value) {
+                entry.value.removeAll { it.expiresAt <= now }
+                if (entry.value.isEmpty()) {
+                    iter.remove()
+                }
+            }
+        }
+    }
 
     private val inMemoryCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            val now = System.currentTimeMillis()
             val list = cookieStore.getOrPut(url.host) { mutableListOf() }
             synchronized(list) {
+                list.removeAll { it.expiresAt <= now }
                 for (c in cookies) {
                     list.removeAll { it.name == c.name }
-                    list.add(c)
+                    if (c.expiresAt > now) {
+                        list.add(c)
+                    }
                 }
+                if (list.size > 64) {
+                    list.subList(0, list.size - 64).clear()
+                }
+            }
+            if (cookieStore.size > 128) {
+                clearTransientCaches()
             }
         }
 
@@ -91,7 +118,8 @@ object NetworkClient {
             for ((storedHost, list) in cookieStore) {
                 if (host == storedHost.lowercase() || host.endsWith(".${storedHost.lowercase()}")) {
                     synchronized(list) {
-                        matched.addAll(list.filter { it.expiresAt > now })
+                        list.removeAll { it.expiresAt <= now }
+                        matched.addAll(list)
                     }
                 }
             }
@@ -296,7 +324,7 @@ object NetworkClient {
         useConditionalCache: Boolean = true
     ): String {
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val cachedEntry = if (useConditionalCache) conditionalHttpCache[url] else null
+            val cachedEntry = if (useConditionalCache) conditionalHttpCache.get(url) else null
             val reqBuilder = Request.Builder().url(url)
             headers.forEach { (k, v) -> reqBuilder.header(k, v) }
             if (cachedEntry != null && cachedEntry.body.isNotEmpty()) {
@@ -307,33 +335,28 @@ object NetworkClient {
                     reqBuilder.header("If-Modified-Since", cachedEntry.lastModified)
                 }
             }
-            val response: Response = okHttpClient.newCall(reqBuilder.build()).await()
-            if (response.code == 304 && cachedEntry != null && cachedEntry.body.isNotEmpty()) {
-                response.close()
-                return@withContext cachedEntry.body
-            }
-            if (!response.isSuccessful && response.code !in 300..399) {
-                val code = response.code
-                val msg = response.message
-                response.close()
-                throw Exception("HTTP $code: $msg")
-            }
-            val etag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
-            val lastMod = response.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
-            val bodyStr = response.body?.string() ?: ""
-            response.close()
-            if (useConditionalCache && bodyStr.isNotEmpty() && (etag != null || lastMod != null)) {
-                if (conditionalHttpCache.size >= MAX_CONDITIONAL_CACHE_ENTRIES && !conditionalHttpCache.containsKey(url)) {
-                    val oldestKey = conditionalHttpCache.entries.minByOrNull { it.value.cachedAtMs }?.key
-                    if (oldestKey != null) conditionalHttpCache.remove(oldestKey)
+            okHttpClient.newCall(reqBuilder.build()).await().use { response: Response ->
+                if (response.code == 304 && cachedEntry != null && cachedEntry.body.isNotEmpty()) {
+                    return@withContext cachedEntry.body
                 }
-                conditionalHttpCache[url] = ConditionalHttpCacheEntry(
-                    etag = etag,
-                    lastModified = lastMod,
-                    body = bodyStr
-                )
+                if (!response.isSuccessful && response.code !in 300..399) {
+                    throw Exception("HTTP ${response.code}: ${response.message}")
+                }
+                val etag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                val lastMod = response.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+                val bodyStr = response.body?.string() ?: ""
+                if (useConditionalCache && bodyStr.isNotEmpty() && bodyStr.length <= 512_000 && (etag != null || lastMod != null)) {
+                    conditionalHttpCache.put(
+                        url,
+                        ConditionalHttpCacheEntry(
+                            etag = etag,
+                            lastModified = lastMod,
+                            body = bodyStr
+                        )
+                    )
+                }
+                bodyStr
             }
-            bodyStr
         }
     }
 }

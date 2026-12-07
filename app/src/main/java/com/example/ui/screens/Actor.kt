@@ -398,7 +398,7 @@ fun ActorScreen(
                     effectiveHideVr ||
                     effectiveHideUpcoming ||
                     hasStudioFilter
-                ) 4 else 0
+                ) 1 else 0
                 val localStudioQuery = studioSearchQuery.trim().lowercase()
 
                 while (true) {

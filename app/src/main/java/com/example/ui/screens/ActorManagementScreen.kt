@@ -845,6 +845,8 @@ internal fun AddActorDialog(
                     title = "Jav Actor",
                     subtitle = "Include in Jav Actor filter",
                     iconRole = AppIconRole.ACTOR,
+                    minHeight = 52.dp,
+                    verticalPadding = 8.dp,
                     trailing = {
                         AppSwitch(
                             checked = isJavActor,

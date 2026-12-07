@@ -113,7 +113,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
     var resolvedTrailer by remember(scene.id) {
         mutableStateOf(StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}"))
     }
-    var isExtracting by remember(scene.id) { mutableStateOf(resolvedTrailer == null) }
+    var isExtracting by remember(scene.id) { mutableStateOf(false) }
     var triedHlsFormatFallback by remember(scene.id, resolvedTrailer?.url) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(scene.id, resolvedTrailer?.url) { mutableStateOf(false) }
 
@@ -134,15 +134,15 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         "${scene.studioUrl.orEmpty()}|${scene.sceneUrls.joinToString(",") { it.url }}|${scene.title}|${scene.studioName.orEmpty()}|${scene.code.orEmpty()}|${scene.isJavStash}"
     }
 
-    // 1. Capture/extract trailer in the background upon entering the page (after transition settles)
-    LaunchedEffect(scene.id, currentCandidateSignature) {
+    // 1. Check in-memory cache immediately; extract trailer strictly ON-DEMAND when user activates playback
+    LaunchedEffect(scene.id, currentCandidateSignature, effectiveActivated) {
         val cached = StudioTrailerExtractor.getCachedTrailer("scene_${scene.id}")
         if (cached != null) {
             resolvedTrailer = cached
             isExtracting = false
             return@LaunchedEffect
         }
-        if (!hasAnyCandidateLink) {
+        if (!effectiveActivated || !hasAnyCandidateLink) {
             isExtracting = false
             return@LaunchedEffect
         }
@@ -152,7 +152,6 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         }
         attemptedCandidateSignature = currentCandidateSignature
         isExtracting = true
-        delay(260L)
         val extracted = StudioTrailerExtractor.extractTrailerForScene(
             context = context,
             scene = scene,
@@ -168,10 +167,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
 
     fun getOrCreateTrailerPlayer(): ExoPlayer {
         trailerPlayer?.let { return it }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1_500, 25_000, 250, 500)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        val loadControl = PlayerFactory.createPreviewLoadControl()
 
         val renderersFactory = DefaultRenderersFactory(context.applicationContext)
             .setEnableDecoderFallback(true)
@@ -246,12 +242,12 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
         }
     }
 
-    // Smoothly poll playback progress while trailer is active
+    // Poll playback progress at 120ms (avoid 25fps full overlay recompositions)
     LaunchedEffect(effectiveActivated, resolvedTrailer?.url, trailerPlayer) {
         val player = trailerPlayer ?: return@LaunchedEffect
         if (!effectiveActivated) return@LaunchedEffect
         while (true) {
-            if (!isUserScrubbing) {
+            if (!isUserScrubbing && player.isPlaying) {
                 val dur = player.duration
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 if (dur > 0L && dur != C.TIME_UNSET) {
@@ -259,7 +255,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
                     playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                 }
             }
-            delay(40L)
+            delay(120L)
         }
     }
 
@@ -564,23 +560,15 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
             contentAlignment = Alignment.Center
         ) {
             if (isBufferingTrailer) {
-                // Shadow ring under progress indicator
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .offset(y = 1.dp)
-                        .blur(2.5.dp),
-                    color = Color.Black.copy(alpha = 0.75f),
-                    strokeWidth = 2.dp
-                )
                 CircularProgressIndicator(
                     modifier = Modifier.size(30.dp),
                     color = accent.copy(alpha = 0.92f),
-                    strokeWidth = 1.8.dp
+                    trackColor = Color.Black.copy(alpha = 0.45f),
+                    strokeWidth = 2.dp
                 )
             }
 
-            // Soft radial dark scrim preserves contrast without filling the hollow outline speaker silhouette
+            // Soft radial dark scrim preserves contrast without offscreen blur passes
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -604,7 +592,7 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
             )
         }
 
-        // 3. Frameless Top-Right Close (X) Button with exact same size and 3-layer drop shadow as the sound button
+        // 3. Frameless Top-Right Close (X) Button with zero-blur radial scrim contrast
         val closeVector = appIcon(AppIconRole.CANCEL_CLOSE)
         Box(
             modifier = Modifier
@@ -626,24 +614,28 @@ fun androidx.compose.foundation.layout.BoxScope.SceneCoverTrailerOverlay(
                 .testTag("scene_trailer_close_button"),
             contentAlignment = Alignment.Center
         ) {
-            // Soft ambient halo shadow layer
-            Icon(
-                imageVector = closeVector,
-                contentDescription = null,
-                tint = Color.Black.copy(alpha = 0.85f),
+            Box(
                 modifier = Modifier
-                    .size(22.dp)
-                    .offset(x = 0.dp, y = 1.5.dp)
-                    .blur(3.5.dp)
+                    .size(34.dp)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.52f),
+                                Color.Black.copy(alpha = 0.22f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = CircleShape
+                    )
             )
             // Crisp contact drop shadow layer
             Icon(
                 imageVector = closeVector,
                 contentDescription = null,
-                tint = Color.Black.copy(alpha = 0.75f),
+                tint = Color.Black.copy(alpha = 0.65f),
                 modifier = Modifier
                     .size(21.dp)
-                    .offset(x = 0.6.dp, y = 1.2.dp)
+                    .offset(x = 0.5.dp, y = 1.dp)
             )
             // Foreground white X icon
             Icon(
@@ -761,10 +753,7 @@ fun androidx.compose.foundation.layout.BoxScope.CardSwipeMutedTrailerPreview(
         playbackProgress = 0f
         try {
             val player = trailerPlayer ?: run {
-                val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1_000, 12_000, 200, 400)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
+                val loadControl = PlayerFactory.createPreviewLoadControl()
                 val renderersFactory = DefaultRenderersFactory(context.applicationContext)
                     .setEnableDecoderFallback(true)
                     .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -803,12 +792,14 @@ fun androidx.compose.foundation.layout.BoxScope.CardSwipeMutedTrailerPreview(
     LaunchedEffect(trailerPlayer, isFirstFrameRendered) {
         val player = trailerPlayer ?: return@LaunchedEffect
         while (true) {
-            val dur = player.duration
-            val pos = player.currentPosition.coerceAtLeast(0L)
-            if (dur > 0L && dur != C.TIME_UNSET) {
-                playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            if (player.isPlaying) {
+                val dur = player.duration
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                if (dur > 0L && dur != C.TIME_UNSET) {
+                    playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                }
             }
-            delay(45L)
+            delay(120L)
         }
     }
 

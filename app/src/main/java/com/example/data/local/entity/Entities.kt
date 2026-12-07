@@ -1,12 +1,19 @@
 package com.example.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverters
 import com.example.data.TestDefaults
 import com.example.data.local.converters.RoomConverters
 
-@Entity(tableName = "links")
+@Entity(
+    tableName = "links",
+    indices = [
+        Index(name = "idx_links_createdAt", value = ["createdAt"]),
+        Index(name = "idx_links_stashDbId", value = ["stashDbId"])
+    ]
+)
 @TypeConverters(RoomConverters::class)
 data class LinkEntity(
     @PrimaryKey val id: String,
@@ -35,7 +42,13 @@ data class LinkEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "actors")
+@Entity(
+    tableName = "actors",
+    indices = [
+        Index(name = "idx_actors_name", value = ["name"]),
+        Index(name = "idx_actors_isJavStash", value = ["isJavStash"])
+    ]
+)
 @TypeConverters(RoomConverters::class)
 data class ActorEntity(
     @PrimaryKey val id: String,
@@ -53,7 +66,13 @@ data class ActorEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "studios")
+@Entity(
+    tableName = "studios",
+    indices = [
+        Index(name = "idx_studios_name", value = ["name"]),
+        Index(name = "idx_studios_isJavStash", value = ["isJavStash"])
+    ]
+)
 data class StudioEntity(
     @PrimaryKey val id: String,
     val stashDbId: String? = null,
@@ -262,7 +281,14 @@ fun serializeStudioLogoConfigs(configs: Map<String, StudioLogoConfig>): String {
     }
 }
 
-@Entity(tableName = "notifications")
+@Entity(
+    tableName = "notifications",
+    indices = [
+        Index(name = "idx_notifications_createdAt", value = ["createdAt"]),
+        Index(name = "idx_notifications_isRead", value = ["isRead"]),
+        Index(name = "idx_notifications_sceneId_createdAt", value = ["sceneId", "createdAt"])
+    ]
+)
 data class NotificationEntity(
     @PrimaryKey val id: String,
     val sceneId: String,
@@ -295,7 +321,13 @@ data class SavedCatalogBaselineEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "pending_upcoming_releases")
+@Entity(
+    tableName = "pending_upcoming_releases",
+    indices = [
+        Index(name = "idx_pending_releases_sourceKey", value = ["sourceKey"]),
+        Index(name = "idx_pending_releases_date_discovered", value = ["releaseDateKey", "discoveredAt"])
+    ]
+)
 data class PendingUpcomingReleaseEntity(
     @PrimaryKey val id: String, // "${sourceType}_${cleanSourceKey}_${sceneId}"
     val sourceKey: String,

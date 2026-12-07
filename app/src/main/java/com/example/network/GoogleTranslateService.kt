@@ -33,7 +33,10 @@ object GoogleTranslateService {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
-    private val translationCache = ConcurrentHashMap<String, String>()
+    private val translationCache = com.example.util.BoundedTtlCache<String, String>(
+        maxEntries = 150,
+        ttlMs = 30L * 60L * 1000L
+    )
 
     // Popular global language codes prioritized after the user's phone system locales
     private val POPULAR_LANGUAGE_CODES = listOf(
@@ -160,7 +163,7 @@ object GoogleTranslateService {
 
         val normalizedLang = targetLang.trim().lowercase(Locale.ROOT).ifEmpty { "ar" }
         val cacheKey = "$normalizedLang:${trimmedText.hashCode()}:${trimmedText.length}"
-        translationCache[cacheKey]?.let { cached ->
+        translationCache.get(cacheKey)?.let { cached ->
             return@withContext Result.success(cached)
         }
 
@@ -204,13 +207,7 @@ object GoogleTranslateService {
                 return@withContext Result.failure(IllegalStateException("No translated text produced"))
             }
 
-            if (translationCache.size >= 200) {
-                translationCache.clear()
-            }
-            if (translationCache.size >= 200) {
-                translationCache.clear()
-            }
-            translationCache[cacheKey] = finalTranslated
+            translationCache.put(cacheKey, finalTranslated)
             Result.success(finalTranslated)
         } catch (e: Exception) {
             if (e is CancellationException) throw e

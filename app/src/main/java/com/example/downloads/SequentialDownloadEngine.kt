@@ -68,7 +68,9 @@ class SequentialDownloadEngine(
     companion object {
         private const val TAG = "SequentialDownloadEng"
         private const val BUFFER_SIZE = 64 * 1024
-        private const val PROGRESS_SYNC_INTERVAL_MS = 450L
+        private const val PROGRESS_DB_SYNC_INTERVAL_MS = 1800L
+        private const val NOTIFICATION_SYNC_INTERVAL_MS = 1200L
+        private const val STATUS_POLL_INTERVAL_MS = 900L
         private const val MAX_DEBRID_REFRESH_ATTEMPTS = 4
         private const val MAX_CLOUD_WAIT_CYCLES = 120 // ~20 minutes max for uncached Debrid cloud transfers
         private const val CLOUD_POLL_INTERVAL_SECONDS = 10
@@ -829,8 +831,9 @@ class SequentialDownloadEngine(
                 val mimeType = DownloadStorage.mimeTypeForExtension(ext)
 
                 var downloaded = existingBytes
-                var lastReportedPercent = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
-                var lastSyncTime = 0L
+                var lastDbSyncTime = 0L
+                var lastNotifSyncTime = 0L
+                var lastStatusCheckTime = 0L
                 var lastSpeedSampleTime = System.currentTimeMillis()
                 var bytesSinceLastSample = 0L
                 var smoothedSpeed = 0L
@@ -852,14 +855,8 @@ class SequentialDownloadEngine(
                             bytesSinceLastSample += read
 
                             val now = System.currentTimeMillis()
-                            val percent = if (totalBytes > 0L) {
-                                ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
-                            } else {
-                                0
-                            }
-
-                            val elapsed = now - lastSyncTime
-                            if (elapsed >= PROGRESS_SYNC_INTERVAL_MS || percent > lastReportedPercent) {
+                            if (now - lastStatusCheckTime >= STATUS_POLL_INTERVAL_MS) {
+                                lastStatusCheckTime = now
                                 val liveStatus = downloadDao.getStatusById(item.id)
                                 if (liveStatus == null || liveStatus == DownloadStatus.PAUSED) {
                                     output.flush()
@@ -868,7 +865,16 @@ class SequentialDownloadEngine(
                                     }
                                     return TransferOutcome.PausedOrRemoved
                                 }
+                            }
 
+                            val dbDue = (now - lastDbSyncTime) >= PROGRESS_DB_SYNC_INTERVAL_MS
+                            val notifDue = (now - lastNotifSyncTime) >= NOTIFICATION_SYNC_INTERVAL_MS
+                            if (dbDue || notifDue) {
+                                val percent = if (totalBytes > 0L) {
+                                    ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                } else {
+                                    0
+                                }
                                 val sampleElapsedMs = (now - lastSpeedSampleTime).coerceAtLeast(1L)
                                 val instantSpeed = (bytesSinceLastSample * 1000L) / sampleElapsedMs
                                 smoothedSpeed = if (smoothedSpeed == 0L) {
@@ -878,26 +884,30 @@ class SequentialDownloadEngine(
                                 }
                                 lastSpeedSampleTime = now
                                 bytesSinceLastSample = 0L
-                                lastSyncTime = now
-                                lastReportedPercent = percent
 
                                 val detail = buildProgressSubtitle(downloaded, totalBytes, smoothedSpeed)
-                                downloadDao.updateProgress(
-                                    id = item.id,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = totalBytes,
-                                    progressPercent = percent,
-                                    speedBytesPerSec = smoothedSpeed,
-                                    tempFilePath = partFile.absolutePath,
-                                    resolvedQualityLabel = target.qualityLabel,
-                                    statusDetail = detail
-                                )
-                                onNotificationUpdate(
-                                    displayTitle,
-                                    detail,
-                                    percent,
-                                    totalBytes <= 0L
-                                )
+                                if (dbDue) {
+                                    lastDbSyncTime = now
+                                    downloadDao.updateProgress(
+                                        id = item.id,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = totalBytes,
+                                        progressPercent = percent,
+                                        speedBytesPerSec = smoothedSpeed,
+                                        tempFilePath = partFile.absolutePath,
+                                        resolvedQualityLabel = target.qualityLabel,
+                                        statusDetail = detail
+                                    )
+                                }
+                                if (notifDue) {
+                                    lastNotifSyncTime = now
+                                    onNotificationUpdate(
+                                        displayTitle,
+                                        detail,
+                                        percent,
+                                        totalBytes <= 0L
+                                    )
+                                }
                             }
                         }
                         output.flush()
@@ -981,7 +991,9 @@ class SequentialDownloadEngine(
             partFile.parentFile?.mkdirs()
 
             var downloadedBytes = 0L
-            var lastSyncTime = 0L
+            var lastDbSyncTime = 0L
+            var lastNotifSyncTime = 0L
+            var lastStatusCheckTime = 0L
             var lastSpeedSampleTime = System.currentTimeMillis()
             var bytesSinceSample = 0L
             var smoothedSpeed = 0L
@@ -993,11 +1005,15 @@ class SequentialDownloadEngine(
                         output.flush()
                         return TransferOutcome.PausedOrRemoved
                     }
-                    val liveStatus = downloadDao.getStatusById(item.id)
-                    if (liveStatus == null || liveStatus == DownloadStatus.PAUSED) {
-                        output.flush()
-                        if (liveStatus == null) partFile.delete()
-                        return TransferOutcome.PausedOrRemoved
+                    val checkNow = System.currentTimeMillis()
+                    if (checkNow - lastStatusCheckTime >= STATUS_POLL_INTERVAL_MS) {
+                        lastStatusCheckTime = checkNow
+                        val liveStatus = downloadDao.getStatusById(item.id)
+                        if (liveStatus == null || liveStatus == DownloadStatus.PAUSED) {
+                            output.flush()
+                            if (liveStatus == null) partFile.delete()
+                            return TransferOutcome.PausedOrRemoved
+                        }
                     }
 
                     val reqBuilder = Request.Builder()
@@ -1025,36 +1041,44 @@ class SequentialDownloadEngine(
                     }
 
                     val now = System.currentTimeMillis()
-                    val percent = (((idx + 1) * 100L) / segments.size).toInt().coerceIn(0, 99)
-                    if (now - lastSyncTime >= PROGRESS_SYNC_INTERVAL_MS || idx == segments.lastIndex) {
+                    val isLast = idx == segments.lastIndex
+                    val dbDue = isLast || (now - lastDbSyncTime >= PROGRESS_DB_SYNC_INTERVAL_MS)
+                    val notifDue = isLast || (now - lastNotifSyncTime >= NOTIFICATION_SYNC_INTERVAL_MS)
+                    if (dbDue || notifDue) {
+                        val percent = (((idx + 1) * 100L) / segments.size).toInt().coerceIn(0, 99)
                         val elapsed = (now - lastSpeedSampleTime).coerceAtLeast(1L)
                         val instantSpeed = (bytesSinceSample * 1000L) / elapsed
                         smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else ((smoothedSpeed * 7L) + (instantSpeed * 3L)) / 10L
                         lastSpeedSampleTime = now
                         bytesSinceSample = 0L
-                        lastSyncTime = now
 
                         val speedStr = DownloadStorage.formatSpeed(smoothedSpeed)
                         val detail = buildString {
                             append(DownloadStorage.formatBytes(downloadedBytes))
                             if (speedStr.isNotEmpty()) append(" • $speedStr")
                         }
-                        downloadDao.updateProgress(
-                            id = item.id,
-                            downloadedBytes = downloadedBytes,
-                            totalBytes = 0L,
-                            progressPercent = percent,
-                            speedBytesPerSec = smoothedSpeed,
-                            tempFilePath = partFile.absolutePath,
-                            resolvedQualityLabel = target.qualityLabel,
-                            statusDetail = detail
-                        )
-                        onNotificationUpdate(
-                            displayTitle,
-                            detail,
-                            percent,
-                            false
-                        )
+                        if (dbDue) {
+                            lastDbSyncTime = now
+                            downloadDao.updateProgress(
+                                id = item.id,
+                                downloadedBytes = downloadedBytes,
+                                totalBytes = 0L,
+                                progressPercent = percent,
+                                speedBytesPerSec = smoothedSpeed,
+                                tempFilePath = partFile.absolutePath,
+                                resolvedQualityLabel = target.qualityLabel,
+                                statusDetail = detail
+                            )
+                        }
+                        if (notifDue) {
+                            lastNotifSyncTime = now
+                            onNotificationUpdate(
+                                displayTitle,
+                                detail,
+                                percent,
+                                false
+                            )
+                        }
                     }
                 }
                 output.flush()

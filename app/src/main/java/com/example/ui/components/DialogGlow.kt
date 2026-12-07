@@ -23,7 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,8 +72,7 @@ fun Modifier.vaultDialogTopGlow(
     baseColor: Color,
     cornerRadius: Dp = 26.dp,
     strokeWidth: Dp = 1.2.dp
-): Modifier = this.drawWithContent {
-    drawContent()
+): Modifier = this.drawWithCache {
     val strokePx = strokeWidth.toPx()
     val halfStroke = strokePx / 2f
     val rPx = cornerRadius.toPx()
@@ -93,14 +92,24 @@ fun Modifier.vaultDialogTopGlow(
         startY = 0f,
         endY = fadeEndY
     )
-
-    drawRoundRect(
-        brush = frameBrush,
-        topLeft = Offset(halfStroke, halfStroke),
-        size = Size(size.width - strokePx, size.height - strokePx),
-        cornerRadius = CornerRadius(rPx, rPx),
-        style = Stroke(width = strokePx)
+    val topLeft = Offset(halfStroke, halfStroke)
+    val rectSize = Size(
+        width = (size.width - strokePx).coerceAtLeast(0f),
+        height = (size.height - strokePx).coerceAtLeast(0f)
     )
+    val corner = CornerRadius(rPx, rPx)
+    val stroke = Stroke(width = strokePx)
+
+    onDrawWithContent {
+        drawContent()
+        drawRoundRect(
+            brush = frameBrush,
+            topLeft = topLeft,
+            size = rectSize,
+            cornerRadius = corner,
+            style = stroke
+        )
+    }
 }
 
 /**

@@ -716,6 +716,8 @@ fun SettingsRow(
     danger: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
+    minHeight: Dp? = null,
+    verticalPadding: Dp = SettingsTokens.RowVerticalPadding,
     modifier: Modifier = Modifier
 ) {
     val colors = rememberSettingsColors()
@@ -723,7 +725,7 @@ fun SettingsRow(
     val resolvedVector = imageVector ?: iconRole?.let { appIcon(it) }
     val cleanAvatarUrl = avatarUrl?.trim().orEmpty()
     val hasSubtitle = !subtitle.isNullOrBlank()
-    val minRowHeight = if (hasSubtitle) {
+    val minRowHeight = minHeight ?: if (hasSubtitle) {
         SettingsTokens.RowMinHeightTwoLine
     } else {
         SettingsTokens.RowMinHeightSingle
@@ -735,7 +737,7 @@ fun SettingsRow(
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(
             horizontal = SettingsTokens.RowHorizontalPadding,
-            vertical = SettingsTokens.RowVerticalPadding
+            vertical = verticalPadding
         )
 
     Row(

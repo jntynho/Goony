@@ -2659,14 +2659,6 @@ fun CompactCatalogLinkCard(
                                         transformOrigin = TransformOrigin.Center
                                     }
                                     .privacyImageBlur(isBetaTest)
-                                    .then(
-                                        if (menuProgress > 0.01f) {
-                                            Modifier.blur(
-                                                radius = (8f * menuProgress).dp,
-                                                edgeTreatment = BlurredEdgeTreatment.Rectangle
-                                            )
-                                        } else Modifier
-                                    )
                             )
                             if (isBetaTest) {
                                 Box(

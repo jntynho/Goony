@@ -787,11 +787,17 @@ internal fun KanimeCleanPosterCard(
             }
 
             if (!isImageError) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val posterRequest = remember(item.posterUrl, context) {
+                    ImageRequest.Builder(context)
                         .data(item.posterUrl)
+                        .size(540, 800)
+                        .precision(coil.size.Precision.INEXACT)
+                        .allowHardware(true)
                         .crossfade(false)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = posterRequest,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onSuccess = { state ->

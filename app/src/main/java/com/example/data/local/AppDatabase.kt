@@ -20,7 +20,7 @@ import com.example.data.local.entity.*
         PendingUpcomingReleaseEntity::class,
         DownloadEntity::class
     ],
-    version = 39,
+    version = 40,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -385,6 +385,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_39_40 = object : androidx.room.migration.Migration(39, 40) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_links_createdAt` ON `links` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_links_stashDbId` ON `links` (`stashDbId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_actors_name` ON `actors` (`name`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_actors_isJavStash` ON `actors` (`isJavStash`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_studios_name` ON `studios` (`name`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_studios_isJavStash` ON `studios` (`isJavStash`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_notifications_createdAt` ON `notifications` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_notifications_isRead` ON `notifications` (`isRead`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_notifications_sceneId_createdAt` ON `notifications` (`sceneId`, `createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_pending_releases_sourceKey` ON `pending_upcoming_releases` (`sourceKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_pending_releases_date_discovered` ON `pending_upcoming_releases` (`releaseDateKey`, `discoveredAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_downloads_createdAt` ON `scene_downloads` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_downloads_sceneId` ON `scene_downloads` (`sceneId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_downloads_status_queue_created` ON `scene_downloads` (`status`, `queueOrder`, `createdAt`)")
+            }
+        }
+
         private const val INTEGRITY_PREFS_NAME = "db_integrity_prefs"
         private const val KEY_DB_EPOCH_ID = "db_epoch_id"
         private const val KEY_DB_DESTRUCTIVE_MIGRATION_COUNT = "db_destructive_migration_count"
@@ -445,7 +464,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_35_36,
                         MIGRATION_36_37,
                         MIGRATION_37_38,
-                        MIGRATION_38_39
+                        MIGRATION_38_39,
+                        MIGRATION_39_40
                     )
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {

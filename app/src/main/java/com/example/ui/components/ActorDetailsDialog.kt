@@ -145,7 +145,9 @@ fun ActorDetailsDialog(
 
         val request = ImageRequest.Builder(context)
             .data(candidateUrl)
-            .allowHardware(false)
+            .size(256, 256)
+            .precision(coil.size.Precision.INEXACT)
+            .allowHardware(true)
             .build()
         val result = try {
             context.imageLoader.execute(request)
@@ -209,6 +211,9 @@ fun ActorDetailsDialog(
         colors = settingsColors,
         showHeader = false
     ) {
+        androidx.activity.compose.BackHandler(enabled = isAdjustMode && !adjustOnlyMode) {
+            isAdjustMode = false
+        }
         AnimatedContent(
             targetState = isAdjustMode,
             transitionSpec = {
@@ -342,6 +347,8 @@ fun ActorDetailsDialog(
                             title = "Jav Actor",
                             subtitle = "Include in Jav Actor filter",
                             iconRole = AppIconRole.ACTOR,
+                            minHeight = 52.dp,
+                            verticalPadding = 8.dp,
                             trailing = {
                                 AppSwitch(
                                     checked = isJavActor,
@@ -651,21 +658,19 @@ fun ActorDetailsDialog(
                             val skeletonBg = palette.skeletonBg
                             val skeletonBorder = if (isLight) Color.Black.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.25f)
 
-                            GroupedCard(
-                                colors = settingsColors,
-                                contentPadding = PaddingValues(vertical = 12.dp)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.Start
                             ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                SettingsSectionHeader(
+                                    text = if (fetchedImages.size > 1) "Select Photo (${fetchedImages.size})" else "Select Photo",
+                                    modifier = Modifier.align(Alignment.Start)
+                                )
+
+                                GroupedCard(
+                                    colors = settingsColors,
+                                    contentPadding = PaddingValues(vertical = 12.dp)
                                 ) {
-                                    Text(
-                                        text = if (fetchedImages.size > 1) "Select Photo (${fetchedImages.size})" else "Select Photo",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = settingsColors.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),

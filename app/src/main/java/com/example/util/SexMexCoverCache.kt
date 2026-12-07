@@ -8,6 +8,7 @@ import com.example.network.NetworkClient
 import com.example.network.SexMexScraper
 import com.example.network.StashScene
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -36,6 +37,28 @@ object SexMexCoverCache {
     private const val MIN_VALID_IMAGE_BYTES = 1024
 
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+    private val cachedFileIndex = ConcurrentHashMap<String, File>()
+    private val hashMemo = android.util.LruCache<String, String>(512)
+    @Volatile
+    private var isIndexWarmed = false
+
+    fun warmIndexAsync(context: Context) {
+        if (isIndexWarmed) return
+        val appCtx = context.applicationContext
+        try {
+            val dir = File(appCtx.filesDir, CACHE_DIR_NAME)
+            if (dir.exists()) {
+                val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") && f.length() >= MIN_VALID_IMAGE_BYTES }
+                files?.forEach { file ->
+                    val key = file.name.removeSuffix(".jpg")
+                    if (key.isNotEmpty()) {
+                        cachedFileIndex[key] = file
+                    }
+                }
+            }
+            isIndexWarmed = true
+        } catch (_: Exception) {}
+    }
 
     fun isSexMexScene(scene: StashScene): Boolean {
         val studioIdLower = scene.studioId?.trim()?.lowercase(Locale.US).orEmpty()
@@ -92,39 +115,39 @@ object SexMexCoverCache {
     }
 
     private fun hashKey(sceneKey: String): String {
+        hashMemo.get(sceneKey)?.let { return it }
         val canonical = (SexMexScraper.canonicalizeSceneUrl(sceneKey.trim()) ?: sceneKey.trim()).lowercase(Locale.US)
         val digest = MessageDigest.getInstance("SHA-1").digest(canonical.toByteArray(Charsets.UTF_8))
         val sb = StringBuilder(digest.size * 2)
         for (b in digest) {
             sb.append(String.format(Locale.US, "%02x", b))
         }
-        return sb.toString()
+        val hashed = sb.toString()
+        hashMemo.put(sceneKey, hashed)
+        return hashed
     }
 
     fun getCachedCoverFile(context: Context, sceneId: String): File? {
         val trimmed = sceneId.trim()
         if (trimmed.isEmpty()) return null
-        return try {
-            val file = File(cacheDir(context), "${hashKey(trimmed)}.jpg")
-            if (file.isFile && file.length() >= MIN_VALID_IMAGE_BYTES) {
-                val now = System.currentTimeMillis()
-                if (now - file.lastModified() > 86_400_000L) {
-                    runCatching { file.setLastModified(now) }
-                }
-                file
-            } else {
-                null
+        if (!isIndexWarmed) {
+            // Trigger background index warm without blocking composition / Main Thread
+            val appCtx = context.applicationContext
+            com.example.GoonyApplication.appScope.launch {
+                warmIndexAsync(appCtx)
             }
-        } catch (_: Exception) {
-            null
+            return null
         }
+        return cachedFileIndex[hashKey(trimmed)]
     }
 
     fun evictCover(context: Context, sceneId: String) {
         val trimmed = sceneId.trim()
         if (trimmed.isEmpty()) return
+        val key = hashKey(trimmed)
+        cachedFileIndex.remove(key)
         try {
-            val file = File(cacheDir(context), "${hashKey(trimmed)}.jpg")
+            val file = File(cacheDir(context), "$key.jpg")
             if (file.exists()) {
                 file.delete()
             }
@@ -212,6 +235,7 @@ object SexMexCoverCache {
                     tmpFile.copyTo(targetFile, overwrite = true)
                     tmpFile.delete()
                 }
+                cachedFileIndex[key] = targetFile
                 trimCacheIfNeeded(dir)
                 targetFile
             } else {
@@ -238,6 +262,7 @@ object SexMexCoverCache {
                 if (remainingCount <= MAX_CACHED_FILES && totalBytes <= MAX_TOTAL_BYTES) break
                 val len = file.length()
                 if (file.delete()) {
+                    cachedFileIndex.remove(file.name.removeSuffix(".jpg"))
                     remainingCount--
                     totalBytes -= len
                 }

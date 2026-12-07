@@ -153,10 +153,11 @@ class SequentialDownloadService : Service() {
     override fun onDestroy() {
         isShuttingDown.set(true)
         serviceScope.cancel()
-        // Recover any in-flight item cleanly so relaunching the app resumes from exact byte offset
-        CoroutineScope(Dispatchers.IO).launch {
+        // Recover any in-flight item cleanly via process-managed appScope (no orphan CoroutineScope)
+        val appCtx = applicationContext
+        com.example.GoonyApplication.appScope.launch {
             runCatching {
-                AppDatabase.getInstance(applicationContext).downloadDao().recoverInterruptedDownloads()
+                AppDatabase.getInstance(appCtx).downloadDao().recoverInterruptedDownloads()
             }
         }
         super.onDestroy()

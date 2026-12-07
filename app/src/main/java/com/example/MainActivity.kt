@@ -20,6 +20,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +37,9 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppLockScreen
 import com.example.ui.components.AppMotion
+import com.example.ui.components.LocalBottomSheetHost
+import com.example.ui.components.UnifiedBottomSheetHost
+import com.example.ui.components.rememberBottomSheetHostState
 import com.example.ui.screens.LoadingScreen
 import com.example.ui.screens.MainAppShell
 import com.example.ui.theme.GoonyTheme
@@ -68,8 +72,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
 
-        // Disable system-enforced scrim / black background behind Gesture Navigation Bar on Android 10 (Q) and newer
+        // Disable system-enforced scrim / contrast behind Status Bar & Navigation Bar on Android 10 (Q) and newer
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
         }
 
@@ -138,6 +143,7 @@ class MainActivity : ComponentActivity() {
                 label = "startup_shell_reveal"
             )
 
+            val bottomSheetHostState = rememberBottomSheetHostState()
             GoonyTheme(
                 paletteName = settings.currentTheme,
                 accentColorHex = settings.accentColorHex,
@@ -145,8 +151,9 @@ class MainActivity : ComponentActivity() {
                 iconStyle = settings.iconStyle,
                 showHeaderIconCircles = settings.showHeaderIconCircles
             ) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalBottomSheetHost provides bottomSheetHostState) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                         // Layer 0: Once backend & security passcode verification are complete (isBackendWarmupReady),
                         // pre-compose the verified destination (AppLockScreen or MainAppShell) UNDERNEATH the
                         // opaque LoadingScreen curtain so all 5 tabs complete layout & GPU draw passes before reveal.
@@ -214,8 +221,12 @@ class MainActivity : ComponentActivity() {
                                 onWarmupComplete = viewModel::markUiEngineWarmupComplete
                             )
                         }
+
+                        // Layer 2: Unified edge-to-edge Bottom Sheet overlay host
+                        UnifiedBottomSheetHost(hostState = bottomSheetHostState)
                     }
                 }
+            }
             }
         }
     }
@@ -243,20 +254,86 @@ internal class HeifAvifGuardDecoderFactory : coil.decode.Decoder.Factory {
             return null
         }
         return coil.decode.Decoder {
+            val reqWidth = options.size.width.pxOrElseSafe(MAX_FALLBACK_DIM)
+            val reqHeight = options.size.height.pxOrElseSafe(MAX_FALLBACK_DIM)
+            val maxW = reqWidth.coerceIn(1, MAX_DECODE_DIM)
+            val maxH = reqHeight.coerceIn(1, MAX_DECODE_DIM)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val file = result.source.file().toFile()
+                val source = android.graphics.ImageDecoder.createSource(file)
+                var wasSampled = false
+                val bitmap = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    if (srcW > maxW || srcH > maxH) {
+                        val scale = minOf(maxW.toFloat() / srcW.toFloat(), maxH.toFloat() / srcH.toFloat())
+                        val dstW = (srcW * scale).toInt().coerceAtLeast(1)
+                        val dstH = (srcH * scale).toInt().coerceAtLeast(1)
+                        decoder.setTargetSize(dstW, dstH)
+                        wasSampled = true
+                    }
+                    decoder.allocator = if (options.config == android.graphics.Bitmap.Config.HARDWARE) {
+                        android.graphics.ImageDecoder.ALLOCATOR_HARDWARE
+                    } else {
+                        android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                    if (options.allowRgb565) {
+                        decoder.memorySizePolicy = android.graphics.ImageDecoder.MEMORY_POLICY_LOW_RAM
+                    }
+                }
+                return@Decoder coil.decode.DecodeResult(
+                    drawable = android.graphics.drawable.BitmapDrawable(options.context.resources, bitmap),
+                    isSampled = wasSampled
+                )
+            }
+
+            // API 24-27 fallback: 2-pass decode with bounded sample size and post-scale
             val bytes = result.source.source().use { it.readByteArray() }
+            val boundsOpts = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            val srcW = boundsOpts.outWidth.coerceAtLeast(1)
+            val srcH = boundsOpts.outHeight.coerceAtLeast(1)
             val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+                // Keep inSampleSize = 1 to avoid AOSP libheif getSize() error, use RGB_565 when allowed
                 inSampleSize = 1
                 inScaled = false
-                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+                inPreferredConfig = if (options.allowRgb565) {
+                    android.graphics.Bitmap.Config.RGB_565
+                } else {
+                    android.graphics.Bitmap.Config.ARGB_8888
+                }
             }
             val rawBitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
                 ?: android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
 
+            val finalBitmap: android.graphics.Bitmap
+            val sampled: Boolean
+            if (srcW > maxW || srcH > maxH) {
+                val scale = minOf(maxW.toFloat() / srcW.toFloat(), maxH.toFloat() / srcH.toFloat())
+                val dstW = (srcW * scale).toInt().coerceAtLeast(1)
+                val dstH = (srcH * scale).toInt().coerceAtLeast(1)
+                finalBitmap = android.graphics.Bitmap.createScaledBitmap(rawBitmap, dstW, dstH, true)
+                if (finalBitmap !== rawBitmap) {
+                    rawBitmap.recycle()
+                }
+                sampled = true
+            } else {
+                finalBitmap = rawBitmap
+                sampled = false
+            }
+
             coil.decode.DecodeResult(
-                drawable = android.graphics.drawable.BitmapDrawable(options.context.resources, rawBitmap),
-                isSampled = false
+                drawable = android.graphics.drawable.BitmapDrawable(options.context.resources, finalBitmap),
+                isSampled = sampled
             )
         }
+    }
+
+    private fun coil.size.Dimension.pxOrElseSafe(fallback: Int): Int {
+        return (this as? coil.size.Dimension.Pixels)?.px ?: fallback
     }
 
     private fun isIsoBmffContainer(source: okio.BufferedSource): Boolean {
@@ -272,5 +349,10 @@ internal class HeifAvifGuardDecoderFactory : coil.decode.Decoder.Factory {
         } catch (_: Exception) {
             false
         }
+    }
+
+    companion object {
+        private const val MAX_FALLBACK_DIM = 1440
+        private const val MAX_DECODE_DIM = 2048
     }
 }

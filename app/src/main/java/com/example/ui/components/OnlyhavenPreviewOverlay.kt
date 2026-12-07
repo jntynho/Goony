@@ -199,7 +199,7 @@ fun OnlyhavenPreviewOverlay(
                             Miniplayer(
                                 videoUrl = videoUrl,
                                 title = pageItem.originalFilename.ifEmpty { "Video Preview" },
-                                isActiveInPager = pagerState.currentPage == page,
+                                isActiveInPager = (pagerState.settledPage == page && !pagerState.isScrollInProgress),
                                 onToggleControls = {
                                     showControlsOverlay = !showControlsOverlay
                                 },

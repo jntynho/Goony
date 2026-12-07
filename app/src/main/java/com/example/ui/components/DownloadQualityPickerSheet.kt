@@ -21,13 +21,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -130,7 +134,7 @@ fun DownloadQualityPickerSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .animateContentSize(animationSpec = AppMotion.DefaultIntSizeSpec)
         ) {
             DownloadQualityPickerContent(
@@ -239,7 +243,7 @@ fun DownloadQualityPickerContent(
     }
     val hasExpiredPlanWarning = !readyState?.accountWarning.isNullOrBlank()
     val horizontalPad = if (applyHorizontalPadding) SettingsTokens.PageGutter else 0.dp
-    val bottomPad = if (applyHorizontalPadding) 24.dp else 0.dp
+    val bottomPad = if (applyHorizontalPadding) 16.dp else 0.dp
 
     AnimatedContent(
         targetState = effectiveMode,
@@ -610,7 +614,7 @@ fun StreamLinksSheetContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = if (applyHorizontalPadding) SettingsTokens.PageGutter else 0.dp)
-            .padding(top = if (applyHorizontalPadding) 4.dp else 0.dp, bottom = if (applyHorizontalPadding) 24.dp else 0.dp),
+            .padding(top = if (applyHorizontalPadding) 4.dp else 0.dp, bottom = if (applyHorizontalPadding) 16.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SettingsBottomSheetHeader(

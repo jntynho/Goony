@@ -394,7 +394,7 @@ fun StashSceneDetailsScreen(
                 onSave = { showStreamSaveModeDialog = true },
                 modifier = Modifier
                     .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             )
         }
     }

@@ -1447,11 +1447,10 @@ private fun ShadowedBackArrowButton(
             Icon(
                 imageVector = backIcon,
                 contentDescription = null,
-                tint = Color.Black.copy(alpha = 0.65f),
+                tint = Color.Black.copy(alpha = 0.45f),
                 modifier = Modifier
                     .size(iconSize)
                     .offset(x = 0.5.dp, y = 1.5.dp)
-                    .blur(radius = 2.5.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
             )
             Icon(
                 imageVector = backIcon,

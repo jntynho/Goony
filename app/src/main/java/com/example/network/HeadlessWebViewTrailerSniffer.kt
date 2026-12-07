@@ -189,7 +189,19 @@ object HeadlessWebViewTrailerSniffer {
                 } catch (e) {}
             }
 
-            // 1. Hook window.fetch
+            function shouldInspectResponseUrl(u) {
+                if (!u) return true;
+                var lu = String(u).toLowerCase();
+                if (lu.indexOf('.png') !== -1 || lu.indexOf('.jpg') !== -1 || lu.indexOf('.jpeg') !== -1 ||
+                    lu.indexOf('.webp') !== -1 || lu.indexOf('.gif') !== -1 || lu.indexOf('.svg') !== -1 ||
+                    lu.indexOf('.css') !== -1 || lu.indexOf('.woff') !== -1 || lu.indexOf('.mp4') !== -1 ||
+                    lu.indexOf('.ts') !== -1 || lu.indexOf('.m4s') !== -1) {
+                    return false;
+                }
+                return true;
+            }
+
+            // 1. Hook window.fetch (filtered by URL & text/json Content-Type before cloning)
             try {
                 var origFetch = window.fetch;
                 if (origFetch) {
@@ -198,10 +210,17 @@ object HeadlessWebViewTrailerSniffer {
                         var reqUrl = (fetchArgs[0] && fetchArgs[0].url) ? fetchArgs[0].url : String(fetchArgs[0] || '');
                         return origFetch.apply(this, fetchArgs).then(function(response) {
                             try {
-                                var clone = response.clone();
-                                clone.text().then(function(bodyText) {
-                                    reportJson(reqUrl, bodyText);
-                                }).catch(function(){});
+                                if (shouldInspectResponseUrl(reqUrl)) {
+                                    var ct = (response.headers && response.headers.get && response.headers.get('content-type') || '').toLowerCase();
+                                    if (!ct || ct.indexOf('json') !== -1 || ct.indexOf('text') !== -1 || ct.indexOf('javascript') !== -1 || ct.indexOf('mpegurl') !== -1) {
+                                        var clone = response.clone();
+                                        clone.text().then(function(bodyText) {
+                                            if (bodyText && bodyText.length <= 512000) {
+                                                reportJson(reqUrl, bodyText);
+                                            }
+                                        }).catch(function(){});
+                                    }
+                                }
                             } catch (e) {}
                             return response;
                         });
@@ -209,7 +228,7 @@ object HeadlessWebViewTrailerSniffer {
                 }
             } catch (e) {}
 
-            // 2. Hook XMLHttpRequest
+            // 2. Hook XMLHttpRequest (URL-filtered)
             try {
                 var origOpen = XMLHttpRequest.prototype.open;
                 var origSend = XMLHttpRequest.prototype.send;
@@ -219,15 +238,19 @@ object HeadlessWebViewTrailerSniffer {
                 };
                 XMLHttpRequest.prototype.send = function() {
                     var xhr = this;
-                    xhr.addEventListener('load', function() {
-                        try {
-                            if (xhr.responseType === '' || xhr.responseType === 'text') {
-                                reportJson(xhr.__vaultUrl, xhr.responseText);
-                            } else if (xhr.responseType === 'json' && xhr.response) {
-                                reportJson(xhr.__vaultUrl, JSON.stringify(xhr.response));
-                            }
-                        } catch (e) {}
-                    });
+                    if (shouldInspectResponseUrl(xhr.__vaultUrl)) {
+                        xhr.addEventListener('load', function() {
+                            try {
+                                if (xhr.responseType === '' || xhr.responseType === 'text') {
+                                    if (xhr.responseText && xhr.responseText.length <= 512000) {
+                                        reportJson(xhr.__vaultUrl, xhr.responseText);
+                                    }
+                                } else if (xhr.responseType === 'json' && xhr.response) {
+                                    reportJson(xhr.__vaultUrl, JSON.stringify(xhr.response));
+                                }
+                            } catch (e) {}
+                        });
+                    }
                     return origSend.apply(this, arguments);
                 };
             } catch (e) {}
@@ -353,7 +376,32 @@ object HeadlessWebViewTrailerSniffer {
             }
 
             scanDomAndAutoTrigger();
-            setInterval(scanDomAndAutoTrigger, 450);
+            var __vaultScanTimer = null;
+            var __vaultScanCount = 0;
+            function scheduleDomScan() {
+                if (__vaultScanTimer || __vaultScanCount >= 10) return;
+                __vaultScanTimer = setTimeout(function() {
+                    __vaultScanTimer = null;
+                    __vaultScanCount++;
+                    scanDomAndAutoTrigger();
+                }, 350);
+            }
+            try {
+                if (window.MutationObserver && document.documentElement) {
+                    var mo = new MutationObserver(scheduleDomScan);
+                    mo.observe(document.documentElement, { childList: true, subtree: true });
+                    setTimeout(function() { try { mo.disconnect(); } catch (e) {} }, 8500);
+                }
+            } catch (e) {}
+            var __vaultFallbackInterval = setInterval(function() {
+                if (__vaultScanCount >= 10) {
+                    clearInterval(__vaultFallbackInterval);
+                    return;
+                }
+                __vaultScanCount++;
+                scanDomAndAutoTrigger();
+            }, 900);
+            setTimeout(function() { clearInterval(__vaultFallbackInterval); }, 8500);
         })();
     """
 
@@ -371,6 +419,7 @@ object HeadlessWebViewTrailerSniffer {
         val anchor = StudioTrailerExtractor.buildSceneAnchor(targetUrl, sceneTitle)
         val mainHandler = Handler(Looper.getMainLooper())
         val isCleanedUp = AtomicBoolean(false)
+        val seenInstanceTokens = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         var webViewRef: WebView? = null
 
         fun safeCleanupWebView() {
@@ -379,9 +428,13 @@ object HeadlessWebViewTrailerSniffer {
                 try {
                     webViewRef?.apply {
                         stopLoading()
+                        loadUrl("about:blank")
+                        onPause()
+                        pauseTimers()
                         webChromeClient = null
                         webViewClient = WebViewClient()
                         removeJavascriptInterface("__VaultTrailerBridge")
+                        clearCache(false)
                         clearHistory()
                         removeAllViews()
                         destroy()
@@ -611,22 +664,28 @@ object HeadlessWebViewTrailerSniffer {
                         val reqUrl = request?.url?.toString() ?: return null
                         val lowerUrl = reqUrl.lowercase()
 
-                        // 1. Block known ad & analytics trackers, fonts, and images for speed and low memory
+                        // 1. Block known ad & analytics trackers, fonts, CSS, and images for speed and low memory
+                        val cleanPath = lowerUrl.substringBefore("?")
                         if (AD_AND_TRACKER_HOSTS.any { lowerUrl.contains(it) } ||
-                            lowerUrl.endsWith(".woff2") || lowerUrl.endsWith(".woff") ||
-                            lowerUrl.endsWith(".ttf") || lowerUrl.endsWith(".otf")
+                            cleanPath.endsWith(".woff2") || cleanPath.endsWith(".woff") ||
+                            cleanPath.endsWith(".ttf") || cleanPath.endsWith(".otf") ||
+                            cleanPath.endsWith(".css") || cleanPath.endsWith(".png") ||
+                            cleanPath.endsWith(".jpg") || cleanPath.endsWith(".jpeg") ||
+                            cleanPath.endsWith(".webp") || cleanPath.endsWith(".gif") ||
+                            cleanPath.endsWith(".svg") || cleanPath.endsWith(".ico") ||
+                            cleanPath.endsWith(".avif")
                         ) {
                             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                         }
 
                         val reqHeaders = request.requestHeaders ?: emptyMap()
 
-                        // 2. Intercept Project1Service API token or JSON API requests
+                        // 2. Intercept Project1Service API token or JSON API requests (deduplicated per token)
                         val instanceHeader = reqHeaders.entries.firstOrNull {
                             it.key.equals("Instance", ignoreCase = true)
                         }?.value
 
-                        if (!instanceHeader.isNullOrBlank() && !resultDeferred.isCompleted) {
+                        if (!instanceHeader.isNullOrBlank() && !resultDeferred.isCompleted && seenInstanceTokens.add(instanceHeader)) {
                             val releaseId = anchor.releaseId ?: StudioTrailerExtractor.extractNumericReleaseId(reqUrl)
                             bgScope.launch {
                                 val cookies = try {

@@ -942,11 +942,17 @@ private fun KanimeEpisodeSection(
                             }
 
                             if (!isImageError) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
+                                val epPosterRequest = remember(currentPosterUrl, context) {
+                                    ImageRequest.Builder(context)
                                         .data(currentPosterUrl)
+                                        .size(540, 800)
+                                        .precision(coil.size.Precision.INEXACT)
+                                        .allowHardware(true)
                                         .crossfade(false)
-                                        .build(),
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = epPosterRequest,
                                     contentDescription = displayTitle,
                                     contentScale = ContentScale.Crop,
                                     onSuccess = { state ->
@@ -1423,14 +1429,6 @@ private fun KanimeEpisodeSection(
                                     scaleX = coverZoomScale
                                     scaleY = coverZoomScale
                                 }
-                                .then(
-                                    if (menuProgress > 0.01f) {
-                                        Modifier.blur(
-                                            radius = (8f * menuProgress).dp,
-                                            edgeTreatment = BlurredEdgeTreatment.Rectangle
-                                        )
-                                    } else Modifier
-                                )
                         ) {
                             if (isLoading && shots.isEmpty()) {
                                 val shimmerBrush = ShimmerBrush(targetValue = 900f)

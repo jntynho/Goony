@@ -211,51 +211,26 @@ object StashDbApiService {
     @Volatile
     private var javAllTagsScanned = false
 
-    private data class CachedSearchValue<T>(
-        val value: T,
-        val cachedAtMs: Long = System.currentTimeMillis()
-    )
-
     private const val SEARCH_CACHE_TTL_MS = 180_000L
-    private const val MAX_SEARCH_CACHE_ENTRIES = 120
-    private val performerSearchCache = ConcurrentHashMap<String, CachedSearchValue<List<StashPerformer>>>()
-    private val performerImagesGalleryCache = ConcurrentHashMap<String, CachedSearchValue<List<String>>>()
-    private val studioSearchCache = ConcurrentHashMap<String, CachedSearchValue<List<StashStudio>>>()
-    private val sceneTermSearchCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
-    private val performerScenesPreviewCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
-    private val studioScenesPreviewCache = ConcurrentHashMap<String, CachedSearchValue<StashSceneQueryResult>>()
+    private const val MAX_SEARCH_CACHE_ENTRIES = 80
+    private val performerSearchCache = com.example.util.BoundedTtlCache<String, List<StashPerformer>>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
+    private val performerImagesGalleryCache = com.example.util.BoundedTtlCache<String, List<String>>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
+    private val studioSearchCache = com.example.util.BoundedTtlCache<String, List<StashStudio>>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
+    private val sceneTermSearchCache = com.example.util.BoundedTtlCache<String, StashSceneQueryResult>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
+    private val performerScenesPreviewCache = com.example.util.BoundedTtlCache<String, StashSceneQueryResult>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
+    private val studioScenesPreviewCache = com.example.util.BoundedTtlCache<String, StashSceneQueryResult>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
 
-    private fun <T> getCachedSearchValue(
-        cache: ConcurrentHashMap<String, CachedSearchValue<T>>,
+    private fun <T : Any> getCachedSearchValue(
+        cache: com.example.util.BoundedTtlCache<String, T>,
         key: String
-    ): T? {
-        val entry = cache[key] ?: return null
-        if (System.currentTimeMillis() - entry.cachedAtMs > SEARCH_CACHE_TTL_MS) {
-            cache.remove(key)
-            return null
-        }
-        return entry.value
-    }
+    ): T? = cache.get(key)
 
-    private fun <T> putCachedSearchValue(
-        cache: ConcurrentHashMap<String, CachedSearchValue<T>>,
+    private fun <T : Any> putCachedSearchValue(
+        cache: com.example.util.BoundedTtlCache<String, T>,
         key: String,
         value: T
     ) {
-        if (cache.size >= MAX_SEARCH_CACHE_ENTRIES) {
-            val now = System.currentTimeMillis()
-            val iterator = cache.entries.iterator()
-            while (iterator.hasNext()) {
-                val item = iterator.next()
-                if (now - item.value.cachedAtMs > SEARCH_CACHE_TTL_MS) {
-                    iterator.remove()
-                }
-            }
-            if (cache.size >= MAX_SEARCH_CACHE_ENTRIES) {
-                cache.clear()
-            }
-        }
-        cache[key] = CachedSearchValue(value)
+        cache.put(key, value)
     }
 
     fun prewarmConnections() {

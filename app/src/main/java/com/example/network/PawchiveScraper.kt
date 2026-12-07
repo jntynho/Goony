@@ -84,21 +84,47 @@ object PawchiveScraper {
     @Volatile
     private var cachedRawCreators: List<RawPawchiveCreator> = emptyList()
     @Volatile
+    private var creatorNameLookup: Map<String, String> = emptyMap()
+    @Volatile
     private var cachedCreatorsTimestampMs: Long = 0L
     private const val CREATORS_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val POSTS_PAGE_CACHE_TTL_MS = 5 * 60 * 1000L
 
-    // Fast lookup of creator display names by "${service}_${id}" for Posts feed enrichment
-    private val creatorNameMap = ConcurrentHashMap<String, String>()
+    // Bounded fast lookup of creator display names by "${service}_${id}" for Posts feed enrichment
+    private val creatorNameMap = com.example.util.BoundedTtlCache<String, String>(
+        maxEntries = 2048,
+        ttlMs = CREATORS_CACHE_TTL_MS
+    )
 
-    // In-memory cache of paginated post results by "sort|service|query|page"
-    private val postsPageCache = ConcurrentHashMap<String, Pair<Long, Pair<List<PawchivePostEntry>, Boolean>>>()
+    // Bounded in-memory cache of paginated post results by "sort|service|query|page"
+    private val postsPageCache = com.example.util.BoundedTtlCache<String, Pair<List<PawchivePostEntry>, Boolean>>(
+        maxEntries = 48,
+        ttlMs = POSTS_PAGE_CACHE_TTL_MS
+    )
 
-    // In-memory cache of creator media pages by "service|creatorId|query|page"
-    private val creatorMediaCache = ConcurrentHashMap<String, Pair<Long, List<OnlyhavenMediaItem>>>()
+    // Bounded in-memory cache of creator media pages by "service|creatorId|query|page"
+    private val creatorMediaCache = com.example.util.BoundedTtlCache<String, List<OnlyhavenMediaItem>>(
+        maxEntries = 48,
+        ttlMs = POSTS_PAGE_CACHE_TTL_MS
+    )
 
-    // In-memory cache of resolved full post details by "${service}_${creatorId}_${postId}"
-    private val resolvedPostCache = ConcurrentHashMap<String, OnlyhavenMediaItem>()
+    // Bounded in-memory cache of resolved full post details by "${service}_${creatorId}_${postId}"
+    private val resolvedPostCache = com.example.util.BoundedTtlCache<String, OnlyhavenMediaItem>(
+        maxEntries = 128,
+        ttlMs = 20 * 60 * 1000L
+    )
+
+    init {
+        com.example.util.CentralCacheRegistry.registerClearable {
+            clearDirectoryMemoryCache()
+        }
+    }
+
+    fun clearDirectoryMemoryCache() {
+        cachedRawCreators = emptyList()
+        creatorNameLookup = emptyMap()
+        cachedCreatorsTimestampMs = 0L
+    }
 
     private val pawchiveServices = setOf("patreon", "fanbox", "subscribestar")
 
@@ -219,7 +245,9 @@ object PawchiveScraper {
 
     fun lookupCreatorName(service: String, creatorId: String): String {
         val key = "${service.trim().lowercase()}_${creatorId.trim()}"
-        return creatorNameMap[key]?.takeIf { it.isNotBlank() } ?: creatorId
+        return creatorNameMap.get(key)?.takeIf { it.isNotBlank() }
+            ?: creatorNameLookup[key]?.takeIf { it.isNotBlank() }
+            ?: creatorId
     }
 
     /**
@@ -313,7 +341,8 @@ object PawchiveScraper {
                     paceRequest(if (attempt == 0) MIN_REQUEST_INTERVAL_MS else 1100L)
                     var shouldRetry = false
                     try {
-                        val parsedList = ArrayList<RawPawchiveCreator>(44000)
+                        val parsedList = ArrayList<RawPawchiveCreator>(24000)
+                        val parsedNames = HashMap<String, String>(24000)
                         val request = Request.Builder()
                             .url("$API_BASE/creators")
                             .header("Accept", "text/css")
@@ -364,7 +393,7 @@ object PawchiveScraper {
 
                                     if (id.isNotEmpty() && name.isNotEmpty()) {
                                         val key = "${service.lowercase()}_$id"
-                                        creatorNameMap[key] = name
+                                        parsedNames[key] = name
                                         if (everImported) {
                                             parsedList.add(
                                                 RawPawchiveCreator(
@@ -386,7 +415,9 @@ object PawchiveScraper {
                         }
 
                         if (parsedList.isNotEmpty()) {
+                            parsedList.trimToSize()
                             cachedRawCreators = parsedList
+                            creatorNameLookup = parsedNames
                             cachedCreatorsTimestampMs = System.currentTimeMillis()
                             return@withLock cachedRawCreators
                         }
@@ -494,7 +525,7 @@ object PawchiveScraper {
             val id = m.groupValues[1].trim()
             val service = m.groupValues[2].trim()
             val name = decodeHtmlEntities(m.groupValues[3].trim())
-            creatorNameMap["${service.lowercase()}_$id"] = name
+            creatorNameMap.put("${service.lowercase()}_$id", name)
             OnlyhavenCreator(
                 id = id,
                 name = name,
@@ -530,9 +561,8 @@ object PawchiveScraper {
         }.trim()
 
         val cacheKey = "${sortMode.apiValue}|${serviceFilter.apiValue}|${combinedQuery.lowercase()}|$page"
-        val now = System.currentTimeMillis()
-        postsPageCache[cacheKey]?.let { (cachedAt, cachedResult) ->
-            if (now - cachedAt < POSTS_PAGE_CACHE_TTL_MS && cachedResult.first.isNotEmpty()) {
+        postsPageCache.get(cacheKey)?.let { cachedResult ->
+            if (cachedResult.first.isNotEmpty()) {
                 val refreshedNames = cachedResult.first.map { entry ->
                     val latestName = lookupCreatorName(entry.service, entry.creatorId)
                     if (latestName != entry.creatorName) entry.copy(creatorName = latestName) else entry
@@ -545,7 +575,7 @@ object PawchiveScraper {
             val popularUrl = "$WEB_BASE/posts/popular?period=${URLEncoder.encode(sortMode.apiValue, "UTF-8")}&o=$offset"
             val popularRes = parsePostsHtmlPage(popularUrl, referer = "$WEB_BASE/posts/popular")
             if (popularRes.first.isNotEmpty()) {
-                postsPageCache[cacheKey] = System.currentTimeMillis() to popularRes
+                postsPageCache.put(cacheKey, popularRes)
             }
             return@withContext popularRes
         }
@@ -577,7 +607,7 @@ object PawchiveScraper {
             val hasMore = postsArray.length() >= PAGE_SIZE
             val pair = results to hasMore
             if (results.isNotEmpty()) {
-                postsPageCache[cacheKey] = System.currentTimeMillis() to pair
+                postsPageCache.put(cacheKey, pair)
             }
             return@withContext pair
         } catch (e: Exception) {
@@ -591,7 +621,7 @@ object PawchiveScraper {
             }
             val fallbackRes = parsePostsHtmlPage(htmlFallbackUrl, referer = "$WEB_BASE/posts")
             if (fallbackRes.first.isNotEmpty()) {
-                postsPageCache[cacheKey] = System.currentTimeMillis() to fallbackRes
+                postsPageCache.put(cacheKey, fallbackRes)
                 return@withContext fallbackRes
             }
             throw e
@@ -710,9 +740,8 @@ object PawchiveScraper {
         if (cleanId.isEmpty()) return@withContext emptyList()
 
         val cacheKey = "$cleanService|$cleanId|${query.trim().lowercase()}|$page"
-        val now = System.currentTimeMillis()
-        creatorMediaCache[cacheKey]?.let { (cachedAt, cachedItems) ->
-            if (now - cachedAt < POSTS_PAGE_CACHE_TTL_MS && cachedItems.isNotEmpty()) {
+        creatorMediaCache.get(cacheKey)?.let { cachedItems ->
+            if (cachedItems.isNotEmpty()) {
                 return@withContext cachedItems
             }
         }
@@ -742,7 +771,7 @@ object PawchiveScraper {
                 parsePostEntry(postObj)?.mediaItem?.let { items.add(it) }
             }
             if (items.isNotEmpty()) {
-                creatorMediaCache[cacheKey] = System.currentTimeMillis() to items
+                creatorMediaCache.put(cacheKey, items)
             }
             items
         } catch (e: Exception) {
@@ -757,7 +786,7 @@ object PawchiveScraper {
             val fallbackEntries = parsePostsHtmlPage(htmlUrl, referer = "$WEB_BASE/$cleanService/user/$cleanId").first
             val fallbackItems = fallbackEntries.map { it.mediaItem }
             if (fallbackItems.isNotEmpty()) {
-                creatorMediaCache[cacheKey] = System.currentTimeMillis() to fallbackItems
+                creatorMediaCache.put(cacheKey, fallbackItems)
                 return@withContext fallbackItems
             }
             throw e
@@ -785,7 +814,7 @@ object PawchiveScraper {
 
         val cacheKey = "${cleanService}_${cleanCreatorId}_$cleanPostId"
         if (!forceRefresh) {
-            val cached = resolvedPostCache[cacheKey]
+            val cached = resolvedPostCache.get(cacheKey)
             if (cached != null && !needsPostDetailResolution(cached, cleanService)) {
                 return@withContext cached
             }
@@ -803,7 +832,7 @@ object PawchiveScraper {
                 val postObj = root.optJSONObject("post") ?: root
                 val parsed = parsePostEntry(postObj, detailRoot = root)?.mediaItem
                 if (parsed != null) {
-                    resolvedPostCache[cacheKey] = parsed
+                    resolvedPostCache.put(cacheKey, parsed)
                     return@withContext parsed
                 }
             }
@@ -819,7 +848,7 @@ object PawchiveScraper {
                 )
             }.getOrNull()
             if (htmlFallback != null) {
-                resolvedPostCache[cacheKey] = htmlFallback
+                resolvedPostCache.put(cacheKey, htmlFallback)
                 return@withContext htmlFallback
             }
         }

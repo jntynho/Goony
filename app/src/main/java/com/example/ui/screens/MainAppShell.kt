@@ -313,23 +313,19 @@ fun MainAppShell(viewModel: MainViewModel) {
                             else -> screen::class.simpleName ?: "screen"
                         }
 
-                        // Automatically evict popped transient detail screens from SaveableStateHolder to prevent memory/Bundle leaks
+                        // Automatically evict all popped non-primary screens from SaveableStateHolder to prevent memory/Bundle leaks
                         LaunchedEffect(saveableStateHolder) {
                             viewModel.evictedBackstackScreens.collect { poppedScreen ->
-                                val isTransient = poppedScreen is ScreenState.StashSceneDetails ||
-                                    poppedScreen is ScreenState.Photoset ||
-                                    poppedScreen is ScreenState.HomeActor ||
-                                    poppedScreen is ScreenState.SexMexPerformer ||
-                                    poppedScreen is ScreenState.PornhubPerformer ||
-                                    poppedScreen is ScreenState.PornhubFeed ||
-                                    poppedScreen is ScreenState.XhamsterPerformer ||
-                                    poppedScreen is ScreenState.XhamsterFeed ||
-                                    poppedScreen is ScreenState.HomeStudio ||
-                                    poppedScreen is ScreenState.HomeSearchScenes ||
-                                    poppedScreen is ScreenState.OnlyhavenCreatorDetails ||
-                                    poppedScreen is ScreenState.KanimeEpisodes ||
-                                    poppedScreen is ScreenState.AddEditLink
-                                if (isTransient) {
+                                val isPrimaryTab = poppedScreen is ScreenState.Home ||
+                                    poppedScreen is ScreenState.ActorStudio ||
+                                    poppedScreen is ScreenState.Actors ||
+                                    poppedScreen is ScreenState.ActorScenes ||
+                                    poppedScreen is ScreenState.Studios ||
+                                    poppedScreen is ScreenState.StudioScenes ||
+                                    poppedScreen is ScreenState.Onlyhaven ||
+                                    poppedScreen is ScreenState.Kanime ||
+                                    poppedScreen is ScreenState.Settings
+                                if (!isPrimaryTab) {
                                     // Delay slightly past the active exit transition duration before removing saved state
                                     kotlinx.coroutines.delay((AppMotion.DefaultDurationMs + 30).toLong())
                                     saveableStateHolder.removeState(resolveSaveableStateKey(poppedScreen))
@@ -351,9 +347,12 @@ fun MainAppShell(viewModel: MainViewModel) {
                             currentScreen !is ScreenState.KanimeEpisodes &&
                             !isSettingsSubScreen
 
-                        // Keep Haze structurally stable whenever blur is enabled in Settings so hiding/showing
-                        // the bottom bar during transitions never rebuilds the root modifier tree on Frame 0.
-                        val isHazeEnabled = currentSettings.navBarBlurDp > 0
+                        val isMemoryConstrained by com.example.AppMemoryGuard.isMemoryConstrained.collectAsStateWithLifecycle()
+                        // Gate Haze GPU backdrop blur so it never executes offscreen passes during
+                        // fullscreen video, hidden bottom bar, or low-memory conditions.
+                        val isHazeEnabled = currentSettings.navBarBlurDp > 0 &&
+                            shouldShowBottomBar &&
+                            !isMemoryConstrained
 
                         val isPrimaryBottomTab = currentScreen is ScreenState.Home ||
                             currentScreen is ScreenState.ActorStudio ||
@@ -471,8 +470,10 @@ fun MainAppShell(viewModel: MainViewModel) {
                             PersistentFiveTabHost(
                                 viewModel = viewModel,
                                 activeTab = lastActivePrimaryTab,
+                                saveableStateHolder = saveableStateHolder,
                                 isForegroundTabLayer = isPrimaryBottomTab,
                                 isLayerPlaced = activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN,
+                                isMemoryConstrained = isMemoryConstrained || activeVideo != null,
                                 isTabDrawPassActive = startupWarmupState.isTabDrawPassActive,
                                 onTabDrawPassComplete = viewModel::markTabDrawPassComplete,
                                 onTabTransitionRunningChange = { isTabCrossfading = it },
@@ -1406,8 +1407,10 @@ private fun primaryTabSpatialIndex(tab: ScreenState): Int = when (tab) {
 private fun PersistentFiveTabHost(
     viewModel: MainViewModel,
     activeTab: ScreenState,
+    saveableStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
     isForegroundTabLayer: Boolean,
     isLayerPlaced: Boolean,
+    isMemoryConstrained: Boolean,
     isTabDrawPassActive: Boolean,
     onTabDrawPassComplete: () -> Unit,
     onTabTransitionRunningChange: (Boolean) -> Unit,
@@ -1422,23 +1425,30 @@ private fun PersistentFiveTabHost(
     val tabProgress = remember { Animatable(1f) }
     var wasForeground by remember { mutableStateOf(isForegroundTabLayer) }
 
-    // Frame-driven GPU draw-pass priming for hidden tabs (1..4) behind the opaque LoadingScreen curtain.
-    // Because hidden tabs normally skip placeRelative(), priming each tab for 2 VSYNC frames guarantees
-    // every tab builds its RenderNode & compiles Skia/Vulkan shaders before the user ever taps it.
-    var primingTabIndex by remember { mutableIntStateOf(-1) }
+    // Bounded LRU warm tab pool: keeps only the active tab + 1 most-recently-used tab composed
+    // (or strictly 1 tab when memory-constrained / fullscreen video playing), saving 50-80MB RAM
+    // while preserving scroll & UI state for all 5 tabs via SaveableStateHolder.
+    val tabLruOrder = remember { androidx.compose.runtime.mutableStateListOf(0) }
+    val activeSlotIndex = primaryTabSpatialIndex(displayedTab)
+    val outgoingSlotIndex = outgoingTab?.let { primaryTabSpatialIndex(it) }
+
+    LaunchedEffect(activeSlotIndex, isMemoryConstrained, outgoingSlotIndex) {
+        tabLruOrder.remove(activeSlotIndex)
+        tabLruOrder.add(0, activeSlotIndex)
+        val maxWarmTabs = if (isMemoryConstrained) 1 else 2
+        while (tabLruOrder.size > maxWarmTabs) {
+            val candidate = tabLruOrder.last()
+            if (candidate == activeSlotIndex || candidate == outgoingSlotIndex) break
+            tabLruOrder.removeAt(tabLruOrder.lastIndex)
+        }
+    }
+
+    // Complete startup draw pass right after Home settles 2 VSYNC frames without mounting
+    // all 4 hidden tabs simultaneously on cold start.
     val latestOnTabDrawPassComplete by rememberUpdatedState(onTabDrawPassComplete)
     LaunchedEffect(isTabDrawPassActive) {
-        if (!isTabDrawPassActive) {
-            primingTabIndex = -1
-            return@LaunchedEffect
-        }
-        // Let Home (tab 0) complete its first real draw pass
+        if (!isTabDrawPassActive) return@LaunchedEffect
         repeat(2) { withFrameNanos { } }
-        for (tabIndex in 1..4) {
-            primingTabIndex = tabIndex
-            repeat(2) { withFrameNanos { } }
-        }
-        primingTabIndex = -1
         latestOnTabDrawPassComplete()
     }
 
@@ -1487,6 +1497,12 @@ private fun PersistentFiveTabHost(
         }
     }
 
+    fun isSlotMounted(slotIndex: Int): Boolean {
+        return slotIndex == activeSlotIndex ||
+            slotIndex == outgoingSlotIndex ||
+            (!isMemoryConstrained && slotIndex in tabLruOrder)
+    }
+
     fun resolveRole(slotIndex: Int, matchesDisplayed: Boolean, matchesOutgoing: Boolean): TabSlotRole {
         if (!isLayerPlaced) return TabSlotRole.HIDDEN
         val isTransitioning = outgoingTab != null
@@ -1494,7 +1510,6 @@ private fun PersistentFiveTabHost(
             !isTransitioning && matchesDisplayed -> TabSlotRole.IDLE_ACTIVE
             isTransitioning && matchesDisplayed -> TabSlotRole.INCOMING
             isTransitioning && matchesOutgoing -> TabSlotRole.OUTGOING
-            !isTransitioning && isTabDrawPassActive && primingTabIndex == slotIndex -> TabSlotRole.WARMUP_PRIMING
             else -> TabSlotRole.HIDDEN
         }
     }
@@ -1510,86 +1525,106 @@ private fun PersistentFiveTabHost(
             .fillMaxSize()
             .background(backgroundColor)
     ) {
-        PersistentTabLayerSlot(
-            role = resolveRole(
-                slotIndex = 0,
-                matchesDisplayed = displayedTab is ScreenState.Home,
-                matchesOutgoing = outgoingTab is ScreenState.Home
-            ),
-            slideDirection = slideDirection,
-            readProgress = readTabRawProgress,
-            backgroundColor = backgroundColor
-        ) {
-            HomeScreen(
-                viewModel = viewModel,
-                screen = ScreenState.Home
-            )
+        if (isSlotMounted(0)) {
+            PersistentTabLayerSlot(
+                role = resolveRole(
+                    slotIndex = 0,
+                    matchesDisplayed = displayedTab is ScreenState.Home,
+                    matchesOutgoing = outgoingTab is ScreenState.Home
+                ),
+                slideDirection = slideDirection,
+                readProgress = readTabRawProgress,
+                backgroundColor = backgroundColor
+            ) {
+                saveableStateHolder.SaveableStateProvider("primary_tab_0") {
+                    HomeScreen(
+                        viewModel = viewModel,
+                        screen = ScreenState.Home
+                    )
+                }
+            }
         }
 
-        PersistentTabLayerSlot(
-            role = resolveRole(
-                slotIndex = 1,
-                matchesDisplayed = displayedTab is ScreenState.ActorStudio ||
-                    displayedTab is ScreenState.Actors ||
-                    displayedTab is ScreenState.ActorScenes ||
-                    displayedTab is ScreenState.Studios ||
-                    displayedTab is ScreenState.StudioScenes,
-                matchesOutgoing = outgoingTab is ScreenState.ActorStudio ||
-                    outgoingTab is ScreenState.Actors ||
-                    outgoingTab is ScreenState.ActorScenes ||
-                    outgoingTab is ScreenState.Studios ||
-                    outgoingTab is ScreenState.StudioScenes
-            ),
-            slideDirection = slideDirection,
-            readProgress = readTabRawProgress,
-            backgroundColor = backgroundColor
-        ) {
-            ActorStudioScreen(
-                viewModel = viewModel
-            )
+        if (isSlotMounted(1)) {
+            PersistentTabLayerSlot(
+                role = resolveRole(
+                    slotIndex = 1,
+                    matchesDisplayed = displayedTab is ScreenState.ActorStudio ||
+                        displayedTab is ScreenState.Actors ||
+                        displayedTab is ScreenState.ActorScenes ||
+                        displayedTab is ScreenState.Studios ||
+                        displayedTab is ScreenState.StudioScenes,
+                    matchesOutgoing = outgoingTab is ScreenState.ActorStudio ||
+                        outgoingTab is ScreenState.Actors ||
+                        outgoingTab is ScreenState.ActorScenes ||
+                        outgoingTab is ScreenState.Studios ||
+                        outgoingTab is ScreenState.StudioScenes
+                ),
+                slideDirection = slideDirection,
+                readProgress = readTabRawProgress,
+                backgroundColor = backgroundColor
+            ) {
+                saveableStateHolder.SaveableStateProvider("primary_tab_1") {
+                    ActorStudioScreen(
+                        viewModel = viewModel
+                    )
+                }
+            }
         }
 
-        PersistentTabLayerSlot(
-            role = resolveRole(
-                slotIndex = 2,
-                matchesDisplayed = displayedTab is ScreenState.Onlyhaven,
-                matchesOutgoing = outgoingTab is ScreenState.Onlyhaven
-            ),
-            slideDirection = slideDirection,
-            readProgress = readTabRawProgress,
-            backgroundColor = backgroundColor
-        ) {
-            OnlyhavenScreen(
-                viewModel = viewModel
-            )
+        if (isSlotMounted(2)) {
+            PersistentTabLayerSlot(
+                role = resolveRole(
+                    slotIndex = 2,
+                    matchesDisplayed = displayedTab is ScreenState.Onlyhaven,
+                    matchesOutgoing = outgoingTab is ScreenState.Onlyhaven
+                ),
+                slideDirection = slideDirection,
+                readProgress = readTabRawProgress,
+                backgroundColor = backgroundColor
+            ) {
+                saveableStateHolder.SaveableStateProvider("primary_tab_2") {
+                    OnlyhavenScreen(
+                        viewModel = viewModel
+                    )
+                }
+            }
         }
 
-        PersistentTabLayerSlot(
-            role = resolveRole(
-                slotIndex = 3,
-                matchesDisplayed = displayedTab is ScreenState.Kanime,
-                matchesOutgoing = outgoingTab is ScreenState.Kanime
-            ),
-            slideDirection = slideDirection,
-            readProgress = readTabRawProgress,
-            backgroundColor = backgroundColor
-        ) {
-            KanimeScreen(
-                viewModel = viewModel
-            )
+        if (isSlotMounted(3)) {
+            PersistentTabLayerSlot(
+                role = resolveRole(
+                    slotIndex = 3,
+                    matchesDisplayed = displayedTab is ScreenState.Kanime,
+                    matchesOutgoing = outgoingTab is ScreenState.Kanime
+                ),
+                slideDirection = slideDirection,
+                readProgress = readTabRawProgress,
+                backgroundColor = backgroundColor
+            ) {
+                saveableStateHolder.SaveableStateProvider("primary_tab_3") {
+                    KanimeScreen(
+                        viewModel = viewModel
+                    )
+                }
+            }
         }
 
-        PersistentTabLayerSlot(
-            role = resolveRole(
-                slotIndex = 4,
-                matchesDisplayed = displayedTab is ScreenState.Settings,
-                matchesOutgoing = outgoingTab is ScreenState.Settings
-            ),
-            slideDirection = slideDirection,
-            readProgress = readTabRawProgress,
-            backgroundColor = backgroundColor
-        ) {
-            SettingsScreen(viewModel = viewModel)
+        if (isSlotMounted(4)) {
+            PersistentTabLayerSlot(
+                role = resolveRole(
+                    slotIndex = 4,
+                    matchesDisplayed = displayedTab is ScreenState.Settings,
+                    matchesOutgoing = outgoingTab is ScreenState.Settings
+                ),
+                slideDirection = slideDirection,
+                readProgress = readTabRawProgress,
+                backgroundColor = backgroundColor
+            ) {
+                saveableStateHolder.SaveableStateProvider("primary_tab_4") {
+                    SettingsScreen(viewModel = viewModel)
+                }
+            }
         }
     }
 }

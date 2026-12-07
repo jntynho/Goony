@@ -56,6 +56,12 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
 
+    private var sensorThread: android.os.HandlerThread? = null
+    private var sensorHandler: Handler? = null
+
+    @Volatile
+    private var cachedDisplayRotation: Int = Surface.ROTATION_90
+
     private val renderer: HalfSceneHemisphereRenderer
     private var surfaceListener: VideoSurfaceListener? = null
     private var surfaceTexture: SurfaceTexture? = null
@@ -74,10 +80,21 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
 
     init {
         setEGLContextClientVersion(2)
-        preserveEGLContextOnPause = true
+        preserveEGLContextOnPause = false
         renderer = HalfSceneHemisphereRenderer()
         setRenderer(renderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
+        renderMode = RENDERMODE_WHEN_DIRTY
+        refreshDisplayRotation()
+    }
+
+    private fun refreshDisplayRotation() {
+        cachedDisplayRotation = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            context.display?.rotation ?: Surface.ROTATION_90
+        } else {
+            @Suppress("DEPRECATION")
+            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                ?.defaultDisplay?.rotation ?: Surface.ROTATION_90
+        }
     }
 
     fun setVideoSurfaceListener(listener: VideoSurfaceListener?) {
@@ -101,6 +118,7 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
 
     fun setStereoMode(stereoMode: Int) {
         renderer.setStereoMode(stereoMode)
+        requestRender()
     }
 
     fun setUseSensorRotation(enabled: Boolean) {
@@ -119,24 +137,29 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
     fun recenter() {
         hasPrevRotationMatrix = false
         renderer.recenterToSceneMiddle()
+        requestRender()
     }
 
     override fun onResume() {
         super.onResume()
         isStarted = true
         hasPrevRotationMatrix = false
+        refreshDisplayRotation()
         updateSensorRegistration()
+        requestRender()
     }
 
     override fun onPause() {
         isStarted = false
         updateSensorRegistration()
+        queueEvent { renderer.releaseGlResources() }
         super.onPause()
     }
 
     override fun onDetachedFromWindow() {
         isStarted = false
         updateSensorRegistration()
+        queueEvent { renderer.releaseGlResources() }
         mainHandler.post {
             val oldSurface = videoSurface
             val oldTexture = surfaceTexture
@@ -155,16 +178,30 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
         val shouldRegister = isStarted && useSensorRotation && rotationSensor != null
         if (shouldRegister && !isSensorRegistered) {
             hasPrevRotationMatrix = false
+            val thread = sensorThread ?: android.os.HandlerThread("VrSensorThread").also {
+                it.start()
+                sensorThread = it
+                sensorHandler = Handler(it.looper)
+            }
+            val handler = sensorHandler ?: Handler(thread.looper).also { sensorHandler = it }
             sensorManager?.registerListener(
                 this,
                 rotationSensor,
-                SensorManager.SENSOR_DELAY_GAME
+                SensorManager.SENSOR_DELAY_GAME,
+                handler
             )
             isSensorRegistered = true
         } else if (!shouldRegister && isSensorRegistered) {
             sensorManager?.unregisterListener(this)
             isSensorRegistered = false
             hasPrevRotationMatrix = false
+            sensorThread?.quitSafely()
+            sensorThread = null
+            sensorHandler = null
+        } else if (!shouldRegister && sensorThread != null) {
+            sensorThread?.quitSafely()
+            sensorThread = null
+            sensorHandler = null
         }
     }
 
@@ -189,15 +226,7 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
             }
         }
 
-        val displayRotation = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            context.display?.rotation ?: Surface.ROTATION_90
-        } else {
-            @Suppress("DEPRECATION")
-            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-                ?.defaultDisplay?.rotation ?: Surface.ROTATION_90
-        }
-
-        when (displayRotation) {
+        when (cachedDisplayRotation) {
             Surface.ROTATION_90 -> SensorManager.remapCoordinateSystem(
                 rawRotationMatrix,
                 SensorManager.AXIS_Y,
@@ -231,11 +260,6 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
             return
         }
 
-        // Compute relative rotation dR = R_prev^T * R_curr in the phone's local display frame.
-        // Forward axis (-Z_curr) projected onto previous frame axes (X_prev, Y_prev, -Z_prev):
-        // fx = X_prev . (-Z_curr) = -dR02
-        // fy = Y_prev . (-Z_curr) = -dR12
-        // fz = (-Z_prev) . (-Z_curr) = +dR22 (approx +1.0)
         val dR02 = prevDisplayRotationMatrix[0] * displayRotationMatrix[2] +
             prevDisplayRotationMatrix[3] * displayRotationMatrix[5] +
             prevDisplayRotationMatrix[6] * displayRotationMatrix[8]
@@ -251,12 +275,13 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
         val deltaYawDeg = Math.toDegrees(atan2(-dR02.toDouble(), dR22.toDouble())).toFloat()
         val deltaPitchDeg = Math.toDegrees(atan2(-dR12.toDouble(), dR22.toDouble())).toFloat()
 
-        // Filter out only extreme sensor spikes while preserving smooth micro-movements
-        val cleanYaw = if (kotlin.math.abs(deltaYawDeg) > 0.0002f && kotlin.math.abs(deltaYawDeg) < 35f) deltaYawDeg else 0f
-        val cleanPitch = if (kotlin.math.abs(deltaPitchDeg) > 0.0002f && kotlin.math.abs(deltaPitchDeg) < 35f) deltaPitchDeg else 0f
+        // Filter sensor noise and extreme spikes; trigger on-demand render only on meaningful motion
+        val cleanYaw = if (kotlin.math.abs(deltaYawDeg) > 0.05f && kotlin.math.abs(deltaYawDeg) < 35f) deltaYawDeg else 0f
+        val cleanPitch = if (kotlin.math.abs(deltaPitchDeg) > 0.05f && kotlin.math.abs(deltaPitchDeg) < 35f) deltaPitchDeg else 0f
 
         if (cleanYaw != 0f || cleanPitch != 0f) {
             renderer.addCameraRotationDelta(cleanYaw, cleanPitch)
+            requestRender()
         }
     }
 
@@ -272,6 +297,7 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
         val deltaYaw = -(dxPx / widthPx) * renderer.currentHorizontalFovDeg
         val deltaPitch = (dyPx / heightPx) * renderer.currentVerticalFovDeg
         renderer.addCameraRotationDelta(deltaYaw, deltaPitch)
+        requestRender()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -378,14 +404,9 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
             targetPitchDeg = 0f
         }
 
-        override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-            GLES20.glClearColor(0f, 0f, 0f, 1f)
-            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-
-            // Safely release any previous SurfaceTexture, GL program, and texture on surface recreation
+        fun releaseGlResources() {
             glSurfaceTexture?.setOnFrameAvailableListener(null)
             glSurfaceTexture = null
-
             if (programId != 0) {
                 GLES20.glDeleteProgram(programId)
                 programId = 0
@@ -395,6 +416,13 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
                 GLES20.glDeleteTextures(1, textures, 0)
                 oesTextureId = 0
             }
+        }
+
+        override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+
+            releaseGlResources()
 
             programId = createShaderProgram(VERTEX_SHADER, FRAGMENT_SHADER)
             mvpMatrixHandle = GLES20.glGetUniformLocation(programId, "uMvpMatrix")
@@ -406,13 +434,16 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
             val st = SurfaceTexture(oesTextureId)
             st.setOnFrameAvailableListener {
                 frameAvailable.set(true)
+                requestRender()
             }
             glSurfaceTexture = st
             buildHemisphereMesh(stereoMode)
             onGlSurfaceTextureCreated(st)
+            requestRender()
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+            refreshDisplayRotation()
             GLES20.glViewport(0, 0, width, height)
             val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
             Matrix.perspectiveM(projectionMatrix, 0, currentVerticalFovDeg, aspect, 0.1f, 100f)
@@ -432,6 +463,7 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
                 smoothedYawDeg = smoothedYawDeg.coerceIn(-maxYawDeg, maxYawDeg)
                 smoothedPitchDeg = smoothedPitchDeg.coerceIn(-maxPitchDeg, maxPitchDeg)
             }
+            requestRender()
         }
 
         override fun onDrawFrame(gl: GL10?) {
@@ -498,6 +530,13 @@ class VrSceneSurfaceView(context: Context) : GLSurfaceView(context), SensorEvent
 
             GLES20.glDisableVertexAttribArray(positionHandle)
             GLES20.glDisableVertexAttribArray(texCoordHandle)
+
+            // Keep requesting frames only while camera smoothing is still settling toward target
+            if (kotlin.math.abs(goalYaw - smoothedYawDeg) > 0.05f ||
+                kotlin.math.abs(goalPitch - smoothedPitchDeg) > 0.05f
+            ) {
+                requestRender()
+            }
         }
 
         /**

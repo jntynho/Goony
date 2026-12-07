@@ -947,10 +947,6 @@ fun SavedScreen(
             sheetStep = SavedSceneActionStep.MENU
         }
 
-        BackHandler(enabled = sheetStep != SavedSceneActionStep.MENU) {
-            returnToMenu()
-        }
-
         com.example.ui.components.UnifiedAnimatedBottomSheet(
             onDismissRequest = dismissSheet,
             containerColor = settingsColors.background,
@@ -960,6 +956,9 @@ fun SavedScreen(
             dragHandle = { com.example.ui.components.SettingsBottomSheetDragHandle(colors = settingsColors) },
             modifier = Modifier.testTag("saved_scene_actions_bottom_sheet")
         ) {
+            BackHandler(enabled = sheetStep != SavedSceneActionStep.MENU) {
+                returnToMenu()
+            }
             val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: dismissSheet
             Column(
                 modifier = Modifier
@@ -967,9 +966,9 @@ fun SavedScreen(
                     .animateContentSize(
                         animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec
                     )
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                     .padding(horizontal = com.example.ui.components.SettingsTokens.PageGutter)
-                    .padding(top = 4.dp, bottom = 22.dp)
+                    .padding(top = 4.dp, bottom = 16.dp)
             ) {
                 AnimatedContent(
                     targetState = sheetStep,

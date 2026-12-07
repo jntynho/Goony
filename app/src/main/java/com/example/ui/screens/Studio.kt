@@ -302,7 +302,7 @@ fun StudioScreen(
                     effectiveHideVr ||
                     effectiveHideUpcoming ||
                     hasStudioFilter
-                ) 4 else 0
+                ) 1 else 0
                 val localPerfQuery = performerSearchQuery.trim().lowercase()
 
                 while (true) {

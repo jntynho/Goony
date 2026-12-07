@@ -69,7 +69,7 @@ object DownloadQueueController {
 
     fun recoverInterruptedDownloadsOnLaunch(context: Context) {
         val appContext = context.applicationContext
-        CoroutineScope(Dispatchers.IO).launch {
+        com.example.GoonyApplication.appScope.launch {
             runCatching {
                 DownloadNotificationHelper.ensureChannelCreated(appContext)
                 val dao = AppDatabase.getInstance(appContext).downloadDao()

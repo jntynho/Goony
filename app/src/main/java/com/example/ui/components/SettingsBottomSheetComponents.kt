@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -16,16 +17,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -39,11 +45,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,18 +94,89 @@ import kotlinx.coroutines.launch
 /**
  * Provides the animated dismiss trigger for the currently open [UnifiedAnimatedBottomSheet].
  * Callers inside a sheet can invoke `LocalBottomSheetDismiss.current?.invoke()` to play the
- * unified 380ms [AppMotion.SmoothEaseOut] slide-down exit animation before unmounting.
+ * unified [AppMotion.SmoothEaseOut] slide-down exit animation before unmounting.
  */
 val LocalBottomSheetDismiss = compositionLocalOf<(() -> Unit)?> { null }
+
+@Stable
+class BottomSheetEntryState(
+    val id: Long,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier,
+    containerColor: Color,
+    contentColor: Color,
+    shape: Shape,
+    scrimColor: Color,
+    dragHandle: (@Composable () -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var onDismissRequest by mutableStateOf(onDismissRequest)
+    var modifier by mutableStateOf(modifier)
+    var containerColor by mutableStateOf(containerColor)
+    var contentColor by mutableStateOf(contentColor)
+    var shape by mutableStateOf(shape)
+    var scrimColor by mutableStateOf(scrimColor)
+    var dragHandle by mutableStateOf(dragHandle)
+    var content by mutableStateOf(content)
+}
+
+@Stable
+class BottomSheetHostState {
+    internal val entries = mutableStateListOf<BottomSheetEntryState>()
+    private var nextId = 0L
+
+    internal fun nextEntryId(): Long = ++nextId
+
+    internal fun register(entry: BottomSheetEntryState) {
+        if (entries.none { it.id == entry.id }) {
+            entries.add(entry)
+        }
+    }
+
+    internal fun unregister(id: Long) {
+        entries.removeAll { it.id == id }
+    }
+}
+
+val LocalBottomSheetHost = compositionLocalOf<BottomSheetHostState?> { null }
+
+@Composable
+fun rememberBottomSheetHostState(): BottomSheetHostState = remember { BottomSheetHostState() }
+
+/**
+ * Full-bleed edge-to-edge host mounted inside [com.example.MainActivity] so every bottom sheet
+ * shares the exact Activity window behind status bar & navigation bar with zero status bar tint
+ * seam and zero bottom gap.
+ */
+@Composable
+fun UnifiedBottomSheetHost(
+    hostState: BottomSheetHostState,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        hostState.entries.forEach { entry ->
+            key(entry.id) {
+                UnifiedAnimatedBottomSheetOverlay(
+                    onDismissRequest = entry.onDismissRequest,
+                    modifier = entry.modifier,
+                    containerColor = entry.containerColor,
+                    contentColor = entry.contentColor,
+                    shape = entry.shape,
+                    scrimColor = entry.scrimColor,
+                    dragHandle = entry.dragHandle,
+                    useDialogWindow = false,
+                    content = entry.content
+                )
+            }
+        }
+    }
+}
 
 /**
  * Custom edge-to-edge Bottom Sheet container replacing Material 3's internal fast sheet motion.
  *
- * - Opening: scrim fades in + sheet rises from bottom over exact 380ms [AppMotion.SmoothEaseOut].
- * - Closing (tap outside, Back press, drag down, close button, or [LocalBottomSheetDismiss]):
- *   sheet slides down + scrim fades out symmetrically over exact 380ms [AppMotion.SmoothEaseOut].
- * - Interactive drag-to-dismiss works on both the drag handle/header and nested scrollable lists,
- *   tracking finger 1:1 while dragging and settling/dismissing at 380ms [AppMotion.SmoothEaseOut].
+ * Renders inside [UnifiedBottomSheetHost] when available (zero window seam under status bar or
+ * navigation bar), and falls back to an edge-to-edge [Dialog] outside the main host.
  */
 @Composable
 fun UnifiedAnimatedBottomSheet(
@@ -106,6 +187,64 @@ fun UnifiedAnimatedBottomSheet(
     shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     scrimColor: Color = Color.Black.copy(alpha = 0.65f),
     dragHandle: (@Composable () -> Unit)? = { SettingsBottomSheetDragHandle() },
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val hostState = LocalBottomSheetHost.current
+    if (hostState != null) {
+        val entry = remember(hostState) {
+            BottomSheetEntryState(
+                id = hostState.nextEntryId(),
+                onDismissRequest = onDismissRequest,
+                modifier = modifier,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                shape = shape,
+                scrimColor = scrimColor,
+                dragHandle = dragHandle,
+                content = content
+            )
+        }
+        SideEffect {
+            entry.onDismissRequest = onDismissRequest
+            entry.modifier = modifier
+            entry.containerColor = containerColor
+            entry.contentColor = contentColor
+            entry.shape = shape
+            entry.scrimColor = scrimColor
+            entry.dragHandle = dragHandle
+            entry.content = content
+        }
+        DisposableEffect(hostState, entry) {
+            hostState.register(entry)
+            onDispose {
+                hostState.unregister(entry.id)
+            }
+        }
+    } else {
+        UnifiedAnimatedBottomSheetOverlay(
+            onDismissRequest = onDismissRequest,
+            modifier = modifier,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            shape = shape,
+            scrimColor = scrimColor,
+            dragHandle = dragHandle,
+            useDialogWindow = true,
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun UnifiedAnimatedBottomSheetOverlay(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = rememberSettingsColors().background,
+    contentColor: Color = rememberSettingsColors().textPrimary,
+    shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    scrimColor: Color = Color.Black.copy(alpha = 0.65f),
+    dragHandle: (@Composable () -> Unit)? = { SettingsBottomSheetDragHandle() },
+    useDialogWindow: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -213,60 +352,7 @@ fun UnifiedAnimatedBottomSheet(
         }
     }
 
-    Dialog(
-        onDismissRequest = { animateDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
-    ) {
-        val view = LocalView.current
-        val isLightTheme = rememberSettingsColors().isLight
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-                window.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT
-                )
-                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                @Suppress("DEPRECATION")
-                window.clearFlags(
-                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
-                )
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                window.setDimAmount(0f)
-                window.setWindowAnimations(0)
-                @Suppress("DEPRECATION")
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    window.attributes = window.attributes.apply {
-                        layoutInDisplayCutoutMode =
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                            } else {
-                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                            }
-                    }
-                }
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    window.isStatusBarContrastEnforced = false
-                    window.isNavigationBarContrastEnforced = false
-                }
-                val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                insetsController.isAppearanceLightStatusBars = false
-                insetsController.isAppearanceLightNavigationBars = isLightTheme
-                @Suppress("DEPRECATION")
-                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            }
-        }
-
+    val sheetBody: @Composable () -> Unit = {
         val effectiveProgress = currentEffectiveProgress()
 
         CompositionLocalProvider(LocalBottomSheetDismiss provides animateDismiss) {
@@ -274,7 +360,7 @@ fun UnifiedAnimatedBottomSheet(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                // Full-screen synchronized scrim
+                // Full-screen synchronized scrim covering status bar + cutouts + nav bar seamlessly
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -286,7 +372,7 @@ fun UnifiedAnimatedBottomSheet(
                         )
                 )
 
-                // Sheet surface rising & descending with exact 380ms SmoothEaseOut
+                // Sheet surface flush to the bottom edge of the screen with SmoothEaseOut motion
                 Surface(
                     color = containerColor,
                     contentColor = contentColor,
@@ -298,7 +384,7 @@ fun UnifiedAnimatedBottomSheet(
                             val h = size.height.coerceAtLeast(1f)
                             sheetHeightPx = h
                             val p = (transitionProgress.value - (dragOffsetPx / h)).coerceIn(0f, 1f)
-                            translationY = h * (1f - p)
+                            translationY = if (p >= 0.9995f) 0f else h * (1f - p)
                         }
                         .nestedScroll(nestedScrollConnection)
                         .draggable(
@@ -312,6 +398,9 @@ fun UnifiedAnimatedBottomSheet(
                             onClick = {}
                         )
                 ) {
+                    BackHandler(enabled = !isDismissing) {
+                        animateDismiss()
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (dragHandle != null) {
                             dragHandle()
@@ -322,6 +411,81 @@ fun UnifiedAnimatedBottomSheet(
             }
         }
     }
+
+    if (useDialogWindow) {
+        Dialog(
+            onDismissRequest = { animateDismiss() },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false
+            )
+        ) {
+            val view = LocalView.current
+            val isLightTheme = rememberSettingsColors().isLight
+            SideEffect {
+                (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+                    window.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    window.decorView.setPadding(0, 0, 0, 0)
+                    window.decorView.findViewById<android.view.View>(android.R.id.content)?.setPadding(0, 0, 0, 0)
+                    window.setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT
+                    )
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    @Suppress("DEPRECATION")
+                    window.clearFlags(
+                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+                    )
+                    @Suppress("DEPRECATION")
+                    window.addFlags(
+                        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+                    )
+                    window.setDimAmount(0f)
+                    window.setWindowAnimations(0)
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    window.attributes = window.attributes.apply {
+                        width = WindowManager.LayoutParams.MATCH_PARENT
+                        height = WindowManager.LayoutParams.MATCH_PARENT
+                        gravity = android.view.Gravity.FILL
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                            layoutInDisplayCutoutMode =
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                                } else {
+                                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                                }
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            fitInsetsTypes = 0
+                            fitInsetsSides = 0
+                            isFitInsetsIgnoringVisibility = true
+                        }
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        window.isStatusBarContrastEnforced = false
+                        window.isNavigationBarContrastEnforced = false
+                    }
+                    val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                    insetsController.isAppearanceLightStatusBars = false
+                    insetsController.isAppearanceLightNavigationBars = isLightTheme
+                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+                }
+            }
+            sheetBody()
+        }
+    } else {
+        sheetBody()
+    }
 }
 
 /**
@@ -329,7 +493,7 @@ fun UnifiedAnimatedBottomSheet(
  * - Consistent unified theme background (Dark / AMOLED / Light) via [SettingsColors]
  * - 28dp rounded top corners + minimalist drag handle
  * - Mandatory title header (with optional subtitle, leading badge, and trailing close/back action)
- * - Unified symmetric 380ms [AppMotion.SmoothEaseOut] sheet presentation, dismiss, and content expansion
+ * - Unified symmetric [AppMotion.SmoothEaseOut] sheet presentation, dismiss, and content expansion
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -362,10 +526,9 @@ fun SettingsModalBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = AppMotion.DefaultIntSizeSpec)
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = contentPaddingHorizontal)
-                .padding(bottom = 24.dp)
+                .padding(bottom = 16.dp)
         ) {
             if (showHeader) {
                 SettingsBottomSheetHeader(

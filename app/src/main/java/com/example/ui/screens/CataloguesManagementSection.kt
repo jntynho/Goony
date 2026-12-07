@@ -1540,10 +1540,6 @@ fun SceneCardStudioActionsBottomSheet(
         currentStep = SceneCardActionsStep.MENU
     }
 
-    BackHandler(enabled = currentStep != SceneCardActionsStep.MENU) {
-        handleBackToMenu()
-    }
-
     val sheetColors = rememberSettingsColors()
     com.example.ui.components.UnifiedAnimatedBottomSheet(
         onDismissRequest = {
@@ -1559,13 +1555,16 @@ fun SceneCardStudioActionsBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = sheetColors) },
         modifier = Modifier.testTag("scene_card_actions_bottom_sheet")
     ) {
+        BackHandler(enabled = currentStep != SceneCardActionsStep.MENU) {
+            handleBackToMenu()
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = SettingsTokens.PageGutter)
-                .padding(top = 4.dp, bottom = 22.dp)
+                .padding(top = 4.dp, bottom = 16.dp)
         ) {
             AnimatedContent(
                 targetState = currentStep,
@@ -1889,9 +1888,9 @@ fun StudioLogoCustomizerBottomSheet(
             onSave = onSave,
             modifier = Modifier
                 .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = SettingsTokens.PageGutter)
-                .padding(top = 4.dp, bottom = 20.dp)
+                .padding(top = 4.dp, bottom = 16.dp)
         )
     }
 }
@@ -2757,14 +2756,6 @@ private fun AddCatalogueBottomSheet(
         existingXhamsterCatalogues.map { it.id.lowercase() }.toSet()
     }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    BackHandler(enabled = expandedSource != AddCatalogueSource.NONE) {
-        expandedSource = AddCatalogueSource.NONE
-        viewModel.resetPornhubPerformerSearch()
-        viewModel.resetXhamsterPerformerSearch()
-    }
-
     val settingsColors = rememberSettingsColors()
     com.example.ui.components.UnifiedAnimatedBottomSheet(
         onDismissRequest = onDismiss,
@@ -2775,15 +2766,19 @@ private fun AddCatalogueBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
         modifier = Modifier.testTag("add_catalogue_bottom_sheet")
     ) {
+        BackHandler(enabled = expandedSource != AddCatalogueSource.NONE) {
+            expandedSource = AddCatalogueSource.NONE
+            viewModel.resetPornhubPerformerSearch()
+            viewModel.resetXhamsterPerformerSearch()
+        }
         val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: onDismiss
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .animateContentSize(animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec)
                 .padding(horizontal = SettingsTokens.PageGutter)
-                .padding(top = 4.dp, bottom = 24.dp)
+                .padding(top = 4.dp, bottom = 16.dp)
         ) {
             when (expandedSource) {
                 AddCatalogueSource.NONE -> {

@@ -516,14 +516,18 @@ fun LinkCard(
                 val isBetaTest = LocalBetaTestPrivacy.current
 
                 if (activeCandidateUrl.isNotEmpty() && !isImageError) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val coverRequest = remember(activeCandidateUrl, context) {
+                        ImageRequest.Builder(context)
                             .data(activeCandidateUrl)
+                            .size(960, 540)
+                            .precision(coil.size.Precision.INEXACT)
                             .crossfade(false)
                             .allowHardware(true)
-                            .memoryCacheKey(activeCandidateUrl)
                             .diskCacheKey(activeCandidateUrl)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = coverRequest,
                         contentDescription = link.title,
                         contentScale = ContentScale.Crop,
                         onSuccess = { successState ->
@@ -570,14 +574,6 @@ fun LinkCard(
                                 transformOrigin = TransformOrigin.Center
                             }
                             .privacyImageBlur(isBetaTest)
-                            .then(
-                                if (menuProgress > 0.01f) {
-                                    Modifier.blur(
-                                        radius = (8f * menuProgress).dp,
-                                        edgeTreatment = BlurredEdgeTreatment.Rectangle
-                                    )
-                                } else Modifier
-                            )
                     )
                     if (isBetaTest) {
                         Box(

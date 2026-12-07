@@ -85,24 +85,55 @@ object PlayerFactory {
         } catch (_: Exception) {}
     }
 
-    fun createPlayer(context: Context): ExoPlayer {
-        val loadControl = DefaultLoadControl.Builder()
+    fun createPreviewLoadControl(): DefaultLoadControl {
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 1_000,
+                /* maxBufferMs = */ 8_000,
+                /* bufferForPlaybackMs = */ 250,
+                /* bufferForPlaybackAfterRebufferMs = */ 500
+            )
+            .setTargetBufferBytes(8 * 1024 * 1024) // Strict 8MB cap for inline trailers & previews
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+    }
+
+    fun createAdaptiveLoadControl(context: Context): DefaultLoadControl {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
+        val targetBytes = when {
+            isLowRam || maxHeapMb <= 256L -> 16 * 1024 * 1024
+            maxHeapMb <= 512L -> 32 * 1024 * 1024
+            else -> 48 * 1024 * 1024
+        }
+        val maxBufferMs = if (isLowRam) 18_000 else 30_000
+        return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 3_000,
-                /* maxBufferMs = */ 60_000,
+                /* maxBufferMs = */ maxBufferMs,
                 /* bufferForPlaybackMs = */ 500, // Instant 0.5s click-to-play startup
                 /* bufferForPlaybackAfterRebufferMs = */ 1_000
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(targetBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
+    }
 
-        val renderersFactory = DefaultRenderersFactory(context)
+    fun createPlayer(context: Context, isPreviewOrTrailer: Boolean = false): ExoPlayer {
+        val loadControl = if (isPreviewOrTrailer) {
+            createPreviewLoadControl()
+        } else {
+            createAdaptiveLoadControl(context)
+        }
+
+        val renderersFactory = DefaultRenderersFactory(context.applicationContext)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setAllowedVideoJoiningTimeMs(6000)
 
         // Codec and track selector with VR / 4K / 8K support (no artificial size constraints & exceed capabilities enabled for high-res VR/4096p)
-        val trackSelector = DefaultTrackSelector(context).apply {
+        val trackSelector = DefaultTrackSelector(context.applicationContext).apply {
             parameters = buildUponParameters()
                 .clearVideoSizeConstraints()
                 .setExceedRendererCapabilitiesIfNecessary(true)
@@ -119,11 +150,11 @@ object PlayerFactory {
             .setAllowedCapturePolicy(androidx.media3.common.C.ALLOW_CAPTURE_BY_ALL)
             .build()
 
-        return ExoPlayer.Builder(context, renderersFactory)
+        return ExoPlayer.Builder(context.applicationContext, renderersFactory)
             .setTrackSelector(trackSelector)
-            .setAudioAttributes(audioAttributes, true)
+            .setAudioAttributes(audioAttributes, !isPreviewOrTrailer)
             .setLoadControl(loadControl)
-            .setSeekParameters(SeekParameters.EXACT)
+            .setSeekParameters(if (isPreviewOrTrailer) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build().apply {

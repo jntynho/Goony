@@ -152,7 +152,6 @@ fun LiquidGlassNavigationBar(
             val indicatorHeight = barHeight - if (isLandscape) 6.dp else 10.dp
 
             val positionAnim = remember { Animatable(targetCenterX) }
-            val dragStretchAnim = remember { Animatable(0f) }
             var isInitialized by remember { mutableStateOf(false) }
             var lastWidthPx by remember { mutableFloatStateOf(totalWidthPx) }
 
@@ -188,20 +187,8 @@ fun LiquidGlassNavigationBar(
                 }
             }
 
-            // 3. Velocity-Coupled Directional Fluid Physics (Squash & Stretch)
-            val currentVelocity = positionAnim.velocity
-            val autoMotionDirection = when {
-                currentVelocity > 60f -> 1f
-                currentVelocity < -60f -> -1f
-                else -> 0f
-            }
-            val effectiveMotionDirection = if (isDragging) motionDirection else autoMotionDirection
-            val velocityStretch = (1.0f + (abs(currentVelocity) / 2800f).coerceIn(0f, 0.22f))
-            val interactiveDragStretch = 1.0f + dragInstantStretch
-            val stretchX = maxOf(velocityStretch, interactiveDragStretch)
-            val squashY = 1.0f / sqrt(stretchX)
-
             // LAYER 1: Deep Translucent Glass Surface with Tapering Edge Light
+            // Kept strictly outside positionAnim state reads so backdrop blur does not recompose per frame.
             GlassSurface(
                 shape = barShape,
                 isDark = isDark,
@@ -212,13 +199,25 @@ fun LiquidGlassNavigationBar(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // LAYER 2: Moving Specular Liquid Glass Selection Indicator
+            // LAYER 2: Moving Specular Liquid Glass Selection Indicator (isolated animation read scope)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(barShape)
                     .padding(vertical = if (isLandscape) 3.dp else 4.dp)
             ) {
+                val currentVelocity = positionAnim.velocity
+                val autoMotionDirection = when {
+                    currentVelocity > 60f -> 1f
+                    currentVelocity < -60f -> -1f
+                    else -> 0f
+                }
+                val effectiveMotionDirection = if (isDragging) motionDirection else autoMotionDirection
+                val velocityStretch = (1.0f + (abs(currentVelocity) / 2800f).coerceIn(0f, 0.22f))
+                val interactiveDragStretch = 1.0f + dragInstantStretch
+                val stretchX = maxOf(velocityStretch, interactiveDragStretch)
+                val squashY = 1.0f / sqrt(stretchX)
+
                 LiquidGlassSelectionIndicator(
                     currentCenterX = positionAnim.value,
                     stretchX = stretchX,

@@ -112,16 +112,25 @@ fun ZoomableImage(
 
     var isImageLoaded by remember(actualModel) { mutableStateOf(false) }
     var isImageError by remember(actualModel) { mutableStateOf(false) }
+    var hasRequestedHiRes by remember(actualModel) { mutableStateOf(false) }
 
-    val imageRequest = remember(actualModel, context) {
+    val wantsHiRes by remember { derivedStateOf { scaleAnim.value > 1.35f } }
+    LaunchedEffect(wantsHiRes) {
+        if (wantsHiRes && !hasRequestedHiRes) {
+            hasRequestedHiRes = true
+        }
+    }
+
+    val decodeDim = if (hasRequestedHiRes) 2048 else 1280
+    val imageRequest = remember(actualModel, decodeDim, context) {
         if (actualModel is ImageRequest) {
             actualModel
         } else {
             ImageRequest.Builder(context)
                 .data(actualModel)
-                .size(2048, 2048)
+                .size(decodeDim, decodeDim)
                 .precision(Precision.INEXACT)
-                .crossfade(220)
+                .crossfade(if (hasRequestedHiRes) 0 else 220)
                 .allowHardware(true)
                 .build()
         }
@@ -133,7 +142,7 @@ fun ZoomableImage(
             is ImageRequest -> thumbnailModel
             is String -> ImageRequest.Builder(context)
                 .data(thumbnailModel)
-                .size(if (useSimpleWhiteSpinner) 2048 else 360, if (useSimpleWhiteSpinner) 2048 else 480)
+                .size(if (useSimpleWhiteSpinner) 512 else 360, if (useSimpleWhiteSpinner) 512 else 480)
                 .precision(Precision.INEXACT)
                 .apply {
                     if (!useSimpleWhiteSpinner) {

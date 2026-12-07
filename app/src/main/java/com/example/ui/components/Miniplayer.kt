@@ -62,25 +62,44 @@ fun Miniplayer(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var wasPlayingBeforeScrub by remember { mutableStateOf(false) }
 
-    // Initialize ExoPlayer using project's PlayerFactory
-    val exoPlayer = remember(videoUrl) {
-        PlayerFactory.createPlayer(context).apply {
-            try {
-                val referer = if (videoUrl.contains("pawchive.pw", ignoreCase = true)) {
-                    "https://pawchive.pw/"
-                } else {
-                    "https://cum.st/creators"
+    // Lazily create ExoPlayer ONLY when this page is actively focused in the pager (Single-Active-Owner)
+    var exoPlayer by remember(videoUrl) { mutableStateOf<ExoPlayer?>(null) }
+
+    DisposableEffect(videoUrl, isActiveInPager) {
+        if (!isActiveInPager) {
+            isPlaying = false
+            isBuffering = false
+            onDispose { }
+        } else {
+            val created = PlayerFactory.createPlayer(context, isPreviewOrTrailer = true).apply {
+                try {
+                    val referer = if (videoUrl.contains("pawchive.pw", ignoreCase = true)) {
+                        "https://pawchive.pw/"
+                    } else {
+                        "https://cum.st/creators"
+                    }
+                    val mediaSource = PlayerFactory.buildMediaSource(
+                        context = context,
+                        rawUrl = videoUrl,
+                        headers = mapOf("Referer" to referer)
+                    )
+                    volume = if (isMuted) 0f else 1f
+                    setMediaSource(mediaSource)
+                    prepare()
+                    playWhenReady = true
+                } catch (e: Exception) {
+                    errorMessage = e.message ?: "Failed to load video"
                 }
-                val mediaSource = PlayerFactory.buildMediaSource(
-                    context = context,
-                    rawUrl = videoUrl,
-                    headers = mapOf("Referer" to referer)
-                )
-                setMediaSource(mediaSource)
-                prepare()
-                playWhenReady = isActiveInPager
-            } catch (e: Exception) {
-                errorMessage = e.message ?: "Failed to load video"
+            }
+            exoPlayer = created
+            onDispose {
+                exoPlayer = null
+                try {
+                    created.playWhenReady = false
+                    created.stop()
+                    created.clearVideoSurface()
+                    created.release()
+                } catch (_: Exception) {}
             }
         }
     }
@@ -88,101 +107,102 @@ fun Miniplayer(
     // Lifecycle safety: automatically pause when app goes to background or screen locks
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, exoPlayer) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                exoPlayer.pause()
-                isPlaying = false
+        val player = exoPlayer
+        if (player == null) {
+            onDispose { }
+        } else {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                    player.pause()
+                    isPlaying = false
+                }
             }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
         }
     }
 
     // Listen to playback state & update timeline
     DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_BUFFERING -> {
-                        isBuffering = true
-                        errorMessage = null
-                    }
-                    Player.STATE_READY -> {
-                        isBuffering = false
-                        errorMessage = null
-                        duration = exoPlayer.duration.coerceAtLeast(0L)
-                    }
-                    Player.STATE_ENDED -> {
-                        isBuffering = false
-                        isPlaying = false
-                    }
-                    Player.STATE_IDLE -> {
-                        isBuffering = false
-                    }
-                }
-            }
-
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-                if (playing) {
-                    isBuffering = false
-                }
-            }
-
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                var cur: Throwable? = error
-                var isBehindLive = false
-                while (cur != null) {
-                    if (cur is androidx.media3.exoplayer.source.BehindLiveWindowException ||
-                        (cur is androidx.media3.common.PlaybackException && cur.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) ||
-                        cur.message?.contains("BehindLiveWindowException", ignoreCase = true) == true
-                    ) {
-                        isBehindLive = true
-                        break
-                    }
-                    cur = cur.cause
-                }
-                if (isBehindLive) {
-                    errorMessage = null
-                    exoPlayer.seekToDefaultPosition()
-                    exoPlayer.prepare()
-                    exoPlayer.play()
-                    return
-                }
-                isBuffering = false
-                errorMessage = "Playback Error: ${error.localizedMessage ?: "Unknown"}"
-            }
-        }
-        exoPlayer.addListener(listener)
-
-        onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.stop()
-            exoPlayer.release()
-        }
-    }
-
-    // Pause when user swipes to another page in the horizontal pager
-    LaunchedEffect(isActiveInPager) {
-        if (!isActiveInPager) {
-            exoPlayer.pause()
-            isPlaying = false
+        val player = exoPlayer
+        if (player == null) {
+            onDispose { }
         } else {
-            if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_BUFFERING) {
-                exoPlayer.play()
-                isPlaying = true
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            isBuffering = true
+                            errorMessage = null
+                        }
+                        Player.STATE_READY -> {
+                            isBuffering = false
+                            errorMessage = null
+                            duration = player.duration.coerceAtLeast(0L)
+                        }
+                        Player.STATE_ENDED -> {
+                            isBuffering = false
+                            isPlaying = false
+                        }
+                        Player.STATE_IDLE -> {
+                            isBuffering = false
+                        }
+                    }
+                }
+
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                    if (playing) {
+                        isBuffering = false
+                    }
+                }
+
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    var cur: Throwable? = error
+                    var isBehindLive = false
+                    while (cur != null) {
+                        if (cur is androidx.media3.exoplayer.source.BehindLiveWindowException ||
+                            (cur is androidx.media3.common.PlaybackException && cur.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) ||
+                            cur.message?.contains("BehindLiveWindowException", ignoreCase = true) == true
+                        ) {
+                            isBehindLive = true
+                            break
+                        }
+                        cur = cur.cause
+                    }
+                    if (isBehindLive) {
+                        errorMessage = null
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        player.play()
+                        return
+                    }
+                    isBuffering = false
+                    errorMessage = "Playback Error: ${error.localizedMessage ?: "Unknown"}"
+                }
+            }
+            player.addListener(listener)
+
+            onDispose {
+                player.removeListener(listener)
             }
         }
     }
 
-    // Polling position while playing
-    LaunchedEffect(isPlaying, isActiveInPager) {
-        while (isPlaying && isActiveInPager) {
-            currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            duration = exoPlayer.duration.coerceAtLeast(0L)
+    // Poll position ONLY while playing, active, AND controls are visible (zero idle recompositions)
+    LaunchedEffect(exoPlayer, isPlaying, isActiveInPager, showControls) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (isActiveInPager && showControls) {
+            currentPos = player.currentPosition.coerceAtLeast(0L)
+            bufferedPos = player.bufferedPosition.coerceAtLeast(0L)
+            duration = player.duration.coerceAtLeast(0L)
+        }
+        while (isPlaying && isActiveInPager && showControls) {
+            currentPos = player.currentPosition.coerceAtLeast(0L)
+            bufferedPos = player.bufferedPosition.coerceAtLeast(0L)
+            duration = player.duration.coerceAtLeast(0L)
             delay(250L)
         }
     }
@@ -202,34 +222,37 @@ fun Miniplayer(
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        // Player Surface (Always Fullscreen / FillMaxSize)
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    keepScreenOn = isPlaying && isActiveInPager
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-            },
-            update = { playerView ->
-                if (playerView.player != exoPlayer) {
-                    playerView.player = exoPlayer
-                }
-                playerView.keepScreenOn = isPlaying && isActiveInPager
-            },
-            onRelease = { playerView ->
-                playerView.player = null
-            },
-            onReset = { playerView ->
-                playerView.player = null
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        // Player Surface (Only attached when ExoPlayer is active)
+        val activePlayer = exoPlayer
+        if (activePlayer != null) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = activePlayer
+                        useController = false
+                        keepScreenOn = isPlaying && isActiveInPager
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { playerView ->
+                    if (playerView.player != activePlayer) {
+                        playerView.player = activePlayer
+                    }
+                    playerView.keepScreenOn = isPlaying && isActiveInPager
+                },
+                onRelease = { playerView ->
+                    playerView.player = null
+                },
+                onReset = { playerView ->
+                    playerView.player = null
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Tap on screen to toggle controls
         Box(
@@ -278,6 +301,7 @@ fun Miniplayer(
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
+                            val player = exoPlayer ?: return@Button
                             errorMessage = null
                             isBuffering = true
                             val mediaSource = PlayerFactory.buildMediaSource(
@@ -285,9 +309,9 @@ fun Miniplayer(
                                 rawUrl = videoUrl,
                                 headers = mapOf("Referer" to "https://cum.st/creators")
                             )
-                            exoPlayer.setMediaSource(mediaSource)
-                            exoPlayer.prepare()
-                            exoPlayer.play()
+                            player.setMediaSource(mediaSource)
+                            player.prepare()
+                            player.play()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = accent)
                     ) {
@@ -326,8 +350,9 @@ fun Miniplayer(
                     // Rewind 10s
                     IconButton(
                         onClick = {
-                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                            exoPlayer.seekTo(target)
+                            val player = exoPlayer ?: return@IconButton
+                            val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                            player.seekTo(target)
                             currentPos = target
                         },
                         modifier = Modifier.size(48.dp)
@@ -343,15 +368,16 @@ fun Miniplayer(
                     // Play / Pause
                     IconButton(
                         onClick = {
-                            if (exoPlayer.isPlaying) {
-                                exoPlayer.pause()
+                            val player = exoPlayer ?: return@IconButton
+                            if (player.isPlaying) {
+                                player.pause()
                                 isPlaying = false
                             } else {
-                                if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                                    exoPlayer.seekTo(0L)
+                                if (player.playbackState == Player.STATE_ENDED) {
+                                    player.seekTo(0L)
                                     currentPos = 0L
                                 }
-                                exoPlayer.play()
+                                player.play()
                                 isPlaying = true
                             }
                         },
@@ -371,9 +397,10 @@ fun Miniplayer(
                     // Forward 10s
                     IconButton(
                         onClick = {
+                            val player = exoPlayer ?: return@IconButton
                             val maxDur = if (duration > 0) duration else Long.MAX_VALUE
-                            val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxDur)
-                            exoPlayer.seekTo(target)
+                            val target = (player.currentPosition + 10_000L).coerceAtMost(maxDur)
+                            player.seekTo(target)
                             currentPos = target
                         },
                         modifier = Modifier.size(48.dp)
@@ -419,7 +446,7 @@ fun Miniplayer(
                         IconButton(
                             onClick = {
                                 isMuted = !isMuted
-                                exoPlayer.volume = if (isMuted) 0f else 1f
+                                exoPlayer?.volume = if (isMuted) 0f else 1f
                             },
                             modifier = Modifier.size(32.dp)
                         ) {
@@ -442,23 +469,24 @@ fun Miniplayer(
                         duration = duration,
                         isFullscreen = true,
                         onScrubbingChanged = { scrubbing ->
+                            val player = exoPlayer ?: return@PlayerTimelineScrubber
                             if (scrubbing) {
-                                wasPlayingBeforeScrub = exoPlayer.isPlaying
-                                exoPlayer.pause()
+                                wasPlayingBeforeScrub = player.isPlaying
+                                player.pause()
                             } else {
                                 if (wasPlayingBeforeScrub) {
-                                    exoPlayer.play()
+                                    player.play()
                                     isPlaying = true
                                 }
                             }
                         },
                         onSeekLive = { target ->
                             currentPos = target
-                            exoPlayer.seekTo(target)
+                            exoPlayer?.seekTo(target)
                         },
                         onSeekFinal = { target ->
                             currentPos = target
-                            exoPlayer.seekTo(target)
+                            exoPlayer?.seekTo(target)
                         },
                         modifier = Modifier
                             .fillMaxWidth()

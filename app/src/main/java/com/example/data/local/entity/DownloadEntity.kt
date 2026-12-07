@@ -1,6 +1,7 @@
 package com.example.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.network.StashPerformer
 import com.example.network.StashScene
@@ -30,7 +31,14 @@ object DownloadSourceType {
     const val DIRECT_URL = "DIRECT_URL"
 }
 
-@Entity(tableName = "scene_downloads")
+@Entity(
+    tableName = "scene_downloads",
+    indices = [
+        Index(name = "idx_downloads_createdAt", value = ["createdAt"]),
+        Index(name = "idx_downloads_sceneId", value = ["sceneId"]),
+        Index(name = "idx_downloads_status_queue_created", value = ["status", "queueOrder", "createdAt"])
+    ]
+)
 data class DownloadEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val sceneId: String,

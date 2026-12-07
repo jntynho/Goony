@@ -64,17 +64,49 @@ class SharedShimmerController {
     val isAnimating: Boolean
         get() = activeConsumers > 0
 
+    internal var currentBrush by androidx.compose.runtime.mutableStateOf<Brush?>(null)
+
     fun acquire() {
         activeConsumers++
     }
 
     fun release() {
         activeConsumers = (activeConsumers - 1).coerceAtLeast(0)
+        if (activeConsumers == 0) {
+            currentBrush = null
+        }
     }
 }
 
 val LocalSharedShimmerController = staticCompositionLocalOf<SharedShimmerController?> { null }
 val LocalSharedShimmerBrush = compositionLocalOf<Brush?> { null }
+
+@Composable
+private fun SharedShimmerClockDriver(
+    controller: SharedShimmerController,
+    shimmerColors: List<Color>
+) {
+    if (!controller.isAnimating) return
+    val targetValue = 900f
+    val bandWidth = 405f
+    val transition = rememberInfiniteTransition(label = "shared_shimmer")
+    val translateAnimation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = targetValue + bandWidth,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shared_shimmer_anim"
+    )
+    val endOffset = translateAnimation
+    val startOffset = endOffset - bandWidth
+    controller.currentBrush = Brush.linearGradient(
+        colors = shimmerColors,
+        start = Offset(x = startOffset, y = startOffset),
+        end = Offset(x = endOffset, y = endOffset)
+    )
+}
 
 @Composable
 fun ProvideSharedShimmer(content: @Composable () -> Unit) {
@@ -95,33 +127,12 @@ fun ProvideSharedShimmer(content: @Composable () -> Unit) {
         listOf(baseColor, highlightColor, baseColor)
     }
 
-    val sharedBrush: Brush? = if (controller.isAnimating) {
-        val targetValue = 900f
-        val bandWidth = 405f
-        val transition = rememberInfiniteTransition(label = "shared_shimmer")
-        val translateAnimation by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = targetValue + bandWidth,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1300, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "shared_shimmer_anim"
-        )
-        val endOffset = translateAnimation
-        val startOffset = endOffset - bandWidth
-        Brush.linearGradient(
-            colors = shimmerColors,
-            start = Offset(x = startOffset, y = startOffset),
-            end = Offset(x = endOffset, y = endOffset)
-        )
-    } else {
-        null
-    }
+    // Isolated clock driver: recomposes only itself at 60Hz while shimmers are visible,
+    // keeping MainAppShell and all non-shimmer screens at 0 recompositions/sec.
+    SharedShimmerClockDriver(controller = controller, shimmerColors = shimmerColors)
 
     CompositionLocalProvider(
         LocalSharedShimmerController provides controller,
-        LocalSharedShimmerBrush provides sharedBrush,
         content = content
     )
 }
@@ -129,7 +140,6 @@ fun ProvideSharedShimmer(content: @Composable () -> Unit) {
 @Composable
 fun ShimmerBrush(targetValue: Float = 1000f): Brush {
     val controller = LocalSharedShimmerController.current
-    val sharedBrush = LocalSharedShimmerBrush.current
     val palette = LocalVaultPalette.current
     val isLight = palette.name.equals("light", ignoreCase = true)
     val baseColor = remember(palette.skeletonBg, isLight) {
@@ -143,7 +153,7 @@ fun ShimmerBrush(targetValue: Float = 1000f): Brush {
                 controller.release()
             }
         }
-        return sharedBrush ?: remember(baseColor) {
+        return controller.currentBrush ?: remember(baseColor) {
             Brush.linearGradient(colors = listOf(baseColor, baseColor))
         }
     }

@@ -472,7 +472,13 @@ fun TrackPlayerPositions(
     val currentLastSeekTime by androidx.compose.runtime.rememberUpdatedState(lastSeekTime)
     val currentOnTick by androidx.compose.runtime.rememberUpdatedState(onTick)
 
-    LaunchedEffect(player, primaryQuality) {
+    LaunchedEffect(player, primaryQuality, showControls, isScrubbing, isGestureSeeking) {
+        if (!showControls && !isScrubbing && !isGestureSeeking) {
+            return@LaunchedEffect
+        }
+        var lastDur = -1L
+        var lastBuf = -1L
+        var lastPos = -2L
         while (true) {
             val d = player.duration
             val dur = if (d > 0 && d != C.TIME_UNSET) d else 0L
@@ -485,8 +491,13 @@ fun TrackPlayerPositions(
                 } else -1L
             } else -1L
 
-            currentOnTick(dur, buf, pos)
-            delay(if (currentIsScrubbing || currentIsGestureSeeking) 50L else if (currentShowControls) 250L else 1000L)
+            if (dur != lastDur || buf != lastBuf || pos != lastPos) {
+                lastDur = dur
+                lastBuf = buf
+                lastPos = pos
+                currentOnTick(dur, buf, pos)
+            }
+            delay(if (currentIsScrubbing || currentIsGestureSeeking) 80L else 250L)
         }
     }
 }
