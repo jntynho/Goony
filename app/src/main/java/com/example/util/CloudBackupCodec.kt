@@ -714,14 +714,12 @@ object CloudBackupCodec {
             if (abs(settings.navBarActiveTabIntensity - def.navBarActiveTabIntensity) > 0.01f) stObj.put("nai", settings.navBarActiveTabIntensity.toDouble())
             if (settings.catalogOrder.isNotEmpty()) stObj.put("co", JSONArray(settings.catalogOrder))
             if (settings.disabledCatalogIds.isNotEmpty()) stObj.put("dc", JSONArray(settings.disabledCatalogIds))
-            if (settings.logoOnLandscape != def.logoOnLandscape) stObj.put("ll", settings.logoOnLandscape)
-            if (settings.logoOnDetails != def.logoOnDetails) stObj.put("lod", settings.logoOnDetails)
+            stObj.put("ll", settings.logoOnLandscape)
+            stObj.put("lod", settings.logoOnDetails)
             if (settings.blurCovers != def.blurCovers) stObj.put("bc", settings.blurCovers)
             if (settings.defaultAspectRatio != def.defaultAspectRatio) stObj.put("dar", settings.defaultAspectRatio)
             if (settings.transitionStyle != def.transitionStyle) stObj.put("ts", settings.transitionStyle)
-            if (settings.studioLogoConfigsJson.isNotBlank() && settings.studioLogoConfigsJson != "{}") {
-                stObj.put("slc", settings.studioLogoConfigsJson)
-            }
+            stObj.put("slc", settings.studioLogoConfigsJson.trim().ifBlank { "{}" })
             if (settings.cardDepthConfigJson.isNotBlank() && settings.cardDepthConfigJson != "{}") {
                 stObj.put("cdc", settings.cardDepthConfigJson)
             }
@@ -730,6 +728,8 @@ object CloudBackupCodec {
             if (settings.showSavedPerformerHeartBadge != def.showSavedPerformerHeartBadge) stObj.put("sphb", settings.showSavedPerformerHeartBadge)
             if (settings.animationDurationMs != def.animationDurationMs) stObj.put("adm", settings.animationDurationMs)
             if (settings.showHeaderIconCircles != def.showHeaderIconCircles) stObj.put("hic", settings.showHeaderIconCircles)
+            stObj.put("hhsl", settings.hideHomeCatalogSortLabels)
+            stObj.put("ccn", settings.customCatalogNamesJson.trim().ifBlank { "{}" })
             if (settings.betaTestPrivacy != def.betaTestPrivacy) stObj.put("bp", settings.betaTestPrivacy)
             if (settings.torboxApiKey.isNotBlank() && settings.torboxApiKey != def.torboxApiKey) stObj.put("tk", settings.torboxApiKey)
             if (settings.realDebridApiKey.isNotBlank() && settings.realDebridApiKey != def.realDebridApiKey) stObj.put("rk", settings.realDebridApiKey)
@@ -1440,13 +1440,23 @@ object CloudBackupCodec {
                 blurCovers = if (stObj.has("bc")) stObj.optBoolean("bc", base.blurCovers) else base.blurCovers,
                 defaultAspectRatio = stObj.optString("dar", base.defaultAspectRatio).ifBlank { base.defaultAspectRatio },
                 transitionStyle = if (stObj.has("ts")) stObj.optInt("ts", base.transitionStyle) else base.transitionStyle,
-                studioLogoConfigsJson = stObj.optString("slc", base.studioLogoConfigsJson).ifBlank { base.studioLogoConfigsJson },
+                studioLogoConfigsJson = if (stObj.has("slc")) {
+                    stObj.optString("slc", "{}").trim().ifBlank { "{}" }
+                } else {
+                    base.studioLogoConfigsJson
+                },
                 cardDepthConfigJson = stObj.optString("cdc", base.cardDepthConfigJson).ifBlank { base.cardDepthConfigJson },
                 edgeEffectEnabled = if (stObj.has("ee")) stObj.optBoolean("ee", base.edgeEffectEnabled) else base.edgeEffectEnabled,
                 showKanimeCatalogIcons = if (stObj.has("kci")) stObj.optBoolean("kci", base.showKanimeCatalogIcons) else base.showKanimeCatalogIcons,
                 showSavedPerformerHeartBadge = if (stObj.has("sphb")) stObj.optBoolean("sphb", base.showSavedPerformerHeartBadge) else base.showSavedPerformerHeartBadge,
                 animationDurationMs = if (stObj.has("adm")) stObj.optInt("adm", base.animationDurationMs).coerceIn(100, 700) else base.animationDurationMs,
                 showHeaderIconCircles = if (stObj.has("hic")) stObj.optBoolean("hic", base.showHeaderIconCircles) else base.showHeaderIconCircles,
+                hideHomeCatalogSortLabels = if (stObj.has("hhsl")) stObj.optBoolean("hhsl", base.hideHomeCatalogSortLabels) else base.hideHomeCatalogSortLabels,
+                customCatalogNamesJson = if (stObj.has("ccn")) {
+                    stObj.optString("ccn", "{}").trim().ifBlank { "{}" }
+                } else {
+                    base.customCatalogNamesJson
+                },
                 betaTestPrivacy = if (stObj.has("bp")) stObj.optBoolean("bp", base.betaTestPrivacy) else base.betaTestPrivacy,
                 torboxApiKey = stObj.optString("tk", base.torboxApiKey).ifBlank { base.torboxApiKey },
                 realDebridApiKey = stObj.optString("rk", base.realDebridApiKey).ifBlank { base.realDebridApiKey },

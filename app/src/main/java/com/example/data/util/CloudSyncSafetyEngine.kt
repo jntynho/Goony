@@ -854,7 +854,16 @@ object CloudSyncSafetyEngine {
             // Preserve catalog ordering, disabled catalogs, studio logos & card depth configs cleanly
             catalogOrder = mergedCatalogOrder,
             disabledCatalogIds = mergedDisabledCatalogs,
-            studioLogoConfigsJson = mergeJsonObjectStrings(primary.studioLogoConfigsJson, secondary.studioLogoConfigsJson),
+            studioLogoConfigsJson = if (preferCloudSettings) {
+                primary.studioLogoConfigsJson.trim().ifBlank { "{}" }
+            } else {
+                mergeJsonObjectStrings(primary.studioLogoConfigsJson, secondary.studioLogoConfigsJson)
+            },
+            customCatalogNamesJson = if (preferCloudSettings) {
+                primary.customCatalogNamesJson.trim().ifBlank { "{}" }
+            } else {
+                mergeJsonObjectStrings(primary.customCatalogNamesJson, secondary.customCatalogNamesJson)
+            },
             cardDepthConfigJson = mergeJsonObjectStrings(primary.cardDepthConfigJson, secondary.cardDepthConfigJson),
             // Preserve blocked studios union so filters never silently disappear
             blockedStudioNames = (primary.blockedStudioNames + secondary.blockedStudioNames).distinct(),

@@ -362,14 +362,11 @@ fun FailedCatalogPlaceholderCard(
             else -> 80.dp
         }
     }
-    val borderColor = remember(palette.border, isLight) {
-        palette.border.copy(alpha = if (isLight) 0.42f else 0.24f)
-    }
     val staticFillColor = remember(palette.skeletonBg, isLight) {
         palette.skeletonBg.copy(alpha = if (isLight) 0.50f else 0.36f)
     }
     val iconTint = remember(palette.textSecondary, isLight) {
-        palette.textSecondary.copy(alpha = if (isLight) 0.70f else 0.64f)
+        palette.textSecondary.copy(alpha = if (isLight) 0.72f else 0.66f)
     }
 
     Column(
@@ -383,15 +380,14 @@ fun FailedCatalogPlaceholderCard(
                 .aspectRatio(cardAspectRatio)
                 .clip(cardShape)
                 .background(palette.cardBg)
-                .background(staticFillColor)
-                .border(width = 0.75.dp, color = borderColor, shape = cardShape),
+                .background(staticFillColor),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = appIcon(AppIconRole.CLOUD_CROSS),
-                contentDescription = "Reload $catalogTitle",
+                imageVector = appIcon(AppIconRole.NO_SIGNAL),
+                contentDescription = "No connection - tap to reload $catalogTitle",
                 tint = iconTint,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(30.dp)
             )
         }
 

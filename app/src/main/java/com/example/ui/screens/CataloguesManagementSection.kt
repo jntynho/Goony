@@ -74,7 +74,9 @@ import com.example.data.local.entity.StudioLogoConfig
 import com.example.data.local.entity.StudioLogoCorner
 import com.example.data.local.entity.defaultStudioLogoConfigFor
 import com.example.data.local.entity.normalizeStudioConfigKey
+import com.example.data.local.entity.parseCustomCatalogNames
 import com.example.data.local.entity.parseStudioLogoConfigs
+import com.example.data.local.entity.resolveCatalogDisplayName
 import com.example.data.local.entity.serializeStudioLogoConfigs
 import android.widget.Toast
 import androidx.compose.foundation.text.KeyboardActions
@@ -119,7 +121,8 @@ data class ManageableCatalogItem(
     val id: String,
     val title: String,
     val subtitle: String,
-    val badge: String
+    val badge: String,
+    val defaultName: String = title
 )
 
 data class CustomizableCatalogStudio(
@@ -172,7 +175,8 @@ fun CataloguesManagementSection(
                 id = "STASHDB_TRENDING",
                 title = "StashDB - Trending",
                 subtitle = "StashDB  |  Community",
-                badge = "Built-in"
+                badge = "Built-in",
+                defaultName = "StashDB"
             )
         )
 
@@ -181,7 +185,8 @@ fun CataloguesManagementSection(
                 id = "JAVSTASH_TRENDING",
                 title = "JAVStash - trending",
                 subtitle = "JAVStash.org  |  Community",
-                badge = "Built-in"
+                badge = "Built-in",
+                defaultName = "JAVStash"
             )
         )
 
@@ -190,7 +195,8 @@ fun CataloguesManagementSection(
                 id = "SEXMEX_LATEST",
                 title = "SexMex - Latest",
                 subtitle = "SexMex  |  Studio",
-                badge = "Built-in"
+                badge = "Built-in",
+                defaultName = "SexMex"
             )
         )
 
@@ -200,7 +206,8 @@ fun CataloguesManagementSection(
                     id = phCat.id,
                     title = "${phCat.modelName} • Latest",
                     subtitle = "PornHub  |  ${phCat.badgeType.ifBlank { "Pornstar" }}",
-                    badge = "PornHub"
+                    badge = "PornHub",
+                    defaultName = phCat.modelName
                 )
             )
         }
@@ -211,7 +218,8 @@ fun CataloguesManagementSection(
                     id = xhCat.id,
                     title = "${xhCat.modelName} • Latest",
                     subtitle = "xHamster  |  ${xhCat.badgeType.ifBlank { "Pornstar" }}",
-                    badge = "xHamster"
+                    badge = "xHamster",
+                    defaultName = xhCat.modelName
                 )
             )
         }
@@ -233,7 +241,8 @@ fun CataloguesManagementSection(
                     id = "ACTOR:${actor.name}",
                     title = if (isSexMexActor) "$cleanActorTitle - SexMex" else "${actor.name} - Latest",
                     subtitle = sourceLabel,
-                    badge = if (isSexMexActor) "SexMex" else "Actor"
+                    badge = if (isSexMexActor) "SexMex" else "Actor",
+                    defaultName = cleanActorTitle
                 )
             )
         }
@@ -245,12 +254,17 @@ fun CataloguesManagementSection(
                     id = "STUDIO:${studio.name}",
                     title = "${studio.name} - Latest",
                     subtitle = sourceLabel,
-                    badge = "Studio"
+                    badge = "Studio",
+                    defaultName = studio.name
                 )
             )
         }
 
         list.filterNot { it.id in deletedCatalogIds }
+    }
+
+    val customCatalogNames = remember(currentSettings.customCatalogNamesJson) {
+        parseCustomCatalogNames(currentSettings.customCatalogNamesJson)
     }
 
     // 2. Sort by current saved order
@@ -270,13 +284,55 @@ fun CataloguesManagementSection(
 
     val catalogList = remember { mutableStateListOf<ManageableCatalogItem>() }
     var draggedItemKey by remember { mutableStateOf<String?>(null) }
+    var droppingItemKey by remember { mutableStateOf<String?>(null) }
+    val dropSettleOffset = remember { Animatable(0f) }
+    var pendingCommittedOrder by remember { mutableStateOf<List<String>?>(null) }
     var grabOffsetInItem by remember { mutableFloatStateOf(0f) }
     var currentPointerY by remember { mutableFloatStateOf(0f) }
-    var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
+    var autoScrollSpeedPxPerSec by remember { mutableFloatStateOf(0f) }
+    var lastSwapTimeMs by remember { mutableLongStateOf(0L) }
+    var lastSwappedPartnerKey by remember { mutableStateOf<String?>(null) }
+    val dragScope = rememberCoroutineScope()
 
-    // Sync catalogList with sortedInitialList only when not actively dragging
+    // Safety timeout in case Room does not re-emit after a committed order
+    LaunchedEffect(pendingCommittedOrder) {
+        if (pendingCommittedOrder != null) {
+            delay(1500L)
+            pendingCommittedOrder = null
+        }
+    }
+
+    // Sync catalogList with sortedInitialList without post-drop snap-back flicker
     LaunchedEffect(sortedInitialList, draggedItemKey == null) {
-        if (draggedItemKey == null) {
+        if (draggedItemKey != null) return@LaunchedEffect
+        val pendingOrder = pendingCommittedOrder
+        if (pendingOrder != null) {
+            val incomingIds = sortedInitialList.map { it.id }
+            val expectedIds = pendingOrder.filter { it in incomingIds.toSet() }
+            if (incomingIds == expectedIds) {
+                pendingCommittedOrder = null
+                if (catalogList.toList() != sortedInitialList) {
+                    catalogList.clear()
+                    catalogList.addAll(sortedInitialList)
+                }
+            } else if (incomingIds.toSet() != catalogList.map { it.id }.toSet()) {
+                // Membership changed (added/deleted catalogue): apply incoming immediately
+                pendingCommittedOrder = null
+                catalogList.clear()
+                catalogList.addAll(sortedInitialList)
+            } else {
+                // Same membership while Room catches up: keep local drag order, refresh item metadata only
+                val incomingById = sortedInitialList.associateBy { it.id }
+                for (i in catalogList.indices) {
+                    val fresh = incomingById[catalogList[i].id]
+                    if (fresh != null && fresh != catalogList[i]) {
+                        catalogList[i] = fresh
+                    }
+                }
+            }
+            return@LaunchedEffect
+        }
+        if (catalogList.toList() != sortedInitialList) {
             catalogList.clear()
             catalogList.addAll(sortedInitialList)
         }
@@ -517,8 +573,18 @@ fun CataloguesManagementSection(
     fun commitNewOrder() {
         val newOrder = catalogList.map { it.id }
         if (newOrder != currentSettingsUpdated.catalogOrder) {
+            pendingCommittedOrder = newOrder
             viewModel.updateSettings(currentSettingsUpdated.copy(catalogOrder = newOrder))
         }
+    }
+
+    fun computeClampedTranslationY(activeKey: String): Float {
+        val currentInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey } ?: return 0f
+        val viewportStart = listState.layoutInfo.viewportStartOffset.toFloat()
+        val viewportEnd = (listState.layoutInfo.viewportEndOffset - currentInfo.size).toFloat()
+            .coerceAtLeast(viewportStart)
+        val clampedTop = (currentPointerY - grabOffsetInItem).coerceIn(viewportStart, viewportEnd)
+        return clampedTop - currentInfo.offset.toFloat()
     }
 
     fun checkAndPerformSwap(activeKey: String) {
@@ -530,73 +596,140 @@ fun CataloguesManagementSection(
         // Guard against stale layoutInfo before Compose completes the layout pass after a swap
         if (currentInfo.index != currentIndex) return
 
-        val desiredTopY = currentPointerY - grabOffsetInItem
+        val viewportStart = listState.layoutInfo.viewportStartOffset.toFloat()
+        val viewportEnd = (listState.layoutInfo.viewportEndOffset - currentInfo.size).toFloat()
+            .coerceAtLeast(viewportStart)
+        val desiredTopY = (currentPointerY - grabOffsetInItem).coerceIn(viewportStart, viewportEnd)
         val draggedCenterY = desiredTopY + (currentInfo.size / 2f)
         val currentCenterY = currentInfo.offset + (currentInfo.size / 2f)
 
-        val targetInfo = (if (draggedCenterY > currentCenterY) {
-            visibleItems.firstOrNull { itemInfo ->
-                itemInfo.index > currentInfo.index &&
-                    draggedCenterY >= (itemInfo.offset + itemInfo.size / 2f)
-            }
-        } else if (draggedCenterY < currentCenterY) {
-            visibleItems.lastOrNull { itemInfo ->
-                itemInfo.index < currentInfo.index &&
-                    draggedCenterY <= (itemInfo.offset + itemInfo.size / 2f)
-            }
-        } else {
-            null
-        }) ?: return
+        val movingDown = draggedCenterY > currentCenterY
+        val movingUp = draggedCenterY < currentCenterY
+        if (!movingDown && !movingUp) return
 
-        val targetIndex = catalogList.indexOfFirst { it.id == targetInfo.key }
-        if (targetIndex != -1 && targetIndex != currentIndex && targetInfo.index == targetIndex) {
-            catalogList.move(currentIndex, targetIndex)
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        val candidateIndex = if (movingDown) currentIndex + 1 else currentIndex - 1
+        if (candidateIndex !in catalogList.indices) return
+        val candidateKey = catalogList[candidateIndex].id
+        val targetInfo = visibleItems.firstOrNull { it.key == candidateKey && it.index == candidateIndex } ?: return
+
+        val targetCenterY = targetInfo.offset + (targetInfo.size / 2f)
+        val hysteresisPx = (targetInfo.size * 0.14f).coerceAtLeast(6f)
+        val crossed = if (movingDown) {
+            draggedCenterY >= (targetCenterY + hysteresisPx)
+        } else {
+            draggedCenterY <= (targetCenterY - hysteresisPx)
         }
+        if (!crossed) return
+
+        // Prevent rapid ping-pong swaps with the exact same neighbor within 48ms
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        if (lastSwappedPartnerKey == candidateKey && (nowMs - lastSwapTimeMs) < 48L) {
+            return
+        }
+
+        // Preserve LazyColumn scroll anchor when swapping across index 0 to prevent the famous index-0 jump bug
+        val touchesFirstItem = currentIndex == 0 || candidateIndex == 0
+        val savedFirstIndex = listState.firstVisibleItemIndex
+        val savedFirstOffset = listState.firstVisibleItemScrollOffset
+
+        catalogList.move(currentIndex, candidateIndex)
+        if (touchesFirstItem && savedFirstIndex == 0) {
+            listState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
+        }
+        lastSwapTimeMs = nowMs
+        lastSwappedPartnerKey = candidateKey
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
     fun updatePointerPosition(activeKey: String, newPointerY: Float) {
-        currentPointerY = newPointerY
+        val viewportStart = listState.layoutInfo.viewportStartOffset.toFloat()
+        val viewportEnd = listState.layoutInfo.viewportEndOffset.toFloat()
+        currentPointerY = if (viewportEnd > viewportStart) {
+            newPointerY.coerceIn(viewportStart - 24f, viewportEnd + 24f)
+        } else {
+            newPointerY
+        }
         checkAndPerformSwap(activeKey)
 
-        val visibleItems = listState.layoutInfo.visibleItemsInfo
-        val currentInfo = visibleItems.firstOrNull { it.key == activeKey }
+        val currentInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
         if (currentInfo != null) {
-            val viewportHeight = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset).toFloat()
-            val itemTop = currentPointerY - grabOffsetInItem
+            val viewportHeight = (viewportEnd - viewportStart).coerceAtLeast(1f)
+            val itemTop = (currentPointerY - grabOffsetInItem).coerceIn(
+                viewportStart,
+                (viewportEnd - currentInfo.size).coerceAtLeast(viewportStart)
+            )
             val itemBottom = itemTop + currentInfo.size
-            val edgeThreshold = 96f
+            val edgeThreshold = with(density) { 64.dp.toPx() }.coerceAtMost(viewportHeight * 0.30f)
+            val maxSpeedPxPerSec = with(density) { 460.dp.toPx() }
 
-            autoScrollSpeed = when {
-                itemBottom > viewportHeight - edgeThreshold && listState.canScrollForward -> {
-                    ((itemBottom - (viewportHeight - edgeThreshold)) / edgeThreshold).coerceIn(0.25f, 1.5f) * 14f
+            autoScrollSpeedPxPerSec = when {
+                itemBottom > (viewportEnd - edgeThreshold) && listState.canScrollForward -> {
+                    val ratio = ((itemBottom - (viewportEnd - edgeThreshold)) / edgeThreshold.coerceAtLeast(1f))
+                        .coerceIn(0.18f, 1.0f)
+                    ratio * maxSpeedPxPerSec
                 }
-                itemTop < edgeThreshold && listState.canScrollBackward -> {
-                    -((edgeThreshold - itemTop) / edgeThreshold).coerceIn(0.25f, 1.5f) * 14f
+                itemTop < (viewportStart + edgeThreshold) && listState.canScrollBackward -> {
+                    val ratio = (((viewportStart + edgeThreshold) - itemTop) / edgeThreshold.coerceAtLeast(1f))
+                        .coerceIn(0.18f, 1.0f)
+                    -ratio * maxSpeedPxPerSec
                 }
                 else -> 0f
             }
+        } else {
+            autoScrollSpeedPxPerSec = 0f
         }
     }
 
     fun stopDrag() {
-        autoScrollSpeed = 0f
-        if (draggedItemKey != null) {
-            draggedItemKey = null
-            commitNewOrder()
+        autoScrollSpeedPxPerSec = 0f
+        val activeKey = draggedItemKey ?: return
+        val residualDeltaY = computeClampedTranslationY(activeKey)
+        draggedItemKey = null
+        lastSwappedPartnerKey = null
+        commitNewOrder()
+
+        if (abs(residualDeltaY) > 1f) {
+            droppingItemKey = activeKey
+            dragScope.launch {
+                try {
+                    dropSettleOffset.snapTo(residualDeltaY)
+                    dropSettleOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                } finally {
+                    if (droppingItemKey == activeKey) {
+                        droppingItemKey = null
+                    }
+                }
+            }
+        } else {
+            droppingItemKey = null
         }
     }
 
-    // Smooth auto-scroll when dragging near top or bottom of the card viewport
-    LaunchedEffect(autoScrollSpeed, draggedItemKey) {
+    // Frame-rate independent smooth auto-scroll (consistent speed across 60Hz / 90Hz / 120Hz displays)
+    LaunchedEffect(draggedItemKey) {
         val activeKey = draggedItemKey ?: return@LaunchedEffect
-        if (autoScrollSpeed == 0f) return@LaunchedEffect
-        while (autoScrollSpeed != 0f && draggedItemKey == activeKey) {
-            val scrolled = listState.scrollBy(autoScrollSpeed)
-            if (scrolled != 0f) {
-                checkAndPerformSwap(activeKey)
+        var lastFrameNanos = 0L
+        while (draggedItemKey == activeKey) {
+            val frameNanos = withFrameNanos { it }
+            if (lastFrameNanos != 0L) {
+                val speed = autoScrollSpeedPxPerSec
+                if (speed != 0f) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val scrolled = listState.scrollBy(speed * dtSec)
+                    if (scrolled != 0f) {
+                        checkAndPerformSwap(activeKey)
+                    } else {
+                        autoScrollSpeedPxPerSec = 0f
+                    }
+                }
             }
-            delay(16L)
+            lastFrameNanos = frameNanos
         }
     }
 
@@ -605,8 +738,10 @@ fun CataloguesManagementSection(
     // - Preceding 78.dp is the visibility Switch (excluded from drag gestures so toggles are 100% responsive)
     val handleZoneWidthPx = with(density) { 58.dp.toPx() }
     val switchAndHandleZoneWidthPx = with(density) { 136.dp.toPx() }
+    val isAnyDragActiveState by rememberUpdatedState(draggedItemKey != null)
     val swipeScope = rememberCoroutineScope()
     var pendingDeleteCatalogue by remember { mutableStateOf<ManageableCatalogItem?>(null) }
+    var renamingCatalogue by remember { mutableStateOf<ManageableCatalogItem?>(null) }
     val settingsColors = rememberSettingsColors()
     val outerCardShape = RoundedCornerShape(SettingsTokens.CardRadius)
     val opaqueCardRowBg = settingsColors.cardContainer
@@ -674,12 +809,16 @@ fun CataloguesManagementSection(
                                     down.position
                                 } else {
                                     val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                    longPress.consume()
                                     longPress.position
                                 }
 
                                 val latestHitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: hitItem
-                                grabOffsetInItem = startPoint.y - latestHitItem.offset.toFloat()
+                                droppingItemKey = null
+                                grabOffsetInItem = (startPoint.y - latestHitItem.offset.toFloat())
+                                    .coerceIn(0f, latestHitItem.size.toFloat().coerceAtLeast(1f))
                                 currentPointerY = startPoint.y
+                                lastSwappedPartnerKey = null
                                 draggedItemKey = key
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 
@@ -699,9 +838,23 @@ fun CataloguesManagementSection(
                 ) {
                     itemsIndexed(catalogList, key = { _, item -> item.id }) { index, item ->
                         val isBeingDragged = draggedItemKey == item.id
-                        val isLast = index == catalogList.lastIndex
+                        val isSettlingDrop = !isBeingDragged && droppingItemKey == item.id
+                        val isElevatedDrag = isBeingDragged || isSettlingDrop
                         val isVisible = !disabledSet.contains(item.id)
                         val rank = index + 1
+                        val customName = customCatalogNames[item.id]
+                        val displayTitle = if (!customName.isNullOrBlank()) {
+                            customName
+                        } else if (currentSettings.hideHomeCatalogSortLabels) {
+                            item.defaultName
+                        } else {
+                            item.title
+                        }
+                        val displaySubtitle = if (!customName.isNullOrBlank()) {
+                            "${item.subtitle}  •  ${item.defaultName}"
+                        } else {
+                            item.subtitle
+                        }
 
                         // Bidirectional horizontal swipe-to-delete state (strictly disabled during vertical drag reorder)
                         val swipeOffsetX = remember(item.id) { Animatable(0f) }
@@ -742,6 +895,16 @@ fun CataloguesManagementSection(
                             label = "catalog_swipe_delete_icon_scale"
                         )
 
+                        val dragScale by animateFloatAsState(
+                            targetValue = if (isBeingDragged) 1.015f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = 0.82f,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "catalog_drag_scale"
+                        )
+                        val dragShadowElevationPx = with(density) { if (isBeingDragged) 10.dp.toPx() else 0f }
+
                         val rankBadgeBg by animateColorAsState(
                             targetValue = if (isBeingDragged) {
                                 accent
@@ -763,7 +926,7 @@ fun CataloguesManagementSection(
                             label = "catalog_rank_badge_text"
                         )
 
-                        val placementModifier = if (isBeingDragged) {
+                        val placementModifier = if (isElevatedDrag) {
                             Modifier.zIndex(10f)
                         } else {
                             Modifier
@@ -771,7 +934,10 @@ fun CataloguesManagementSection(
                                 .animateItem(
                                     fadeInSpec = null,
                                     fadeOutSpec = null,
-                                    placementSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                    placementSpec = spring(
+                                        dampingRatio = 0.88f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
                                 )
                         }
 
@@ -782,39 +948,30 @@ fun CataloguesManagementSection(
                                 .fillMaxWidth()
                                 .onSizeChanged { rowWidthPx = it.width.toFloat() }
                                 .graphicsLayer {
-                                    if (isBeingDragged) {
-                                        val currentInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.id }
-                                        if (currentInfo != null) {
-                                            val viewportStart = listState.layoutInfo.viewportStartOffset.toFloat()
-                                            val viewportEnd = (listState.layoutInfo.viewportEndOffset - currentInfo.size).toFloat()
-                                            val clampedTop = (currentPointerY - grabOffsetInItem).coerceIn(
-                                                viewportStart,
-                                                viewportEnd.coerceAtLeast(viewportStart)
-                                            )
-                                            translationY = clampedTop - currentInfo.offset.toFloat()
-                                        } else {
-                                            translationY = 0f
-                                        }
-                                    } else {
-                                        translationY = 0f
+                                    translationY = when {
+                                        isBeingDragged -> computeClampedTranslationY(item.id)
+                                        isSettlingDrop -> dropSettleOffset.value
+                                        else -> 0f
                                     }
+                                    scaleX = dragScale
+                                    scaleY = dragScale
+                                    shadowElevation = dragShadowElevationPx
                                     alpha = 1f
                                     shape = RectangleShape
-                                    clip = true
+                                    clip = !isBeingDragged
                                 }
                                 .background(color = opaqueCardRowBg, shape = RectangleShape)
-                                .pointerInput(item.id, draggedItemKey == null, rowWidthPx, switchAndHandleZoneWidthPx) {
-                                    if (draggedItemKey != null) return@pointerInput
+                                .pointerInput(item.id) {
                                     var allowHorizontalSwipe = true
                                     detectHorizontalDragGestures(
                                         onDragStart = { startOffset ->
-                                            // Ignore drags starting on right switch/handle controls
-                                            allowHorizontalSwipe = draggedItemKey == null &&
+                                            // Ignore drags starting on right switch/handle controls or while reordering
+                                            allowHorizontalSwipe = !isAnyDragActiveState &&
                                                 startOffset.x < (size.width - switchAndHandleZoneWidthPx)
                                             armedForDelete = false
                                         },
                                         onHorizontalDrag = { change, dragAmount ->
-                                            if (!allowHorizontalSwipe || draggedItemKey != null) return@detectHorizontalDragGestures
+                                            if (!allowHorizontalSwipe || isAnyDragActiveState) return@detectHorizontalDragGestures
                                             change.consume()
                                             val current = swipeOffsetX.value
                                             val resistance = if (abs(current) > swipeThresholdPx) 0.35f else 1f
@@ -833,7 +990,8 @@ fun CataloguesManagementSection(
                                         },
                                         onDragEnd = {
                                             if (!allowHorizontalSwipe) return@detectHorizontalDragGestures
-                                            val shouldConfirmDelete = abs(swipeOffsetX.value) >= swipeThresholdPx
+                                            val shouldConfirmDelete = !isAnyDragActiveState &&
+                                                abs(swipeOffsetX.value) >= swipeThresholdPx
                                             armedForDelete = false
                                             swipeScope.launch {
                                                 swipeOffsetX.animateTo(
@@ -895,7 +1053,7 @@ fun CataloguesManagementSection(
                                         }
                                         Icon(
                                             imageVector = appIcon(AppIconRole.DELETE),
-                                            contentDescription = "Delete ${item.title}",
+                                            contentDescription = "Delete $displayTitle",
                                             tint = foregroundContentColor,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -928,69 +1086,82 @@ fun CataloguesManagementSection(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    // Left Circular Rank Indicator (1, 2, 3...) with smooth animated rank transitions during drag
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .graphicsLayer { alpha = if (isVisible || isBeingDragged) 1f else 0.62f }
-                                            .clip(CircleShape)
-                                            .background(rankBadgeBg)
-                                            .testTag("catalog_rank_badge_${item.id}"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AnimatedContent(
-                                            targetState = rank,
-                                            transitionSpec = {
-                                                val movingDown = targetState > initialState
-                                                val enter = slideInVertically(
-                                                    animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
-                                                ) { h -> if (movingDown) h / 2 else -h / 2 } +
-                                                    com.example.ui.components.AppMotion.DefaultFadeIn
-                                                val exit = slideOutVertically(
-                                                    animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
-                                                ) { h -> if (movingDown) -h / 2 else h / 2 } +
-                                                    com.example.ui.components.AppMotion.DefaultFadeOut
-                                                (enter togetherWith exit) using SizeTransform(clip = false)
-                                            },
-                                            label = "catalog_rank_number_transition"
-                                        ) { displayedRank ->
-                                            Text(
-                                                text = displayedRank.toString(),
-                                                color = rankBadgeTextColor,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    // Middle Column: Title + Source | Type (expanded breathing room after removing delete button)
-                                    Column(
+                                    // Tappable Left + Middle area (Rank + Title/Subtitle) -> opens Rename Catalogue sheet
+                                    Row(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .padding(end = 14.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(
+                                                enabled = !isAnyDragActiveState && absSwipeX < 2f
+                                            ) {
+                                                renamingCatalogue = item
+                                            }
+                                            .padding(end = 10.dp, top = 2.dp, bottom = 2.dp)
+                                            .testTag("catalog_rename_trigger_${item.id}"),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = item.title,
-                                            color = if (isVisible) palette.textPrimary else palette.textPrimary.copy(alpha = 0.72f),
-                                            fontSize = 15.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        // Left Circular Rank Indicator (1, 2, 3...) with smooth animated rank transitions during drag
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .graphicsLayer { alpha = if (isVisible || isBeingDragged) 1f else 0.62f }
+                                                .clip(CircleShape)
+                                                .background(rankBadgeBg)
+                                                .testTag("catalog_rank_badge_${item.id}"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AnimatedContent(
+                                                targetState = rank,
+                                                transitionSpec = {
+                                                    val movingDown = targetState > initialState
+                                                    val enter = slideInVertically(
+                                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                                    ) { h -> if (movingDown) h / 2 else -h / 2 } +
+                                                        com.example.ui.components.AppMotion.DefaultFadeIn
+                                                    val exit = slideOutVertically(
+                                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                                    ) { h -> if (movingDown) -h / 2 else h / 2 } +
+                                                        com.example.ui.components.AppMotion.DefaultFadeOut
+                                                    (enter togetherWith exit) using SizeTransform(clip = false)
+                                                },
+                                                label = "catalog_rank_number_transition"
+                                            ) { displayedRank ->
+                                                Text(
+                                                    text = displayedRank.toString(),
+                                                    color = rankBadgeTextColor,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
 
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Spacer(modifier = Modifier.width(12.dp))
 
-                                        Text(
-                                            text = item.subtitle,
-                                            color = palette.textSecondary,
-                                            fontSize = 12.5.sp,
-                                            lineHeight = 16.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        // Middle Column: Display Name + Source | Type
+                                        Column(
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = displayTitle,
+                                                color = if (isVisible) palette.textPrimary else palette.textPrimary.copy(alpha = 0.72f),
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            Spacer(modifier = Modifier.height(2.dp))
+
+                                            Text(
+                                                text = displaySubtitle,
+                                                color = palette.textSecondary,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 16.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
 
                                     // Right Controls: App Toggle Switch + 3-bar Drag Handle
@@ -1014,8 +1185,8 @@ fun CataloguesManagementSection(
                                         ) {
                                             Icon(
                                                 imageVector = appIcon(AppIconRole.DRAG_HANDLE),
-                                                contentDescription = "Drag to reorder ${item.title}",
-                                                tint = palette.textSecondary.copy(alpha = 0.85f),
+                                                contentDescription = "Drag to reorder $displayTitle",
+                                                tint = if (isBeingDragged) accent else palette.textSecondary.copy(alpha = 0.85f),
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
@@ -1027,14 +1198,56 @@ fun CataloguesManagementSection(
                 }
             }
 
-            // 1.5 Release Visibility (Pre-Release / Upcoming Scenes)
+            // 1.5 Home Display & Release Visibility
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SettingsSectionHeader(text = "Release Visibility")
+                SettingsSectionHeader(text = "Home Display & Visibility")
 
                 GroupedCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable {
+                                viewModel.setHideHomeCatalogSortLabels(!currentSettingsUpdated.hideHomeCatalogSortLabels)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .testTag("hide_home_sort_labels_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 16.dp)
+                        ) {
+                            Text(
+                                text = "Hide Sort Labels on Home",
+                                color = palette.textPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Hide \"Latest\", \"Trending\", and sort labels from catalogue titles on Home",
+                                color = palette.textSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+                        AppSwitch(
+                            checked = currentSettingsUpdated.hideHomeCatalogSortLabels,
+                            onCheckedChange = { enabled ->
+                                viewModel.setHideHomeCatalogSortLabels(enabled)
+                            },
+                            modifier = Modifier.testTag("hide_home_sort_labels_switch")
+                        )
+                    }
+
+                    SettingsDivider()
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1352,12 +1565,150 @@ fun CataloguesManagementSection(
         }
     }
 
+    // Rename Catalogue Modal Bottom Sheet (applies on Home & syncs with Account)
+    renamingCatalogue?.let { targetCat ->
+        val existingCustomName = customCatalogNames[targetCat.id]
+        var draftName by remember(targetCat.id, existingCustomName) {
+            mutableStateOf(existingCustomName ?: targetCat.defaultName)
+        }
+        val commitRename = {
+            val trimmed = draftName.trim()
+            val valueToSave = if (trimmed.isEmpty() || trimmed.equals(targetCat.defaultName, ignoreCase = false)) {
+                null
+            } else {
+                trimmed
+            }
+            viewModel.updateCustomCatalogName(targetCat.id, valueToSave)
+            renamingCatalogue = null
+        }
+
+        SettingsModalBottomSheet(
+            title = "Rename Catalogue",
+            subtitle = "Default: ${targetCat.defaultName}",
+            onDismissRequest = { renamingCatalogue = null },
+            colors = settingsColors,
+            modifier = Modifier.testTag("catalog_rename_bottom_sheet")
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("catalog_rename_input"),
+                    placeholder = {
+                        Text(
+                            text = targetCat.defaultName,
+                            color = palette.textMuted,
+                            fontSize = 14.sp
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedContainerColor = settingsColors.cardContainer,
+                        unfocusedContainerColor = settingsColors.cardContainer,
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.border,
+                        cursorColor = accent
+                    ),
+                    trailingIcon = {
+                        if (draftName.isNotEmpty()) {
+                            IconButton(
+                                onClick = { draftName = "" },
+                                modifier = Modifier.testTag("catalog_rename_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                    contentDescription = "Clear name",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { commitRename() })
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!existingCustomName.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.updateCustomCatalogName(targetCat.id, null)
+                                renamingCatalogue = null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("catalog_rename_reset_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, palette.border)
+                        ) {
+                            Text(
+                                text = "Reset",
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { renamingCatalogue = null },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("catalog_rename_cancel_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, palette.border)
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = commitRename,
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(48.dp)
+                            .testTag("catalog_rename_save_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(
+                            text = "Save",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     // Delete Custom Catalogue Confirmation Bottom Sheet
     pendingDeleteCatalogue?.let { targetCat ->
+        val deleteDisplayName = resolveCatalogDisplayName(targetCat.id, targetCat.defaultName, customCatalogNames)
         com.example.ui.components.SettingsConfirmBottomSheet(
             title = "Delete Catalogue",
-            subtitle = targetCat.title,
-            message = "Remove \"${targetCat.title}\" from your catalogues list and Home screen?",
+            subtitle = deleteDisplayName,
+            message = "Remove \"$deleteDisplayName\" from your catalogues list and Home screen?",
             confirmLabel = "Delete",
             cancelLabel = "Cancel",
             isDanger = true,
@@ -1402,7 +1753,7 @@ fun CataloguesManagementSection(
             isBetaTest = LocalBetaTestPrivacy.current,
             onDismiss = { selectedStudioForLogoDialog = null },
             onSave = { updatedConfig ->
-                val updatedMap = studioLogoConfigs.toMutableMap()
+                val updatedMap = parseStudioLogoConfigs(currentSettingsUpdated.studioLogoConfigsJson).toMutableMap()
                 if (updatedConfig.isDefaultFor(targetStudio.key)) {
                     updatedMap.remove(targetStudio.key)
                 } else {

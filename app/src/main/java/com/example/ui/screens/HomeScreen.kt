@@ -593,6 +593,10 @@ fun HomeScreen(
                 val homeSkeletonWavePhase = rememberHomeSkeletonWavePhase(active = isAnyHomeSkeletonVisible)
 
                 val homeRemoveScope = rememberCoroutineScope()
+                val customCatalogNames = remember(currentSettings.customCatalogNamesJson) {
+                    com.example.data.local.entity.parseCustomCatalogNames(currentSettings.customCatalogNamesJson)
+                }
+                val hideHomeSortLabels = currentSettings.hideHomeCatalogSortLabels
                 val removingCatalogIds = remember { mutableStateMapOf<String, Boolean>() }
                 val requestAnimatedRemoveCatalog: (String) -> Unit = { targetCatalogId ->
                     if (targetCatalogId.isNotBlank() && removingCatalogIds[targetCatalogId] != true) {
@@ -658,8 +662,8 @@ fun HomeScreen(
                                     HomeCatalogCarouselSection(
                                         catalogId = catalogId,
                                         onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                        title = "StashDB",
-                                        subtitle = "Trending",
+                                        title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, "StashDB", customCatalogNames),
+                                        subtitle = if (hideHomeSortLabels) "" else "Trending",
                                         sectionTag = "home_section_stashdb",
                                         isDirectVideoSource = false,
                                         isJavStash = false,
@@ -707,8 +711,8 @@ fun HomeScreen(
                                     HomeCatalogCarouselSection(
                                         catalogId = catalogId,
                                         onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                        title = "JAVStash",
-                                        subtitle = "trending",
+                                        title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, "JAVStash", customCatalogNames),
+                                        subtitle = if (hideHomeSortLabels) "" else "trending",
                                         sectionTag = "home_section_javstash",
                                         isDirectVideoSource = false,
                                         isJavStash = true,
@@ -756,8 +760,8 @@ fun HomeScreen(
                                     HomeCatalogCarouselSection(
                                         catalogId = catalogId,
                                         onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                        title = "SexMex",
-                                        subtitle = "Latest",
+                                        title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, "SexMex", customCatalogNames),
+                                        subtitle = if (hideHomeSortLabels) "" else "Latest",
                                         sectionTag = "home_section_sexmex",
                                         isDirectVideoSource = false,
                                         isJavStash = false,
@@ -837,8 +841,8 @@ fun HomeScreen(
                                         HomeCatalogCarouselSection(
                                             catalogId = catalogId,
                                             onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                            title = actorDisplayTitle,
-                                            subtitle = actorSortLabel,
+                                            title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, actorDisplayTitle, customCatalogNames),
+                                            subtitle = if (hideHomeSortLabels) "" else actorSortLabel,
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,
                                             isJavStash = actorIsJavRatio,
@@ -937,8 +941,8 @@ fun HomeScreen(
                                         HomeCatalogCarouselSection(
                                             catalogId = catalogId,
                                             onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                            title = studio.name,
-                                            subtitle = studioSortLabel,
+                                            title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, studio.name, customCatalogNames),
+                                            subtitle = if (hideHomeSortLabels) "" else studioSortLabel,
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,
                                             isJavStash = studioIsJavRatio,
@@ -1001,8 +1005,8 @@ fun HomeScreen(
                                         HomeCatalogCarouselSection(
                                             catalogId = catalogId,
                                             onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                            title = phCat.modelName,
-                                            subtitle = "Latest",
+                                            title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, phCat.modelName, customCatalogNames),
+                                            subtitle = if (hideHomeSortLabels) "" else "Latest",
                                             separator = " • ",
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,
@@ -1058,8 +1062,8 @@ fun HomeScreen(
                                         HomeCatalogCarouselSection(
                                             catalogId = catalogId,
                                             onRequestRemoveCatalogue = requestAnimatedRemoveCatalog,
-                                            title = xhCat.modelName,
-                                            subtitle = "Latest",
+                                            title = com.example.data.local.entity.resolveCatalogDisplayName(catalogId, xhCat.modelName, customCatalogNames),
+                                            subtitle = if (hideHomeSortLabels) "" else "Latest",
                                             separator = " • ",
                                             sectionTag = sectionTag,
                                             isDirectVideoSource = false,

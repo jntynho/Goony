@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -38,10 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import android.widget.Toast
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +83,11 @@ private val SavedModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.
 private enum class SavedSceneActionStep {
     MENU,
     DOWNLOAD_SCENE
+}
+
+private enum class SavedDirectPlayStep {
+    MENU,
+    EXTERNAL_URL
 }
 
 enum class SavedSceneSortOption(
@@ -396,6 +408,25 @@ fun SavedScreen(
     var selectedSceneIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var longPressedScene by remember { mutableStateOf<StashScene?>(null) }
     var pendingDeleteScenes by remember { mutableStateOf<List<StashScene>>(emptyList()) }
+    var showDirectPlaySheet by remember { mutableStateOf(false) }
+    var directPlayStep by remember { mutableStateOf(SavedDirectPlayStep.MENU) }
+    var externalStreamUrlInput by remember { mutableStateOf("") }
+    var externalStreamUrlError by remember { mutableStateOf<String?>(null) }
+
+    val clipboardManager = LocalClipboardManager.current
+    val localVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.playLocalVideoUri(uri)
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.hydrateCompactSavedScenesIfNeeded()
@@ -564,25 +595,20 @@ fun SavedScreen(
                     },
                     showBorder = false,
                     actions = {
-                        // Multi-Select Button
+                        // Direct Play (Local File or External Stream URL) Button
                         com.example.ui.components.HeaderActionIconButton(
                             onClick = {
                                 activeOverlayCardId = null
-                                isSearchExpanded = false
-                                isSelectionMode = true
-                                selectedSceneIds = emptySet()
+                                directPlayStep = SavedDirectPlayStep.MENU
+                                externalStreamUrlError = null
+                                showDirectPlaySheet = true
                             },
-                            enabled = savedCatalogScenes.isNotEmpty(),
-                            modifier = Modifier.testTag("saved_screen_multi_select_button")
+                            modifier = Modifier.testTag("saved_screen_direct_play_button")
                         ) { iconSize, _ ->
                             Icon(
-                                imageVector = appIcon(AppIconRole.MULTI_SELECT),
-                                contentDescription = "Multi-Select Saved Scenes",
-                                tint = if (savedCatalogScenes.isNotEmpty()) {
-                                    palette.textPrimary
-                                } else {
-                                    palette.textMuted.copy(alpha = 0.45f)
-                                },
+                                imageVector = appIcon(AppIconRole.PLAY),
+                                contentDescription = "Play Local Video or Stream URL",
+                                tint = palette.textPrimary,
                                 modifier = Modifier.size(iconSize)
                             )
                         }
@@ -1215,5 +1241,235 @@ fun SavedScreen(
             onDismissRequest = { pendingDeleteScenes = emptyList() },
             modifier = Modifier.testTag("saved_delete_confirm_dialog")
         )
+    }
+
+    if (showDirectPlaySheet) {
+        val dismissDirectPlaySheet = {
+            showDirectPlaySheet = false
+            directPlayStep = SavedDirectPlayStep.MENU
+            externalStreamUrlError = null
+        }
+
+        SettingsModalBottomSheet(
+            title = if (directPlayStep == SavedDirectPlayStep.MENU) "Play Video" else "External Stream Link",
+            subtitle = if (directPlayStep == SavedDirectPlayStep.MENU) {
+                "Play a video file from your device or stream a direct link"
+            } else {
+                "Enter a direct video or stream link (MP4, MKV, HLS, DASH)"
+            },
+            onDismissRequest = dismissDirectPlaySheet,
+            modifier = Modifier.testTag("saved_direct_play_sheet")
+        ) {
+            AnimatedContent(
+                targetState = directPlayStep,
+                transitionSpec = {
+                    if (targetState == SavedDirectPlayStep.EXTERNAL_URL) {
+                        (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 12 }) togetherWith
+                            fadeOut(tween(150))
+                    } else {
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                    }
+                },
+                label = "saved_direct_play_step_transition"
+            ) { step ->
+                when (step) {
+                    SavedDirectPlayStep.MENU -> {
+                        GroupedCard {
+                            SettingsBottomSheetOptionRow(
+                                title = "Play from Device Files",
+                                subtitle = "Pick a local video file and play immediately",
+                                iconRole = AppIconRole.VIDEO_LIBRARY,
+                                onClick = {
+                                    dismissDirectPlaySheet()
+                                    runCatching {
+                                        localVideoPickerLauncher.launch(arrayOf("video/*"))
+                                    }.onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            "Unable to open file picker",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("saved_direct_play_local_option")
+                            )
+                            SettingsDivider()
+                            SettingsBottomSheetOptionRow(
+                                title = "Play External Stream URL",
+                                subtitle = "Paste an http/https video or HLS/DASH stream link",
+                                iconRole = AppIconRole.URL_LINK,
+                                onClick = {
+                                    externalStreamUrlError = null
+                                    directPlayStep = SavedDirectPlayStep.EXTERNAL_URL
+                                },
+                                modifier = Modifier.testTag("saved_direct_play_url_option")
+                            )
+                        }
+                    }
+
+                    SavedDirectPlayStep.EXTERNAL_URL -> {
+                        val settingsColors = rememberSettingsColors()
+                        val submitExternalUrl = {
+                            val err = viewModel.playExternalStreamUrl(externalStreamUrlInput)
+                            if (err == null) {
+                                externalStreamUrlInput = ""
+                                dismissDirectPlaySheet()
+                            } else {
+                                externalStreamUrlError = err
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = externalStreamUrlInput,
+                                onValueChange = {
+                                    externalStreamUrlInput = it
+                                    if (externalStreamUrlError != null) {
+                                        externalStreamUrlError = null
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("saved_external_stream_url_input"),
+                                placeholder = {
+                                    Text(
+                                        text = "https://example.com/stream.m3u8",
+                                        color = palette.textMuted,
+                                        fontSize = 14.sp
+                                    )
+                                },
+                                singleLine = true,
+                                isError = externalStreamUrlError != null,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary,
+                                    focusedContainerColor = settingsColors.cardContainer,
+                                    unfocusedContainerColor = settingsColors.cardContainer,
+                                    focusedBorderColor = accent,
+                                    unfocusedBorderColor = palette.border,
+                                    errorBorderColor = MaterialTheme.colorScheme.error,
+                                    cursorColor = accent
+                                ),
+                                trailingIcon = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(end = 4.dp)
+                                    ) {
+                                        if (externalStreamUrlInput.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = {
+                                                    externalStreamUrlInput = ""
+                                                    externalStreamUrlError = null
+                                                },
+                                                modifier = Modifier.testTag("saved_external_stream_clear_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                                    contentDescription = "Clear URL",
+                                                    tint = palette.textMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                                                if (clip.isNotEmpty()) {
+                                                    externalStreamUrlInput = clip
+                                                    externalStreamUrlError = null
+                                                } else {
+                                                    Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("saved_external_stream_paste_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = appIcon(AppIconRole.PASTE),
+                                                contentDescription = "Paste URL",
+                                                tint = accent,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Go
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onGo = { submitExternalUrl() }
+                                )
+                            )
+
+                            if (!externalStreamUrlError.isNullOrBlank()) {
+                                Text(
+                                    text = externalStreamUrlError.orEmpty(),
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        externalStreamUrlError = null
+                                        directPlayStep = SavedDirectPlayStep.MENU
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("saved_external_stream_back_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, palette.border)
+                                ) {
+                                    Text(
+                                        text = "Back",
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+
+                                Button(
+                                    onClick = submitExternalUrl,
+                                    enabled = externalStreamUrlInput.isNotBlank(),
+                                    modifier = Modifier
+                                        .weight(1.4f)
+                                        .height(48.dp)
+                                        .testTag("saved_external_stream_play_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accent,
+                                        contentColor = Color.White,
+                                        disabledContainerColor = accent.copy(alpha = 0.35f),
+                                        disabledContentColor = Color.White.copy(alpha = 0.7f)
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.PLAY),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Play Now",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -14,15 +14,21 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Centralized motion tokens and transition choreography constants for the entire app.
@@ -248,4 +254,47 @@ val LocalScreenTransitionSettledState = compositionLocalOf<State<Boolean>> { Def
 suspend fun awaitScreenTransitionSettled(settledState: State<Boolean>) {
     if (settledState.value) return
     snapshotFlow { settledState.value }.first { it }
+}
+
+/**
+ * Permanent staged-rendering rule for heavy hero media (e.g. high-res scene covers).
+ *
+ * Keeps the slot in a lightweight placeholder/shimmer state during the entire navigation
+ * transition so Frame 0..N stay locked at 60/120fps without competing with bitmap decode/GPU upload,
+ * then reveals once [LocalScreenTransitionSettledState] settles (+ 1 clean raster frame).
+ *
+ * Edge-case guarantees:
+ * - Uses [rememberSaveable] keyed by [contentKey] so configuration changes / returning from dialogs
+ *   never re-trigger the shimmer once revealed.
+ * - Guards against any stalled transition signal with a bounded [withTimeoutOrNull] safety net.
+ * - Cancels automatically if the user navigates back mid-transition.
+ */
+@Composable
+fun rememberDeferredRevealAfterTransition(
+    contentKey: Any?,
+    extraSettleFrameDelayMs: Long = 16L,
+    fallbackTimeoutMs: Long = 900L
+): State<Boolean> {
+    val settledState = LocalScreenTransitionSettledState.current
+    val revealedState = rememberSaveable(contentKey) {
+        mutableStateOf(settledState.value)
+    }
+
+    LaunchedEffect(contentKey, settledState) {
+        if (!revealedState.value) {
+            val wasAlreadySettled = settledState.value
+            if (!wasAlreadySettled) {
+                val maxWaitMs = (AppMotion.DefaultDurationMs + 350).toLong().coerceAtLeast(fallbackTimeoutMs)
+                withTimeoutOrNull(maxWaitMs) {
+                    awaitScreenTransitionSettled(settledState)
+                }
+                if (extraSettleFrameDelayMs > 0L) {
+                    delay(extraSettleFrameDelayMs)
+                }
+            }
+            revealedState.value = true
+        }
+    }
+
+    return revealedState
 }

@@ -125,6 +125,7 @@ enum class AppIconRole {
     CLOUD_DOWNLOAD,
     CLOUD_SYNC,
     CLOUD_CROSS,
+    NO_SIGNAL,
     UPLOAD,
     DOWNLOAD,
     DOWNLOAD_ARROW,
@@ -643,6 +644,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.CloudCross
                 AppIconStyle.BROKEN -> Iconsax.Broken.CloudCross
                 AppIconStyle.SOLID -> Iconsax.Bold.CloudCross
+            }
+            AppIconRole.NO_SIGNAL -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> NoSignalOutlineIcon
+                AppIconStyle.BROKEN -> NoSignalBrokenIcon
+                AppIconStyle.SOLID -> NoSignalSolidIcon
             }
             AppIconRole.UPLOAD -> when (effectiveStyle) {
                 AppIconStyle.OUTLINE -> Iconsax.Outline.ExportCurve
@@ -1409,6 +1415,128 @@ private val DownloadListSolidIcon: ImageVector by lazy {
             moveTo(14.1f, 15.6f)
             lineTo(16.8f, 18.3f)
             lineTo(19.5f, 15.6f)
+        }
+    }.build()
+}
+
+private val NoSignalOutlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "NoSignalOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Outer signal arc (split cleanly around diagonal slash)
+            moveTo(2.4f, 9.2f)
+            quadTo(5.2f, 6.7f, 8.6f, 5.9f)
+            moveTo(13.2f, 5.7f)
+            quadTo(17.8f, 6.1f, 21.6f, 9.2f)
+            // Middle signal arc
+            moveTo(5.6f, 12.7f)
+            quadTo(8.1f, 10.7f, 11.1f, 10.4f)
+            moveTo(15.3f, 10.9f)
+            quadTo(17.0f, 11.5f, 18.4f, 12.7f)
+            // Inner signal arc
+            moveTo(8.9f, 16.0f)
+            quadTo(10.5f, 14.8f, 12.6f, 14.9f)
+            // Diagonal disconnected slash
+            moveTo(4.0f, 4.0f)
+            lineTo(20.0f, 20.0f)
+        }
+        // Center anchor dot
+        path(
+            fill = SolidColor(Color.Black)
+        ) {
+            moveTo(12.0f, 18.6f)
+            arcToRelative(1.35f, 1.35f, 0f, true, false, 0.01f, 0f)
+            close()
+        }
+    }.build()
+}
+
+private val NoSignalBrokenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "NoSignalBroken",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.65f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Outer broken arc
+            moveTo(2.4f, 9.2f)
+            quadTo(4.9f, 6.9f, 8.0f, 6.0f)
+            moveTo(14.0f, 5.8f)
+            quadTo(17.8f, 6.3f, 21.6f, 9.2f)
+            // Middle broken arc
+            moveTo(5.8f, 12.7f)
+            quadTo(7.9f, 10.9f, 10.6f, 10.5f)
+            moveTo(15.6f, 11.1f)
+            quadTo(17.1f, 11.7f, 18.4f, 12.7f)
+            // Inner arc
+            moveTo(9.0f, 16.0f)
+            quadTo(10.5f, 14.9f, 12.4f, 14.9f)
+            // Broken diagonal slash
+            moveTo(4.0f, 4.0f)
+            lineTo(13.2f, 13.2f)
+            moveTo(15.6f, 15.6f)
+            lineTo(20.0f, 20.0f)
+        }
+        path(
+            fill = SolidColor(Color.Black)
+        ) {
+            moveTo(12.0f, 18.6f)
+            arcToRelative(1.35f, 1.35f, 0f, true, false, 0.01f, 0f)
+            close()
+        }
+    }.build()
+}
+
+private val NoSignalSolidIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "NoSignalSolid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.15f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(2.4f, 9.2f)
+            quadTo(5.2f, 6.7f, 8.6f, 5.9f)
+            moveTo(13.2f, 5.7f)
+            quadTo(17.8f, 6.1f, 21.6f, 9.2f)
+            moveTo(5.6f, 12.7f)
+            quadTo(8.1f, 10.7f, 11.1f, 10.4f)
+            moveTo(15.3f, 10.9f)
+            quadTo(17.0f, 11.5f, 18.4f, 12.7f)
+            moveTo(8.9f, 16.0f)
+            quadTo(10.5f, 14.8f, 12.6f, 14.9f)
+            moveTo(4.0f, 4.0f)
+            lineTo(20.0f, 20.0f)
+        }
+        path(
+            fill = SolidColor(Color.Black)
+        ) {
+            moveTo(12.0f, 18.6f)
+            arcToRelative(1.6f, 1.6f, 0f, true, false, 0.01f, 0f)
+            close()
         }
     }.build()
 }

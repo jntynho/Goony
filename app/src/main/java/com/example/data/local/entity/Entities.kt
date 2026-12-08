@@ -135,8 +135,54 @@ data class SettingsEntity(
     val showKanimeCatalogIcons: Boolean = false,
     val showSavedPerformerHeartBadge: Boolean = true,
     val animationDurationMs: Int = 500,
-    val showHeaderIconCircles: Boolean = false
+    val showHeaderIconCircles: Boolean = false,
+    val hideHomeCatalogSortLabels: Boolean = true,
+    val customCatalogNamesJson: String = "{}"
 )
+
+fun parseCustomCatalogNames(json: String?): Map<String, String> {
+    if (json.isNullOrBlank() || json.trim() == "{}") return emptyMap()
+    return try {
+        val obj = org.json.JSONObject(json)
+        val map = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next().trim()
+            val value = obj.optString(key, "").trim()
+            if (key.isNotEmpty() && value.isNotEmpty()) {
+                map[key] = value
+            }
+        }
+        map
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}
+
+fun serializeCustomCatalogNames(names: Map<String, String>): String {
+    val cleaned = names.entries
+        .mapNotNull { (k, v) ->
+            val ck = k.trim()
+            val cv = v.trim()
+            if (ck.isNotEmpty() && cv.isNotEmpty()) ck to cv else null
+        }
+    if (cleaned.isEmpty()) return "{}"
+    return try {
+        val obj = org.json.JSONObject()
+        cleaned.forEach { (k, v) -> obj.put(k, v) }
+        obj.toString()
+    } catch (_: Exception) {
+        "{}"
+    }
+}
+
+fun resolveCatalogDisplayName(
+    catalogId: String,
+    defaultName: String,
+    customNames: Map<String, String>
+): String {
+    return customNames[catalogId]?.trim()?.takeIf { it.isNotEmpty() } ?: defaultName
+}
 
 enum class StudioLogoCorner(val label: String, val defaultX: Float, val defaultY: Float) {
     BOTTOM_LEFT("Bottom Left", 0.0f, 1.0f),

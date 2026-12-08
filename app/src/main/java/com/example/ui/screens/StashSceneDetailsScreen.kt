@@ -8,8 +8,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -882,7 +887,34 @@ fun StashSceneDetailsScreen(
                     } else {
                         primaryHeroUrl.ifEmpty { fallbackHeroUrl }
                     }
-                    if (coverUrl.isNotEmpty()) {
+
+                    // Staged rendering rule: keep hero cover off the render/decode pipeline until
+                    // navigation transition settles completely, showing a smooth animated shimmer in its place.
+                    val isHeroCoverReady by com.example.ui.components.rememberDeferredRevealAfterTransition(
+                        contentKey = currentScene.id
+                    )
+                    var isHeroImageLoaded by remember(currentScene.id, coverUrl) {
+                        mutableStateOf(false)
+                    }
+                    var isHeroImageFailed by remember(currentScene.id, coverUrl) {
+                        mutableStateOf(false)
+                    }
+
+                    val showHeroShimmer = !isTrailerShowing && (
+                        !isHeroCoverReady ||
+                            (coverUrl.isNotEmpty() && !isHeroImageLoaded && !isHeroImageFailed)
+                        )
+
+                    if (showHeroShimmer) {
+                        SceneDetailsHeroCoverShimmer(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(0f)
+                                .testTag("scene_details_cover_shimmer")
+                        )
+                    }
+
+                    if (isHeroCoverReady && coverUrl.isNotEmpty()) {
                         val heroCoverRequest = remember(coverUrl, context, currentScene.isJavStash) {
                             ImageRequest.Builder(context)
                                 .data(coverUrl)
@@ -891,16 +923,22 @@ fun StashSceneDetailsScreen(
                                 .allowHardware(true)
                                 .memoryCacheKey("hero_$coverUrl")
                                 .diskCacheKey(coverUrl)
-                                .crossfade(true)
+                                .crossfade(220)
                                 .build()
                         }
                         AsyncImage(
                             model = heroCoverRequest,
                             contentDescription = currentScene.title,
                             contentScale = ContentScale.Crop,
+                            onSuccess = {
+                                isHeroImageLoaded = true
+                                isHeroImageFailed = false
+                            },
                             onError = {
                                 if (!useHeroFallback && fallbackHeroUrl.isNotEmpty() && fallbackHeroUrl != coverUrl) {
                                     useHeroFallback = true
+                                } else {
+                                    isHeroImageFailed = true
                                 }
                             },
                             modifier = Modifier
@@ -910,9 +948,9 @@ fun StashSceneDetailsScreen(
                         )
                     }
 
-                    // Studio Logo on Details Show (uses the same position, size scale, shadow strength & shadow color configured per studio)
+                    // Studio Logo on Details Show (also staged after transition settles so it reveals cleanly with the cover)
                     val landscapeLogoState = LocalLandscapeLogoState.current
-                    if (currentSettings.logoOnDetails) {
+                    if (isHeroCoverReady && currentSettings.logoOnDetails) {
                         val rawStudioName = remember(currentScene.studioName, currentScene.parentStudioName, currentScene.studioId, currentScene.id) {
                             currentScene.studioName?.trim().orEmpty()
                                 .ifEmpty { currentScene.parentStudioName?.trim().orEmpty() }
@@ -2437,4 +2475,65 @@ private fun hasNewPhotosetSearchInputs(before: StashScene, after: StashScene): B
     val beforeViper = before.sceneUrls.any { it.url.contains("viper", ignoreCase = true) }
     val afterViper = after.sceneUrls.any { it.url.contains("viper", ignoreCase = true) }
     return !beforeViper && afterViper
+}
+
+@Composable
+private fun SceneDetailsHeroCoverShimmer(
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val isLight = isAppLightTheme()
+    val baseColor = palette.cardBg
+    val highlightColor = remember(palette.skeletonBg, palette.textSecondary, isLight) {
+        if (isLight) {
+            palette.skeletonBg.copy(alpha = 0.72f)
+        } else {
+            palette.skeletonBg.copy(alpha = 0.62f)
+        }
+    }
+    val sheenColor = remember(palette.textPrimary, isLight) {
+        if (isLight) {
+            Color.White.copy(alpha = 0.52f)
+        } else {
+            palette.textPrimary.copy(alpha = 0.09f)
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(
+        label = "scene_details_hero_shimmer_transition"
+    )
+    val shimmerProgress = infiniteTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween<Float>(
+                durationMillis = 1250,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scene_details_hero_shimmer_progress"
+    )
+
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val width = size.width
+        val height = size.height
+        drawRect(color = baseColor)
+        drawRect(color = highlightColor.copy(alpha = 0.35f))
+        if (width > 0f && height > 0f) {
+            val bandWidth = width * 0.55f
+            val centerX = shimmerProgress.value * width
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        sheenColor,
+                        Color.Transparent
+                    ),
+                    start = androidx.compose.ui.geometry.Offset(centerX - bandWidth, 0f),
+                    end = androidx.compose.ui.geometry.Offset(centerX + bandWidth, height * 0.35f)
+                )
+            )
+        }
+    }
 }

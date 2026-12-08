@@ -411,7 +411,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "startup_animation_duration_ms",
                     com.example.ui.components.AppMotion.DefaultNormalDurationMs
                 ).coerceIn(100, 700),
-                showHeaderIconCircles = prefs.getBoolean("startup_header_icon_circles", false)
+                showHeaderIconCircles = prefs.getBoolean("startup_header_icon_circles", false),
+                hideHomeCatalogSortLabels = prefs.getBoolean("startup_hide_home_catalog_sort_labels", true),
+                customCatalogNamesJson = prefs.getString("startup_custom_catalog_names_json", "{}").orEmpty().ifBlank { "{}" },
+                logoOnLandscape = prefs.getBoolean("startup_logo_on_landscape", false),
+                logoOnDetails = prefs.getBoolean("startup_logo_on_details", false),
+                studioLogoConfigsJson = prefs.getString("startup_studio_logo_configs_json", "{}").orEmpty().ifBlank { "{}" }
             ).also {
                 com.example.ui.components.AppMotion.updateDurationMs(it.animationDurationMs)
             }
@@ -438,6 +443,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .putBoolean("startup_saved_performer_heart_badge", sett.showSavedPerformerHeartBadge)
                     .putInt("startup_animation_duration_ms", sett.animationDurationMs.coerceIn(100, 700))
                     .putBoolean("startup_header_icon_circles", sett.showHeaderIconCircles)
+                    .putBoolean("startup_hide_home_catalog_sort_labels", sett.hideHomeCatalogSortLabels)
+                    .putString("startup_custom_catalog_names_json", sett.customCatalogNamesJson.trim().ifBlank { "{}" })
+                    .putBoolean("startup_logo_on_landscape", sett.logoOnLandscape)
+                    .putBoolean("startup_logo_on_details", sett.logoOnDetails)
+                    .putString("startup_studio_logo_configs_json", sett.studioLogoConfigsJson.trim().ifBlank { "{}" })
                     .apply()
             }
         }
@@ -14006,5 +14016,156 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openDownloadedSceneDetails(download: com.example.data.local.entity.DownloadEntity) {
         val scene = download.toStashScene()
         navigateTo(ScreenState.StashSceneDetails(scene))
+    }
+
+    fun setHideHomeCatalogSortLabels(hide: Boolean) {
+        val current = settings.value
+        if (current.hideHomeCatalogSortLabels == hide) return
+        updateSettings(current.copy(hideHomeCatalogSortLabels = hide))
+    }
+
+    fun updateCustomCatalogName(catalogId: String, customName: String?) {
+        val cleanId = catalogId.trim()
+        if (cleanId.isEmpty()) return
+        val current = settings.value
+        val updated = com.example.data.local.entity.parseCustomCatalogNames(current.customCatalogNamesJson)
+            .toMutableMap()
+        val trimmed = customName?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            updated.remove(cleanId)
+        } else {
+            updated[cleanId] = trimmed
+        }
+        val nextJson = com.example.data.local.entity.serializeCustomCatalogNames(updated)
+        if (nextJson != current.customCatalogNamesJson) {
+            updateSettings(current.copy(customCatalogNamesJson = nextJson))
+        }
+    }
+
+    fun playLocalVideoUri(
+        uri: android.net.Uri,
+        displayTitle: String? = null,
+        mimeType: String? = null
+    ) {
+        val appContext = getApplication<Application>()
+        var resolvedName = displayTitle?.trim().orEmpty()
+        var resolvedMime = mimeType?.trim().orEmpty()
+
+        if (resolvedName.isEmpty() || resolvedMime.isEmpty()) {
+            runCatching {
+                appContext.contentResolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val queried = cursor.getString(idx)?.trim().orEmpty()
+                            if (resolvedName.isEmpty() && queried.isNotEmpty()) {
+                                resolvedName = queried
+                            }
+                        }
+                    }
+                }
+                if (resolvedMime.isEmpty()) {
+                    resolvedMime = appContext.contentResolver.getType(uri).orEmpty()
+                }
+            }
+        }
+
+        val cleanTitle = resolvedName
+            .substringAfterLast('/')
+            .substringBeforeLast('.', missingDelimiterValue = resolvedName.substringAfterLast('/'))
+            .trim()
+            .ifBlank { "Local Video" }
+
+        val lowerName = (resolvedName.ifBlank { uri.lastPathSegment.orEmpty() }).lowercase()
+        val lowerMime = resolvedMime.lowercase()
+        val formatLabel = when {
+            lowerName.endsWith(".mkv") || lowerMime.contains("matroska") -> "MKV"
+            lowerName.endsWith(".webm") || lowerMime.contains("webm") -> "WEBM"
+            lowerName.endsWith(".ts") || lowerName.endsWith(".m2ts") || lowerMime.contains("mp2t") -> "TS"
+            lowerName.endsWith(".m3u8") || lowerMime.contains("mpegurl") -> "HLS"
+            lowerName.endsWith(".mov") || lowerMime.contains("quicktime") -> "MOV"
+            else -> "MP4"
+        }
+
+        resolveVideoJob?.cancel()
+        _videoResolutionError.value = null
+        _resolvingCardId.value = null
+        _resolvingVideoStatus.value = null
+        _activeInlineVideo.value = null
+        _activeVideo.value = ActiveVideoPlayback(
+            title = cleanTitle,
+            qualities = listOf(
+                StreamQuality(
+                    quality = "Local • $formatLabel",
+                    url = uri.toString(),
+                    format = formatLabel,
+                    isDefault = true
+                )
+            ),
+            subtitles = emptyList(),
+            headers = emptyMap(),
+            initialPositionMs = 0L,
+            startInLandscape = true,
+            startInVrMode = false
+        )
+    }
+
+    fun playExternalStreamUrl(rawUrl: String, customTitle: String? = null): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return "Please enter a stream URL"
+        val parsedUri = runCatching { android.net.Uri.parse(trimmed) }.getOrNull()
+        val scheme = parsedUri?.scheme?.lowercase().orEmpty()
+        val host = parsedUri?.host?.trim().orEmpty()
+        if ((scheme != "http" && scheme != "https") || host.isEmpty()) {
+            return "Enter a valid http:// or https:// stream URL"
+        }
+
+        val lowerPath = trimmed.substringBefore('?').substringBefore('#').lowercase()
+        val formatLabel = when {
+            lowerPath.endsWith(".m3u8") || trimmed.contains(".m3u8", ignoreCase = true) -> "HLS"
+            lowerPath.endsWith(".mpd") || trimmed.contains(".mpd", ignoreCase = true) -> "DASH"
+            lowerPath.endsWith(".mkv") -> "MKV"
+            lowerPath.endsWith(".webm") -> "WEBM"
+            lowerPath.endsWith(".ts") || lowerPath.endsWith(".m2ts") -> "TS"
+            else -> "MP4"
+        }
+
+        val derivedTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsedUri?.lastPathSegment
+                ?.substringBeforeLast('.')
+                ?.replace('_', ' ')
+                ?.replace('-', ' ')
+                ?.trim()
+                ?.takeIf { it.length >= 2 }
+            ?: host
+
+        resolveVideoJob?.cancel()
+        _videoResolutionError.value = null
+        _resolvingCardId.value = null
+        _resolvingVideoStatus.value = null
+        _activeInlineVideo.value = null
+        _activeVideo.value = ActiveVideoPlayback(
+            title = derivedTitle,
+            qualities = listOf(
+                StreamQuality(
+                    quality = "Stream • $formatLabel",
+                    url = trimmed,
+                    format = formatLabel,
+                    isDefault = true
+                )
+            ),
+            subtitles = emptyList(),
+            headers = emptyMap(),
+            initialPositionMs = 0L,
+            startInLandscape = true,
+            startInVrMode = false
+        )
+        return null
     }
 }
