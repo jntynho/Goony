@@ -8,8 +8,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -19,14 +17,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -179,7 +174,7 @@ fun AppTophead(
     searchPlaceholder: String = "Search...",
     searchTestTag: String = "search_input",
     onSearchSubmit: (() -> Unit)? = null,
-    enableBackHandler: Boolean = true,
+    enableBackHandler: Boolean = false,
     // Title styling & custom slots
     titleColor: Color? = null,
     customTitleContent: (@Composable () -> Unit)? = null,
@@ -210,9 +205,8 @@ fun AppTophead(
         }
     }
 
-    // Centralized BackHandler for all screens using AppTophead/SearchableTophead:
-    // Clears active search text first, then collapses the slide-down search tray before screen exit.
-    BackHandler(enabled = enableBackHandler && isSearchExpanded && onSearchExpandedChange != null) {
+    val isRouteActive = LocalIsScreenRouteActive.current
+    BackHandler(enabled = isRouteActive && enableBackHandler && isSearchExpanded && onSearchExpandedChange != null) {
         if (!searchQuery.isNullOrEmpty() && onSearchQueryChange != null) {
             onSearchQueryChange("")
         } else {

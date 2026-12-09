@@ -1,13 +1,11 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,7 +35,6 @@ import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -302,18 +299,17 @@ fun SexMexPerformerScreen(
 
     val hasSortBadge = sexMexSort != SexMexPerformerSortMode.LATEST
 
-    BackHandler {
-        when {
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = activeOverlayCardId != null,
+            onDismissOverlay = { activeOverlayCardId = null },
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = searchQuery,
+            onClearSearch = { searchQuery = "" },
+            onCollapseSearch = { isSearchExpanded = false },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = onBack
+        )
     }
 
     Scaffold(
@@ -325,14 +321,16 @@ fun SexMexPerformerScreen(
                 title = "Actor Scene",
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isSearchExpanded) {
-                        if (searchQuery.isNotEmpty()) {
-                            searchQuery = ""
-                        }
-                        isSearchExpanded = false
-                    } else {
-                        onBack()
-                    }
+                    com.example.ui.components.handleScreenBack(
+                        hasActiveOverlay = activeOverlayCardId != null,
+                        onDismissOverlay = { activeOverlayCardId = null },
+                        isSearchExpanded = isSearchExpanded,
+                        searchQuery = searchQuery,
+                        onClearSearch = { searchQuery = "" },
+                        onCollapseSearch = { isSearchExpanded = false },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = onBack
+                    )
                 },
                 searchQuery = searchQuery,
                 onSearchQueryChange = { searchQuery = it },

@@ -3,11 +3,8 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -16,10 +13,6 @@ import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,25 +22,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -81,25 +70,20 @@ import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.StreamLinksSheetContent
 import com.example.ui.components.NavIconType
-import com.example.ui.components.PasteTrailingIcon
 import com.example.ui.components.PhotosetEditorialCard
 import com.example.ui.components.PhotosetMoreGalleryCard
 import com.example.ui.components.SceneCoverTrailerOverlay
-import com.example.ui.components.SceneInputField
 import com.example.ui.components.SettingsBottomSheetDragHandle
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
-import com.example.ui.components.SettingsMotion
 import com.example.ui.components.StudioLogoBackgroundDialog
-import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.adaptiveSkeleton
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberPhotosetShimmerBrush
 import com.example.ui.components.rememberResolvedStudioCircleBackground
 import com.example.ui.components.rememberSettingsColors
-import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -128,7 +112,7 @@ fun StashSceneDetailsScreen(
     val accent = LocalAccentColor.current
     val isBetaTest = LocalBetaTestPrivacy.current
 
-    BackHandler(onBack = onBack)
+    com.example.ui.components.SafeScreenBackHandler(onBack = onBack)
 
     var currentScene by remember(scene) { mutableStateOf(scene) }
     val currentSettings by viewModel.settings.collectAsStateWithLifecycle()
@@ -1769,16 +1753,14 @@ fun StashSceneDetailsScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (avatarUrl.isNotEmpty()) {
-                                            val performerAvatarRequest = remember(avatarUrl, context) {
-                                                ImageRequest.Builder(context)
-                                                    .data(avatarUrl)
-                                                    .size(220, 220)
-                                                    .precision(coil.size.Precision.INEXACT)
-                                                    .allowHardware(true)
-                                                    .memoryCacheKey(avatarUrl)
-                                                    .diskCacheKey(avatarUrl)
-                                                    .crossfade(true)
-                                                    .build()
+                                            val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+                                            val performerAvatarRequest = remember(avatarUrl, actorMediaVersion, context) {
+                                                com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                                    context = context,
+                                                    rawUrl = avatarUrl,
+                                                    sizePx = 220,
+                                                    crossfadeMs = 180
+                                                )
                                             }
                                             AsyncImage(
                                                 model = performerAvatarRequest,
@@ -1992,6 +1974,12 @@ fun StashSceneDetailsScreen(
 
         // Direct in-place full-screen photo preview (zero Masonry grid allocation, instant return)
         val previewPhotos = photosetResult?.items.orEmpty()
+        var retainedDirectPreviewIndex by rememberSaveable(currentScene.id) { mutableStateOf(0) }
+        LaunchedEffect(directPreviewPhotoIndex) {
+            if (directPreviewPhotoIndex != null) {
+                retainedDirectPreviewIndex = directPreviewPhotoIndex ?: 0
+            }
+        }
         AnimatedVisibility(
             visible = directPreviewPhotoIndex != null && previewPhotos.isNotEmpty(),
             enter = com.example.ui.components.AppMotion.DefaultFadeIn,
@@ -2000,7 +1988,8 @@ fun StashSceneDetailsScreen(
                 .fillMaxSize()
                 .zIndex(60f)
         ) {
-            val startIdx = (directPreviewPhotoIndex ?: 0).coerceIn(0, (previewPhotos.size - 1).coerceAtLeast(0))
+            val startIdx = (directPreviewPhotoIndex ?: retainedDirectPreviewIndex)
+                .coerceIn(0, (previewPhotos.size - 1).coerceAtLeast(0))
             val previewPerformers = remember(currentScene.femalePerformers, allPerformers) {
                 currentScene.femalePerformers.ifEmpty { allPerformers }
             }

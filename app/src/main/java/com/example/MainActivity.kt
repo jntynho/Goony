@@ -9,10 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -91,7 +88,14 @@ class MainActivity : ComponentActivity() {
                             AppMemoryGuard.onForegroundResumed()
                             viewModel.setAppInForeground(true)
                         }
-                        Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
+                        Lifecycle.Event.ON_STOP -> {
+                            viewModel.setAppInForeground(false)
+                            val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode
+                            viewModel.lockAppOnBackground(
+                                isInPipMode = inPip,
+                                isChangingConfigurations = isChangingConfigurations
+                            )
+                        }
                         else -> Unit
                     }
                 }
@@ -113,9 +117,11 @@ class MainActivity : ComponentActivity() {
                 val startScreen = activeIntent.getStringExtra("start_screen")
                 if (startScreen == "settings") {
                     val startSection = activeIntent.getStringExtra("start_section")
-                    viewModel.initialSettingsSection = startSection
+                    viewModel.prepareExternalNavigation()
+                    viewModel.requestSettingsSection(startSection)
                     viewModel.navigateTo(ScreenState.Settings)
                     activeIntent.removeExtra("start_screen")
+                    activeIntent.removeExtra("start_section")
                 }
                 val openInbox = activeIntent.getBooleanExtra(
                     com.example.data.util.SceneNotificationHelper.EXTRA_OPEN_NOTIFICATIONS_INBOX,

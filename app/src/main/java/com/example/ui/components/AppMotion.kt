@@ -4,15 +4,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,9 +56,7 @@ object AppMotion {
         val fadeIn: EnterTransition,
         val fadeOut: ExitTransition,
         val expandVertically: EnterTransition,
-        val shrinkVertically: ExitTransition,
-        val expandHorizontally: EnterTransition,
-        val shrinkHorizontally: ExitTransition
+        val shrinkVertically: ExitTransition
     )
 
     private fun createBundle(durationMs: Int): MotionSpecBundle {
@@ -101,16 +96,6 @@ object AppMotion {
                 animationSpec = intSizeSpec,
                 shrinkTowards = Alignment.Top,
                 clip = true
-            ) + fadeOutTransition,
-            expandHorizontally = expandHorizontally(
-                animationSpec = intSizeSpec,
-                expandFrom = Alignment.Start,
-                clip = true
-            ) + fadeInTransition,
-            shrinkHorizontally = shrinkHorizontally(
-                animationSpec = intSizeSpec,
-                shrinkTowards = Alignment.Start,
-                clip = true
             ) + fadeOutTransition
         )
     }
@@ -133,13 +118,6 @@ object AppMotion {
     // Master unified speed & deceleration curve
     val DefaultDurationMs: Int
         get() = currentBundle().durationMs
-
-    fun <T> defaultTween(delayMillis: Int = 0): TweenSpec<T> =
-        tween(
-            durationMillis = DefaultDurationMs,
-            delayMillis = delayMillis,
-            easing = SmoothEaseOut
-        )
 
     // Pre-allocated typed specs for zero-churn recompositions across the entire UI
     val DefaultFloatSpec: FiniteAnimationSpec<Float>
@@ -166,12 +144,6 @@ object AppMotion {
 
     val DefaultShrinkVertically: ExitTransition
         get() = currentBundle().shrinkVertically
-
-    val DefaultExpandHorizontally: EnterTransition
-        get() = currentBundle().expandHorizontally
-
-    val DefaultShrinkHorizontally: ExitTransition
-        get() = currentBundle().shrinkHorizontally
 
     fun defaultScaleFadeIn(initialScale: Float = 0.94f): EnterTransition =
         scaleIn(initialScale = initialScale, animationSpec = DefaultFloatSpec) + DefaultFadeIn
@@ -205,15 +177,9 @@ object AppMotion {
     // Group D1: Fullscreen Media Viewer (Photoset — Symmetric Zoom-Fade)
     val ViewerZoomFadeEnterMs: Int
         get() = DefaultDurationMs
-    val ViewerZoomFadeExitMs: Int
-        get() = DefaultDurationMs
     const val ViewerScaleStart = 0.94f
 
     // Group D2: Fullscreen Creation/Edit Form (AddEditLink — Symmetric Vertical Rise)
-    val FormRiseEnterMs: Int
-        get() = DefaultDurationMs
-    val FormRiseExitMs: Int
-        get() = DefaultDurationMs
     const val FormRiseOffsetFraction = 0.10f
 
     // Unified Inline Header Search Bar (AppTophead single-row horizontal cross-slide)

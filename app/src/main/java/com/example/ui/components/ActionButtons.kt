@@ -1,12 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -560,11 +555,12 @@ fun ActorCircleButton(
                 }
 
                 val imageRequest = remember(actor.img, context) {
-                    ImageRequest.Builder(context)
-                        .data(actor.img)
-                        .size(200, 200)
-                        .crossfade(260)
-                        .build()
+                    com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                        context = context,
+                        rawUrl = actor.img,
+                        sizePx = 200,
+                        crossfadeMs = 260
+                    )
                 }
 
                 AsyncImage(

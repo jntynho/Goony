@@ -2,21 +2,13 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -34,7 +26,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -96,21 +87,17 @@ import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsModalBottomSheet
-import com.example.ui.components.SettingsMotion
 import com.example.ui.components.SettingsNavigationChevron
 import com.example.ui.components.SettingsSectionHeader
-import com.example.ui.components.SettingsStudioCircleLogo
 import com.example.ui.components.SettingsTokens
 import com.example.ui.components.SmoothFluidSlider
 import com.example.ui.components.AppSwitch
-import com.example.ui.components.VaultDialogShape
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
-import com.example.network.StashScene
 import com.example.ui.theme.privacyImageBlur
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1906,7 +1893,10 @@ fun SceneCardStudioActionsBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = sheetColors) },
         modifier = Modifier.testTag("scene_card_actions_bottom_sheet")
     ) {
-        BackHandler(enabled = currentStep != SceneCardActionsStep.MENU) {
+        BackHandler(
+            enabled = !com.example.ui.components.LocalBottomSheetIsDismissing.current &&
+                currentStep != SceneCardActionsStep.MENU
+        ) {
             handleBackToMenu()
         }
         Column(
@@ -3117,7 +3107,10 @@ private fun AddCatalogueBottomSheet(
         dragHandle = { SettingsBottomSheetDragHandle(colors = settingsColors) },
         modifier = Modifier.testTag("add_catalogue_bottom_sheet")
     ) {
-        BackHandler(enabled = expandedSource != AddCatalogueSource.NONE) {
+        BackHandler(
+            enabled = !com.example.ui.components.LocalBottomSheetIsDismissing.current &&
+                expandedSource != AddCatalogueSource.NONE
+        ) {
             expandedSource = AddCatalogueSource.NONE
             viewModel.resetPornhubPerformerSearch()
             viewModel.resetXhamsterPerformerSearch()

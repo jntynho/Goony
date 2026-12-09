@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -138,18 +137,7 @@ fun ManageFullscreenWindowEffects(
     isRealHdrStream: Boolean,
     lockInlinePortrait: Boolean = true
 ) {
-    // Enforce portrait orientation while inline card player is active and lockInlinePortrait is enabled
-    LaunchedEffect(activity, isFullscreen, lockInlinePortrait) {
-        if (!isFullscreen && activity != null) {
-            activity.requestedOrientation = if (lockInlinePortrait) {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
-    }
-
-    // Fullscreen system bars and brightness save/restore
+    // Fullscreen system bars and brightness save/restore (MainAppShell owns resting/inline orientation)
     DisposableEffect(activity, isFullscreen, lockInlinePortrait) {
         val originalBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
         val originalColorMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -167,11 +155,6 @@ fun ManageFullscreenWindowEffects(
         onDispose {
             activity?.let { act ->
                 if (isFullscreen) {
-                    act.requestedOrientation = if (lockInlinePortrait) {
-                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }
                     val windowInsetsController = WindowCompat.getInsetsController(act.window, act.window.decorView)
                     windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
                 }

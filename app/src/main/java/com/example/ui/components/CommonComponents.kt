@@ -1,12 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,10 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 
 data class VaultSortOption<T>(
@@ -79,7 +70,6 @@ class SharedShimmerController {
 }
 
 val LocalSharedShimmerController = staticCompositionLocalOf<SharedShimmerController?> { null }
-val LocalSharedShimmerBrush = compositionLocalOf<Brush?> { null }
 
 @Composable
 private fun SharedShimmerClockDriver(

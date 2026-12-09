@@ -2,13 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -519,8 +513,16 @@ fun ActorDetailsDialog(
                             val z = zoom.coerceIn(1f, 3f)
                             val biasX = (posX.coerceIn(0f, 100f) - 50f) / 50f
                             val biasY = (posY.coerceIn(0f, 100f) - 50f) / 50f
+                            val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+                            val previewRequest = remember(currentPreviewUrl, actorMediaVersion, context) {
+                                com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                    context = context,
+                                    rawUrl = currentPreviewUrl,
+                                    sizePx = 512
+                                )
+                            }
                             AsyncImage(
-                                model = currentPreviewUrl,
+                                model = previewRequest,
                                 contentDescription = actor.name,
                                 contentScale = ContentScale.Crop,
                                 alignment = BiasAlignment(biasX, biasY),

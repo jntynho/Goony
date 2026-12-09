@@ -1,16 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,10 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,7 +36,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -138,8 +125,8 @@ fun KanimeScreen(
     val currentSearchQuery by viewModel.kanimeSearchQuery.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-    var isSearchExpanded by remember { mutableStateOf(false) }
-    var searchInput by remember { mutableStateOf(currentSearchQuery) }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchInput by rememberSaveable { mutableStateOf(currentSearchQuery) }
     var isManualRefreshing by remember { mutableStateOf(false) }
     var hasRequestedInitialLoad by rememberSaveable { mutableStateOf(false) }
 
@@ -168,7 +155,9 @@ fun KanimeScreen(
     }
 
     // Handle back button strictly when Kanime tab is active
-    BackHandler(enabled = isKanimeActive && (isSearchExpanded || currentSearchQuery.isNotEmpty())) {
+    com.example.ui.components.SafeScreenBackHandler(
+        enabled = isKanimeActive && (isSearchExpanded || currentSearchQuery.isNotEmpty())
+    ) {
         if (isSearchExpanded) {
             isSearchExpanded = false
             searchInput = currentSearchQuery

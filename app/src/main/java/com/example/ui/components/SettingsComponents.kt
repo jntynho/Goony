@@ -10,18 +10,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -30,6 +21,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +29,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,13 +37,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwitchColors
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -61,7 +53,6 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -79,7 +70,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,7 +77,6 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.example.ui.SettingsSection
-import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -131,9 +120,6 @@ object SettingsTokens {
 object SettingsMotion {
     val ExpandSpringIntSize: FiniteAnimationSpec<IntSize>
         get() = AppMotion.DefaultIntSizeSpec
-
-    val SlideSpringIntOffset: FiniteAnimationSpec<IntOffset>
-        get() = AppMotion.DefaultIntOffsetSpec
 
     val MicroSpringFloat: FiniteAnimationSpec<Float>
         get() = AppMotion.DefaultFloatSpec
@@ -234,20 +220,6 @@ fun rememberSettingsColors(): SettingsColors {
             )
         }
     }
-}
-
-@Composable
-fun museSwitchColors(): SwitchColors {
-    val accent = LocalAccentColor.current
-    val colors = rememberSettingsColors()
-    return SwitchDefaults.colors(
-        checkedTrackColor = accent,
-        checkedThumbColor = Color.White,
-        uncheckedTrackColor = if (colors.isLight) Color(0xFFD1D5DB) else Color(0xFF3A3B3F),
-        uncheckedThumbColor = if (colors.isLight) Color(0xFFFFFFFF) else Color(0xFFB5B6BC),
-        uncheckedBorderColor = Color.Transparent,
-        checkedBorderColor = Color.Transparent
-    )
 }
 
 /**
@@ -1010,5 +982,101 @@ fun SettingsCapsuleTextField(
             }
         }
     )
+}
+
+@Composable
+fun SlidingCapsuleTabBar(
+    tabs: List<Pair<String, AppIconRole>>,
+    selectedIndex: Int,
+    onSelectTab: (Int) -> Unit,
+    colors: SettingsColors,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    if (tabs.isEmpty()) return
+    val targetBias = if (tabs.size <= 1) {
+        0f
+    } else {
+        ((selectedIndex.coerceIn(0, tabs.lastIndex).toFloat() / tabs.lastIndex.toFloat()) * 2f) - 1f
+    }
+    val indicatorBias by animateFloatAsState(
+        targetValue = targetBias,
+        animationSpec = AppMotion.DefaultFloatSpec,
+        label = "${testTagPrefix}_bias"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 600.dp)
+            .padding(
+                start = SettingsTokens.PageGutter,
+                end = SettingsTokens.PageGutter,
+                top = 4.dp,
+                bottom = 12.dp
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(CircleShape)
+                .background(colors.cardContainer)
+                .padding(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(1f / tabs.size.toFloat())
+                    .fillMaxHeight()
+                    .align(BiasAlignment(indicatorBias, 0f))
+                    .clip(CircleShape)
+                    .background(colors.buttonContainer)
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                tabs.forEachIndexed { index, (label, iconRole) ->
+                    val isSelected = selectedIndex == index
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
+                        animationSpec = AppMotion.DefaultColorSpec,
+                        label = "${testTagPrefix}_color_$index"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelectTab(index) }
+                            )
+                            .testTag("${testTagPrefix}_${label.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(iconRole, isActive = isSelected),
+                                contentDescription = null,
+                                tint = contentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = label,
+                                color = contentColor,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 

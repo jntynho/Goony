@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,10 +7,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,7 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +45,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -391,18 +382,19 @@ fun PornhubPerformerScreen(
 
     val hasSortBadge = currentSort != PornhubProfileSort.MOST_RECENT
 
-    BackHandler {
+    com.example.ui.components.SafeScreenBackHandler {
         when {
             activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
+            else -> com.example.ui.components.handleScreenBack(
+                hasActiveOverlay = activeOverlayCardId != null,
+                onDismissOverlay = { activeOverlayCardId = null },
+                isSearchExpanded = isSearchExpanded,
+                searchQuery = searchQuery,
+                onClearSearch = { searchQuery = "" },
+                onCollapseSearch = { isSearchExpanded = false },
+                clearSearchOnHeaderBack = false,
+                onExitScreen = onBack
+            )
         }
     }
 
@@ -415,13 +407,19 @@ fun PornhubPerformerScreen(
                 title = "Actor Scene",
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isSearchExpanded) {
-                        if (searchQuery.isNotEmpty()) {
-                            searchQuery = ""
-                        }
-                        isSearchExpanded = false
+                    if (activeSwipeTrailerCardId != null) {
+                        activeSwipeTrailerCardId = null
                     } else {
-                        onBack()
+                        com.example.ui.components.handleScreenBack(
+                            hasActiveOverlay = activeOverlayCardId != null,
+                            onDismissOverlay = { activeOverlayCardId = null },
+                            isSearchExpanded = isSearchExpanded,
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onCollapseSearch = { isSearchExpanded = false },
+                            clearSearchOnHeaderBack = true,
+                            onExitScreen = onBack
+                        )
                     }
                 },
                 searchQuery = searchQuery,

@@ -3,25 +3,17 @@ package com.example.ui.screens
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import com.example.ui.components.AppMotion
@@ -510,21 +502,18 @@ fun DownloadsScreen(
         }
     }
 
-    BackHandler {
-        when {
-            pendingDeleteItem != null -> pendingDeleteItem = null
-            showClearCompletedDialog -> showClearCompletedDialog = false
-            activeActionItem != null -> activeActionItem = null
-            showSortSheet -> showSortSheet = false
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = searchQuery,
+            onClearSearch = { searchQuery = "" },
+            onCollapseSearch = {
+                isSearchExpanded = false
+                focusManager.clearFocus()
+            },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = onBack
+        )
     }
 
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -594,7 +583,19 @@ fun DownloadsScreen(
                 },
                 isSortActive = currentSort != DownloadSortOption.QUEUE_ACTIVE_FIRST,
                 isSearchExpanded = isSearchExpanded,
-                onBack = onBack,
+                onBack = {
+                    com.example.ui.components.handleScreenBack(
+                        isSearchExpanded = isSearchExpanded,
+                        searchQuery = searchQuery,
+                        onClearSearch = { searchQuery = "" },
+                        onCollapseSearch = {
+                            isSearchExpanded = false
+                            focusManager.clearFocus()
+                        },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = onBack
+                    )
+                },
                 onOpenSort = { showSortSheet = true },
                 onToggleSearch = {
                     if (isSearchExpanded) {

@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -26,7 +23,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -81,17 +77,15 @@ fun HorizontalActorCircleItem(
 
     val isBetaTest = LocalBetaTestPrivacy.current
 
-    val imageRequest = remember(effectiveImageUrl) {
+    val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+    val imageRequest = remember(effectiveImageUrl, actorMediaVersion, context) {
         if (effectiveImageUrl.isNotBlank()) {
-            ImageRequest.Builder(context)
-                .data(effectiveImageUrl)
-                .memoryCacheKey(effectiveImageUrl)
-                .diskCacheKey(effectiveImageUrl)
-                .size(200, 200)
-                .precision(Precision.INEXACT)
-                .allowHardware(true)
-                .crossfade(180)
-                .build()
+            com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                context = context,
+                rawUrl = effectiveImageUrl,
+                sizePx = 200,
+                crossfadeMs = 180
+            )
         } else null
     }
 

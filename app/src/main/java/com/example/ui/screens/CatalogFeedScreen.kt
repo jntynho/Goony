@@ -1,33 +1,22 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +43,6 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Screen displaying catalog results in a 2-column grid with infinite scroll,
@@ -188,23 +176,22 @@ fun CatalogFeedScreen(
     }
 
     // Back navigation: overlay -> clear query -> collapse search -> exit screen
-    BackHandler {
-        when {
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSexMexFeed && isSexMexSearchExpanded -> {
-                if (sexMexSearchQuery.isNotEmpty()) {
-                    viewModel.updateSexMexSearchQuery("")
-                } else {
-                    viewModel.setSexMexSearchExpanded(false)
-                }
-            }
-            else -> {
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = activeOverlayCardId != null,
+            onDismissOverlay = { activeOverlayCardId = null },
+            isSearchExpanded = isSexMexFeed && isSexMexSearchExpanded,
+            searchQuery = if (isSexMexFeed) sexMexSearchQuery else "",
+            onClearSearch = { viewModel.updateSexMexSearchQuery("") },
+            onCollapseSearch = { viewModel.setSexMexSearchExpanded(false) },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = {
                 if (isSexMexFeed) {
                     viewModel.clearSexMexSearch()
                 }
                 onBack()
             }
-        }
+        )
     }
 
     // Infinite scroll detection for Browse Grid
@@ -259,10 +246,21 @@ fun CatalogFeedScreen(
                 title = catalogType.title,
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isSexMexFeed) {
-                        viewModel.clearSexMexSearch()
-                    }
-                    onBack()
+                    com.example.ui.components.handleScreenBack(
+                        hasActiveOverlay = activeOverlayCardId != null,
+                        onDismissOverlay = { activeOverlayCardId = null },
+                        isSearchExpanded = isSexMexFeed && isSexMexSearchExpanded,
+                        searchQuery = if (isSexMexFeed) sexMexSearchQuery else "",
+                        onClearSearch = { viewModel.updateSexMexSearchQuery("") },
+                        onCollapseSearch = { viewModel.setSexMexSearchExpanded(false) },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = {
+                            if (isSexMexFeed) {
+                                viewModel.clearSexMexSearch()
+                            }
+                            onBack()
+                        }
+                    )
                 },
                 searchQuery = if (isSexMexFeed) sexMexSearchQuery else null,
                 onSearchQueryChange = if (isSexMexFeed) {

@@ -23,9 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -97,6 +95,8 @@ import kotlinx.coroutines.launch
  * unified [AppMotion.SmoothEaseOut] slide-down exit animation before unmounting.
  */
 val LocalBottomSheetDismiss = compositionLocalOf<(() -> Unit)?> { null }
+
+val LocalBottomSheetIsDismissing = compositionLocalOf { false }
 
 @Stable
 class BottomSheetEntryState(
@@ -268,11 +268,14 @@ private fun UnifiedAnimatedBottomSheetOverlay(
             if (!isDismissing) {
                 isDismissing = true
                 scope.launch {
-                    val startProgress = currentEffectiveProgress()
-                    dragOffsetPx = 0f
-                    transitionProgress.snapTo(startProgress)
-                    transitionProgress.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec)
-                    latestOnDismiss()
+                    try {
+                        val startProgress = currentEffectiveProgress()
+                        dragOffsetPx = 0f
+                        transitionProgress.snapTo(startProgress)
+                        transitionProgress.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec)
+                    } finally {
+                        latestOnDismiss()
+                    }
                 }
             }
         }
@@ -288,9 +291,12 @@ private fun UnifiedAnimatedBottomSheetOverlay(
                 if (shouldDismiss) {
                     isDismissing = true
                     scope.launch {
-                        transitionProgress.snapTo(startProgress)
-                        transitionProgress.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec)
-                        latestOnDismiss()
+                        try {
+                            transitionProgress.snapTo(startProgress)
+                            transitionProgress.animateTo(0f, animationSpec = AppMotion.DefaultFloatSpec)
+                        } finally {
+                            latestOnDismiss()
+                        }
                     }
                 } else {
                     scope.launch {
@@ -355,7 +361,10 @@ private fun UnifiedAnimatedBottomSheetOverlay(
     val sheetBody: @Composable () -> Unit = {
         val effectiveProgress = currentEffectiveProgress()
 
-        CompositionLocalProvider(LocalBottomSheetDismiss provides animateDismiss) {
+        CompositionLocalProvider(
+            LocalBottomSheetDismiss provides animateDismiss,
+            LocalBottomSheetIsDismissing provides isDismissing
+        ) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.BottomCenter
@@ -398,8 +407,10 @@ private fun UnifiedAnimatedBottomSheetOverlay(
                             onClick = {}
                         )
                 ) {
-                    BackHandler(enabled = !isDismissing) {
-                        animateDismiss()
+                    BackHandler(enabled = true) {
+                        if (!isDismissing) {
+                            animateDismiss()
+                        }
                     }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (dragHandle != null) {

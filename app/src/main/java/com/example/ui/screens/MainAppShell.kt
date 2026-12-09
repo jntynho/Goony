@@ -5,10 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Image
@@ -48,8 +45,6 @@ import com.example.ui.components.AppMotion
 import com.example.ui.components.GoPlayer
 import com.example.ui.components.AppCircularLoadingIndicator
 import com.example.ui.components.LocalScreenTransitionSettledState
-import com.example.ui.components.VaultDialogShape
-import com.example.ui.components.vaultTopGlow
 import com.example.ui.components.glass.LiquidGlassNavigationBar
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
@@ -57,7 +52,6 @@ import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
-import kotlinx.coroutines.launch
 
 private val DialogScrim = Color.Black.copy(alpha = 0.65f)
 
@@ -177,8 +171,8 @@ fun MainAppShell(viewModel: MainViewModel) {
     }
 
     // Handle back button press
-    BackHandler(enabled = activeVideo != null || currentScreen !is ScreenState.Home) {
-        if (activeVideo != null) {
+    BackHandler(enabled = (activeVideo != null && !isInPipMode) || currentScreen !is ScreenState.Home) {
+        if (activeVideo != null && !isInPipMode) {
             viewModel.closeVideo()
         } else {
             viewModel.navigateBack()
@@ -190,6 +184,11 @@ fun MainAppShell(viewModel: MainViewModel) {
     }
     var activeStudioLogoSheetTarget by remember {
         mutableStateOf<CustomizableCatalogStudio?>(null)
+    }
+
+    LaunchedEffect(currentScreen.canonicalKey) {
+        activeSceneActionsTarget = null
+        activeStudioLogoSheetTarget = null
     }
 
     val studioLogosByName by viewModel.studioLogosByName.collectAsStateWithLifecycle()
@@ -289,46 +288,15 @@ fun MainAppShell(viewModel: MainViewModel) {
                     ) {
                         val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
-                        fun resolveSaveableStateKey(screen: ScreenState): String = when (screen) {
-                            is ScreenState.ActorStudio,
-                            is ScreenState.Actors,
-                            is ScreenState.ActorScenes,
-                            is ScreenState.Studios,
-                            is ScreenState.StudioScenes -> "ActorStudioManagement"
-                            is ScreenState.AddEditLink -> "AddEditLink_${screen.linkId ?: "new"}"
-                            is ScreenState.OnlyhavenCreatorDetails -> "OnlyhavenCreator_${screen.creator.service}_${screen.creator.id}"
-                            is ScreenState.KanimeCatalog -> "KanimeCatalog_${screen.order.name}"
-                            is ScreenState.KanimeEpisodes -> "KanimeEpisodes_${screen.item.id}"
-                            is ScreenState.CatalogFeed -> "CatalogFeed_${screen.type.name}"
-                            is ScreenState.StashSceneDetails -> "StashSceneDetails_${screen.scene.isJavStash}_${screen.scene.id}"
-                            is ScreenState.Photoset -> "Photoset_${screen.sceneId}_${screen.items.size}"
-                            is ScreenState.HomeActor -> "HomeActor_${screen.performer.isJavStash}_${screen.performer.id}_${screen.performer.name}"
-                            is ScreenState.SexMexPerformer -> "SexMexPerformer_${screen.performer.id}_${screen.performer.name}"
-                            is ScreenState.PornhubPerformer -> "PornhubPerformer_${screen.performer.id}_${screen.performer.name}"
-                            is ScreenState.PornhubFeed -> "PornhubFeed"
-                            is ScreenState.XhamsterPerformer -> "XhamsterPerformer_${screen.performer.id}_${screen.performer.name}"
-                            is ScreenState.XhamsterFeed -> "XhamsterFeed"
-                            is ScreenState.HomeStudio -> "HomeStudio_${screen.isJavStash}_${screen.studioId.orEmpty()}_${screen.studioName}"
-                            is ScreenState.HomeSearchScenes -> "HomeSearchScenes_${screen.isJavStash}_${screen.query}"
-                            else -> screen::class.simpleName ?: "screen"
-                        }
+                        val pendingEvictionKeys = remember { mutableStateListOf<String>() }
 
-                        // Automatically evict all popped non-primary screens from SaveableStateHolder to prevent memory/Bundle leaks
                         LaunchedEffect(saveableStateHolder) {
                             viewModel.evictedBackstackScreens.collect { poppedScreen ->
-                                val isPrimaryTab = poppedScreen is ScreenState.Home ||
-                                    poppedScreen is ScreenState.ActorStudio ||
-                                    poppedScreen is ScreenState.Actors ||
-                                    poppedScreen is ScreenState.ActorScenes ||
-                                    poppedScreen is ScreenState.Studios ||
-                                    poppedScreen is ScreenState.StudioScenes ||
-                                    poppedScreen is ScreenState.Onlyhaven ||
-                                    poppedScreen is ScreenState.Kanime ||
-                                    poppedScreen is ScreenState.Settings
-                                if (!isPrimaryTab) {
-                                    // Delay slightly past the active exit transition duration before removing saved state
-                                    kotlinx.coroutines.delay((AppMotion.DefaultDurationMs + 30).toLong())
-                                    saveableStateHolder.removeState(resolveSaveableStateKey(poppedScreen))
+                                if (poppedScreen.routePolicy.layer != com.example.ui.RouteLayer.PRIMARY_TAB) {
+                                    val key = poppedScreen.canonicalKey
+                                    if (key !in pendingEvictionKeys) {
+                                        pendingEvictionKeys.add(key)
+                                    }
                                 }
                             }
                         }
@@ -337,15 +305,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                             activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
 
                         val shouldShowBottomBar = activeVideo == null &&
-                            currentScreen !is ScreenState.AddEditLink &&
-                            currentScreen !is ScreenState.Photoset &&
-                            currentScreen !is ScreenState.OnlyhavenCreatorDetails &&
-                            currentScreen !is ScreenState.OnlyhavenSavedCreators &&
-                            currentScreen !is ScreenState.Pawchive &&
-                            currentScreen !is ScreenState.PawchiveSaved &&
-                            currentScreen !is ScreenState.KanimeCatalog &&
-                            currentScreen !is ScreenState.KanimeEpisodes &&
-                            !isSettingsSubScreen
+                            currentScreen.routePolicy.showBottomBar &&
+                            !(currentScreen.routePolicy.hideBottomBarOnSettingsSubScreen && isSettingsSubScreen)
 
                         val isMemoryConstrained by com.example.AppMemoryGuard.isMemoryConstrained.collectAsStateWithLifecycle()
                         // Gate Haze GPU backdrop blur so it never executes offscreen passes during
@@ -354,35 +315,28 @@ fun MainAppShell(viewModel: MainViewModel) {
                             shouldShowBottomBar &&
                             !isMemoryConstrained
 
-                        val isPrimaryBottomTab = currentScreen is ScreenState.Home ||
-                            currentScreen is ScreenState.ActorStudio ||
-                            currentScreen is ScreenState.Actors ||
-                            currentScreen is ScreenState.ActorScenes ||
-                            currentScreen is ScreenState.Studios ||
-                            currentScreen is ScreenState.StudioScenes ||
-                            currentScreen is ScreenState.Onlyhaven ||
-                            currentScreen is ScreenState.Kanime ||
-                            currentScreen is ScreenState.Settings
+                        val isPrimaryBottomTab = currentScreen.routePolicy.layer == com.example.ui.RouteLayer.PRIMARY_TAB
 
-                        var lastActivePrimaryTab by remember { mutableStateOf<ScreenState>(ScreenState.Home) }
-                        if (isPrimaryBottomTab) {
-                            lastActivePrimaryTab = when (currentScreen) {
-                                is ScreenState.ActorStudio,
-                                is ScreenState.Actors,
-                                is ScreenState.ActorScenes,
-                                is ScreenState.Studios,
-                                is ScreenState.StudioScenes -> ScreenState.ActorStudio
-                                is ScreenState.Onlyhaven -> ScreenState.Onlyhaven
-                                is ScreenState.Kanime -> ScreenState.Kanime
-                                is ScreenState.Settings -> ScreenState.Settings
-                                else -> ScreenState.Home
+                        var retainedPrimaryTab by remember { mutableStateOf<ScreenState>(ScreenState.Home) }
+                        val resolvedPrimaryTab = remember(currentScreen, isPrimaryBottomTab, retainedPrimaryTab) {
+                            if (isPrimaryBottomTab) {
+                                when (currentScreen) {
+                                    is ScreenState.Actors,
+                                    is ScreenState.Studios -> ScreenState.ActorStudio
+                                    else -> currentScreen
+                                }
+                            } else {
+                                retainedPrimaryTab
+                            }
+                        }
+                        LaunchedEffect(isPrimaryBottomTab, resolvedPrimaryTab.canonicalKey) {
+                            if (isPrimaryBottomTab) {
+                                retainedPrimaryTab = resolvedPrimaryTab
                             }
                         }
 
                         val secondaryScreen: ScreenState? = if (isPrimaryBottomTab) null else currentScreen
 
-                        var observedIsPrimary by remember { mutableStateOf(isPrimaryBottomTab) }
-                        var observedSecondary by remember { mutableStateOf(secondaryScreen) }
                         var activeLayerAMotion by remember {
                             mutableStateOf(
                                 if (isPrimaryBottomTab) PrimaryLayerMotion.IDLE_VISIBLE
@@ -394,13 +348,23 @@ fun MainAppShell(viewModel: MainViewModel) {
                         val layerAProgress = remember { Animatable(1f) }
                         var isTabCrossfading by remember { mutableStateOf(false) }
 
-                        if (isPrimaryBottomTab != observedIsPrimary) {
+                        LaunchedEffect(isPrimaryBottomTab) {
+                            val currentIdle = activeLayerAMotion == PrimaryLayerMotion.IDLE_VISIBLE
+                            if (isPrimaryBottomTab == currentIdle && layerATransitionToken == 0) {
+                                return@LaunchedEffect
+                            }
+                            val targetShouldBeVisible = isPrimaryBottomTab
+                            val currentlyMovingToVisible = activeLayerAMotion == PrimaryLayerMotion.ENTER_PARALLAX_LEFT ||
+                                activeLayerAMotion == PrimaryLayerMotion.ENTER_SLIDE_RIGHT ||
+                                activeLayerAMotion == PrimaryLayerMotion.HOLD_MODAL_ENTER ||
+                                activeLayerAMotion == PrimaryLayerMotion.IDLE_VISIBLE
+                            if (targetShouldBeVisible == currentlyMovingToVisible) {
+                                return@LaunchedEffect
+                            }
                             val isBack = viewModel.navDirection.value == MainViewModel.NavigationDirection.BACK
-                            val involvedModal = (secondaryScreen is ScreenState.Photoset ||
-                                secondaryScreen is ScreenState.AddEditLink ||
-                                observedSecondary is ScreenState.Photoset ||
-                                observedSecondary is ScreenState.AddEditLink)
-                            activeLayerAMotion = when {
+                            val involvedModal = secondaryScreen is ScreenState.Photoset ||
+                                secondaryScreen is ScreenState.AddEditLink
+                            val motion = when {
                                 !isPrimaryBottomTab && involvedModal -> PrimaryLayerMotion.HOLD_MODAL_EXIT
                                 isPrimaryBottomTab && involvedModal -> PrimaryLayerMotion.HOLD_MODAL_ENTER
                                 !isPrimaryBottomTab && !isBack -> PrimaryLayerMotion.EXIT_PARALLAX_LEFT
@@ -408,30 +372,29 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 isPrimaryBottomTab && isBack -> PrimaryLayerMotion.ENTER_PARALLAX_LEFT
                                 else -> PrimaryLayerMotion.ENTER_SLIDE_RIGHT
                             }
-                            layerATransitionToken++
-                            observedIsPrimary = isPrimaryBottomTab
-                        }
-                        observedSecondary = secondaryScreen
-
-                        LaunchedEffect(layerATransitionToken) {
-                            if (layerATransitionToken > 0) {
-                                val motion = activeLayerAMotion
-                                val durationMs = when (motion) {
-                                    PrimaryLayerMotion.EXIT_SLIDE_RIGHT -> AppMotion.SecondarySlideBackMs
-                                    PrimaryLayerMotion.HOLD_MODAL_EXIT,
-                                    PrimaryLayerMotion.HOLD_MODAL_ENTER -> AppMotion.ViewerZoomFadeEnterMs
-                                    else -> AppMotion.SecondarySlideForwardMs
-                                }
-                                layerAProgress.snapTo(0f)
-                                layerAAnimatedToken = layerATransitionToken
+                            activeLayerAMotion = motion
+                            val myToken = layerATransitionToken + 1
+                            layerATransitionToken = myToken
+                            val durationMs = when (motion) {
+                                PrimaryLayerMotion.EXIT_SLIDE_RIGHT -> AppMotion.SecondarySlideBackMs
+                                PrimaryLayerMotion.HOLD_MODAL_EXIT,
+                                PrimaryLayerMotion.HOLD_MODAL_ENTER -> AppMotion.ViewerZoomFadeEnterMs
+                                else -> AppMotion.SecondarySlideForwardMs
+                            }
+                            layerAProgress.snapTo(0f)
+                            layerAAnimatedToken = myToken
+                            try {
                                 layerAProgress.animateTo(
                                     targetValue = 1f,
                                     animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
                                 )
-                                activeLayerAMotion = if (observedIsPrimary) {
-                                    PrimaryLayerMotion.IDLE_VISIBLE
-                                } else {
-                                    PrimaryLayerMotion.IDLE_HIDDEN
+                            } finally {
+                                if (layerATransitionToken == myToken) {
+                                    activeLayerAMotion = if (isPrimaryBottomTab) {
+                                        PrimaryLayerMotion.IDLE_VISIBLE
+                                    } else {
+                                        PrimaryLayerMotion.IDLE_HIDDEN
+                                    }
                                 }
                             }
                         }
@@ -442,8 +405,27 @@ fun MainAppShell(viewModel: MainViewModel) {
                         )
                         val isLayerATransitioning = activeLayerAMotion != PrimaryLayerMotion.IDLE_VISIBLE &&
                             activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN
-                        val isSecondaryTransitioning = secondaryTransition.currentState != secondaryTransition.targetState
+                        val isSecondaryTransitioning = secondaryTransition.currentState?.canonicalKey !=
+                            secondaryTransition.targetState?.canonicalKey
                         val isAnyTransitionRunning = isLayerATransitioning || isSecondaryTransitioning || isTabCrossfading
+
+                        LaunchedEffect(isSecondaryTransitioning, currentScreen.canonicalKey, pendingEvictionKeys.size) {
+                            if (!isSecondaryTransitioning && pendingEvictionKeys.isNotEmpty()) {
+                                val toRemove = pendingEvictionKeys.toList()
+                                pendingEvictionKeys.clear()
+                                val activeKeys = setOfNotNull(
+                                    currentScreen.canonicalKey,
+                                    secondaryTransition.currentState?.canonicalKey,
+                                    secondaryTransition.targetState?.canonicalKey
+                                )
+                                toRemove.forEach { key ->
+                                    if (key !in activeKeys) {
+                                        saveableStateHolder.removeState(key)
+                                    }
+                                }
+                            }
+                        }
+
                         SideEffect {
                             val settled = !isAnyTransitionRunning
                             if (screenTransitionSettledState.value != settled) {
@@ -469,7 +451,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                             // slide between tabs and synchronized parallax motion for secondary screens.
                             PersistentFiveTabHost(
                                 viewModel = viewModel,
-                                activeTab = lastActivePrimaryTab,
+                                activeTab = resolvedPrimaryTab,
                                 saveableStateHolder = saveableStateHolder,
                                 isForegroundTabLayer = isPrimaryBottomTab,
                                 isLayerPlaced = activeLayerAMotion != PrimaryLayerMotion.IDLE_HIDDEN,
@@ -711,15 +693,20 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 if (screen == null) {
                                     Box(modifier = Modifier.fillMaxSize())
                                 } else {
-                                    val stateKey = remember(screen) { resolveSaveableStateKey(screen) }
-                                    saveableStateHolder.SaveableStateProvider(key = stateKey) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(palette.bg)
-                                                .graphicsLayer()
-                                        ) {
-                                            when (screen) {
+                                    val stateKey = remember(screen) { screen.canonicalKey }
+                                    val isLayerBSlotActive = !isPrimaryBottomTab &&
+                                        secondaryTransition.targetState?.canonicalKey == screen.canonicalKey
+                                    CompositionLocalProvider(
+                                        com.example.ui.components.LocalIsScreenRouteActive provides isLayerBSlotActive
+                                    ) {
+                                        saveableStateHolder.SaveableStateProvider(key = stateKey) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(palette.bg)
+                                                    .graphicsLayer()
+                                            ) {
+                                                when (screen) {
                                                 is ScreenState.Bookmarks -> BookmarksScreen(
                                                     viewModel = viewModel
                                                 )
@@ -826,43 +813,13 @@ fun MainAppShell(viewModel: MainViewModel) {
                                             }
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
 
                         val selectedTabId = remember(currentScreen) {
-                            when (currentScreen) {
-                                is ScreenState.Home,
-                                is ScreenState.CatalogFeed,
-                                is ScreenState.StashSceneDetails,
-                                is ScreenState.Photoset,
-                                is ScreenState.HomeActor,
-                                is ScreenState.SexMexPerformer,
-                                is ScreenState.PornhubPerformer,
-                                is ScreenState.PornhubFeed,
-                                is ScreenState.XhamsterPerformer,
-                                is ScreenState.XhamsterFeed,
-                                is ScreenState.HomeStudio,
-                                is ScreenState.HomeSearchScenes,
-                                is ScreenState.Saved,
-                                is ScreenState.History,
-                                is ScreenState.Notifications -> "home"
-                                is ScreenState.ActorStudio,
-                                is ScreenState.Actors,
-                                is ScreenState.ActorScenes,
-                                is ScreenState.Studios,
-                                is ScreenState.StudioScenes -> "actor_studio"
-                                is ScreenState.Onlyhaven,
-                                is ScreenState.OnlyhavenCreatorDetails,
-                                is ScreenState.OnlyhavenSavedCreators,
-                                is ScreenState.Pawchive,
-                                is ScreenState.PawchiveSaved -> "onlyhaven"
-                                is ScreenState.Kanime,
-                                is ScreenState.KanimeCatalog,
-                                is ScreenState.KanimeEpisodes -> "kanime"
-                                is ScreenState.Settings -> "settings"
-                                else -> ""
-                            }
+                            currentScreen.routePolicy.ownerTabId
                         }
 
                         AnimatedVisibility(
@@ -878,62 +835,26 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     viewModel.navigateTo(item.targetScreen)
                                 },
                                 onItemReselected = { item ->
-                                    when (item.id) {
-                                        "home" -> {
-                                            if (currentScreen is ScreenState.ActorScenes ||
-                                                currentScreen is ScreenState.StudioScenes ||
-                                                currentScreen is ScreenState.CatalogFeed ||
-                                                currentScreen is ScreenState.StashSceneDetails ||
-                                                currentScreen is ScreenState.HomeActor ||
-                                                currentScreen is ScreenState.SexMexPerformer ||
-                                                currentScreen is ScreenState.PornhubPerformer ||
-                                                currentScreen is ScreenState.PornhubFeed ||
-                                                currentScreen is ScreenState.XhamsterPerformer ||
-                                                currentScreen is ScreenState.XhamsterFeed ||
-                                                currentScreen is ScreenState.HomeStudio ||
-                                                currentScreen is ScreenState.HomeSearchScenes ||
-                                                currentScreen is ScreenState.Saved ||
-                                                currentScreen is ScreenState.History ||
-                                                currentScreen is ScreenState.Notifications ||
-                                                currentScreen is ScreenState.Downloads
-                                            ) {
-                                                viewModel.navigateBack()
-                                            } else {
+                                    if (currentScreen.routePolicy.layer == com.example.ui.RouteLayer.SECONDARY) {
+                                        viewModel.navigateBack()
+                                    } else {
+                                        when (item.id) {
+                                            "home" -> {
                                                 if (viewModel.searchQuery.value.isNotEmpty()) {
                                                     viewModel.searchQuery.value = ""
                                                 }
                                                 viewModel.triggerScrollToTop("home")
                                             }
-                                        }
-                                        "actor_studio" -> {
-                                            if (currentScreen is ScreenState.ActorScenes ||
-                                                currentScreen is ScreenState.StudioScenes
-                                            ) {
-                                                viewModel.navigateBack()
-                                            } else {
+                                            "actor_studio" -> {
                                                 viewModel.triggerScrollToTop("actor_studio")
                                             }
-                                        }
-                                        "onlyhaven" -> {
-                                            if (currentScreen is ScreenState.OnlyhavenCreatorDetails ||
-                                                currentScreen is ScreenState.OnlyhavenSavedCreators ||
-                                                currentScreen is ScreenState.Pawchive ||
-                                                currentScreen is ScreenState.PawchiveSaved
-                                            ) {
-                                                viewModel.navigateBack()
-                                            } else {
+                                            "onlyhaven" -> {
                                                 if (viewModel.onlyhavenSearchQuery.value.isNotEmpty()) {
                                                     viewModel.setOnlyhavenSearchQuery("")
                                                 }
                                                 viewModel.triggerScrollToTop("onlyhaven")
                                             }
-                                        }
-                                        "kanime" -> {
-                                            if (currentScreen is ScreenState.KanimeCatalog ||
-                                                currentScreen is ScreenState.KanimeEpisodes
-                                            ) {
-                                                viewModel.navigateBack()
-                                            } else {
+                                            "kanime" -> {
                                                 if (viewModel.kanimeSearchQuery.value.isNotEmpty()) {
                                                     viewModel.setKanimeSearchQuery("")
                                                 }
@@ -1394,9 +1315,7 @@ private fun primaryTabSpatialIndex(tab: ScreenState): Int = when (tab) {
     is ScreenState.Home -> 0
     is ScreenState.ActorStudio,
     is ScreenState.Actors,
-    is ScreenState.ActorScenes,
-    is ScreenState.Studios,
-    is ScreenState.StudioScenes -> 1
+    is ScreenState.Studios -> 1
     is ScreenState.Onlyhaven -> 2
     is ScreenState.Kanime -> 3
     is ScreenState.Settings -> 4
@@ -1452,49 +1371,46 @@ private fun PersistentFiveTabHost(
         latestOnTabDrawPassComplete()
     }
 
-    if (activeTab != displayedTab) {
-        if (isForegroundTabLayer && wasForeground) {
-            val fromIndex = primaryTabSpatialIndex(displayedTab)
-            val toIndex = primaryTabSpatialIndex(activeTab)
-            slideDirection = if (toIndex >= fromIndex) 1 else -1
-            outgoingTab = displayedTab
-            displayedTab = activeTab
-            tabTransitionToken++
-        } else {
+    LaunchedEffect(activeTab.canonicalKey, isForegroundTabLayer) {
+        if (activeTab.canonicalKey != displayedTab.canonicalKey) {
+            if (isForegroundTabLayer && wasForeground) {
+                val fromIndex = primaryTabSpatialIndex(displayedTab)
+                val toIndex = primaryTabSpatialIndex(activeTab)
+                slideDirection = if (toIndex >= fromIndex) 1 else -1
+                outgoingTab = displayedTab
+                displayedTab = activeTab
+                val nextToken = tabTransitionToken + 1
+                tabTransitionToken = nextToken
+                tabProgress.snapTo(0f)
+                tabAnimatedToken = nextToken
+                try {
+                    tabProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = AppMotion.TabSlideDurationMs,
+                            easing = LinearEasing
+                        )
+                    )
+                } finally {
+                    if (tabTransitionToken == nextToken) {
+                        outgoingTab = null
+                    }
+                }
+            } else {
+                outgoingTab = null
+                displayedTab = activeTab
+                tabAnimatedToken = tabTransitionToken
+            }
+        } else if (!isForegroundTabLayer && outgoingTab != null) {
             outgoingTab = null
-            displayedTab = activeTab
             tabAnimatedToken = tabTransitionToken
         }
-    } else if (!isForegroundTabLayer && outgoingTab != null) {
-        outgoingTab = null
-        tabAnimatedToken = tabTransitionToken
+        wasForeground = isForegroundTabLayer
     }
-    wasForeground = isForegroundTabLayer
 
     val isCurrentlyTransitioning = outgoingTab != null
     SideEffect {
         onTabTransitionRunningChange(isCurrentlyTransitioning)
-    }
-
-    LaunchedEffect(tabTransitionToken) {
-        if (tabTransitionToken > 0 && outgoingTab != null) {
-            tabProgress.snapTo(0f)
-            tabAnimatedToken = tabTransitionToken
-            try {
-                tabProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = AppMotion.TabSlideDurationMs,
-                        easing = LinearEasing
-                    )
-                )
-            } finally {
-                // Only clear outgoingTab when this animation is still the latest active token
-                if (tabAnimatedToken == tabTransitionToken) {
-                    outgoingTab = null
-                }
-            }
-        }
     }
 
     fun isSlotMounted(slotIndex: Int): Boolean {
@@ -1536,11 +1452,16 @@ private fun PersistentFiveTabHost(
                 readProgress = readTabRawProgress,
                 backgroundColor = backgroundColor
             ) {
-                saveableStateHolder.SaveableStateProvider("primary_tab_0") {
-                    HomeScreen(
-                        viewModel = viewModel,
-                        screen = ScreenState.Home
-                    )
+                CompositionLocalProvider(
+                    com.example.ui.components.LocalIsScreenRouteActive provides
+                        (isForegroundTabLayer && activeSlotIndex == 0)
+                ) {
+                    saveableStateHolder.SaveableStateProvider("primary_tab_0") {
+                        HomeScreen(
+                            viewModel = viewModel,
+                            screen = ScreenState.Home
+                        )
+                    }
                 }
             }
         }
@@ -1551,23 +1472,24 @@ private fun PersistentFiveTabHost(
                     slotIndex = 1,
                     matchesDisplayed = displayedTab is ScreenState.ActorStudio ||
                         displayedTab is ScreenState.Actors ||
-                        displayedTab is ScreenState.ActorScenes ||
-                        displayedTab is ScreenState.Studios ||
-                        displayedTab is ScreenState.StudioScenes,
+                        displayedTab is ScreenState.Studios,
                     matchesOutgoing = outgoingTab is ScreenState.ActorStudio ||
                         outgoingTab is ScreenState.Actors ||
-                        outgoingTab is ScreenState.ActorScenes ||
-                        outgoingTab is ScreenState.Studios ||
-                        outgoingTab is ScreenState.StudioScenes
+                        outgoingTab is ScreenState.Studios
                 ),
                 slideDirection = slideDirection,
                 readProgress = readTabRawProgress,
                 backgroundColor = backgroundColor
             ) {
-                saveableStateHolder.SaveableStateProvider("primary_tab_1") {
-                    ActorStudioScreen(
-                        viewModel = viewModel
-                    )
+                CompositionLocalProvider(
+                    com.example.ui.components.LocalIsScreenRouteActive provides
+                        (isForegroundTabLayer && activeSlotIndex == 1)
+                ) {
+                    saveableStateHolder.SaveableStateProvider("primary_tab_1") {
+                        ActorStudioScreen(
+                            viewModel = viewModel
+                        )
+                    }
                 }
             }
         }
@@ -1583,10 +1505,15 @@ private fun PersistentFiveTabHost(
                 readProgress = readTabRawProgress,
                 backgroundColor = backgroundColor
             ) {
-                saveableStateHolder.SaveableStateProvider("primary_tab_2") {
-                    OnlyhavenScreen(
-                        viewModel = viewModel
-                    )
+                CompositionLocalProvider(
+                    com.example.ui.components.LocalIsScreenRouteActive provides
+                        (isForegroundTabLayer && activeSlotIndex == 2)
+                ) {
+                    saveableStateHolder.SaveableStateProvider("primary_tab_2") {
+                        OnlyhavenScreen(
+                            viewModel = viewModel
+                        )
+                    }
                 }
             }
         }
@@ -1602,10 +1529,15 @@ private fun PersistentFiveTabHost(
                 readProgress = readTabRawProgress,
                 backgroundColor = backgroundColor
             ) {
-                saveableStateHolder.SaveableStateProvider("primary_tab_3") {
-                    KanimeScreen(
-                        viewModel = viewModel
-                    )
+                CompositionLocalProvider(
+                    com.example.ui.components.LocalIsScreenRouteActive provides
+                        (isForegroundTabLayer && activeSlotIndex == 3)
+                ) {
+                    saveableStateHolder.SaveableStateProvider("primary_tab_3") {
+                        KanimeScreen(
+                            viewModel = viewModel
+                        )
+                    }
                 }
             }
         }
@@ -1621,8 +1553,13 @@ private fun PersistentFiveTabHost(
                 readProgress = readTabRawProgress,
                 backgroundColor = backgroundColor
             ) {
-                saveableStateHolder.SaveableStateProvider("primary_tab_4") {
-                    SettingsScreen(viewModel = viewModel)
+                CompositionLocalProvider(
+                    com.example.ui.components.LocalIsScreenRouteActive provides
+                        (isForegroundTabLayer && activeSlotIndex == 4)
+                ) {
+                    saveableStateHolder.SaveableStateProvider("primary_tab_4") {
+                        SettingsScreen(viewModel = viewModel)
+                    }
                 }
             }
         }

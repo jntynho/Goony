@@ -1,13 +1,9 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,13 +15,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,9 +78,9 @@ fun SavedCreatorsScreen(
     }
     val currentSort by viewModel.savedSortOption.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Model, 1 = Image, 2 = Video
-    var searchQuery by remember { mutableStateOf("") }
-    var isSearchExpanded by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Model, 1 = Image, 2 = Video
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
 
     val filteredCreators = remember(savedCreators, searchQuery, currentSort) {
@@ -197,15 +192,17 @@ fun SavedCreatorsScreen(
             )
     }
 
-    BackHandler {
-        when {
-            selectedPreviewPost != null -> selectedPreviewPost = null
-            isSearchExpanded || searchQuery.isNotEmpty() -> {
-                searchQuery = ""
-                isSearchExpanded = false
-            }
-            else -> viewModel.navigateBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = selectedPreviewPost != null,
+            onDismissOverlay = { selectedPreviewPost = null },
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = searchQuery,
+            onClearSearch = { searchQuery = "" },
+            onCollapseSearch = { isSearchExpanded = false },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = { viewModel.navigateBack() }
+        )
     }
 
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -235,7 +232,18 @@ fun SavedCreatorsScreen(
                         }
                     },
                     onOpenSort = { showSortSheet = true },
-                    onBack = { viewModel.navigateBack() },
+                    onBack = {
+                        com.example.ui.components.handleScreenBack(
+                            hasActiveOverlay = selectedPreviewPost != null,
+                            onDismissOverlay = { selectedPreviewPost = null },
+                            isSearchExpanded = isSearchExpanded,
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onCollapseSearch = { isSearchExpanded = false },
+                            clearSearchOnHeaderBack = true,
+                            onExitScreen = { viewModel.navigateBack() }
+                        )
+                    },
                     searchPlaceholder = searchPlaceholder,
                     searchToggleTestTag = "saved_onlyhaven_search_toggle_button",
                     searchInputTestTag = "saved_onlyhaven_search_input",
@@ -250,95 +258,19 @@ fun SavedCreatorsScreen(
                     .padding(padding),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Settings-styled 3-way segmented pill switcher (Model / Image / Video)
-                val indicatorBias by animateFloatAsState(
-                    targetValue = when (selectedTab) {
-                        0 -> -1f
-                        1 -> 0f
-                        else -> 1f
+                com.example.ui.components.SlidingCapsuleTabBar(
+                    tabs = remember {
+                        listOf(
+                            "Creator" to AppIconRole.ACTOR,
+                            "Image" to AppIconRole.GALLERY,
+                            "Video" to AppIconRole.VIDEOCAM
+                        )
                     },
-                    animationSpec = AppMotion.DefaultFloatSpec,
-                    label = "saved_onlyhaven_tab_bias"
+                    selectedIndex = selectedTab,
+                    onSelectTab = { selectedTab = it },
+                    colors = settingsColors,
+                    testTagPrefix = "saved_tab"
                 )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 600.dp)
-                        .padding(
-                            start = SettingsTokens.PageGutter,
-                            end = SettingsTokens.PageGutter,
-                            top = 4.dp,
-                            bottom = 12.dp
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.cardContainer)
-                            .padding(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(1f / 3f)
-                                .fillMaxHeight()
-                                .align(BiasAlignment(indicatorBias, 0f))
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
-                        )
-
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            val tabs = listOf(
-                                Triple(0, "Creator", AppIconRole.ACTOR),
-                                Triple(1, "Image", AppIconRole.GALLERY),
-                                Triple(2, "Video", AppIconRole.VIDEOCAM)
-                            )
-                            tabs.forEach { (index, label, iconRole) ->
-                                val isSelected = selectedTab == index
-                                val contentColor by animateColorAsState(
-                                    targetValue = if (isSelected) settingsColors.textPrimary else settingsColors.textSecondary,
-                                    animationSpec = AppMotion.DefaultColorSpec,
-                                    label = "saved_tab_color_$index"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { selectedTab = index }
-                                        )
-                                        .testTag("saved_tab_${label.lowercase()}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(iconRole, isActive = isSelected),
-                                            contentDescription = null,
-                                            tint = contentColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = label,
-                                            color = contentColor,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                            fontSize = 13.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // Tab Content Area
                 Box(modifier = Modifier.fillMaxSize()) {

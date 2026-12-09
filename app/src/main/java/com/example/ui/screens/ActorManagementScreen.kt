@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.scaleIn
@@ -19,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -29,7 +27,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -37,13 +34,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.decode.DataSource
-import coil.request.ImageRequest
 import com.example.data.local.entity.ActorEntity
 import com.example.ui.MainViewModel
-import com.example.ui.ScreenState
 import com.example.ui.components.AppMotion
 import com.example.ui.components.AppSwitch
 import com.example.ui.components.GroupedCard
@@ -61,14 +55,11 @@ import com.example.ui.components.SettingsTokens
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.isAppLightTheme
-import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSceneCoverRevealState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
-import com.example.ui.theme.icons.AppIconStyle
-import com.example.ui.theme.icons.LocalAppIconStyle
 import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 import java.util.UUID
@@ -80,148 +71,6 @@ enum class ManagementSortOption {
     NAME_ZA,
     NEWEST,
     OLDEST
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ActorManagementScreen(
-    viewModel: MainViewModel,
-    modifier: Modifier = Modifier
-) {
-    val settingsColors = rememberSettingsColors()
-    val accent = LocalAccentColor.current
-    val focusManager = LocalFocusManager.current
-
-    val currentIconStyle = LocalAppIconStyle.current
-    val settingsSafeIconStyle = remember(currentIconStyle) {
-        if (currentIconStyle == AppIconStyle.SOLID) AppIconStyle.OUTLINE else currentIconStyle
-    }
-
-    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
-    val isActorsScreenActive = currentScreen is ScreenState.Actors || currentScreen is ScreenState.ActorScenes
-
-    val actors by viewModel.allActors.collectAsStateWithLifecycle()
-    val javFilteredActors by viewModel.javFilteredActorsForManagement.collectAsStateWithLifecycle()
-
-    var showAddDialog by remember { mutableStateOf(false) }
-    val sortOption by viewModel.actorManagementSort.collectAsStateWithLifecycle()
-    val javOnly by viewModel.actorManagementJavOnly.collectAsStateWithLifecycle()
-    var showSortMenu by remember { mutableStateOf(false) }
-
-    // Search state
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
-
-    BackHandler(enabled = isActorsScreenActive && isSearchExpanded) {
-        if (searchQuery.isNotEmpty()) {
-            searchQuery = ""
-        } else {
-            focusManager.clearFocus(force = true)
-            isSearchExpanded = false
-        }
-    }
-
-    val scrollKey = "actor_management_list"
-    val listState = rememberRestorableLazyListState(
-        scrollKey = scrollKey,
-        viewModel = viewModel,
-        itemCount = javFilteredActors.size,
-        isSearchActive = searchQuery.isNotBlank(),
-        resetKey = "${sortOption.name}_$javOnly"
-    )
-
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus()
-        }
-    }
-
-    val filteredActors = remember(javFilteredActors, searchQuery) {
-        if (searchQuery.isBlank()) javFilteredActors
-        else {
-            val q = searchQuery.trim().lowercase()
-            javFilteredActors.filter { it.name.lowercase().contains(q) }
-        }
-    }
-
-    CompositionLocalProvider(LocalAppIconStyle provides settingsSafeIconStyle) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = settingsColors.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
-                DirectorySettingsTopBar(
-                    title = "Actors (${javFilteredActors.size})",
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    isSearchExpanded = isSearchExpanded,
-                    onToggleSearch = {
-                        if (isSearchExpanded) {
-                            focusManager.clearFocus(force = true)
-                            isSearchExpanded = false
-                            searchQuery = ""
-                        } else {
-                            isSearchExpanded = true
-                        }
-                    },
-                    searchPlaceholder = "Search actors...",
-                    searchInputTestTag = "search_actors_input",
-                    searchButtonTestTag = "search_actors_action_button",
-                    hasActiveFilterOrSort = sortOption != ManagementSortOption.NAME_AZ || javOnly,
-                    onSortClick = {
-                        focusManager.clearFocus()
-                        showSortMenu = true
-                    },
-                    sortButtonTestTag = "sort_actors_button",
-                    onAddClick = {
-                        focusManager.clearFocus()
-                        showAddDialog = true
-                    },
-                    addButtonTestTag = "add_actor_button",
-                    addContentDescription = "Add Actor",
-                    accent = accent,
-                    colors = settingsColors,
-                    onBack = { viewModel.navigateBack() }
-                )
-            }
-        ) { padding ->
-            ActorsManagementPageContent(
-                viewModel = viewModel,
-                actors = actors,
-                javFilteredActors = javFilteredActors,
-                filteredActors = filteredActors,
-                sortOption = sortOption,
-                javOnly = javOnly,
-                searchQuery = searchQuery,
-                listState = listState,
-                topPadding = padding.calculateTopPadding(),
-                onClearSearch = {
-                    searchQuery = ""
-                    focusManager.clearFocus(force = true)
-                    isSearchExpanded = false
-                },
-                onOpenAddDialog = { showAddDialog = true },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        if (showSortMenu) {
-            ActorsSortBottomSheet(
-                viewModel = viewModel,
-                sortOption = sortOption,
-                javOnly = javOnly,
-                onDismiss = { showSortMenu = false }
-            )
-        }
-
-        if (showAddDialog) {
-            AddActorDialog(
-                viewModel = viewModel,
-                actors = actors,
-                onDismiss = { showAddDialog = false }
-            )
-        }
-    }
 }
 
 @Composable
@@ -410,28 +259,7 @@ internal fun ActorsManagementPageContent(
                                         .fillMaxWidth()
                                         .heightIn(min = SettingsTokens.RowMinHeightTwoLine)
                                         .clickable {
-                                            if (isSexMexActor) {
-                                                viewModel.openSexMexPerformer(
-                                                    com.example.network.StashPerformer(
-                                                        id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
-                                                            ?: actor.stashDbId.orEmpty(),
-                                                        name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name),
-                                                        imageUrl = actor.imageUrl,
-                                                        isJavStash = false
-                                                    )
-                                                )
-                                            } else {
-                                                viewModel.navigateTo(
-                                                    ScreenState.HomeActor(
-                                                        com.example.network.StashPerformer(
-                                                            id = actor.stashDbId ?: actor.id,
-                                                            name = actor.name,
-                                                            imageUrl = actor.imageUrl,
-                                                            isJavStash = actor.isJavStash
-                                                        )
-                                                    )
-                                                )
-                                            }
+                                            viewModel.openSavedActorProfile(actor)
                                         }
                                         .padding(
                                             start = SettingsTokens.RowHorizontalPadding,
@@ -459,13 +287,14 @@ internal fun ActorsManagementPageContent(
                                             }
                                             if (framing.imageUrl.isNotEmpty()) {
                                                 val context = LocalContext.current
-                                                val imageRequest = remember(framing.imageUrl, context) {
-                                                    ImageRequest.Builder(context)
-                                                        .data(framing.imageUrl)
-                                                        .size(200, 200)
-                                                        .memoryCacheKey("${framing.imageUrl}_200")
-                                                        .crossfade(false)
-                                                        .build()
+                                                val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+                                                val imageRequest = remember(framing.imageUrl, actorMediaVersion, context) {
+                                                    com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                                        context = context,
+                                                        rawUrl = framing.imageUrl,
+                                                        sizePx = 200,
+                                                        memoryKeySuffix = "200"
+                                                    )
                                                 }
                                                 var isAvatarLoaded by remember(framing.imageUrl) { mutableStateOf(false) }
                                                 var isAvatarError by remember(framing.imageUrl) { mutableStateOf(false) }
@@ -799,8 +628,16 @@ internal fun AddActorDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             if (imageUrl.trim().isNotEmpty()) {
+                                val previewContext = LocalContext.current
+                                val previewRequest = remember(imageUrl, previewContext) {
+                                    com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                        context = previewContext,
+                                        rawUrl = imageUrl.trim(),
+                                        sizePx = 256
+                                    )
+                                }
                                 AsyncImage(
-                                    model = imageUrl.trim(),
+                                    model = previewRequest,
                                     contentDescription = "Preview",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier

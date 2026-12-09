@@ -12,7 +12,6 @@ import com.example.network.SexMexScraper
 import com.example.network.StashScene
 import com.example.network.SupabaseCloudVaultMeta
 import com.example.network.SupabaseRemoteSnapshot
-import com.example.util.CloudBackupCodec
 import com.example.util.DecodedBackupData
 import com.example.util.VaultUiPreferences
 import org.json.JSONArray

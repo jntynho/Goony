@@ -86,19 +86,6 @@ class ScrollPositionStore(
         _resetEvents.tryEmit(key)
     }
 
-    fun resetByPrefix(prefix: String) {
-        val matching: List<String>
-        synchronized(lock) {
-            matching = entries.keys.filter { it.startsWith(prefix) }
-            for (k in matching) {
-                entries[k] = 0 to 0
-                resetVersions[k] = (resetVersions[k] ?: 0) + 1
-            }
-        }
-        matching.forEach { _resetEvents.tryEmit(it) }
-        _resetEvents.tryEmit("$prefix*")
-    }
-
     fun getResetVersion(key: String): Int {
         synchronized(lock) {
             return resetVersions[key] ?: 0
@@ -529,23 +516,6 @@ fun rememberRestorableScrollState(
 
     return scrollState
 }
-
-/**
- * Safe horizontal carousel helper for LazyRow inside a vertical LazyColumn (HomeScreen, KanimeScreen, OnlyhavenScreen).
- * Guards against recycled row slots writing stale closures to the wrong scrollKey.
- */
-@Composable
-fun rememberRestorableCarouselState(
-    scrollKey: String,
-    viewModel: MainViewModel,
-    itemCount: Int,
-    isLoading: Boolean = false
-): LazyListState = rememberRestorableLazyListState(
-    scrollKey = scrollKey,
-    viewModel = viewModel,
-    itemCount = itemCount,
-    isLoading = isLoading
-)
 
 /**
  * Atomically resets scroll memory to (0, 0) and animates a LazyListState to top.

@@ -24,7 +24,6 @@ import com.example.network.torrent.MagnetParser
 import com.example.network.torrent.QueryBuilder
 import com.example.network.torrent.TorrentScraper
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay

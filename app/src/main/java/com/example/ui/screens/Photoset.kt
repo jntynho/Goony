@@ -1,19 +1,11 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.AnimatedVisibilityScope
+import com.example.ui.components.SafeOverlayBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,12 +14,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.data.local.entity.ActorEntity
 import com.example.data.util.ActorPhotoFraming
 import com.example.network.StashPerformer
@@ -111,7 +100,7 @@ fun PhotosetScreen(
     )
     val sharedShimmerBrush = com.example.ui.components.rememberPhotosetShimmerBrush()
 
-    BackHandler {
+    com.example.ui.components.SafeScreenBackHandler {
         if (activePreviewIndex != null) {
             activePreviewIndex = null
         } else {
@@ -263,6 +252,12 @@ fun PhotosetScreen(
         }
 
         // Full-Screen HD Preview Overlay
+        var retainedPreviewIndex by rememberSaveable(title, firstThumbKey) { mutableStateOf(activePreviewIndex ?: 0) }
+        LaunchedEffect(activePreviewIndex) {
+            if (activePreviewIndex != null) {
+                retainedPreviewIndex = activePreviewIndex ?: 0
+            }
+        }
         AnimatedVisibility(
             visible = activePreviewIndex != null && items.isNotEmpty(),
             enter = com.example.ui.components.AppMotion.DefaultFadeIn,
@@ -271,7 +266,7 @@ fun PhotosetScreen(
                 .fillMaxSize()
                 .zIndex(50f)
         ) {
-            val startIdx = (activePreviewIndex ?: 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            val startIdx = (activePreviewIndex ?: retainedPreviewIndex).coerceIn(0, (items.size - 1).coerceAtLeast(0))
             key(startIdx) {
                 PhotosetPreviewOverlay(
                     viewModel = viewModel,
@@ -374,7 +369,7 @@ private fun PhotosetMasonryCard(
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-internal fun PhotosetPreviewOverlay(
+internal fun AnimatedVisibilityScope.PhotosetPreviewOverlay(
     viewModel: MainViewModel,
     items: List<ViperPhotosetItem>,
     femalePerformers: List<StashPerformer>,
@@ -414,7 +409,7 @@ internal fun PhotosetPreviewOverlay(
         isCurrentPageZoomed = false
     }
 
-    BackHandler {
+    SafeOverlayBackHandler {
         when {
             adjustTarget != null -> adjustTarget = null
             showOptionsSheet -> {
@@ -665,11 +660,12 @@ internal fun PhotosetPreviewOverlay(
                                             ) {
                                                 if (framing.imageUrl.isNotBlank()) {
                                                     val avatarReq = remember(context, framing.imageUrl) {
-                                                        ImageRequest.Builder(context)
-                                                            .data(framing.imageUrl)
-                                                            .size(128, 128)
-                                                            .crossfade(true)
-                                                            .build()
+                                                        com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                                            context = context,
+                                                            rawUrl = framing.imageUrl,
+                                                            sizePx = 128,
+                                                            crossfadeMs = 180
+                                                        )
                                                     }
                                                     AsyncImage(
                                                         model = avatarReq,

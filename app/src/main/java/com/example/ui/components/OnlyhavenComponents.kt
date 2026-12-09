@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.rememberScrollState
@@ -571,81 +570,6 @@ private fun OnlyhavenMediaBadgeIcon(
             tint = Color.White,
             modifier = Modifier.size(20.dp)
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun OnlyhavenSortBottomSheet(
-    currentSort: OnlyhavenSortMode,
-    onSelectSort: (OnlyhavenSortMode) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val accent = LocalAccentColor.current
-    val settingsColors = rememberSettingsColors()
-    val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    SettingsModalBottomSheet(
-        title = "Sort Creators",
-        onDismissRequest = onDismiss,
-        sheetState = sortSheetState,
-        colors = settingsColors,
-        trailingAction = if (currentSort != OnlyhavenSortMode.POPULARITY) {
-            {
-                val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
-                Box(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(CircleShape)
-                        .background(settingsColors.buttonContainer)
-                        .clickable {
-                            onSelectSort(OnlyhavenSortMode.POPULARITY)
-                            animatedDismiss()
-                        }
-                        .padding(horizontal = 14.dp)
-                        .testTag("onlyhaven_sort_reset_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Reset",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accent
-                    )
-                }
-            }
-        } else {
-            null
-        },
-        modifier = Modifier.testTag("onlyhaven_sort_bottom_sheet")
-    ) {
-        val animatedDismiss = LocalBottomSheetDismiss.current ?: onDismiss
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-        ) {
-            GroupedCard(colors = settingsColors) {
-                OnlyhavenSortMode.entries.forEachIndexed { index, mode ->
-                    if (index > 0) {
-                        SettingsDivider(colors = settingsColors)
-                    }
-                    val isSelected = currentSort == mode
-                    SettingsBottomSheetOptionRow(
-                        title = mode.displayName,
-                        selected = isSelected,
-                        colors = settingsColors,
-                        modifier = Modifier.testTag("onlyhaven_sort_option_${mode.name.lowercase()}"),
-                        onClick = {
-                            if (currentSort != mode) {
-                                onSelectSort(mode)
-                            }
-                            animatedDismiss()
-                        }
-                    )
-                }
-            }
-        }
     }
 }
 

@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -8,7 +7,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,9 +29,6 @@ import com.example.ui.components.NavIconType
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
-import com.example.ui.theme.icons.AppIconRole
-import com.example.ui.theme.icons.appIcon
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Full 2-column grid view for Home Search Scene results (StashDB 16:9 or JAVStash 545:366),
@@ -110,18 +105,17 @@ fun HomeSearchScenesScreen(
         }
     }
 
-    BackHandler {
-        when {
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isFilterExpanded -> {
-                if (localFilterQuery.isNotEmpty()) {
-                    localFilterQuery = ""
-                } else {
-                    isFilterExpanded = false
-                }
-            }
-            else -> onBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = activeOverlayCardId != null,
+            onDismissOverlay = { activeOverlayCardId = null },
+            isSearchExpanded = isFilterExpanded,
+            searchQuery = localFilterQuery,
+            onClearSearch = { localFilterQuery = "" },
+            onCollapseSearch = { isFilterExpanded = false },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = onBack
+        )
     }
 
     val shouldTriggerLoadMore by remember(
@@ -157,14 +151,16 @@ fun HomeSearchScenesScreen(
                 title = if (isJavStash) "JAVStash Scenes" else "StashDB Scenes",
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isFilterExpanded) {
-                        if (localFilterQuery.isNotEmpty()) {
-                            localFilterQuery = ""
-                        }
-                        isFilterExpanded = false
-                    } else {
-                        onBack()
-                    }
+                    com.example.ui.components.handleScreenBack(
+                        hasActiveOverlay = activeOverlayCardId != null,
+                        onDismissOverlay = { activeOverlayCardId = null },
+                        isSearchExpanded = isFilterExpanded,
+                        searchQuery = localFilterQuery,
+                        onClearSearch = { localFilterQuery = "" },
+                        onCollapseSearch = { isFilterExpanded = false },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = onBack
+                    )
                 },
                 searchQuery = localFilterQuery,
                 onSearchQueryChange = { localFilterQuery = it },

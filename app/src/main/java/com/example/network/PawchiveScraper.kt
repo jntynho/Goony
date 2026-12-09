@@ -19,7 +19,6 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.ConcurrentHashMap
 
 enum class PawchiveCreatorSortMode(val apiValue: String, val displayName: String) {
     POPULARITY("favorited", "Popularity"),

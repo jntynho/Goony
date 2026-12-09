@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -396,18 +395,19 @@ fun XhamsterFeedScreen(
         parts.joinToString(" · ")
     }
 
-    BackHandler {
+    com.example.ui.components.SafeScreenBackHandler {
         when {
             activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
+            else -> com.example.ui.components.handleScreenBack(
+                hasActiveOverlay = activeOverlayCardId != null,
+                onDismissOverlay = { activeOverlayCardId = null },
+                isSearchExpanded = isSearchExpanded,
+                searchQuery = searchQuery,
+                onClearSearch = { searchQuery = "" },
+                onCollapseSearch = { isSearchExpanded = false },
+                clearSearchOnHeaderBack = false,
+                onExitScreen = onBack
+            )
         }
     }
 
@@ -420,13 +420,19 @@ fun XhamsterFeedScreen(
                 title = "xHamster Feed",
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isSearchExpanded) {
-                        if (searchQuery.isNotEmpty()) {
-                            searchQuery = ""
-                        }
-                        isSearchExpanded = false
+                    if (activeSwipeTrailerCardId != null) {
+                        activeSwipeTrailerCardId = null
                     } else {
-                        onBack()
+                        com.example.ui.components.handleScreenBack(
+                            hasActiveOverlay = activeOverlayCardId != null,
+                            onDismissOverlay = { activeOverlayCardId = null },
+                            isSearchExpanded = isSearchExpanded,
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onCollapseSearch = { isSearchExpanded = false },
+                            clearSearchOnHeaderBack = true,
+                            onExitScreen = onBack
+                        )
                     }
                 },
                 searchQuery = searchQuery,

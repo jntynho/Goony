@@ -1064,70 +1064,6 @@ create trigger trg_archive_user_vault_before_update
         }
     }
 
-    suspend fun updateUserProfileAvatar(
-        projectUrl: String = DEFAULT_PROJECT_URL,
-        apiKey: String = DEFAULT_PUBLISHABLE_KEY,
-        accessToken: String,
-        avatarUrl: String,
-        posX: Float = 50f,
-        posY: Float = 50f,
-        zoom: Float = 1.0f
-    ): Result<SupabaseUserProfile> = withContext(Dispatchers.IO) {
-        try {
-            val trimmed = avatarUrl.trim()
-            val validatedUrl = if (trimmed.isEmpty()) {
-                ""
-            } else {
-                sanitizeAvatarUrl(trimmed)
-                    ?: return@withContext Result.failure(
-                        IllegalArgumentException("Enter a valid HTTP/HTTPS image URL (file uploads are not supported)")
-                    )
-            }
-            val safeX = if (validatedUrl.isEmpty()) 50f else posX.coerceIn(0f, 100f)
-            val safeY = if (validatedUrl.isEmpty()) 50f else posY.coerceIn(0f, 100f)
-            val safeZoom = if (validatedUrl.isEmpty()) 1.0f else zoom.coerceIn(1.0f, 3.0f)
-
-            val baseUrl = normalizeBaseUrl(projectUrl)
-            val key = normalizeApiKey(apiKey)
-            val bodyJson = JSONObject().apply {
-                put(
-                    "data",
-                    JSONObject().apply {
-                        put("avatar_url", validatedUrl)
-                        put("avatar_pos_x", safeX.toDouble())
-                        put("avatar_pos_y", safeY.toDouble())
-                        put("avatar_zoom", safeZoom.toDouble())
-                    }
-                )
-            }.toString()
-
-            val req = Request.Builder()
-                .url("$baseUrl/auth/v1/user")
-                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
-                .put(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, resp.code)))
-                }
-                val parsed = runCatching { extractUserProfile(JSONObject(body)) }.getOrNull()
-                Result.success(
-                    parsed ?: SupabaseUserProfile(
-                        avatarUrl = validatedUrl,
-                        avatarPosX = safeX,
-                        avatarPosY = safeY,
-                        avatarZoom = safeZoom
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            Result.failure(e)
-        }
-    }
-
     /**
      * Re-authenticates the account password with Supabase first, then deletes all uploaded vault
      * backup data from both `public.user_vault_sync` and `user_metadata`.
@@ -1164,76 +1100,6 @@ create trigger trg_archive_user_vault_before_update
             is SupabaseAuthResult.Authenticated -> Result.success(authRes.session)
             is SupabaseAuthResult.ConfirmationRequired ->
                 Result.failure(IllegalStateException(authRes.message))
-        }
-    }
-
-    suspend fun deleteAllCloudVaultData(
-        projectUrl: String = DEFAULT_PROJECT_URL,
-        apiKey: String = DEFAULT_PUBLISHABLE_KEY,
-        accessToken: String,
-        userId: String
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val baseUrl = normalizeBaseUrl(projectUrl)
-            val key = normalizeApiKey(apiKey)
-            val encodedUid = URLEncoder.encode(userId.trim(), "UTF-8")
-
-            // 1. Delete row from `public.user_vault_sync` if the table exists
-            val deleteReq = Request.Builder()
-                .url("$baseUrl/rest/v1/user_vault_sync?user_id=eq.$encodedUid")
-                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
-                .delete()
-                .build()
-
-            NetworkClient.okHttpClient.newCall(deleteReq).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful && resp.code != 404) {
-                    // 42P01 / PGRST205 means table wasn't created; only user_metadata fallback is in use
-                    val isMissingTable = body.contains("42P01") || body.contains("PGRST205") ||
-                        body.contains("Could not find the table", ignoreCase = true)
-                    if (!isMissingTable) {
-                        return@withContext Result.failure(
-                            IllegalStateException(parseErrorMessage(body, resp.code))
-                        )
-                    }
-                }
-            }
-
-            // 2. Remove any legacy vault_v3_* fields inside `/auth/v1/user` user_metadata cleanly (shrinks JWT)
-            val clearMetaBody = JSONObject().apply {
-                put(
-                    "data",
-                    JSONObject().apply {
-                        put("vault_v3_payload", JSONObject.NULL)
-                        put("vault_v3_hash", JSONObject.NULL)
-                        put("vault_v3_compressed_bytes", JSONObject.NULL)
-                        put("vault_v3_raw_bytes", JSONObject.NULL)
-                        put("vault_v3_items_count", JSONObject.NULL)
-                        put("vault_v3_updated_at", JSONObject.NULL)
-                        put("vault_v3_snapshots", JSONObject.NULL)
-                    }
-                )
-            }.toString()
-
-            val clearMetaReq = Request.Builder()
-                .url("$baseUrl/auth/v1/user")
-                .applySupabaseHeaders(apiKey = key, accessToken = accessToken)
-                .put(clearMetaBody.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            NetworkClient.okHttpClient.newCall(clearMetaReq).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException(parseErrorMessage(body, resp.code))
-                    )
-                }
-            }
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            Result.failure(e)
         }
     }
 
@@ -1401,22 +1267,6 @@ create trigger trg_archive_user_vault_before_update
             if (e is CancellationException) throw e
             CloudVaultProbeResult.TransientError(e.message ?: "Network error while checking cloud backup")
         }
-    }
-
-    /**
-     * Fetches lightweight metadata (~120 bytes of Egress) about the user's uploaded cloud backup.
-     * Delegates to [probeCloudVaultMeta] so HTTP/server/RLS errors are never misclassified as empty.
-     */
-    suspend fun fetchCloudVaultMeta(
-        projectUrl: String = DEFAULT_PROJECT_URL,
-        apiKey: String = DEFAULT_PUBLISHABLE_KEY,
-        accessToken: String,
-        userId: String
-    ): Result<SupabaseCloudVaultMeta?> = when (val probe = probeCloudVaultMeta(projectUrl, apiKey, accessToken, userId)) {
-        is CloudVaultProbeResult.Found -> Result.success(probe.meta)
-        is CloudVaultProbeResult.ConfirmedEmpty -> Result.success(null)
-        is CloudVaultProbeResult.AuthExpired -> Result.failure(IllegalStateException(probe.message))
-        is CloudVaultProbeResult.TransientError -> Result.failure(IllegalStateException(probe.message))
     }
 
     private fun parseRemoteSnapshotsFromUserMeta(meta: JSONObject?): List<SupabaseRemoteSnapshot> {

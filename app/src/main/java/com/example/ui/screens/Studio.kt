@@ -1,15 +1,6 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,7 +13,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +48,6 @@ import com.example.data.local.entity.normalizeStudioConfigKey
 import com.example.data.local.entity.parseStudioLogoConfigs
 import com.example.network.SexMexScraper
 import com.example.network.StashDbApiService
-import com.example.network.StashScene
 import com.example.network.StashSceneSortMode
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
@@ -69,16 +58,12 @@ import com.example.ui.components.PrivacyScrim
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
-import com.example.ui.components.SettingsRow
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.StudioDetailsDialog
 import com.example.ui.components.StudioLogoBackgroundDialog
-import com.example.ui.components.VaultDialogShape
-import com.example.ui.components.AppSwitch
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberResolvedStudioCircleBackground
 import com.example.ui.components.rememberSettingsColors
-import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -222,18 +207,17 @@ fun StudioScreen(
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    BackHandler {
-        when {
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (performerSearchQuery.isNotEmpty()) {
-                    performerSearchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = activeOverlayCardId != null,
+            onDismissOverlay = { activeOverlayCardId = null },
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = performerSearchQuery,
+            onClearSearch = { performerSearchQuery = "" },
+            onCollapseSearch = { isSearchExpanded = false },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = onBack
+        )
     }
 
     LaunchedEffect(performerSearchQuery) {
@@ -675,14 +659,16 @@ fun StudioScreen(
                 },
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isSearchExpanded) {
-                        if (performerSearchQuery.isNotEmpty()) {
-                            performerSearchQuery = ""
-                        }
-                        isSearchExpanded = false
-                    } else {
-                        onBack()
-                    }
+                    com.example.ui.components.handleScreenBack(
+                        hasActiveOverlay = activeOverlayCardId != null,
+                        onDismissOverlay = { activeOverlayCardId = null },
+                        isSearchExpanded = isSearchExpanded,
+                        searchQuery = performerSearchQuery,
+                        onClearSearch = { performerSearchQuery = "" },
+                        onCollapseSearch = { isSearchExpanded = false },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = onBack
+                    )
                 },
                 searchQuery = performerSearchQuery,
                 onSearchQueryChange = { performerSearchQuery = it },
@@ -1356,42 +1342,5 @@ private fun StudioProfileHeader(
                     modifier = Modifier.size(25.dp)
                 )
             }
-    }
-}
-
-@Composable
-private fun StudioSheetToggleRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    accent: Color,
-    textColor: Color,
-    trackOffColor: Color,
-    borderOffColor: Color,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { onCheckedChange(!checked) }
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = textColor,
-            modifier = Modifier.weight(1f)
-        )
-        AppSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            checkedTrackColor = accent
-        )
     }
 }

@@ -1,18 +1,14 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -32,7 +28,6 @@ import com.example.ui.ScreenState
 import com.example.ui.SettingsSection
 import com.example.ui.components.*
 import com.example.ui.theme.LocalAccentColor
-import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.AppIconStyle
 import com.example.ui.theme.icons.LocalAppIconStyle
@@ -41,7 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private fun resolveSettingsSection(raw: String?): SettingsSection? = when (raw) {
+private fun resolveSettingsSection(raw: String?): SettingsSection? = when (raw?.trim()?.uppercase(java.util.Locale.US)) {
     "DISPLAY" -> SettingsSection.DISPLAY
     "CAPTIONS" -> SettingsSection.CAPTIONS
     "CATALOGUES_MANAGEMENT" -> SettingsSection.CATALOGUES_MANAGEMENT
@@ -161,24 +156,24 @@ fun SettingsScreen(
 
     var sampleDataStatus by remember { mutableStateOf("") }
     val pendingLandscapeTarget by viewModel.pendingLandscapeLogoEditTarget.collectAsStateWithLifecycle()
+    val pendingSettingsSectionRequest by viewModel.initialSettingsSectionRequest.collectAsStateWithLifecycle()
     var openedDirectlyToSubSection by remember {
         mutableStateOf(
-            viewModel.initialSettingsSection != null || viewModel.pendingLandscapeLogoEditTarget.value != null
+            pendingSettingsSectionRequest != null || viewModel.pendingLandscapeLogoEditTarget.value != null
         )
     }
     val initialSection = remember {
-        val sec = resolveSettingsSection(viewModel.initialSettingsSection)
+        val raw = viewModel.consumeInitialSettingsSection()
+        resolveSettingsSection(raw)
             ?: if (viewModel.pendingLandscapeLogoEditTarget.value != null) {
                 SettingsSection.CATALOGUES_MANAGEMENT
             } else {
                 SettingsSection.MAIN_MENU
             }
-        viewModel.initialSettingsSection = null
-        sec
     }
     var currentSection by remember { mutableStateOf(initialSection) }
     var navDirection by remember { mutableStateOf(SettingsNavigationDirection.FORWARD) }
-    var lastNavActionMs by remember { mutableLongStateOf(0L) }
+    var lastNavActionMs by remember { mutableLongStateOf(-1L) }
     var showAddCatalogueSheet by remember { mutableStateOf(false) }
     var openRestoreHistoryRequest by remember { mutableStateOf(false) }
     val sectionBackStack = remember { mutableStateListOf<SettingsSection>() }
@@ -191,12 +186,11 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(isSettingsScreenActive) {
+    LaunchedEffect(isSettingsScreenActive, pendingSettingsSectionRequest) {
         if (isSettingsScreenActive) {
-            val rawTarget = viewModel.initialSettingsSection
+            val rawTarget = viewModel.consumeInitialSettingsSection()
             if (rawTarget != null) {
                 val targetSec = resolveSettingsSection(rawTarget)
-                viewModel.initialSettingsSection = null
                 if (targetSec != null) {
                     dismissInputsAndFlush()
                     openedDirectlyToSubSection = targetSec != SettingsSection.MAIN_MENU
@@ -251,7 +245,7 @@ fun SettingsScreen(
     fun navigateToSection(target: SettingsSection) {
         if (target == currentSection) return
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastNavActionMs < 220L) return
+        if (lastNavActionMs >= 0L && now - lastNavActionMs < 220L) return
         lastNavActionMs = now
         dismissInputsAndFlush()
         navDirection = SettingsNavigationDirection.FORWARD
@@ -262,7 +256,7 @@ fun SettingsScreen(
 
     fun handleBack() {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastNavActionMs < 220L) return
+        if (lastNavActionMs >= 0L && now - lastNavActionMs < 220L) return
         lastNavActionMs = now
         dismissInputsAndFlush()
         navDirection = SettingsNavigationDirection.BACK
@@ -278,8 +272,6 @@ fun SettingsScreen(
             viewModel.setActiveSettingsSection(SettingsSection.MAIN_MENU)
         } else {
             openedDirectlyToSubSection = false
-            currentSection = SettingsSection.MAIN_MENU
-            viewModel.setActiveSettingsSection(SettingsSection.MAIN_MENU)
             val handled = viewModel.navigateBack()
             if (!handled) {
                 viewModel.navigateTo(ScreenState.Home)
@@ -287,7 +279,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = isSettingsScreenActive) {
+    com.example.ui.components.SafeScreenBackHandler(enabled = isSettingsScreenActive) {
         handleBack()
     }
 
@@ -683,6 +675,7 @@ fun SettingsScreen(
                                 smartPowerGuardEnabled = backgroundSyncState.smartPowerGuardEnabled,
                                 isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                                 onRequestPermission = {
+                                    viewModel.suppressNextBackgroundLock()
                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                                         !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
                                     ) {
@@ -693,6 +686,7 @@ fun SettingsScreen(
                                     }
                                 },
                                 onOpenSystemSettings = {
+                                    viewModel.suppressNextBackgroundLock()
                                     com.example.data.util.SceneNotificationHelper.openAppNotificationSettings(context)
                                 },
                                 onSexMexNotificationsChange = { enabled ->
@@ -720,6 +714,7 @@ fun SettingsScreen(
                                         !com.example.data.util.SceneNotificationHelper.shouldOpenSettingsForPermission(context)
                                     ) {
                                         pendingTestNotificationAfterGrant = true
+                                        viewModel.suppressNextBackgroundLock()
                                         com.example.data.util.SceneNotificationHelper.markRuntimePermissionRequested(context)
                                         notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                     } else {
@@ -736,6 +731,7 @@ fun SettingsScreen(
                                     viewModel.setSmartPowerGuardEnabled(enabled)
                                 },
                                 onOpenBatteryOptimizationSettings = {
+                                    viewModel.suppressNextBackgroundLock()
                                     viewModel.openBatteryOptimizationSettings()
                                 }
                             )
@@ -913,7 +909,8 @@ fun SettingsScreen(
                                 onRestoreSnapshot = { snapshotId, smartMerge -> viewModel.restoreSnapshotById(snapshotId, smartMerge) },
                                 onDeleteSnapshot = { snapshotId -> viewModel.deleteSnapshotById(snapshotId) },
                                 openRestoreHistoryRequest = openRestoreHistoryRequest,
-                                onOpenRestoreHistoryHandled = { openRestoreHistoryRequest = false }
+                                onOpenRestoreHistoryHandled = { openRestoreHistoryRequest = false },
+                                onBeforeExternalActivityLaunch = { viewModel.suppressNextBackgroundLock() }
                             )
                         }
                     }

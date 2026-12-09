@@ -4,12 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -27,7 +22,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,7 +55,6 @@ import com.example.network.VideoResolvers
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppTophead
-import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.StreamLinksSheetContent
 import com.example.ui.components.NavIconType
@@ -77,8 +69,6 @@ import com.example.ui.theme.icons.appIcon
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val SavedModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
 private enum class SavedSceneActionStep {
     MENU,
@@ -471,27 +461,22 @@ fun SavedScreen(
         resetKey = currentSort
     )
 
-    BackHandler {
+    com.example.ui.components.SafeScreenBackHandler {
         when {
-            pendingDeleteScenes.isNotEmpty() -> pendingDeleteScenes = emptyList()
-            longPressedScene != null -> {
-                longPressedScene = null
-                viewModel.cancelDownloadPreparation()
-            }
-            showSortSheet -> showSortSheet = false
             isSelectionMode -> {
                 isSelectionMode = false
                 selectedSceneIds = emptySet()
             }
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
+            else -> com.example.ui.components.handleScreenBack(
+                hasActiveOverlay = activeOverlayCardId != null,
+                onDismissOverlay = { activeOverlayCardId = null },
+                isSearchExpanded = isSearchExpanded,
+                searchQuery = searchQuery,
+                onClearSearch = { searchQuery = "" },
+                onCollapseSearch = { isSearchExpanded = false },
+                clearSearchOnHeaderBack = false,
+                onExitScreen = onBack
+            )
         }
     }
 
@@ -575,14 +560,16 @@ fun SavedScreen(
                     subtitle = null,
                     navIconType = NavIconType.BACK,
                     onNavClick = {
-                        if (isSearchExpanded) {
-                            if (searchQuery.isNotEmpty()) {
-                                searchQuery = ""
-                            }
-                            isSearchExpanded = false
-                        } else {
-                            onBack()
-                        }
+                        com.example.ui.components.handleScreenBack(
+                            hasActiveOverlay = activeOverlayCardId != null,
+                            onDismissOverlay = { activeOverlayCardId = null },
+                            isSearchExpanded = isSearchExpanded,
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onCollapseSearch = { isSearchExpanded = false },
+                            clearSearchOnHeaderBack = true,
+                            onExitScreen = onBack
+                        )
                     },
                     searchQuery = searchQuery,
                     onSearchQueryChange = { searchQuery = it },
@@ -982,7 +969,10 @@ fun SavedScreen(
             dragHandle = { com.example.ui.components.SettingsBottomSheetDragHandle(colors = settingsColors) },
             modifier = Modifier.testTag("saved_scene_actions_bottom_sheet")
         ) {
-            BackHandler(enabled = sheetStep != SavedSceneActionStep.MENU) {
+            BackHandler(
+                enabled = !com.example.ui.components.LocalBottomSheetIsDismissing.current &&
+                    sheetStep != SavedSceneActionStep.MENU
+            ) {
                 returnToMenu()
             }
             val animatedDismiss = com.example.ui.components.LocalBottomSheetDismiss.current ?: dismissSheet
@@ -1260,6 +1250,13 @@ fun SavedScreen(
             onDismissRequest = dismissDirectPlaySheet,
             modifier = Modifier.testTag("saved_direct_play_sheet")
         ) {
+            BackHandler(
+                enabled = !com.example.ui.components.LocalBottomSheetIsDismissing.current &&
+                    directPlayStep != SavedDirectPlayStep.MENU
+            ) {
+                externalStreamUrlError = null
+                directPlayStep = SavedDirectPlayStep.MENU
+            }
             AnimatedContent(
                 targetState = directPlayStep,
                 transitionSpec = {
@@ -1281,9 +1278,11 @@ fun SavedScreen(
                                 iconRole = AppIconRole.VIDEO_LIBRARY,
                                 onClick = {
                                     dismissDirectPlaySheet()
+                                    viewModel.suppressNextBackgroundLock()
                                     runCatching {
                                         localVideoPickerLauncher.launch(arrayOf("video/*"))
                                     }.onFailure {
+                                        viewModel.clearBackgroundLockSuppression()
                                         Toast.makeText(
                                             context,
                                             "Unable to open file picker",

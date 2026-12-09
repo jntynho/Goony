@@ -111,8 +111,6 @@ object HosterSourceInspector {
         return "${parentSceneId}::clip_$shortHex"
     }
 
-    fun extractParentSceneId(sceneId: String): String = sceneId.substringBefore("::clip_")
-
     /**
      * Runs a fast, metadata-only probe on any supported stream hoster or direct URL.
      * Never mints or downloads media streams.

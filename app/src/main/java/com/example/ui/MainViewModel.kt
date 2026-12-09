@@ -75,26 +75,190 @@ enum class ActorStudioTab {
     STUDIOS
 }
 
+enum class RouteLayer {
+    PRIMARY_TAB,
+    SECONDARY
+}
+
+data class RoutePolicy(
+    val layer: RouteLayer,
+    val ownerTabId: String,
+    val showBottomBar: Boolean,
+    val preserveHomeSearch: Boolean = false,
+    val hideBottomBarOnSettingsSubScreen: Boolean = false
+)
+
 sealed class ScreenState {
-    object Home : ScreenState()
-    object Bookmarks : ScreenState()
-    data class AddEditLink(val linkId: String? = null) : ScreenState()
-    object Actors : ScreenState()
-    data class ActorScenes(val actorId: String) : ScreenState()
-    object Studios : ScreenState()
-    data class StudioScenes(val studioId: String) : ScreenState()
-    object ActorStudio : ScreenState()
-    object Onlyhaven : ScreenState()
-    data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState()
-    object OnlyhavenSavedCreators : ScreenState()
-    object Pawchive : ScreenState()
-    object PawchiveSaved : ScreenState()
-    object Settings : ScreenState()
-    object Kanime : ScreenState()
-    data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState()
-    data class KanimeEpisodes(val item: com.example.network.KstreamMediaItem) : ScreenState()
-    data class CatalogFeed(val type: CatalogFeedType) : ScreenState()
-    data class StashSceneDetails(val scene: StashScene) : ScreenState()
+    abstract val canonicalKey: String
+    abstract val routePolicy: RoutePolicy
+
+    object Home : ScreenState() {
+        override val canonicalKey: String = "primary_tab_0"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object Bookmarks : ScreenState() {
+        override val canonicalKey: String = "secondary:bookmarks"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class AddEditLink(val linkId: String? = null) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:add_edit_link:${linkId?.trim().orEmpty().ifEmpty { "new" }}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = false,
+            preserveHomeSearch = true
+        )
+    }
+
+    @Deprecated("Mapped to ActorStudio with ACTORS tab in navigateTo")
+    object Actors : ScreenState() {
+        override val canonicalKey: String = "primary_tab_1"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "actor_studio",
+            showBottomBar = true
+        )
+    }
+
+    @Deprecated("Mapped to ActorStudio with STUDIOS tab in navigateTo")
+    object Studios : ScreenState() {
+        override val canonicalKey: String = "primary_tab_1"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "actor_studio",
+            showBottomBar = true
+        )
+    }
+
+    object ActorStudio : ScreenState() {
+        override val canonicalKey: String = "primary_tab_1"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "actor_studio",
+            showBottomBar = true
+        )
+    }
+
+    object Onlyhaven : ScreenState() {
+        override val canonicalKey: String = "primary_tab_2"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "onlyhaven",
+            showBottomBar = true
+        )
+    }
+
+    data class OnlyhavenCreatorDetails(val creator: com.example.network.OnlyhavenCreator) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:onlyhaven_creator:${creator.service.trim().lowercase()}:${creator.id.trim()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    object OnlyhavenSavedCreators : ScreenState() {
+        override val canonicalKey: String = "secondary:onlyhaven_saved_creators"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    object Pawchive : ScreenState() {
+        override val canonicalKey: String = "secondary:pawchive"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    object PawchiveSaved : ScreenState() {
+        override val canonicalKey: String = "secondary:pawchive_saved"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    object Settings : ScreenState() {
+        override val canonicalKey: String = "primary_tab_4"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "settings",
+            showBottomBar = true,
+            hideBottomBarOnSettingsSubScreen = true
+        )
+    }
+
+    object Kanime : ScreenState() {
+        override val canonicalKey: String = "primary_tab_3"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.PRIMARY_TAB,
+            ownerTabId = "kanime",
+            showBottomBar = true
+        )
+    }
+
+    data class KanimeCatalog(val order: com.example.network.KanimeSortOrder) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:kanime_catalog:${order.name}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "kanime",
+            showBottomBar = false
+        )
+    }
+
+    data class KanimeEpisodes(val item: com.example.network.KstreamMediaItem) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:kanime_episodes:${item.id.trim()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "kanime",
+            showBottomBar = false
+        )
+    }
+
+    data class CatalogFeed(val type: CatalogFeedType) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:catalog_feed:${type.name}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class StashSceneDetails(val scene: StashScene) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:scene_details:${scene.isJavStash}:${scene.id.trim()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
     data class Photoset(
         val sceneId: String,
         val title: String,
@@ -102,19 +266,142 @@ sealed class ScreenState {
         val initialPreviewIndex: Int? = null,
         val femalePerformers: List<StashPerformer> = emptyList(),
         val isJavStash: Boolean = false
-    ) : ScreenState()
-    data class HomeActor(val performer: StashPerformer) : ScreenState()
-    data class SexMexPerformer(val performer: StashPerformer) : ScreenState()
-    data class PornhubPerformer(val performer: StashPerformer) : ScreenState()
-    object PornhubFeed : ScreenState()
-    data class XhamsterPerformer(val performer: StashPerformer) : ScreenState()
-    object XhamsterFeed : ScreenState()
-    data class HomeStudio(val studioId: String?, val studioName: String, val isJavStash: Boolean = false) : ScreenState()
-    data class HomeSearchScenes(val query: String, val isJavStash: Boolean) : ScreenState()
-    object Saved : ScreenState()
-    object History : ScreenState()
-    object Notifications : ScreenState()
-    object Downloads : ScreenState()
+    ) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:photoset:${sceneId.trim()}:$isJavStash"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = false,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class HomeActor(val performer: StashPerformer) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:home_actor:${performer.isJavStash}:${performer.id.trim()}:${performer.name.trim().lowercase()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class SexMexPerformer(val performer: StashPerformer) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:sexmex_performer:${performer.id.trim()}:${performer.name.trim().lowercase()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class PornhubPerformer(val performer: StashPerformer) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:pornhub_performer:${performer.id.trim()}:${performer.name.trim().lowercase()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object PornhubFeed : ScreenState() {
+        override val canonicalKey: String = "secondary:pornhub_feed"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class XhamsterPerformer(val performer: StashPerformer) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:xhamster_performer:${performer.id.trim()}:${performer.name.trim().lowercase()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object XhamsterFeed : ScreenState() {
+        override val canonicalKey: String = "secondary:xhamster_feed"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class HomeStudio(val studioId: String?, val studioName: String, val isJavStash: Boolean = false) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:home_studio:$isJavStash:${studioId.orEmpty().trim()}:${studioName.trim().lowercase()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    data class HomeSearchScenes(val query: String, val isJavStash: Boolean) : ScreenState() {
+        override val canonicalKey: String
+            get() = "secondary:home_search:$isJavStash:${query.trim().lowercase()}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object Saved : ScreenState() {
+        override val canonicalKey: String = "secondary:saved"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object History : ScreenState() {
+        override val canonicalKey: String = "secondary:history"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object Notifications : ScreenState() {
+        override val canonicalKey: String = "secondary:notifications"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
+
+    object Downloads : ScreenState() {
+        override val canonicalKey: String = "secondary:downloads"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "home",
+            showBottomBar = true,
+            preserveHomeSearch = true
+        )
+    }
 }
 
 enum class CatalogFeedType(val title: String, val isDirectVideo: Boolean) {
@@ -173,7 +460,6 @@ data class SupabaseSyncUiState(
     val backgroundPosY: Float = 50f,
     val backgroundZoom: Float = 1.0f,
     val isUpdatingAvatar: Boolean = false,
-    val isDeletingCloudData: Boolean = false,
     val isDeletingAccount: Boolean = false,
     val awaitingEmailConfirmation: Boolean = false,
     val pendingConfirmationEmail: String = "",
@@ -252,13 +538,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val nextLabel = if (stageLabel.isNotBlank()) stageLabel else cur.stageLabel
             if (nextProgress == cur.progress && nextLabel == cur.stageLabel) cur
             else cur.copy(progress = nextProgress, stageLabel = nextLabel)
-        }
-    }
-
-    fun updateWarmupStatus(status: String) {
-        if (status.isBlank()) return
-        _startupWarmupState.update { cur ->
-            if (cur.stageLabel == status) cur else cur.copy(stageLabel = status)
         }
     }
 
@@ -564,6 +843,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                if (actorsSnapshot.isNotEmpty()) {
+                    scheduleWarmActorImages(actorsSnapshot)
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.e("MainViewModel", "Error during initial seed", e)
@@ -836,6 +1118,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
 
     private var _hasUnlockedThisSession = false
+    private var suppressNextBackgroundLockCount: Int = 0
+
+    fun suppressNextBackgroundLock() {
+        suppressNextBackgroundLockCount = (suppressNextBackgroundLockCount + 1).coerceAtMost(2)
+    }
+
+    fun clearBackgroundLockSuppression() {
+        suppressNextBackgroundLockCount = 0
+    }
+
+    fun lockAppOnBackground(
+        isInPipMode: Boolean = false,
+        isChangingConfigurations: Boolean = false
+    ) {
+        if (isInPipMode || isChangingConfigurations) return
+        if (suppressNextBackgroundLockCount > 0) {
+            suppressNextBackgroundLockCount--
+            return
+        }
+        val currentSettings = settings.value
+        if (currentSettings.isPasscodeEnabled && currentSettings.passcodeHash.isNotBlank()) {
+            _hasUnlockedThisSession = false
+            _isAppLocked.value = true
+        }
+    }
 
     fun unlockApp(enteredPin: String): Boolean {
         val currentSettings = settings.value
@@ -887,10 +1194,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetScrollPosition(key: String) {
         scrollPositionRegistry.reset(key)
-    }
-
-    fun resetScrollPositionsByPrefix(prefix: String) {
-        scrollPositionRegistry.resetByPrefix(prefix)
     }
 
     fun getScrollResetVersion(key: String): Int = scrollPositionRegistry.getResetVersion(key)
@@ -1251,7 +1554,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    var initialSettingsSection: String? = null
+    private val _initialSettingsSectionRequest = MutableStateFlow<String?>(null)
+    val initialSettingsSectionRequest: StateFlow<String?> = _initialSettingsSectionRequest.asStateFlow()
+
+    fun requestSettingsSection(section: String?) {
+        _initialSettingsSectionRequest.value = section
+    }
+
+    fun consumeInitialSettingsSection(): String? {
+        val current = _initialSettingsSectionRequest.value
+        _initialSettingsSectionRequest.value = null
+        return current
+    }
+
+    fun prepareExternalNavigation() {
+        if (_activeVideo.value != null) {
+            closeVideo()
+        }
+        closeInlineVideo()
+        if (_resolvingCardId.value != null || _resolvingVideoStatus.value != null || _videoResolutionError.value != null) {
+            cancelVideoResolution()
+        }
+    }
 
     data class PendingLandscapeLogoEditTarget(
         val studioName: String,
@@ -1277,38 +1601,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onScreenChanged(previous: ScreenState, next: ScreenState) {
-        if (previous != next) {
+        if (previous.canonicalKey != next.canonicalKey) {
             closeInlineVideo()
-            if (_resolvingCardId.value != null) {
+            if (_resolvingCardId.value != null || _resolvingVideoStatus.value != null || _videoResolutionError.value != null) {
                 cancelVideoResolution()
             }
-            val isHomeSubFlow = previous is ScreenState.AddEditLink ||
-                next is ScreenState.AddEditLink ||
-                previous is ScreenState.StashSceneDetails ||
-                next is ScreenState.StashSceneDetails ||
-                previous is ScreenState.Photoset ||
-                next is ScreenState.Photoset ||
-                previous is ScreenState.HomeActor ||
-                next is ScreenState.HomeActor ||
-                previous is ScreenState.SexMexPerformer ||
-                next is ScreenState.SexMexPerformer ||
-                previous is ScreenState.PornhubPerformer ||
-                next is ScreenState.PornhubPerformer ||
-                previous is ScreenState.PornhubFeed ||
-                next is ScreenState.PornhubFeed ||
-                previous is ScreenState.XhamsterPerformer ||
-                next is ScreenState.XhamsterPerformer ||
-                previous is ScreenState.XhamsterFeed ||
-                next is ScreenState.XhamsterFeed ||
-                previous is ScreenState.HomeStudio ||
-                next is ScreenState.HomeStudio ||
-                previous is ScreenState.HomeSearchScenes ||
-                next is ScreenState.HomeSearchScenes ||
-                previous is ScreenState.Saved ||
-                next is ScreenState.Saved ||
-                previous is ScreenState.CatalogFeed ||
-                next is ScreenState.CatalogFeed
-            if (!isHomeSubFlow && searchQuery.value.isNotEmpty()) {
+            val preservesHomeSearch = previous.routePolicy.preserveHomeSearch &&
+                next.routePolicy.preserveHomeSearch
+            if (!preservesHomeSearch && searchQuery.value.isNotEmpty()) {
                 searchQuery.value = ""
             }
         }
@@ -1398,6 +1698,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             repository.insertActor(entityToSave)
+            if (matchedExisting != null && matchedExisting.imageUrl.trim() != entityToSave.imageUrl.trim()) {
+                cleanupUnusedActorImage(matchedExisting.imageUrl)
+            }
+            scheduleOptimizeActorImage(entityToSave.imageUrl)
             scheduleAutoCloudSync()
             val feedback = if (matchedExisting != null) {
                 "Updated profile photo for $cleanName"
@@ -1666,6 +1970,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return fetchedUrl
     }
 
+    fun openSavedActorProfile(actor: ActorEntity) {
+        val isSexMexActor = com.example.network.SexMexScraper.isSexMexActorId(actor.stashDbId)
+        if (isSexMexActor) {
+            openSexMexPerformer(
+                StashPerformer(
+                    id = com.example.network.SexMexScraper.extractSexMexActorRef(actor.stashDbId)
+                        ?: actor.stashDbId.orEmpty(),
+                    name = com.example.network.SexMexScraper.stripSexMexCatalogSuffix(actor.name),
+                    imageUrl = actor.imageUrl,
+                    isJavStash = false
+                )
+            )
+        } else {
+            navigateTo(
+                ScreenState.HomeActor(
+                    StashPerformer(
+                        id = actor.stashDbId ?: actor.id,
+                        name = actor.name,
+                        imageUrl = actor.imageUrl,
+                        isJavStash = actor.isJavStash
+                    )
+                )
+            )
+        }
+    }
+
+    fun openSavedActorById(actorId: String) {
+        val matched = allActors.value.firstOrNull {
+            it.id == actorId || it.stashDbId == actorId
+        }
+        if (matched != null) {
+            openSavedActorProfile(matched)
+        } else {
+            _actorStudioActiveTab.value = ActorStudioTab.ACTORS
+            navigateTo(ScreenState.ActorStudio)
+        }
+    }
+
+    fun openStudioProfile(studio: StudioEntity) {
+        if (studio.name.trim().equals("SexMex", ignoreCase = true) ||
+            studio.stashDbId.equals("sexmex", ignoreCase = true)
+        ) {
+            openSexMexFromHome()
+            return
+        }
+        navigateTo(
+            ScreenState.HomeStudio(
+                studioId = studio.stashDbId ?: studio.id,
+                studioName = studio.name,
+                isJavStash = studio.isJavStash
+            )
+        )
+    }
+
+    fun openSavedStudioById(studioId: String) {
+        val matched = allStudios.value.firstOrNull {
+            it.id == studioId || it.stashDbId == studioId
+        }
+        if (matched != null) {
+            openStudioProfile(matched)
+        } else {
+            _actorStudioActiveTab.value = ActorStudioTab.STUDIOS
+            navigateTo(ScreenState.ActorStudio)
+        }
+    }
+
     fun navigateTo(screen: ScreenState) {
         val targetScreen = when (screen) {
             is ScreenState.Actors -> {
@@ -1679,19 +2049,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> screen
         }
         val previous = _screenState.value
-        if (targetScreen == previous) return
+        val targetCanonicalKey = targetScreen.canonicalKey
+        if (previous.canonicalKey == targetCanonicalKey) {
+            if (targetScreen != previous) {
+                synchronized(screenStack) {
+                    if (screenStack.isNotEmpty() && screenStack.last().canonicalKey == targetCanonicalKey) {
+                        screenStack[screenStack.lastIndex] = targetScreen
+                    }
+                }
+                _screenState.value = targetScreen
+            }
+            return
+        }
         onScreenChanged(previous, targetScreen)
         synchronized(screenStack) {
-            _navDirection.value = NavigationDirection.FORWARD
-            val existingIndex = screenStack.indexOf(targetScreen)
-            if (existingIndex >= 0) {
-                screenStack.removeAt(existingIndex)
-            }
-            screenStack.add(targetScreen)
-            // Keep back-stack bounded while always preserving Home at index 0
-            while (screenStack.size > MAX_SCREEN_STACK_SIZE) {
-                val pruned = screenStack.removeAt(1)
-                _evictedBackstackScreens.tryEmit(pruned)
+            if (targetScreen is ScreenState.Home) {
+                _navDirection.value = if (previous.routePolicy.layer == RouteLayer.SECONDARY) {
+                    NavigationDirection.BACK
+                } else {
+                    NavigationDirection.FORWARD
+                }
+                while (screenStack.size > 1) {
+                    val popped = screenStack.removeAt(screenStack.lastIndex)
+                    if (popped != ScreenState.Home) {
+                        _evictedBackstackScreens.tryEmit(popped)
+                    }
+                }
+                if (screenStack.isEmpty()) {
+                    screenStack.add(ScreenState.Home)
+                } else {
+                    screenStack[0] = ScreenState.Home
+                }
+            } else {
+                _navDirection.value = NavigationDirection.FORWARD
+                val existingIndex = screenStack.indexOfFirst {
+                    it.canonicalKey == targetCanonicalKey && it !is ScreenState.Home
+                }
+                if (existingIndex >= 1) {
+                    screenStack.removeAt(existingIndex)
+                }
+                if (screenStack.isEmpty() || screenStack[0] !is ScreenState.Home) {
+                    screenStack.removeAll { it is ScreenState.Home }
+                    screenStack.add(0, ScreenState.Home)
+                }
+                screenStack.add(targetScreen)
+                // Keep back-stack bounded while always preserving Home at index 0
+                while (screenStack.size > MAX_SCREEN_STACK_SIZE) {
+                    val pruned = screenStack.removeAt(1)
+                    _evictedBackstackScreens.tryEmit(pruned)
+                }
             }
         }
         _screenState.value = targetScreen
@@ -1705,9 +2111,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val popped = screenStack.removeAt(screenStack.size - 1)
                 _evictedBackstackScreens.tryEmit(popped)
                 screenStack.last()
-            } else if (previous != ScreenState.Home) {
+            } else if (previous !is ScreenState.Home) {
                 _navDirection.value = NavigationDirection.BACK
-                screenStack.forEach { if (it != ScreenState.Home) _evictedBackstackScreens.tryEmit(it) }
+                screenStack.forEach { if (it !is ScreenState.Home) _evictedBackstackScreens.tryEmit(it) }
                 screenStack.clear()
                 screenStack.add(ScreenState.Home)
                 ScreenState.Home
@@ -3368,9 +3774,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun scheduleOptimizeActorImage(imageUrl: String?) {
+        val clean = imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.util.ProfileImageOptimizer.ensureActorImageCached(getApplication(), clean)
+        }
+    }
+
+    private suspend fun cleanupUnusedActorImage(oldUrl: String?) {
+        val cleanOld = oldUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val stillUsed = runCatching {
+            repository.allActors.first().any { it.imageUrl.trim() == cleanOld }
+        }.getOrDefault(false)
+        if (!stillUsed) {
+            com.example.util.ProfileImageOptimizer.deleteCachedActorImage(getApplication(), cleanOld)
+        }
+    }
+
+    private fun scheduleWarmActorImages(actors: List<ActorEntity>) {
+        if (actors.isEmpty()) return
+        val urls = actors.asSequence()
+            .map { it.imageUrl.trim() }
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            .distinct()
+            .toList()
+        if (urls.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            for (url in urls) {
+                while (com.example.AppMemoryGuard.isMemoryConstrained.value) {
+                    delay(1200L)
+                }
+                if (!com.example.util.ProfileImageOptimizer.hasCachedActorImage(appCtx, url)) {
+                    com.example.util.ProfileImageOptimizer.ensureActorImageCached(appCtx, url)
+                    delay(40L)
+                }
+            }
+        }
+    }
+
     fun saveActor(actor: ActorEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val previousImageUrl = repository.allActors.first()
+                .firstOrNull { it.id == actor.id }
+                ?.imageUrl
+                ?.trim()
             repository.insertActor(actor)
+            if (!previousImageUrl.isNullOrEmpty() && previousImageUrl != actor.imageUrl.trim()) {
+                cleanupUnusedActorImage(previousImageUrl)
+            }
+            scheduleOptimizeActorImage(actor.imageUrl)
             loadScenesForSavedActor(actor)
             scheduleAutoCloudSync()
         }
@@ -3459,6 +3912,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 repository.deleteActorById(actorId)
+                cleanupUnusedActorImage(targetActor?.imageUrl)
                 scheduleAutoCloudSync()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -3930,6 +4384,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     repository.updateSettings(preservedSett)
                 }
+            }
+
+            if (merged.actors.isNotEmpty()) {
+                scheduleWarmActorImages(merged.actors)
             }
 
             // Persist all SharedPreferences-backed collections synchronously (commit) so crash/relaunch never loses restored data
@@ -4514,7 +4972,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 latestSb.isCloudHydrated &&
                 !latestSb.isSyncBlockedByProtection &&
                 !latestSb.isRestoring &&
-                !latestSb.isDeletingCloudData &&
                 !latestSb.isDeletingAccount
             ) {
                 backupToSupabaseInternal(
@@ -5117,83 +5574,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteAllSupabaseCloudData(verifiedPassword: String) {
-        autoCloudSyncJob?.cancel()
-        viewModelScope.launch(Dispatchers.IO) {
-            supabaseSyncMutex.withLock {
-                val state = _supabaseSyncState.value
-                _supabaseSyncState.update {
-                    it.copy(
-                        isDeletingCloudData = true,
-                        statusMessage = null,
-                        isError = false
-                    )
-                }
-
-                val verifyRes = com.example.network.SupabaseSyncService.verifyPasswordForSession(
-                    projectUrl = state.projectUrl,
-                    apiKey = state.publishableKey,
-                    email = state.email,
-                    password = verifiedPassword
-                )
-                if (verifyRes.isFailure) {
-                    _supabaseSyncState.update {
-                        it.copy(
-                            isDeletingCloudData = false,
-                            statusMessage = verifyRes.exceptionOrNull()?.message ?: "Incorrect account password",
-                            isError = true
-                        )
-                    }
-                    return@withLock
-                }
-
-                val session = verifyRes.getOrThrow()
-                saveSupabaseSessionToPrefs(session, preserveAvatarIfBlank = true)
-
-                val deleteRes = com.example.network.SupabaseSyncService.deleteAllCloudVaultData(
-                    projectUrl = state.projectUrl,
-                    apiKey = state.publishableKey,
-                    accessToken = session.accessToken,
-                    userId = session.userId.ifBlank { state.userId }
-                )
-
-                if (deleteRes.isSuccess) {
-                    val activeUid = session.userId.ifBlank { state.userId }
-                    markDbEpochHydratedForUser(supabasePrefs().edit(), activeUid)
-                        .remove("sb_last_sync_at")
-                        .remove("sb_uploaded_compressed_bytes")
-                        .remove("sb_last_hash")
-                        .putInt("sb_cloud_items_count", 0)
-                        .putBoolean("sb_has_pending_local_changes", false)
-                        .commit()
-
-                    _supabaseSyncState.update {
-                        it.copy(
-                            isDeletingCloudData = false,
-                            lastSyncAt = 0L,
-                            uploadedCompressedBytes = 0,
-                            cloudItemsCount = 0,
-                            isCloudHydrated = true,
-                            isSyncBlockedByProtection = false,
-                            protectionBannerMessage = null,
-                            pendingConflictPrompt = null,
-                            statusMessage = "All uploaded cloud data has been deleted.",
-                            isError = false
-                        )
-                    }
-                } else {
-                    _supabaseSyncState.update {
-                        it.copy(
-                            isDeletingCloudData = false,
-                            statusMessage = deleteRes.exceptionOrNull()?.message ?: "Failed to delete cloud data",
-                            isError = true
-                        )
-                    }
-                }
-            }
-        }
-    }
-
     private fun clearLocalSupabaseAuthSession(statusMessage: String) {
         supabasePrefs().edit()
             .remove("sb_access_token")
@@ -5241,7 +5621,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 backgroundPosY = 50f,
                 backgroundZoom = 1.0f,
                 isUpdatingAvatar = false,
-                isDeletingCloudData = false,
                 isDeletingAccount = false,
                 awaitingEmailConfirmation = false,
                 pendingConfirmationEmail = "",
@@ -5667,7 +6046,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     !state.isAuthenticated ||
                         !state.autoSyncEnabled ||
                         state.isRestoring ||
-                        state.isDeletingCloudData ||
                         state.isDeletingAccount ||
                         !state.isCloudHydrated ||
                         state.isSyncBlockedByProtection
@@ -6161,6 +6539,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (data.actors.isNotEmpty()) {
                 repository.insertActors(data.actors)
+                scheduleWarmActorImages(data.actors)
             }
             if (data.studios.isNotEmpty()) {
                 repository.insertStudios(data.studios)
@@ -10175,14 +10554,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val backgroundSyncState: StateFlow<BackgroundSyncState> = NotificationSyncMetadata.state
 
-    val isPeriodicBackgroundSyncScheduled: StateFlow<Boolean> =
-        NotificationSyncScheduler.observePeriodicWorkScheduled(getApplication())
-            .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-
     private val _isAppInForeground = MutableStateFlow(true)
 
     fun setAppInForeground(inForeground: Boolean) {
         _isAppInForeground.value = inForeground
+        if (inForeground) {
+            suppressNextBackgroundLockCount = 0
+        }
     }
 
     fun setSmartPowerGuardEnabled(enabled: Boolean) {
@@ -10336,6 +10714,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             if (existing != null) {
                 repository.deleteActorById(existing.id)
+                cleanupUnusedActorImage(existing.imageUrl)
                 setOf(
                     NotificationSyncEngine.actorBaselineKey(existing),
                     NotificationSyncEngine.actorBaselineKey(cleanName)
@@ -10355,6 +10734,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isJavStash = performer.isJavStash
                 )
                 repository.insertActor(newActor)
+                scheduleOptimizeActorImage(newActor.imageUrl)
                 loadScenesForSavedActor(newActor)
             }
             scheduleAutoCloudSync()
@@ -10385,6 +10765,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (existing != null) {
                 repository.deleteActorById(existing.id)
+                cleanupUnusedActorImage(existing.imageUrl)
                 val baselineKey = NotificationSyncEngine.actorBaselineKey(existing)
                 repository.deleteBaselineByKey(baselineKey)
                 repository.deletePendingUpcomingBySourceKey(baselineKey)
@@ -10403,6 +10784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isJavStash = false
                 )
                 repository.insertActor(newActor)
+                scheduleOptimizeActorImage(newActor.imageUrl)
                 loadScenesForSavedActor(newActor)
             }
             scheduleAutoCloudSync()
@@ -10920,6 +11302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (matchedActor != null && matchedActor.imageUrl.isBlank()) {
                 repository.insertActor(matchedActor.copy(imageUrl = cleanUrl))
+                scheduleOptimizeActorImage(cleanUrl)
             }
             if (matchedStudio != null && matchedStudio.logoUrl.isNullOrBlank()) {
                 repository.insertStudio(
@@ -10959,6 +11342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         openInbox: Boolean = false
     ) {
         if (openInbox) {
+            prepareExternalNavigation()
             navigateTo(ScreenState.Notifications)
             return
         }
@@ -10970,6 +11354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.markNotificationAsRead(matched.id)
                 com.example.data.util.SceneNotificationHelper.cancelSystemNotification(getApplication(), matched.id)
                 withContext(Dispatchers.Main) {
+                    prepareExternalNavigation()
                     navigateForNotificationOnMain(matched)
                 }
             } else {
@@ -10977,6 +11362,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     com.example.data.util.SceneNotificationHelper.cancelSystemNotification(getApplication(), notificationId)
                 }
                 withContext(Dispatchers.Main) {
+                    prepareExternalNavigation()
                     navigateTo(ScreenState.Notifications)
                 }
             }
@@ -13647,252 +14033,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onResult?.invoke(queuedCount, skippedCount)
             }
         }
-    }
-
-    /**
-     * Enqueues a scene for strictly sequential background download.
-     * IMPORTANT: Never extracts temporary Debrid links here — only durable source references
-     * (magnet, direct page/file URL, or StashDB/JAVStash scene metadata) are stored in Room.
-     * Debrid unrestriction happens Just-In-Time in SequentialDownloadService right when this
-     * scene reaches the head of the queue.
-     */
-    fun enqueueSceneDownload(
-        scene: StashScene,
-        preferredQuality: String = "AUTO",
-        explicitSourceUri: String? = null,
-        onResult: ((EnqueueDownloadOutcome) -> Unit)? = null
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val existing = repository.getDownloadBySceneId(scene.id)
-            if (existing != null) {
-                when {
-                    existing.status == com.example.data.local.entity.DownloadStatus.COMPLETED &&
-                        existing.localFilePath.isNotBlank() &&
-                        java.io.File(existing.localFilePath).exists() -> {
-                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_COMPLETED) }
-                        return@launch
-                    }
-
-                    com.example.data.local.entity.DownloadStatus.isPendingOrActive(existing.status) -> {
-                        com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
-                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.ALREADY_IN_QUEUE) }
-                        return@launch
-                    }
-
-                    else -> {
-                        val nextOrder = (repository.getMaxDownloadQueueOrder() ?: System.currentTimeMillis()) + 1L
-                        repository.requeueDownload(existing.id, nextOrder)
-                        com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
-                        withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.REQUEUED) }
-                        return@launch
-                    }
-                }
-            }
-
-            // Collect durable source identifiers ONLY (no Debrid network call!)
-            val (sourceType, primaryUri, backupUri, resolvedQuality) = resolveDurableDownloadSource(
-                scene = scene,
-                preferredQuality = preferredQuality,
-                explicitSourceUri = explicitSourceUri
-            )
-
-            val isJav = scene.isJavStash || StashDbApiService.isJavScene(scene)
-            val javCode = scene.code?.trim()?.takeIf { it.isNotEmpty() }
-                ?: if (isJav) StashDbApiService.extractStrictJavCode(scene)
-                    ?: StashDbApiService.extractJavCode(scene.code, scene.title) else null
-
-            val performersSummary = (scene.femalePerformers.ifEmpty { scene.allPerformers })
-                .map { it.name.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .joinToString(", ")
-
-            val now = System.currentTimeMillis()
-            val nextOrder = (repository.getMaxDownloadQueueOrder() ?: (now - 1L)) + 1L
-
-            val entity = com.example.data.local.entity.DownloadEntity(
-                sceneId = scene.id,
-                title = scene.title.ifBlank { javCode ?: "Untitled Scene" },
-                javCode = javCode,
-                studioName = scene.studioName?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: scene.parentStudioName?.trim()?.takeIf { it.isNotEmpty() },
-                performersSummary = performersSummary,
-                coverUrl = scene.coverUrl.orEmpty(),
-                fallbackCoverUrl = scene.fallbackCoverUrl.orEmpty(),
-                isJavStash = scene.isJavStash,
-                durationSeconds = scene.durationSeconds,
-                releaseDate = scene.date,
-                sceneJson = com.example.data.local.entity.serializeStashSceneForNotification(scene),
-                sourceType = sourceType,
-                durableSourceUri = primaryUri,
-                backupSourceUri = backupUri,
-                preferredQuality = preferredQuality,
-                resolvedQualityLabel = resolvedQuality,
-                status = com.example.data.local.entity.DownloadStatus.QUEUED,
-                statusDetail = "Waiting in queue...",
-                queueOrder = nextOrder,
-                createdAt = now,
-                updatedAt = now
-            )
-
-            repository.upsertDownload(entity)
-            com.example.downloads.DownloadQueueController.startDownloadService(getApplication())
-            withContext(Dispatchers.Main) { onResult?.invoke(EnqueueDownloadOutcome.QUEUED) }
-        }
-    }
-
-    private data class DurableSourceDescriptor(
-        val sourceType: String,
-        val primaryUri: String,
-        val backupUri: String,
-        val qualityLabel: String
-    )
-
-    private fun resolveDurableDownloadSource(
-        scene: StashScene,
-        preferredQuality: String,
-        explicitSourceUri: String?
-    ): DurableSourceDescriptor {
-        val explicit = explicitSourceUri?.trim().orEmpty()
-        if (explicit.isNotEmpty()) {
-            val isMagnet = com.example.network.torrent.MagnetParser.parseHash(explicit) != null
-            return DurableSourceDescriptor(
-                sourceType = if (isMagnet) com.example.data.local.entity.DownloadSourceType.DEBRID_MAGNET
-                else com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
-                primaryUri = explicit,
-                backupUri = "",
-                qualityLabel = if (preferredQuality.equals("AUTO", ignoreCase = true)) "" else preferredQuality
-            )
-        }
-
-        // 1. PornHub catalog scene -> durable watch page URL (fresh CDN stream extracted at download time)
-        val phItem = _homePornhubItemsMap[scene.id]
-        if (phItem != null && phItem.videoUrl.isNotBlank()) {
-            return DurableSourceDescriptor(
-                sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
-                primaryUri = phItem.videoUrl.trim(),
-                backupUri = "",
-                qualityLabel = "HD"
-            )
-        }
-        if (scene.id.startsWith("ph_", ignoreCase = true) ||
-            scene.studioId.equals("pornhub", ignoreCase = true) ||
-            scene.studioName.equals("PornHub", ignoreCase = true)
-        ) {
-            val phDirectUrl = scene.sceneUrls.firstOrNull {
-                it.url.contains("pornhub.com/view_video", ignoreCase = true) ||
-                    it.url.contains("pornhub.com/embed", ignoreCase = true)
-            }?.url
-                ?: scene.studioUrl?.takeIf {
-                    it.contains("pornhub.com/view_video", ignoreCase = true) ||
-                        it.contains("pornhub.com/embed", ignoreCase = true)
-                }
-                ?: com.example.data.util.SceneSavePolicy.extractPornhubViewKey(scene.id)?.let {
-                    "https://www.pornhub.com/view_video.php?viewkey=$it"
-                }
-                ?: scene.sceneUrls.firstOrNull { it.url.contains("pornhub.com", ignoreCase = true) }?.url
-            if (!phDirectUrl.isNullOrBlank()) {
-                return DurableSourceDescriptor(
-                    sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
-                    primaryUri = phDirectUrl.trim(),
-                    backupUri = "",
-                    qualityLabel = "HD"
-                )
-            }
-        }
-
-        // 2. xHamster catalog scene -> durable watch page URL
-        val xhItem = _homeXhamsterItemsMap[scene.id]
-        if (xhItem != null && xhItem.videoUrl.isNotBlank()) {
-            return DurableSourceDescriptor(
-                sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
-                primaryUri = xhItem.videoUrl.trim(),
-                backupUri = "",
-                qualityLabel = "HD"
-            )
-        }
-        if (scene.id.startsWith("xh_", ignoreCase = true) ||
-            scene.studioId.equals("xhamster", ignoreCase = true) ||
-            scene.studioName.equals("xHamster", ignoreCase = true)
-        ) {
-            val xhDirectUrl = scene.sceneUrls.firstOrNull {
-                XhamsterScraper.isXhamsterUrl(it.url) && it.url.contains("/videos/", ignoreCase = true)
-            }?.url
-                ?: scene.sceneUrls.firstOrNull { XhamsterScraper.isXhamsterUrl(it.url) }?.url
-                ?: scene.studioUrl?.takeIf {
-                    XhamsterScraper.isXhamsterUrl(it) && it.contains("/videos/", ignoreCase = true)
-                }
-            if (!xhDirectUrl.isNullOrBlank()) {
-                return DurableSourceDescriptor(
-                    sourceType = com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
-                    primaryUri = xhDirectUrl.trim(),
-                    backupUri = "",
-                    qualityLabel = "HD"
-                )
-            }
-        }
-
-        // 3. Embedded or saved streams (HD / 4K magnets or direct URLs)
-        val embeddedStreams = getEmbeddedStreamsForScene(scene)
-        val existingLink = findSavedLinkForScene(scene)
-        val hdTarget = embeddedStreams.urlHD.takeIf { it.isNotBlank() }
-            ?: embeddedStreams.magnetHD.takeIf { it.isNotBlank() }
-            ?: existingLink?.urlHD?.takeIf { it.isNotBlank() }
-            ?: existingLink?.magnet?.takeIf { it.isNotBlank() }
-            ?: existingLink?.torrentUrlHD?.takeIf { it.isNotBlank() }
-        val fourKTarget = embeddedStreams.url4K.takeIf { it.isNotBlank() }
-            ?: embeddedStreams.magnet4K.takeIf { it.isNotBlank() }
-            ?: existingLink?.url4K?.takeIf { it.isNotBlank() }
-            ?: existingLink?.magnet4K?.takeIf { it.isNotBlank() }
-            ?: existingLink?.torrentUrl4K?.takeIf { it.isNotBlank() }
-        val vrTarget = embeddedStreams.urlVR.takeIf { it.isNotBlank() }
-            ?: embeddedStreams.magnetVR.takeIf { it.isNotBlank() }
-            ?: existingLink?.urlVR?.takeIf { it.isNotBlank() }
-            ?: existingLink?.magnetVR?.takeIf { it.isNotBlank() }
-            ?: existingLink?.torrentUrlVR?.takeIf { it.isNotBlank() }
-
-        val (primary, backup, qualityLabel) = if (preferredQuality.equals("4K", ignoreCase = true)) {
-            Triple(
-                fourKTarget ?: hdTarget ?: vrTarget.orEmpty(),
-                (hdTarget ?: vrTarget).takeIf { it != (fourKTarget ?: hdTarget ?: vrTarget) }.orEmpty(),
-                when {
-                    !fourKTarget.isNullOrBlank() -> "4K"
-                    !hdTarget.isNullOrBlank() -> "1080p"
-                    !vrTarget.isNullOrBlank() -> "VR"
-                    else -> "1080p"
-                }
-            )
-        } else {
-            Triple(
-                hdTarget ?: fourKTarget ?: vrTarget.orEmpty(),
-                (fourKTarget ?: vrTarget).takeIf { it != (hdTarget ?: fourKTarget ?: vrTarget) }.orEmpty(),
-                when {
-                    !hdTarget.isNullOrBlank() -> "1080p"
-                    !fourKTarget.isNullOrBlank() -> "4K"
-                    !vrTarget.isNullOrBlank() -> "VR"
-                    else -> "1080p"
-                }
-            )
-        }
-
-        if (primary.isNotBlank()) {
-            val isMagnet = com.example.network.torrent.MagnetParser.parseHash(primary) != null
-            return DurableSourceDescriptor(
-                sourceType = if (isMagnet) com.example.data.local.entity.DownloadSourceType.DEBRID_MAGNET
-                else com.example.data.local.entity.DownloadSourceType.DIRECT_URL,
-                primaryUri = primary.trim(),
-                backupUri = backup.trim(),
-                qualityLabel = qualityLabel
-            )
-        }
-
-        // 4. StashDB / JAVStash / SexMex catalog scene -> defer torrent search + Debrid extraction until turn arrives!
-        return DurableSourceDescriptor(
-            sourceType = com.example.data.local.entity.DownloadSourceType.STASH_AUTO_TORRENT,
-            primaryUri = "",
-            backupUri = "",
-            qualityLabel = if (preferredQuality.equals("4K", ignoreCase = true)) "4K" else ""
-        )
     }
 
     fun pauseDownload(downloadId: String) {

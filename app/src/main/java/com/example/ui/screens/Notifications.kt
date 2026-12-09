@@ -3,18 +3,10 @@ package com.example.ui.screens
 import android.Manifest
 import android.os.Build
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -138,7 +130,7 @@ fun NotificationsScreen(
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
-    BackHandler(onBack = onBack)
+    com.example.ui.components.SafeScreenBackHandler(onBack = onBack)
 
     val notifications by viewModel.allNotifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
@@ -1205,12 +1197,13 @@ private fun NotificationSettingsRow(
                         fallbackImageUrl = effectiveImageUrl
                     )
                     AsyncImage(
-                        model = remember(effectiveImageUrl) {
-                            ImageRequest.Builder(context)
-                                .data(effectiveImageUrl)
-                                .size(200, 200)
-                                .crossfade(180)
-                                .build()
+                        model = remember(effectiveImageUrl, context) {
+                            com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                context = context,
+                                rawUrl = effectiveImageUrl,
+                                sizePx = 200,
+                                crossfadeMs = 180
+                            )
                         },
                         contentDescription = notification.sourceName,
                         contentScale = ContentScale.Crop,

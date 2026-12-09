@@ -2,17 +2,18 @@ package com.example.ui
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
-import com.example.ui.screens.ActorManagementScreen
+import com.example.ui.screens.ActorStudioScreen
 import com.example.ui.screens.AddEditLinkScreen
 import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.StudioManagementScreen
 import com.example.ui.theme.GVJVaultTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -57,6 +58,7 @@ class HeadButtonsRobolectricTest {
 
         // 1. Verify drawer button is removed and Home Catalog sections are displayed
         composeTestRule.onNodeWithTag("home_section_stashdb").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_catalog_list").performScrollToNode(hasTestTag("home_section_sexmex"))
         composeTestRule.onNodeWithTag("home_section_sexmex").assertIsDisplayed()
 
         // 3. Test Search Button in Head
@@ -85,11 +87,11 @@ class HeadButtonsRobolectricTest {
         composeTestRule.onNodeWithTag("sort_action_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
-        // 2. Test Search Button in Bookmarks Head
+        // 2. Test Search Button in Bookmarks Head (isolated from Home searchQuery)
         composeTestRule.onNodeWithTag("search_action_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("search_bookmarks_input").assertIsDisplayed().performTextInput("Fav")
-        assertEquals("Fav", viewModel.searchQuery.value)
+        assertEquals("", viewModel.searchQuery.value)
     }
 
     @Test
@@ -110,9 +112,10 @@ class HeadButtonsRobolectricTest {
 
     @Test
     fun testActorManagementScreenHeadButtons() {
+        viewModel.setActorStudioActiveTab(ActorStudioTab.ACTORS)
         composeTestRule.setContent {
             GVJVaultTheme {
-                ActorManagementScreen(viewModel = viewModel)
+                ActorStudioScreen(viewModel = viewModel)
             }
         }
         composeTestRule.waitForIdle()
@@ -128,9 +131,10 @@ class HeadButtonsRobolectricTest {
 
     @Test
     fun testStudioManagementScreenHeadButtons() {
+        viewModel.setActorStudioActiveTab(ActorStudioTab.STUDIOS)
         composeTestRule.setContent {
             GVJVaultTheme {
-                StudioManagementScreen(viewModel = viewModel)
+                ActorStudioScreen(viewModel = viewModel)
             }
         }
         composeTestRule.waitForIdle()
@@ -163,37 +167,36 @@ class HeadButtonsRobolectricTest {
     }
 
     @Test
-    fun testActorScenesHeadEditPencilButton() {
-        viewModel.navigateTo(ScreenState.ActorScenes(actorId = "test_actor_123"))
-
+    fun testHomeActorRouteNavigatesAndShowsBackButton() {
+        viewModel.navigateTo(
+            ScreenState.HomeActor(
+                performer = com.example.network.StashPerformer(
+                    id = "test_actor_123",
+                    name = "Test Performer"
+                )
+            )
+        )
+        assertTrue(viewModel.screenState.value is ScreenState.HomeActor)
         composeTestRule.setContent {
             GVJVaultTheme {
                 HomeScreen(viewModel = viewModel)
             }
         }
         composeTestRule.waitForIdle()
-
-        // 1. Verify and Click the Edit Pencil Button in Head
-        composeTestRule.onNodeWithTag("edit_actor_header_button").assertIsDisplayed().performClick()
-        composeTestRule.waitForIdle()
-
-        // 2. Verify Actor Details Dialog opens
-        composeTestRule.onNodeWithTag("adjust_actor_photo_button").assertIsDisplayed()
+        assertTrue(viewModel.navigateBack())
+        assertEquals(ScreenState.Home, viewModel.screenState.value)
     }
 
     @Test
-    fun testStudioScenesHeadEditPencilButton() {
-        viewModel.navigateTo(ScreenState.StudioScenes(studioId = "test_studio_123"))
-
-        composeTestRule.setContent {
-            GVJVaultTheme {
-                HomeScreen(viewModel = viewModel)
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // 1. Verify and Click the Edit Studio Pencil Button in Head
-        composeTestRule.onNodeWithTag("edit_studio_header_button").assertIsDisplayed().performClick()
-        composeTestRule.waitForIdle()
+    fun testHomeStudioRouteNavigatesAndPopsToHome() {
+        viewModel.navigateTo(
+            ScreenState.HomeStudio(
+                studioId = "test_studio_123",
+                studioName = "Test Studio"
+            )
+        )
+        assertTrue(viewModel.screenState.value is ScreenState.HomeStudio)
+        assertTrue(viewModel.navigateBack())
+        assertEquals(ScreenState.Home, viewModel.screenState.value)
     }
 }

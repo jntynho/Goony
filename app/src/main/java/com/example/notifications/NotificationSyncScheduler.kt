@@ -7,11 +7,8 @@ import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
 
 object NotificationSyncScheduler {
@@ -58,17 +55,5 @@ object NotificationSyncScheduler {
         }.onFailure { err ->
             Log.e(TAG, "Failed to enqueue periodic notification sync", err)
         }
-    }
-
-    fun observePeriodicWorkScheduled(context: Context): Flow<Boolean> {
-        return WorkManager.getInstance(context.applicationContext)
-            .getWorkInfosForUniqueWorkFlow(UNIQUE_PERIODIC_WORK_NAME)
-            .map { infos ->
-                infos.any { info ->
-                    info.state == WorkInfo.State.ENQUEUED ||
-                        info.state == WorkInfo.State.RUNNING ||
-                        info.state == WorkInfo.State.BLOCKED
-                }
-            }
     }
 }

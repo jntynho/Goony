@@ -19,7 +19,6 @@ import com.example.network.CustomPornhubCatalogue
 import com.example.network.CustomXhamsterCatalogue
 import com.example.network.OnlyhavenCreator
 import com.example.network.OnlyhavenCreatorPostSortMode
-import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenScraper
 import com.example.network.PawchiveScraper
 import com.example.network.PornhubProfileSort
@@ -160,14 +159,6 @@ object NotificationSyncEngine {
         }
     }
 
-    internal fun isEligibleForSameDayNotification(
-        scene: StashScene,
-        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
-    ): Boolean {
-        val dateKey = SceneReleasePolicy.parseDateKey(scene.date) ?: return false
-        return dateKey == todayDateKey
-    }
-
     private fun readDeletedCatalogIds(context: Context): Set<String> {
         return runCatching {
             val prefs = context.applicationContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -296,18 +287,6 @@ object NotificationSyncEngine {
 
         return (readFromPrefs(ONLYHAVEN_SAVED_CREATORS_PREFS) + readFromPrefs(PAWCHIVE_SAVED_CREATORS_PREFS))
             .distinctBy { "${it.service.trim().lowercase()}_${it.id.trim().lowercase()}" }
-    }
-
-    internal fun isCatalogEnabledOnHome(
-        catalogId: String,
-        settings: SettingsEntity,
-        deletedCatalogIds: Set<String>
-    ): Boolean {
-        val clean = catalogId.trim()
-        if (clean.isEmpty()) return false
-        val isDisabled = settings.disabledCatalogIds.any { it.equals(clean, ignoreCase = true) }
-        val isDeleted = deletedCatalogIds.any { it.equals(clean, ignoreCase = true) }
-        return !isDisabled && !isDeleted
     }
 
     private fun formatEpochMillisToLocalIsoDate(millis: Long?): String? {

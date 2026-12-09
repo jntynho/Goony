@@ -1,13 +1,11 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,13 +16,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVaultPalette
-
-val SceneCoverRevealEasing get() = AppMotion.SmoothEaseOut
-val SceneCoverRevealScaleEasing get() = AppMotion.SmoothEaseOut
-val SCENE_COVER_REVEAL_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
-val SCENE_COVER_REVEAL_SCALE_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
-val SCENE_COVER_CACHED_REVEAL_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
-val SCENE_COVER_CACHED_SCALE_DURATION_MS: Int get() = AppMotion.DefaultDurationMs
 
 data class SceneCoverRevealState(
     val alpha: Float,

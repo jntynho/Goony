@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.scaleIn
@@ -19,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,7 +26,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -36,14 +33,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.decode.DataSource
 import coil.request.ImageRequest
 import com.example.data.local.entity.StudioEntity
 import com.example.data.local.entity.normalizeStudioConfigKey
 import com.example.ui.MainViewModel
-import com.example.ui.ScreenState
 import com.example.ui.components.AppMotion
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.LocalBottomSheetDismiss
@@ -59,161 +54,16 @@ import com.example.ui.components.SettingsTokens
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberResolvedStudioCircleBackground
-import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSceneCoverRevealState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
-import com.example.ui.theme.icons.AppIconStyle
-import com.example.ui.theme.icons.LocalAppIconStyle
 import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 import java.util.UUID
 
 private val PrivacyScrim = Color.Black.copy(alpha = 0.75f)
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun StudioManagementScreen(
-    viewModel: MainViewModel,
-    modifier: Modifier = Modifier
-) {
-    val settingsColors = rememberSettingsColors()
-    val accent = LocalAccentColor.current
-    val focusManager = LocalFocusManager.current
-
-    val currentIconStyle = LocalAppIconStyle.current
-    val settingsSafeIconStyle = remember(currentIconStyle) {
-        if (currentIconStyle == AppIconStyle.SOLID) AppIconStyle.OUTLINE else currentIconStyle
-    }
-
-    val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
-    val isStudiosScreenActive = currentScreen is ScreenState.Studios || currentScreen is ScreenState.StudioScenes
-
-    val studios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val sortedStudios by viewModel.sortedStudiosForManagement.collectAsStateWithLifecycle()
-    val studioLogoConfigs by viewModel.studioLogoConfigsMap.collectAsStateWithLifecycle()
-
-    var showAddDialog by remember { mutableStateOf(false) }
-    val sortOption by viewModel.studioManagementSort.collectAsStateWithLifecycle()
-    var showSortMenu by remember { mutableStateOf(false) }
-
-    // Search state
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
-
-    // BackHandler: Gracefully collapse search bar first on system back gesture
-    BackHandler(enabled = isStudiosScreenActive && isSearchExpanded) {
-        if (searchQuery.isNotEmpty()) {
-            searchQuery = ""
-        } else {
-            focusManager.clearFocus(force = true)
-            isSearchExpanded = false
-        }
-    }
-
-    val scrollKey = "studio_management_list"
-    val listState = rememberRestorableLazyListState(
-        scrollKey = scrollKey,
-        viewModel = viewModel,
-        itemCount = sortedStudios.size,
-        isSearchActive = searchQuery.isNotBlank(),
-        resetKey = sortOption
-    )
-
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus()
-        }
-    }
-
-    // Instant in-memory search filtering
-    val filteredStudios = remember(sortedStudios, searchQuery) {
-        if (searchQuery.isBlank()) sortedStudios
-        else {
-            val q = searchQuery.trim().lowercase()
-            sortedStudios.filter { it.name.lowercase().contains(q) }
-        }
-    }
-
-    CompositionLocalProvider(LocalAppIconStyle provides settingsSafeIconStyle) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = settingsColors.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
-                DirectorySettingsTopBar(
-                    title = "Studios (${studios.size})",
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    isSearchExpanded = isSearchExpanded,
-                    onToggleSearch = {
-                        if (isSearchExpanded) {
-                            focusManager.clearFocus(force = true)
-                            isSearchExpanded = false
-                            searchQuery = ""
-                        } else {
-                            isSearchExpanded = true
-                        }
-                    },
-                    searchPlaceholder = "Search studios...",
-                    searchInputTestTag = "search_studios_input",
-                    searchButtonTestTag = "search_studios_action_button",
-                    hasActiveFilterOrSort = sortOption != ManagementSortOption.NAME_AZ,
-                    onSortClick = {
-                        focusManager.clearFocus()
-                        showSortMenu = true
-                    },
-                    sortButtonTestTag = "sort_studios_button",
-                    onAddClick = {
-                        focusManager.clearFocus()
-                        showAddDialog = true
-                    },
-                    addButtonTestTag = "add_studio_button",
-                    addContentDescription = "Add Studio",
-                    accent = accent,
-                    colors = settingsColors,
-                    onBack = { viewModel.navigateBack() }
-                )
-            }
-        ) { padding ->
-            StudiosManagementPageContent(
-                viewModel = viewModel,
-                studios = studios,
-                filteredStudios = filteredStudios,
-                studioLogoConfigs = studioLogoConfigs,
-                sortOption = sortOption,
-                searchQuery = searchQuery,
-                listState = listState,
-                topPadding = padding.calculateTopPadding(),
-                onClearSearch = {
-                    searchQuery = ""
-                    focusManager.clearFocus(force = true)
-                    isSearchExpanded = false
-                },
-                onOpenAddDialog = { showAddDialog = true },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        if (showSortMenu) {
-            StudiosSortBottomSheet(
-                viewModel = viewModel,
-                sortOption = sortOption,
-                onDismiss = { showSortMenu = false }
-            )
-        }
-
-        if (showAddDialog) {
-            AddStudioDialog(
-                viewModel = viewModel,
-                studios = studios,
-                onDismiss = { showAddDialog = false }
-            )
-        }
-    }
-}
 
 @Composable
 internal fun StudiosManagementPageContent(
@@ -385,12 +235,7 @@ internal fun StudiosManagementPageContent(
                                         .fillMaxWidth()
                                         .heightIn(min = SettingsTokens.RowMinHeightTwoLine)
                                         .clickable {
-                                            viewModel.navigateTo(
-                                                ScreenState.HomeStudio(
-                                                    studioId = studio.stashDbId ?: studio.id,
-                                                    studioName = studio.name
-                                                )
-                                            )
+                                            viewModel.openStudioProfile(studio)
                                         }
                                         .padding(
                                             start = SettingsTokens.RowHorizontalPadding,

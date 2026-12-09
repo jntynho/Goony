@@ -1,14 +1,7 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
@@ -19,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,9 +44,7 @@ import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenScraper
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppMotion
-import com.example.ui.components.AppTophead
 import com.example.ui.components.GroupedCard
-import com.example.ui.components.NavIconType
 import com.example.ui.components.OnlyhavenMediaGridItem
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
@@ -308,7 +298,7 @@ fun CreatorDetailsScreen(
 
 
 
-    BackHandler {
+    com.example.ui.components.SafeScreenBackHandler {
         if (selectedPreviewItem != null) {
             selectedPreviewItem = null
         } else {
@@ -341,7 +331,13 @@ fun CreatorDetailsScreen(
                         com.example.ui.components.SettingsCircleIconButton(
                             icon = appIcon(AppIconRole.BACK),
                             contentDescription = "Back",
-                            onClick = { viewModel.navigateBack() },
+                            onClick = {
+                                if (selectedPreviewItem != null) {
+                                    selectedPreviewItem = null
+                                } else {
+                                    viewModel.navigateBack()
+                                }
+                            },
                             colors = settingsColors,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)

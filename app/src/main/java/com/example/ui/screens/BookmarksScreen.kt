@@ -1,11 +1,8 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,14 +13,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.local.entity.ActorEntity
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.SortMode
 import com.example.ui.components.LinkCard
 import com.example.ui.components.SearchableTophead
 import com.example.ui.components.SkeletonCard
-import com.example.ui.components.vaultTopGlow
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
@@ -55,7 +50,7 @@ fun BookmarksScreen(
     val bookmarkedIds by viewModel.bookmarkedIds.collectAsStateWithLifecycle()
     val actors by viewModel.allActors.collectAsStateWithLifecycle()
     val studios by viewModel.allStudios.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val currentSort by viewModel.sortMode.collectAsStateWithLifecycle()
     val resolvingStatus by viewModel.resolvingVideoStatus.collectAsStateWithLifecycle()
     val resolvingCardId by viewModel.resolvingCardId.collectAsStateWithLifecycle()
@@ -72,12 +67,27 @@ fun BookmarksScreen(
         viewModel.buildStudioLookupMap(studios)
     }
 
-    var isSearchExpanded by remember { mutableStateOf(false) }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = activeOverlayCardId != null) {
-        activeOverlayCardId = null
+    val handleBookmarksBack: (Boolean) -> Unit = { collapseImmediate ->
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = activeOverlayCardId != null,
+            onDismissOverlay = { activeOverlayCardId = null },
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = searchQuery,
+            onClearSearch = { searchQuery = "" },
+            onCollapseSearch = { isSearchExpanded = false },
+            clearSearchOnHeaderBack = collapseImmediate,
+            onExitScreen = { viewModel.navigateBack() }
+        )
+    }
+
+    com.example.ui.components.SafeScreenBackHandler(
+        enabled = activeOverlayCardId != null || isSearchExpanded || searchQuery.isNotEmpty()
+    ) {
+        handleBookmarksBack(false)
     }
 
     val bookmarkedLinks = remember(allLinks, bookmarkedIds, searchQuery, currentSort, actors, studios) {
@@ -128,12 +138,12 @@ fun BookmarksScreen(
             SearchableTophead(
                 title = "Bookmarks (${bookmarkedLinks.size})",
                 searchQuery = searchQuery,
-                onSearchQueryChange = { viewModel.searchQuery.value = it },
+                onSearchQueryChange = { searchQuery = it },
                 isSearchExpanded = isSearchExpanded,
                 onSearchExpandedChange = { isSearchExpanded = it },
                 placeholder = "Search bookmarks...",
                 testTag = "search_bookmarks_input",
-                onBack = { viewModel.navigateBack() },
+                onBack = { handleBookmarksBack(true) },
                 showBorder = true,
                 actions = {
                     com.example.ui.components.TopheadSearchActionButton(
@@ -141,7 +151,7 @@ fun BookmarksScreen(
                         onToggle = {
                             if (isSearchExpanded) {
                                 isSearchExpanded = false
-                                viewModel.searchQuery.value = ""
+                                searchQuery = ""
                             } else {
                                 isSearchExpanded = true
                             }
@@ -251,8 +261,8 @@ fun BookmarksScreen(
                         onPlay = { url -> viewModel.playVideo(url, link.title, link.id, scene = link) },
                         onEdit = { viewModel.navigateTo(ScreenState.AddEditLink(link.id)) },
                         onDelete = { viewModel.deleteLink(link.id) },
-                        onActorClick = { actorId -> viewModel.navigateTo(ScreenState.ActorScenes(actorId)) },
-                        onStudioClick = { studioId -> viewModel.navigateTo(ScreenState.StudioScenes(studioId)) },
+                        onActorClick = { actorId -> viewModel.openSavedActorById(actorId) },
+                        onStudioClick = { studioId -> viewModel.openSavedStudioById(studioId) },
                         onImageError = { viewModel.autoRefreshSexMexCoverIfNeeded(link) },
                         onCoverFallbackResolved = { workingUrl ->
                             viewModel.updateLinkCoverIfChanged(link.id, workingUrl)

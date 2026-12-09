@@ -113,9 +113,10 @@ class LiquidGlassNavigationTest {
         assertEquals(ScreenState.Home, viewModel.screenState.value)
 
         // 1. Touch-click on Actors tab
-        composeTestRule.onNodeWithTag("nav_item_actor").assertIsDisplayed().performTouchInput { click() }
+        composeTestRule.onNodeWithTag("nav_item_actor_studio").assertIsDisplayed().performTouchInput { click() }
         composeTestRule.waitForIdle()
-        assertEquals(ScreenState.Actors, viewModel.screenState.value)
+        assertEquals(ScreenState.ActorStudio, viewModel.screenState.value)
+        assertEquals(ActorStudioTab.ACTORS, viewModel.actorStudioActiveTab.value)
 
         // 2. Touch-click on Home tab from Actors
         composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed().performTouchInput { click() }

@@ -1,13 +1,7 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -117,7 +111,15 @@ fun OnlyhavenPreviewOverlay(
     // 1. Reactive StateFlow subscription guarantees 100% immediate UI updates on save/unsave
     val savedPostKeys by viewModel.savedPostKeys.collectAsStateWithLifecycle()
 
-    var resolvedPostOverride by remember(parentPost?.id, parentPost?.postId) {
+    var retainedPost by remember { mutableStateOf(parentPost) }
+    LaunchedEffect(parentPost) {
+        if (parentPost != null) {
+            retainedPost = parentPost
+        }
+    }
+    val activePost = parentPost ?: retainedPost
+
+    var resolvedPostOverride by remember(activePost?.id, activePost?.postId) {
         mutableStateOf<OnlyhavenMediaItem?>(null)
     }
 
@@ -142,7 +144,14 @@ fun OnlyhavenPreviewOverlay(
         enter = AppMotion.DefaultFadeIn,
         exit = AppMotion.DefaultFadeOut
     ) {
-        val effectivePost = resolvedPostOverride ?: parentPost
+        DisposableEffect(Unit) {
+            onDispose {
+                if (parentPost == null) {
+                    retainedPost = null
+                }
+            }
+        }
+        val effectivePost = resolvedPostOverride ?: activePost
         effectivePost?.let { post ->
             val postAttachments = remember(post.id, post.sha256, post.postAttachments) {
                 post.postAttachments.ifEmpty { listOf(post) }
@@ -165,8 +174,8 @@ fun OnlyhavenPreviewOverlay(
             val currentAttachment = postAttachments.getOrNull(pagerState.currentPage) ?: post
             val isCurrentPageVideo = currentAttachment.kind.equals("video", ignoreCase = true)
 
-            // Two-stage BackHandler: Reset zoom to 1x first, or dismiss if already 1x
-            BackHandler(enabled = true) {
+            // Two-stage SafeOverlayBackHandler: Reset zoom to 1x first, or dismiss if already 1x
+            SafeOverlayBackHandler(enabled = true) {
                 if (isCurrentPageZoomed) {
                     resetZoomTrigger++
                 } else {

@@ -1,10 +1,7 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,7 +10,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -27,12 +23,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -192,7 +186,9 @@ fun OnlyhavenScreen(
         }
     }
 
-    BackHandler(enabled = selectedPreviewPost != null || isSearchExpanded || currentSearchQuery.isNotEmpty()) {
+    com.example.ui.components.SafeScreenBackHandler(
+        enabled = selectedPreviewPost != null || isSearchExpanded || currentSearchQuery.isNotEmpty()
+    ) {
         when {
             selectedPreviewPost != null -> selectedPreviewPost = null
             else -> {
@@ -350,90 +346,18 @@ fun OnlyhavenScreen(
                     .padding(padding),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Settings-styled 2-way Segmented Pill Switcher (Creators / Posts) matching Pawchive
-                val indicatorBias by animateFloatAsState(
-                    targetValue = if (activeTab == 0) -1f else 1f,
-                    animationSpec = AppMotion.DefaultFloatSpec,
-                    label = "onlyhaven_tab_bias"
+                com.example.ui.components.SlidingCapsuleTabBar(
+                    tabs = remember {
+                        listOf(
+                            "Creators" to AppIconRole.ACTOR,
+                            "Posts" to AppIconRole.GALLERY
+                        )
+                    },
+                    selectedIndex = activeTab,
+                    onSelectTab = { viewModel.setOnlyhavenActiveTab(it) },
+                    colors = settingsColors,
+                    testTagPrefix = "onlyhaven_tab"
                 )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 600.dp)
-                        .padding(
-                            start = SettingsTokens.PageGutter,
-                            end = SettingsTokens.PageGutter,
-                            top = 4.dp,
-                            bottom = 12.dp
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.cardContainer)
-                            .padding(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.5f)
-                                .fillMaxHeight()
-                                .align(BiasAlignment(indicatorBias, 0f))
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
-                        )
-
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            val tabs = listOf(
-                                Triple(0, "Creators", AppIconRole.ACTOR),
-                                Triple(1, "Posts", AppIconRole.GALLERY)
-                            )
-                            tabs.forEach { (index, label, iconRole) ->
-                                val isSelected = activeTab == index
-                                val contentColor by animateColorAsState(
-                                    targetValue = if (isSelected) settingsColors.textPrimary else settingsColors.textSecondary,
-                                    animationSpec = AppMotion.DefaultColorSpec,
-                                    label = "onlyhaven_tab_color_$index"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { viewModel.setOnlyhavenActiveTab(index) }
-                                        )
-                                        .testTag("onlyhaven_tab_${label.lowercase()}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(iconRole, isActive = isSelected),
-                                            contentDescription = null,
-                                            tint = contentColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = label,
-                                            color = contentColor,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                            fontSize = 13.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // Main Content Area
                 Box(modifier = Modifier.fillMaxSize()) {

@@ -4,14 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,14 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
@@ -73,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -122,9 +113,7 @@ fun ActorStudioScreen(
     val currentScreen by viewModel.screenState.collectAsStateWithLifecycle()
     val isActorStudioActive = currentScreen is ScreenState.ActorStudio ||
         currentScreen is ScreenState.Actors ||
-        currentScreen is ScreenState.ActorScenes ||
-        currentScreen is ScreenState.Studios ||
-        currentScreen is ScreenState.StudioScenes
+        currentScreen is ScreenState.Studios
 
     val viewModelActiveTab by viewModel.actorStudioActiveTab.collectAsStateWithLifecycle()
 
@@ -144,26 +133,33 @@ fun ActorStudioScreen(
         initialPage = viewModelActiveTab.ordinal,
         pageCount = { ActorStudioTab.entries.size }
     )
+    var isProgrammaticPageSync by remember { mutableStateOf(false) }
 
-    // Sync external tab selection (e.g. deep-links to Actors/Studios) -> HorizontalPager
+    // Sync external tab selection (e.g. deep-links or pill tap) -> HorizontalPager
     LaunchedEffect(viewModelActiveTab) {
         val targetIndex = viewModelActiveTab.ordinal
         if (pagerState.currentPage != targetIndex) {
-            if (isActorStudioActive) {
-                pagerState.animateScrollToPage(
-                    page = targetIndex,
-                    animationSpec = AppMotion.DefaultFloatSpec
-                )
-            } else {
-                pagerState.scrollToPage(targetIndex)
+            isProgrammaticPageSync = true
+            try {
+                if (isActorStudioActive) {
+                    pagerState.animateScrollToPage(
+                        page = targetIndex,
+                        animationSpec = AppMotion.DefaultFloatSpec
+                    )
+                } else {
+                    pagerState.scrollToPage(targetIndex)
+                }
+            } finally {
+                isProgrammaticPageSync = false
             }
         }
     }
 
-    // Sync user swipe -> ViewModel
-    LaunchedEffect(pagerState.settledPage) {
+    // Sync user swipe -> ViewModel (ignored while programmatic tab scroll is active)
+    LaunchedEffect(pagerState.settledPage, isProgrammaticPageSync) {
+        if (isProgrammaticPageSync || pagerState.isScrollInProgress) return@LaunchedEffect
         val settledTab = ActorStudioTab.entries.getOrElse(pagerState.settledPage) { ActorStudioTab.ACTORS }
-        if (settledTab != viewModelActiveTab) {
+        if (settledTab != viewModelActiveTab && pagerState.targetPage == pagerState.settledPage) {
             viewModel.setActorStudioActiveTab(settledTab)
         }
     }
@@ -184,7 +180,9 @@ fun ActorStudioScreen(
     var showAddStudioDialog by remember { mutableStateOf(false) }
 
     // Gate BackHandler strictly to when ActorStudio is the active tab
-    BackHandler(enabled = isActorStudioActive && isSearchExpanded) {
+    com.example.ui.components.SafeScreenBackHandler(
+        enabled = isActorStudioActive && (isSearchExpanded || activeSearchQuery.isNotEmpty())
+    ) {
         if (activeSearchQuery.isNotEmpty()) {
             if (activePageTab == ActorStudioTab.ACTORS) {
                 actorsSearchQuery = ""
@@ -798,14 +796,6 @@ internal fun DirectoryEmptyStateCard(
         }
     }
 }
-
-// Unified motion specs matched to AppMotion
-private val DirectoryElasticSlideSpring
-    get() = AppMotion.DefaultFloatSpec
-private val DirectoryElasticPressSpring
-    get() = AppMotion.DefaultFloatSpec
-private val DirectoryLabelBounceSpring
-    get() = AppMotion.DefaultFloatSpec
 
 @Composable
 private fun ActorStudioSegmentedSwitcher(

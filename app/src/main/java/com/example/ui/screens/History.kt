@@ -1,18 +1,11 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
@@ -88,8 +81,6 @@ import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private val HistoryModeTransitionEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
 enum class HistorySceneSortOption(
     val displayName: String,
@@ -201,20 +192,18 @@ fun HistoryScreen(
         resetKey = currentSort
     )
 
-    BackHandler {
-        when {
-            showSortSheet -> showSortSheet = false
-            showClearConfirmDialog -> showClearConfirmDialog = false
-            isSearchExpanded -> {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                    focusManager.clearFocus()
-                }
-            }
-            else -> onBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = searchQuery,
+            onClearSearch = { searchQuery = "" },
+            onCollapseSearch = {
+                isSearchExpanded = false
+                focusManager.clearFocus()
+            },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = onBack
+        )
     }
 
     LaunchedEffect(listState.isScrollInProgress) {
@@ -259,15 +248,17 @@ fun HistoryScreen(
                 isSortActive = currentSort != HistorySceneSortOption.RECENTLY_WATCHED,
                 isSearchExpanded = isSearchExpanded,
                 onBack = {
-                    if (isSearchExpanded) {
-                        if (searchQuery.isNotEmpty()) {
-                            searchQuery = ""
-                        }
-                        isSearchExpanded = false
-                        focusManager.clearFocus()
-                    } else {
-                        onBack()
-                    }
+                    com.example.ui.components.handleScreenBack(
+                        isSearchExpanded = isSearchExpanded,
+                        searchQuery = searchQuery,
+                        onClearSearch = { searchQuery = "" },
+                        onCollapseSearch = {
+                            isSearchExpanded = false
+                            focusManager.clearFocus()
+                        },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = onBack
+                    )
                 },
                 onOpenSort = { showSortSheet = true },
                 onToggleSearch = {

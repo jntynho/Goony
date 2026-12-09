@@ -2,7 +2,6 @@ package com.example.ui.components.glass
 
 import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -270,6 +270,8 @@ fun LiquidGlassNavigationBar(
                             pressedIndex = startIndex
                             var hasDragStarted = false
                             var lastHapticIndex = startIndex
+                            var gestureEndedNaturally = false
+                            var lastTouchPos = down.position
                             val gestureStartIndicatorX = positionAnim.value
                             val isTouchingIndicator = currentHasValidSelection &&
                                 abs(downX - gestureStartIndicatorX) <= (itemWidthPx * 0.75f)
@@ -279,7 +281,12 @@ fun LiquidGlassNavigationBar(
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
-                                    if (change == null || !change.pressed) {
+                                    if (change == null) {
+                                        break
+                                    }
+                                    lastTouchPos = change.position
+                                    if (!change.pressed) {
+                                        gestureEndedNaturally = change.changedToUpIgnoreConsumed()
                                         break
                                     }
 
@@ -335,20 +342,36 @@ fun LiquidGlassNavigationBar(
                                 }
                             } finally {
                                 pressedIndex = null
+                                val barHeightPx = size.height.toFloat().coerceAtLeast(1f)
+                                val barWidthPx = size.width.toFloat().coerceAtLeast(1f)
                                 if (hasDragStarted) {
+                                    val draggedInVerticalTolerance = lastTouchPos.y in (-barHeightPx * 0.75f)..(barHeightPx * 1.75f)
                                     val finalIndex = (previewIndex ?: ((positionAnim.value - minCenterX) / itemWidthPx).roundToInt())
                                         .coerceIn(0, items.lastIndex)
                                     previewIndex = null
                                     isDragging = false
                                     dragInstantStretch = 0f
-                                    coroutineScope.launch {
-                                        positionAnim.animateTo(
-                                            targetValue = (finalIndex + 0.5f) * itemWidthPx,
-                                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
-                                        )
+                                    if (gestureEndedNaturally && draggedInVerticalTolerance) {
+                                        coroutineScope.launch {
+                                            positionAnim.animateTo(
+                                                targetValue = (finalIndex + 0.5f) * itemWidthPx,
+                                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                            )
+                                        }
+                                        triggerTabAction(finalIndex)
+                                    } else {
+                                        val fallbackIndex = currentEffectiveIndex.coerceIn(0, items.lastIndex)
+                                        coroutineScope.launch {
+                                            positionAnim.animateTo(
+                                                targetValue = (fallbackIndex + 0.5f) * itemWidthPx,
+                                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                            )
+                                        }
                                     }
-                                    triggerTabAction(finalIndex)
-                                } else {
+                                } else if (gestureEndedNaturally &&
+                                    lastTouchPos.x in 0f..barWidthPx &&
+                                    lastTouchPos.y in 0f..barHeightPx
+                                ) {
                                     val tappedIndex = (downX / itemWidthPx).toInt().coerceIn(0, items.lastIndex)
                                     triggerTabAction(tappedIndex)
                                 }

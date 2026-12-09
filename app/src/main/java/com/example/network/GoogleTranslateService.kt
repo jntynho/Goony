@@ -8,7 +8,6 @@ import okhttp3.Request
 import org.json.JSONArray
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 data class AppLanguageOption(
     val code: String,

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -92,8 +91,16 @@ fun PawchiveVerticalPostPreview(
     val accent = LocalAccentColor.current
     val coroutineScope = rememberCoroutineScope()
 
-    val postIdentityKey = remember(parentPost?.id, parentPost?.postId, creator.service, creator.id) {
-        "${creator.service}_${creator.id}_${parentPost?.postId?.ifEmpty { parentPost.id }.orEmpty()}"
+    var retainedPost by remember { mutableStateOf(parentPost) }
+    LaunchedEffect(parentPost) {
+        if (parentPost != null) {
+            retainedPost = parentPost
+        }
+    }
+    val activePost = parentPost ?: retainedPost
+
+    val postIdentityKey = remember(activePost?.id, activePost?.postId, creator.service, creator.id) {
+        "${creator.service}_${creator.id}_${activePost?.postId?.ifEmpty { activePost.id }.orEmpty()}"
     }
 
     var resolvedPostOverride by remember(postIdentityKey) {
@@ -149,7 +156,14 @@ fun PawchiveVerticalPostPreview(
         enter = AppMotion.DefaultFadeIn,
         exit = AppMotion.DefaultFadeOut
     ) {
-        val effectivePost = resolvedPostOverride ?: parentPost
+        DisposableEffect(Unit) {
+            onDispose {
+                if (parentPost == null) {
+                    retainedPost = null
+                }
+            }
+        }
+        val effectivePost = resolvedPostOverride ?: activePost
         effectivePost?.let { post ->
             val postAttachments = remember(post.id, post.sha256, post.postAttachments) {
                 post.postAttachments.ifEmpty { listOf(post) }
@@ -163,7 +177,7 @@ fun PawchiveVerticalPostPreview(
                 }
             )
 
-            BackHandler(enabled = true) {
+            SafeOverlayBackHandler(enabled = true) {
                 if (fullscreenZoomAttachmentIndex != null) {
                     fullscreenZoomAttachmentIndex = null
                 } else {
@@ -1183,7 +1197,7 @@ private fun PawchiveFullscreenZoomInspector(
     var isZoomed by remember { mutableStateOf(false) }
     var resetZoomTrigger by remember { mutableIntStateOf(0) }
 
-    BackHandler(enabled = true) {
+    SafeScreenBackHandler(enabled = true) {
         if (isZoomed) {
             resetZoomTrigger++
         } else {

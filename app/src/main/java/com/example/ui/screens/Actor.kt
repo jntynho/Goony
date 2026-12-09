@@ -4,19 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -29,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,18 +47,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import com.example.data.TestDefaults
-import com.example.data.local.entity.ActorEntity
 import com.example.network.PornhubProfileSort
 import com.example.network.PornhubScraper
-import com.example.network.SexMexScraper
 import com.example.network.StashDbApiService
 import com.example.network.StashPerformer
-import com.example.network.StashScene
 import com.example.network.StashSceneSortMode
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
@@ -78,7 +65,6 @@ import com.example.ui.components.PrivacyScrim
 import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
-import com.example.ui.components.SettingsRow
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.AppSwitch
@@ -90,7 +76,6 @@ import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import com.example.ui.theme.privacyImageBlur
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -229,18 +214,17 @@ fun ActorScreen(
 
     var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
-    BackHandler {
-        when {
-            activeOverlayCardId != null -> activeOverlayCardId = null
-            isSearchExpanded -> {
-                if (studioSearchQuery.isNotEmpty()) {
-                    studioSearchQuery = ""
-                } else {
-                    isSearchExpanded = false
-                }
-            }
-            else -> onBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = activeOverlayCardId != null,
+            onDismissOverlay = { activeOverlayCardId = null },
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = studioSearchQuery,
+            onClearSearch = { studioSearchQuery = "" },
+            onCollapseSearch = { isSearchExpanded = false },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = onBack
+        )
     }
 
     LaunchedEffect(studioSearchQuery) {
@@ -771,14 +755,16 @@ fun ActorScreen(
                 title = "Actor Scene",
                 navIconType = NavIconType.BACK,
                 onNavClick = {
-                    if (isSearchExpanded) {
-                        if (studioSearchQuery.isNotEmpty()) {
-                            studioSearchQuery = ""
-                        }
-                        isSearchExpanded = false
-                    } else {
-                        onBack()
-                    }
+                    com.example.ui.components.handleScreenBack(
+                        hasActiveOverlay = activeOverlayCardId != null,
+                        onDismissOverlay = { activeOverlayCardId = null },
+                        isSearchExpanded = isSearchExpanded,
+                        searchQuery = studioSearchQuery,
+                        onClearSearch = { studioSearchQuery = "" },
+                        onCollapseSearch = { isSearchExpanded = false },
+                        clearSearchOnHeaderBack = true,
+                        onExitScreen = onBack
+                    )
                 },
                 searchQuery = studioSearchQuery,
                 onSearchQueryChange = { studioSearchQuery = it },
@@ -1250,16 +1236,13 @@ internal fun ActorProfileHeader(
         ) {
                 val cleanUrl = avatarUrl.trim()
                 if (cleanUrl.isNotEmpty()) {
-                    val imageRequest = remember(cleanUrl, context) {
-                        ImageRequest.Builder(context)
-                            .data(cleanUrl)
-                            .size(256, 256)
-                            .precision(coil.size.Precision.INEXACT)
-                            .allowHardware(true)
-                            .memoryCacheKey(cleanUrl)
-                            .diskCacheKey(cleanUrl)
-                            .crossfade(false)
-                            .build()
+                    val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsStateWithLifecycle()
+                    val imageRequest = remember(cleanUrl, actorMediaVersion, context) {
+                        com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                            context = context,
+                            rawUrl = cleanUrl,
+                            sizePx = 256
+                        )
                     }
                     val painter = rememberAsyncImagePainter(model = imageRequest)
                     val painterState = painter.state
@@ -1428,43 +1411,6 @@ internal fun CompactSortFilterSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(switchTestTag)
-        )
-    }
-}
-
-@Composable
-internal fun ActorSheetToggleRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    accent: Color,
-    textColor: Color,
-    trackOffColor: Color,
-    borderOffColor: Color,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { onCheckedChange(!checked) }
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = textColor,
-            modifier = Modifier.weight(1f)
-        )
-        AppSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            checkedTrackColor = accent
         )
     }
 }

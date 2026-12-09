@@ -1,13 +1,9 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,19 +15,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -205,15 +198,17 @@ fun PawchiveSavedScreen(
         )
     }
 
-    BackHandler {
-        when {
-            selectedPreviewPost != null -> selectedPreviewPost = null
-            isSearchExpanded || searchQuery.isNotEmpty() -> {
-                searchQuery = ""
-                isSearchExpanded = false
-            }
-            else -> viewModel.navigateBack()
-        }
+    com.example.ui.components.SafeScreenBackHandler {
+        com.example.ui.components.handleScreenBack(
+            hasActiveOverlay = selectedPreviewPost != null,
+            onDismissOverlay = { selectedPreviewPost = null },
+            isSearchExpanded = isSearchExpanded,
+            searchQuery = searchQuery,
+            onClearSearch = { searchQuery = "" },
+            onCollapseSearch = { isSearchExpanded = false },
+            clearSearchOnHeaderBack = false,
+            onExitScreen = { viewModel.navigateBack() }
+        )
     }
 
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -244,7 +239,18 @@ fun PawchiveSavedScreen(
                     },
                     onOpenSort = { showSortSheet = true },
                     onOpenSaved = null,
-                    onBack = { viewModel.navigateBack() },
+                    onBack = {
+                        com.example.ui.components.handleScreenBack(
+                            hasActiveOverlay = selectedPreviewPost != null,
+                            onDismissOverlay = { selectedPreviewPost = null },
+                            isSearchExpanded = isSearchExpanded,
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onCollapseSearch = { isSearchExpanded = false },
+                            clearSearchOnHeaderBack = true,
+                            onExitScreen = { viewModel.navigateBack() }
+                        )
+                    },
                     searchPlaceholder = if (selectedTab == 0) {
                         "Search saved creators..."
                     } else {
@@ -264,90 +270,18 @@ fun PawchiveSavedScreen(
                     .padding(padding),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Settings-styled 2-way Segmented Pill Switcher (Creators / Posts)
-                val indicatorBias by animateFloatAsState(
-                    targetValue = if (selectedTab == 0) -1f else 1f,
-                    animationSpec = AppMotion.DefaultFloatSpec,
-                    label = "pawchive_saved_tab_bias"
+                com.example.ui.components.SlidingCapsuleTabBar(
+                    tabs = remember {
+                        listOf(
+                            "Creators" to AppIconRole.ACTOR,
+                            "Posts" to AppIconRole.GALLERY
+                        )
+                    },
+                    selectedIndex = selectedTab,
+                    onSelectTab = { selectedTab = it },
+                    colors = settingsColors,
+                    testTagPrefix = "pawchive_saved_tab"
                 )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 600.dp)
-                        .padding(
-                            start = SettingsTokens.PageGutter,
-                            end = SettingsTokens.PageGutter,
-                            top = 4.dp,
-                            bottom = 12.dp
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.cardContainer)
-                            .padding(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.5f)
-                                .fillMaxHeight()
-                                .align(BiasAlignment(indicatorBias, 0f))
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
-                        )
-
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            val tabs = listOf(
-                                Triple(0, "Creators", AppIconRole.ACTOR),
-                                Triple(1, "Posts", AppIconRole.GALLERY)
-                            )
-                            tabs.forEach { (index, label, iconRole) ->
-                                val isSelected = selectedTab == index
-                                val contentColor by animateColorAsState(
-                                    targetValue = if (isSelected) settingsColors.textPrimary else settingsColors.textSecondary,
-                                    animationSpec = AppMotion.DefaultColorSpec,
-                                    label = "pawchive_saved_tab_color_$index"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { selectedTab = index }
-                                        )
-                                        .testTag("pawchive_saved_tab_${label.lowercase()}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(iconRole, isActive = isSelected),
-                                            contentDescription = null,
-                                            tint = contentColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = label,
-                                            color = contentColor,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                            fontSize = 13.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // Tab Content Area
                 Box(modifier = Modifier.fillMaxSize()) {
