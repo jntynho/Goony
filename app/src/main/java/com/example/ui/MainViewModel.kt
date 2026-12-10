@@ -11042,19 +11042,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val disabled = settings.value.disabledCatalogIds.toSet()
 
             if (!disabled.contains("STASHDB_TRENDING") &&
-                _rawHomeStashScenes.value.isEmpty() &&
+                (_rawHomeStashScenes.value.isEmpty() || _homeStashError.value != null) &&
                 !_isHomeStashLoading.value
             ) {
                 refreshHomeStashSection(force = true)
             }
             if (!disabled.contains("JAVSTASH_TRENDING") &&
-                _rawHomeJavStashScenes.value.isEmpty() &&
+                (_rawHomeJavStashScenes.value.isEmpty() || _homeJavStashError.value != null) &&
                 !_isHomeJavStashLoading.value
             ) {
                 refreshHomeJavStashSection(force = true)
             }
             if (!disabled.contains("SEXMEX_LATEST") &&
-                _rawHomeSexMexScenes.value.isEmpty() &&
+                (_rawHomeSexMexScenes.value.isEmpty() || _homeSexMexError.value != null) &&
                 !_isHomeSexMexLoading.value
             ) {
                 refreshHomeSexMexSection(force = true)
@@ -11632,9 +11632,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val currentSettings = settings.value
             val apiKey = currentSettings.stashDbApiKey
             if (apiKey.isBlank()) {
-                _rawHomeStashScenes.value = emptyList()
-                _homeStashTrendingScenes.value = emptyList()
-                _homeStashCanLoadMore.value = false
                 _homeStashError.value = "Set your StashDB API Key in Settings → Integrations"
                 _isHomeStashLoading.value = false
                 return@launch
@@ -11657,9 +11654,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _homeStashError.value = null
                 _isHomeStashLoading.value = false
             }.onFailure { err ->
-                _rawHomeStashScenes.value = emptyList()
-                _homeStashTrendingScenes.value = emptyList()
-                _homeStashCanLoadMore.value = false
                 _homeStashError.value = err.message ?: "Failed to load StashDB trending scenes"
                 _isHomeStashLoading.value = false
             }
@@ -11733,9 +11727,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _homeJavStashError.value = null
                 _isHomeJavStashLoading.value = false
             }.onFailure { err ->
-                _rawHomeJavStashScenes.value = emptyList()
-                _homeJavStashTrendingScenes.value = emptyList()
-                _homeJavStashCanLoadMore.value = false
                 _homeJavStashError.value = err.message ?: "Failed to load JAVStash.org trending scenes"
                 _isHomeJavStashLoading.value = false
             }
@@ -11806,9 +11797,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _rawHomeSexMexScenes.value = emptyList()
-                _homeSexMexLatestScenes.value = emptyList()
-                _homeSexMexCanLoadMore.value = false
                 _homeSexMexError.value = e.message ?: "Failed to load SexMex latest scenes"
                 _isHomeSexMexLoading.value = false
             }
