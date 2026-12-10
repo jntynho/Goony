@@ -818,18 +818,7 @@ fun HomeScreen(
                                         val anchoredPending = !hasStartedInitialSavedCatalogsSync && blueprintSlot != null
                                         val isActorLoading = loadingCatalogIds.contains(actor.name) || (anchoredPending && actorScenes.isEmpty())
                                         val sectionTag = "home_saved_actor_${actor.name.hashCode()}"
-                                        val actorSortLabel = if (isSexMexActor) {
-                                            "SexMex"
-                                        } else {
-                                            when (viewModel.getActorSortModeForHome(actor)) {
-                                                com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
-                                                com.example.network.StashSceneSortMode.TRENDING -> "Trending"
-                                                com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
-                                                com.example.network.StashSceneSortMode.TITLE -> "Title"
-                                                com.example.network.StashSceneSortMode.DURATION -> "Duration"
-                                                else -> "Latest"
-                                            }
-                                        }
+                                        val actorSortLabel = if (isSexMexActor) "SexMex" else "Latest"
                                         val actorIsJavRatio = com.example.ui.util.HomeSkeletonBlueprint.resolveIsJavRatio(
                                             catalogId = catalogId,
                                             loadedFirstSceneIsJav = actorScenes.firstOrNull()?.isJavStash,
@@ -923,14 +912,7 @@ fun HomeScreen(
                                         val anchoredPending = !hasStartedInitialSavedCatalogsSync && blueprintSlot != null
                                         val isStudioLoading = loadingCatalogIds.contains(studio.name) || (anchoredPending && studioScenes.isEmpty())
                                         val sectionTag = "home_saved_studio_${studio.name.hashCode()}"
-                                        val studioSortLabel = when (viewModel.getStudioSortModeForHome(studio)) {
-                                            com.example.network.StashSceneSortMode.RELEASE_DATE_ASC -> "Oldest"
-                                            com.example.network.StashSceneSortMode.TRENDING -> "Trending"
-                                            com.example.network.StashSceneSortMode.POPULARITY -> "Popular"
-                                            com.example.network.StashSceneSortMode.TITLE -> "Title"
-                                            com.example.network.StashSceneSortMode.DURATION -> "Duration"
-                                            else -> "Latest"
-                                        }
+                                        val studioSortLabel = "Latest"
                                         val studioIsJavRatio = com.example.ui.util.HomeSkeletonBlueprint.resolveIsJavRatio(
                                             catalogId = catalogId,
                                             loadedFirstSceneIsJav = studioScenes.firstOrNull()?.isJavStash,

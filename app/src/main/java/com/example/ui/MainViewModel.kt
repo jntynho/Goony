@@ -1533,9 +1533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             perEntitySceneSortModes.keys.firstOrNull()?.let { perEntitySceneSortModes.remove(it) }
         }
         val prevPerEntity = perEntitySceneSortModes.put(actorCacheKey, sortMode)
-        val prevGlobal = _actorSceneSortMode.value
-        _actorSceneSortMode.value = sortMode
-        if (prevPerEntity != sortMode || prevGlobal != sortMode) {
+        if (prevPerEntity != sortMode) {
             persistUiPreferencesToDisk()
             scheduleAutoCloudSync()
         }
@@ -1546,9 +1544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             perEntitySceneSortModes.keys.firstOrNull()?.let { perEntitySceneSortModes.remove(it) }
         }
         val prevPerEntity = perEntitySceneSortModes.put(screenKey, sortMode)
-        val prevGlobal = _studioSceneSortMode.value
-        _studioSceneSortMode.value = sortMode
-        if (prevPerEntity != sortMode || prevGlobal != sortMode) {
+        if (prevPerEntity != sortMode) {
             persistUiPreferencesToDisk()
             scheduleAutoCloudSync()
         }
