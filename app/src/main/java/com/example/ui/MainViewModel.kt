@@ -11715,7 +11715,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val distinct = queryResult.scenes.distinctBy { it.id }
                 _rawHomeJavStashScenes.value = distinct
                 _homeJavStashTrendingScenes.value = applyHomeFeedFiltersAndOrder(distinct, settings.value, isLatestSorted = false)
-                _homeJavStashCanLoadMore.value = distinct.isNotEmpty() && (homeJavStashCurrentPage * 24 < homeStashTotalCount)
+                _homeJavStashCanLoadMore.value = distinct.isNotEmpty() && (homeJavStashCurrentPage * 24 < homeJavStashTotalCount)
                 _homeJavStashError.value = null
                 _isHomeJavStashLoading.value = false
             }.onFailure { err ->
