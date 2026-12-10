@@ -351,6 +351,8 @@ fun HomeScreen(
     val homeSearchError by viewModel.homeSearchError.collectAsStateWithLifecycle()
     val homeSearchStashError by viewModel.homeSearchStashError.collectAsStateWithLifecycle()
     val homeSearchJavError by viewModel.homeSearchJavError.collectAsStateWithLifecycle()
+    val homeSearchScenesLoadMoreError by viewModel.homeSearchScenesLoadMoreError.collectAsStateWithLifecycle()
+    val homeSearchJavScenesLoadMoreError by viewModel.homeSearchJavScenesLoadMoreError.collectAsStateWithLifecycle()
 
     val isStashCatalogEnabled = !currentSettings.disabledCatalogIds.contains("STASHDB_TRENDING")
     val isJavCatalogEnabled = !currentSettings.disabledCatalogIds.contains("JAVSTASH_TRENDING")
@@ -1597,6 +1599,17 @@ fun HomeScreen(
                                                 )
                                             }
                                         }
+                                        if (homeSearchScenesLoadMoreError != null && !isHomeSearchScenesLoadingMore) {
+                                            item(key = "stash_scene_load_more_error") {
+                                                FailedCatalogPlaceholderCard(
+                                                    catalogTitle = "StashDB Search",
+                                                    onClick = { viewModel.loadMoreHomeSearchScenes(isJav = false) },
+                                                    isJavStash = false,
+                                                    cardIndex = 0,
+                                                    modifier = Modifier.width(searchCardWidth)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1677,6 +1690,17 @@ fun HomeScreen(
                                                     modifier = Modifier.width(searchCardWidth),
                                                     isJavStash = true,
                                                     shimmerBrush = ShimmerBrush(targetValue = 900f)
+                                                )
+                                            }
+                                        }
+                                        if (homeSearchJavScenesLoadMoreError != null && !isHomeSearchJavScenesLoadingMore) {
+                                            item(key = "jav_scene_load_more_error") {
+                                                FailedCatalogPlaceholderCard(
+                                                    catalogTitle = "JAVStash Search",
+                                                    onClick = { viewModel.loadMoreHomeSearchScenes(isJav = true) },
+                                                    isJavStash = true,
+                                                    cardIndex = 0,
+                                                    modifier = Modifier.width(searchCardWidth)
                                                 )
                                             }
                                         }

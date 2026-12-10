@@ -9773,6 +9773,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeSearchJavError = MutableStateFlow<String?>(null)
     val homeSearchJavError: StateFlow<String?> = _homeSearchJavError.asStateFlow()
 
+    private val _homeSearchScenesLoadMoreError = MutableStateFlow<String?>(null)
+    val homeSearchScenesLoadMoreError: StateFlow<String?> = _homeSearchScenesLoadMoreError.asStateFlow()
+
+    private val _homeSearchJavScenesLoadMoreError = MutableStateFlow<String?>(null)
+    val homeSearchJavScenesLoadMoreError: StateFlow<String?> = _homeSearchJavScenesLoadMoreError.asStateFlow()
+
     private val _isHomeSearchScenesLoadingMore = MutableStateFlow(false)
     val isHomeSearchScenesLoadingMore: StateFlow<Boolean> = _isHomeSearchScenesLoadingMore.asStateFlow()
 
@@ -9831,9 +9837,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         canLoadMore: Boolean
     ): Int {
         if (!canLoadMore) return filteredLoadedCount
-        val droppedByLocalFilters = (rawLoadedCount - filteredLoadedCount).coerceAtLeast(0)
-        val baseTotal = maxOf(serverCount, rawLoadedCount)
-        return (baseTotal - droppedByLocalFilters).coerceAtLeast(filteredLoadedCount)
+        if (rawLoadedCount <= 0) return filteredLoadedCount
+        val keepRatio = filteredLoadedCount.toDouble() / rawLoadedCount.toDouble()
+        return (serverCount * keepRatio).toInt().coerceAtLeast(filteredLoadedCount)
     }
 
     private fun applyHomeSearchSceneFilters(
@@ -10092,6 +10098,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _homeSearchError.value = null
             _homeSearchStashError.value = null
             _homeSearchJavError.value = null
+            _homeSearchScenesLoadMoreError.value = null
+            _homeSearchJavScenesLoadMoreError.value = null
             val stashApiKey = currentSettings.stashDbApiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
             val javApiKey = currentSettings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
 
@@ -10384,6 +10392,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         loadingMoreFlow.value = true
+        if (isJav) _homeSearchJavScenesLoadMoreError.value = null else _homeSearchScenesLoadMoreError.value = null
         val nextPage = if (isJav) homeSearchJavScenePage + 1 else homeSearchScenePage + 1
         val job = viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -10434,11 +10443,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         filteredLoadedCount = filtered.size,
                         canLoadMore = hasMore
                     )
-                }.onFailure {
-                    canLoadMoreFlow.value = false
+                }.onFailure { err ->
+                    val loadMoreErrorTarget = if (isJav) _homeSearchJavScenesLoadMoreError else _homeSearchScenesLoadMoreError
+                    loadMoreErrorTarget.value = err.message ?: "Failed to load more results"
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                val loadMoreErrorTarget = if (isJav) _homeSearchJavScenesLoadMoreError else _homeSearchScenesLoadMoreError
+                loadMoreErrorTarget.value = e.message ?: "Failed to load more results"
             } finally {
                 loadingMoreFlow.value = false
             }
@@ -10484,6 +10496,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _homeSearchError.value = null
         _homeSearchStashError.value = null
         _homeSearchJavError.value = null
+        _homeSearchScenesLoadMoreError.value = null
+        _homeSearchJavScenesLoadMoreError.value = null
     }
 
     // Dynamic Saved Home Catalogs for Actors and Studios (raw cache preserves upcoming scenes when toggling Hide Upcoming)
