@@ -105,6 +105,8 @@ fun HomeScreen(
 
     val savedActorCatalogs by viewModel.savedActorCatalogs.collectAsStateWithLifecycle()
     val savedStudioCatalogs by viewModel.savedStudioCatalogs.collectAsStateWithLifecycle()
+    val savedActorCatalogErrors by viewModel.savedActorCatalogErrors.collectAsStateWithLifecycle()
+    val savedStudioCatalogErrors by viewModel.savedStudioCatalogErrors.collectAsStateWithLifecycle()
     val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
     val customPornhubCatalogScenes by viewModel.customPornhubCatalogScenes.collectAsStateWithLifecycle()
     val customPornhubCatalogErrors by viewModel.customPornhubCatalogErrors.collectAsStateWithLifecycle()
@@ -162,6 +164,8 @@ fun HomeScreen(
         customXhamsterCatalogues,
         savedActorCatalogs,
         savedStudioCatalogs,
+        savedActorCatalogErrors,
+        savedStudioCatalogErrors,
         loadingCatalogIds,
         blueprintById,
         hasStartedInitialSavedCatalogsSync
@@ -193,6 +197,7 @@ fun HomeScreen(
             if (!disabledSet.contains(id) &&
                 (savedActorCatalogs[actor.name].orEmpty().isNotEmpty() ||
                     loadingCatalogIds.contains(actor.name) ||
+                    savedActorCatalogErrors.containsKey(actor.name) ||
                     anchoredFromBlueprint)
             ) {
                 baseList.add(id)
@@ -204,6 +209,7 @@ fun HomeScreen(
             if (!disabledSet.contains(id) &&
                 (savedStudioCatalogs[studio.name].orEmpty().isNotEmpty() ||
                     loadingCatalogIds.contains(studio.name) ||
+                    savedStudioCatalogErrors.containsKey(studio.name) ||
                     anchoredFromBlueprint)
             ) {
                 baseList.add(id)
@@ -847,7 +853,7 @@ fun HomeScreen(
                                             isLoading = isActorLoading,
                                             isLoadingMore = false,
                                             canLoadMore = false,
-                                            errorMessage = null,
+                                            errorMessage = savedActorCatalogErrors[actor.name],
                                             activeOverlayCardId = activeOverlayCardId,
                                             savedSceneKeys = savedSceneKeys,
                                             savingSceneIds = savingSceneIds,
@@ -947,7 +953,7 @@ fun HomeScreen(
                                             isLoading = isStudioLoading,
                                             isLoadingMore = false,
                                             canLoadMore = false,
-                                            errorMessage = null,
+                                            errorMessage = savedStudioCatalogErrors[studio.name],
                                             activeOverlayCardId = activeOverlayCardId,
                                             savedSceneKeys = savedSceneKeys,
                                             savingSceneIds = savingSceneIds,

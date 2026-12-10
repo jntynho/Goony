@@ -10494,10 +10494,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _rawSavedActorCatalogs = MutableStateFlow<Map<String, List<StashScene>>>(emptyMap())
     private val _savedActorCatalogs = MutableStateFlow<Map<String, List<StashScene>>>(emptyMap())
     val savedActorCatalogs: StateFlow<Map<String, List<StashScene>>> = _savedActorCatalogs.asStateFlow()
+    private val _savedActorCatalogErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val savedActorCatalogErrors: StateFlow<Map<String, String>> = _savedActorCatalogErrors.asStateFlow()
 
     private val _rawSavedStudioCatalogs = MutableStateFlow<Map<String, List<StashScene>>>(emptyMap())
     private val _savedStudioCatalogs = MutableStateFlow<Map<String, List<StashScene>>>(emptyMap())
     val savedStudioCatalogs: StateFlow<Map<String, List<StashScene>>> = _savedStudioCatalogs.asStateFlow()
+    private val _savedStudioCatalogErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val savedStudioCatalogErrors: StateFlow<Map<String, String>> = _savedStudioCatalogErrors.asStateFlow()
 
     private fun refreshHomeCatalogFilter(currentSettings: SettingsEntity = settings.value) {
         if (_rawHomeStashScenes.value.isNotEmpty()) {
@@ -10842,6 +10846,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun fetchAndSyncSavedActorInternal(actor: ActorEntity): Int {
         _loadingCatalogIds.update { it + actor.name }
+        _savedActorCatalogErrors.update { it - actor.name }
         return try {
             catalogSyncSemaphore.acquire()
             val (delta, fetched) = try {
@@ -10853,8 +10858,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val filtered = applyHomeFeedFiltersAndOrder(fetched, settings.value, isLatestSorted = true)
                 _rawSavedActorCatalogs.update { it + (actor.name to fetched) }
                 _savedActorCatalogs.update { it + (actor.name to filtered) }
+            } else {
+                _savedActorCatalogErrors.update { it + (actor.name to "No videos found for ${actor.name}") }
             }
             delta
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _savedActorCatalogErrors.update { it + (actor.name to (e.message ?: "Failed to load ${actor.name}")) }
+            0
         } finally {
             _loadingCatalogIds.update { it - actor.name }
         }
@@ -10862,6 +10873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun fetchAndSyncSavedStudioInternal(studio: StudioEntity): Int {
         _loadingCatalogIds.update { it + studio.name }
+        _savedStudioCatalogErrors.update { it - studio.name }
         return try {
             catalogSyncSemaphore.acquire()
             val (delta, fetched) = try {
@@ -10873,8 +10885,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val filtered = applyHomeFeedFiltersAndOrder(fetched, settings.value, isLatestSorted = true)
                 _rawSavedStudioCatalogs.update { it + (studio.name to fetched) }
                 _savedStudioCatalogs.update { it + (studio.name to filtered) }
+            } else {
+                _savedStudioCatalogErrors.update { it + (studio.name to "No videos found for ${studio.name}") }
             }
             delta
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _savedStudioCatalogErrors.update { it + (studio.name to (e.message ?: "Failed to load ${studio.name}")) }
+            0
         } finally {
             _loadingCatalogIds.update { it - studio.name }
         }
