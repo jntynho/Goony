@@ -79,7 +79,7 @@ class HomeSkeletonBlueprintTest {
     }
 
     @Test
-    fun jsonSerialization_roundTripsExactOrderRatiosWidthsAndHints() {
+    fun jsonSerialization_roundTripsExactOrderRatiosAndWidths() {
         val original = listOf(
             HomeSkeletonBlueprint.createSlot("ACTOR:Yua Mikami", "Yua Mikami - Latest", isJavRatio = true),
             HomeSkeletonBlueprint.createSlot(
@@ -87,7 +87,7 @@ class HomeSkeletonBlueprintTest {
                 "Sweetie Fox • Most Viewed",
                 isJavRatio = false
             ),
-            HomeSkeletonBlueprint.createSlot("JAVSTASH_TRENDING", "JAVStash - trending", isJavRatio = true),
+            HomeSkeletonBlueprint.createSlot("JAVSTASH_TRENDING", "JAVStash - Trending", isJavRatio = true),
             HomeSkeletonBlueprint.createSlot("STASHDB_TRENDING", "StashDB - Trending", isJavRatio = false)
         )
 
@@ -97,8 +97,6 @@ class HomeSkeletonBlueprintTest {
         assertEquals(original.size, restored.size)
         assertEquals(original.map { it.catalogId }, restored.map { it.catalogId })
         assertEquals(original.map { it.isJavRatio }, restored.map { it.isJavRatio })
-        assertEquals(original.map { it.showStudioBadgeHint }, restored.map { it.showStudioBadgeHint })
-        assertEquals(original.map { it.showDurationHint }, restored.map { it.showDurationHint })
         original.zip(restored).forEach { (expected, actual) ->
             assertEquals(expected.titleWidthFraction, actual.titleWidthFraction, 0.001f)
         }

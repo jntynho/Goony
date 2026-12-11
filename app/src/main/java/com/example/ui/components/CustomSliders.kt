@@ -475,6 +475,8 @@ fun SelectPhotoCircleItem(
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(imgUrl)
+                .size(128, 128)
+                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                 .crossfade(true)
                 .build(),
             contentDescription = "Photo option",

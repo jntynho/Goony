@@ -1,8 +1,14 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -14,9 +20,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -60,6 +72,235 @@ import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import kotlinx.coroutines.delay
+
+/**
+ * Copies a non-blank actor or studio display name to the system clipboard with haptic and Toast feedback.
+ */
+internal fun copyProfileNameToClipboard(
+    context: Context,
+    haptic: HapticFeedback,
+    label: String,
+    rawName: String
+): Boolean {
+    val cleanName = rawName.trim()
+    if (cleanName.isEmpty()) return false
+    val copied = runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return false
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, cleanName))
+        true
+    }.getOrDefault(false)
+    if (copied) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        Toast.makeText(context, "Copied \"$cleanName\"", Toast.LENGTH_SHORT).show()
+    }
+    return copied
+}
+
+/**
+ * Exact horizontal fade-slide transition spec used by Home's [AppTophead] inline search mode.
+ */
+internal fun topheadInlineSearchTransitionSpec():
+    AnimatedContentTransitionScope<Boolean>.() -> ContentTransform = {
+    if (targetState) {
+        (fadeIn(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchFadeInMs,
+                easing = AppMotion.SmoothEaseOut
+            )
+        ) + slideInHorizontally(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchEnterMs,
+                easing = AppMotion.SmoothEaseOut
+            ),
+            initialOffsetX = { fullWidth ->
+                (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
+            }
+        )) togetherWith (fadeOut(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchFadeOutMs,
+                easing = AppMotion.FadeOutEasing
+            )
+        ) + slideOutHorizontally(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchExitMs,
+                easing = AppMotion.FadeOutEasing
+            ),
+            targetOffsetX = { fullWidth ->
+                -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
+            }
+        ))
+    } else {
+        (fadeIn(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchFadeInMs,
+                easing = AppMotion.SmoothEaseOut
+            )
+        ) + slideInHorizontally(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchEnterMs,
+                easing = AppMotion.SmoothEaseOut
+            ),
+            initialOffsetX = { fullWidth ->
+                -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
+            }
+        )) togetherWith (fadeOut(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchFadeOutMs,
+                easing = AppMotion.FadeOutEasing
+            )
+        ) + slideOutHorizontally(
+            animationSpec = tween(
+                durationMillis = AppMotion.HeaderSearchExitMs,
+                easing = AppMotion.FadeOutEasing
+            ),
+            targetOffsetX = { fullWidth ->
+                (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
+            }
+        ))
+    } using SizeTransform(clip = true)
+}
+
+/**
+ * Shared focus & IME keyboard controller effect matching Home's [AppTophead] search bar.
+ */
+@Composable
+internal fun TopheadInlineSearchFocusEffect(
+    isSearchActive: Boolean,
+    focusRequester: FocusRequester
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            delay(AppMotion.HeaderSearchFocusDelayMs)
+            runCatching {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        } else {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
+}
+
+/**
+ * Shared single-row borderless inline header search input matching Home's [AppTophead]:
+ * Back button on the left to close search, borderless [BasicTextField] (17.sp), and
+ * animated Clear button on the right when non-empty.
+ */
+@Composable
+internal fun TopheadInlineSearchRow(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    placeholder: String,
+    focusRequester: FocusRequester,
+    searchInputTestTag: String,
+    closeSearchTestTag: String = "close_search_button",
+    clearSearchTestTag: String = "clear_search_button",
+    onSearchSubmit: (() -> Unit)? = null,
+    colors: SettingsColors = rememberSettingsColors(),
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HeaderActionIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                onCloseSearch()
+            },
+            colors = colors,
+            modifier = Modifier.testTag(closeSearchTestTag)
+        ) { resolvedIconSize, _ ->
+            Icon(
+                imageVector = appIcon(AppIconRole.BACK),
+                contentDescription = "Close Search",
+                tint = palette.textPrimary,
+                modifier = Modifier.size(resolvedIconSize)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        BasicTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = palette.textPrimary,
+                fontSize = 17.sp
+            ),
+            cursorBrush = SolidColor(accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                onSearchSubmit?.invoke()
+            }),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .testTag(searchInputTestTag),
+            decorationBox = { innerTextField ->
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 17.sp,
+                                color = palette.textSecondary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    innerTextField()
+                }
+            }
+        )
+
+        AnimatedVisibility(
+            visible = searchQuery.isNotEmpty(),
+            enter = AppMotion.defaultScaleFadeIn(0.82f),
+            exit = AppMotion.defaultScaleFadeOut(0.82f),
+            label = "tophead_inline_clear_btn_anim"
+        ) {
+            HeaderActionIconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSearchQueryChange("")
+                },
+                colors = colors,
+                modifier = Modifier.testTag(clearSearchTestTag)
+            ) { resolvedIconSize, _ ->
+                Icon(
+                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                    contentDescription = "Clear Search",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(resolvedIconSize)
+                )
+            }
+        }
+    }
+}
 
 /**
  * Modifier extension to apply solid surface and optional bottom border to screen headers.
@@ -192,18 +433,10 @@ fun AppTophead(
     val isSearchActive = isSearchExpanded && searchQuery != null && onSearchQueryChange != null
 
     // Open keyboard & request focus after the horizontal cross-slide finishes; dismiss immediately on collapse.
-    LaunchedEffect(isSearchActive) {
-        if (isSearchActive) {
-            delay(AppMotion.HeaderSearchFocusDelayMs)
-            runCatching {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
-        } else {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-        }
-    }
+    TopheadInlineSearchFocusEffect(
+        isSearchActive = isSearchActive,
+        focusRequester = focusRequester
+    )
 
     val isRouteActive = LocalIsScreenRouteActive.current
     BackHandler(enabled = isRouteActive && enableBackHandler && isSearchExpanded && onSearchExpandedChange != null) {
@@ -316,65 +549,7 @@ fun AppTophead(
     ) {
         AnimatedContent(
             targetState = isSearchActive,
-            transitionSpec = {
-                if (targetState) {
-                    (fadeIn(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchFadeInMs,
-                            easing = AppMotion.SmoothEaseOut
-                        )
-                    ) + slideInHorizontally(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchEnterMs,
-                            easing = AppMotion.SmoothEaseOut
-                        ),
-                        initialOffsetX = { fullWidth ->
-                            (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
-                        }
-                    )) togetherWith (fadeOut(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchFadeOutMs,
-                            easing = AppMotion.FadeOutEasing
-                        )
-                    ) + slideOutHorizontally(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchExitMs,
-                            easing = AppMotion.FadeOutEasing
-                        ),
-                        targetOffsetX = { fullWidth ->
-                            -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
-                        }
-                    ))
-                } else {
-                    (fadeIn(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchFadeInMs,
-                            easing = AppMotion.SmoothEaseOut
-                        )
-                    ) + slideInHorizontally(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchEnterMs,
-                            easing = AppMotion.SmoothEaseOut
-                        ),
-                        initialOffsetX = { fullWidth ->
-                            -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
-                        }
-                    )) togetherWith (fadeOut(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchFadeOutMs,
-                            easing = AppMotion.FadeOutEasing
-                        )
-                    ) + slideOutHorizontally(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.HeaderSearchExitMs,
-                            easing = AppMotion.FadeOutEasing
-                        ),
-                        targetOffsetX = { fullWidth ->
-                            (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
-                        }
-                    ))
-                } using SizeTransform(clip = true)
-            },
+            transitionSpec = topheadInlineSearchTransitionSpec(),
             label = "tophead_inline_search_transition"
         ) { searching ->
             if (searching && searchQuery != null && onSearchQueryChange != null) {

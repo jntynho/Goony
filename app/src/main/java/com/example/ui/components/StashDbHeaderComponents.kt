@@ -78,11 +78,21 @@ fun HorizontalActorCircleItem(
     val isBetaTest = LocalBetaTestPrivacy.current
 
     val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
-    val imageRequest = remember(effectiveImageUrl, actorMediaVersion, context) {
+    val actorDisplay = remember(
+        effectiveImageUrl,
+        framing.posX,
+        framing.posY,
+        framing.zoom,
+        actorMediaVersion,
+        context
+    ) {
         if (effectiveImageUrl.isNotBlank()) {
-            com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+            com.example.util.ProfileImageOptimizer.resolveActorDisplay(
                 context = context,
                 rawUrl = effectiveImageUrl,
+                posX = framing.posX,
+                posY = framing.posY,
+                zoom = framing.zoom,
                 sizePx = 200,
                 crossfadeMs = 180
             )
@@ -93,11 +103,8 @@ fun HorizontalActorCircleItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(76.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
             .testTag("stash_actor_${performer.id}")
     ) {
         Box(
@@ -119,16 +126,16 @@ fun HorizontalActorCircleItem(
                 .background(palette.cardBg),
             contentAlignment = Alignment.Center
         ) {
-            if (imageRequest != null) {
+            if (actorDisplay != null) {
                 AsyncImage(
-                    model = imageRequest,
+                    model = actorDisplay.request,
                     contentDescription = effectiveActorEntity?.name?.takeIf { it.isNotBlank() } ?: performer.name,
                     contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(framing.biasX, framing.biasY),
+                    alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                     modifier = Modifier
                         .fillMaxSize()
                         .privacyImageBlur(isBetaTest)
-                        .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                        .applyActorZoomAndPan(actorDisplay.zoom, actorDisplay.biasX, actorDisplay.biasY)
                 )
                 if (isBetaTest) {
                     Box(
@@ -279,11 +286,8 @@ fun HorizontalStudioCircleItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(76.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
             .testTag("stash_studio_${studio.id}")
     ) {
         Box(

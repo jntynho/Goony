@@ -3,8 +3,14 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -128,6 +134,8 @@ fun StashSceneDetailsScreen(
     var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCompletedDownloadSheet by remember { mutableStateOf(false) }
     val isSaving = savingSceneIds.contains(currentScene.id)
+    var pendingUnfollowPerformer by remember { mutableStateOf<StashPerformer?>(null) }
+    var pendingUnfollowStudio by remember { mutableStateOf<String?>(null) }
 
     val studioLogoConfigs = remember(currentSettings.studioLogoConfigsJson) {
         parseStudioLogoConfigs(currentSettings.studioLogoConfigsJson)
@@ -594,6 +602,9 @@ fun StashSceneDetailsScreen(
                 currentScene.studioName.equals("SexMex", ignoreCase = true) ||
                 currentScene.id.contains("sexmex", ignoreCase = true)
             )
+    }
+    val isStashDbOrJavStashScene = remember(isCurrentSceneSexMex) {
+        !isCurrentSceneSexMex
     }
     var selectedSexMexPerformerForBrowse by remember {
         mutableStateOf<SexMexPerformerBrowseTarget?>(null)
@@ -1754,24 +1765,38 @@ fun StashSceneDetailsScreen(
                                     ) {
                                         if (avatarUrl.isNotEmpty()) {
                                             val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
-                                            val performerAvatarRequest = remember(avatarUrl, actorMediaVersion, context) {
-                                                com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                            val actorDisplay = remember(
+                                                avatarUrl,
+                                                framing.posX,
+                                                framing.posY,
+                                                framing.zoom,
+                                                actorMediaVersion,
+                                                context
+                                            ) {
+                                                com.example.util.ProfileImageOptimizer.resolveActorDisplay(
                                                     context = context,
                                                     rawUrl = avatarUrl,
+                                                    posX = framing.posX,
+                                                    posY = framing.posY,
+                                                    zoom = framing.zoom,
                                                     sizePx = 220,
                                                     crossfadeMs = 180
                                                 )
                                             }
                                             AsyncImage(
-                                                model = performerAvatarRequest,
+                                                model = actorDisplay.request,
                                                 contentDescription = savedActorMatch?.name?.takeIf { it.isNotBlank() } ?: cleanedName,
                                                 contentScale = ContentScale.Crop,
-                                                alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                                                 onSuccess = { isImageLoaded = true },
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .privacyImageBlur(isBetaTest)
-                                                    .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                                                    .applyActorZoomAndPan(
+                                                        actorDisplay.zoom,
+                                                        actorDisplay.biasX,
+                                                        actorDisplay.biasY
+                                                    )
                                             )
                                         } else {
                                             Icon(
@@ -1783,24 +1808,49 @@ fun StashSceneDetailsScreen(
                                         }
                                     }
 
-                                    if (currentSettings.showSavedPerformerHeartBadge && isPerformerSavedInFavorites) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .offset(x = 2.dp, y = 2.dp)
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .background(palette.cardBg)
-                                                .border(1.5.dp, palette.bg, CircleShape)
-                                                .testTag("scene_performer_favorite_badge_${perf.id}"),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.HEART, isActive = true),
-                                                contentDescription = "Favorite Performer",
-                                                tint = Color(0xFFFF4D6D),
-                                                modifier = Modifier.size(13.dp)
-                                            )
+                                    if (isStashDbOrJavStashScene) {
+                                        AnimatedContent(
+                                            targetState = isPerformerSavedInFavorites,
+                                            transitionSpec = {
+                                                (fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150))) togetherWith
+                                                (fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f, animationSpec = tween(150)))
+                                            },
+                                            label = "performer_follow_badge_${perf.id}"
+                                        ) { isSaved ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .offset(x = 2.dp, y = 2.dp)
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(palette.cardBg)
+                                                    .border(1.5.dp, palette.bg, CircleShape)
+                                                    .clickable {
+                                                        if (isSaved) {
+                                                            pendingUnfollowPerformer = perf
+                                                        } else {
+                                                            viewModel.toggleSaveActor(perf)
+                                                        }
+                                                    }
+                                                    .testTag(if (isSaved) "scene_performer_favorite_badge_${perf.id}" else "scene_performer_add_badge_${perf.id}"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSaved) {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.HEART, isActive = true),
+                                                        contentDescription = "Favorite Performer",
+                                                        tint = Color(0xFFFF4D6D),
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.ADD),
+                                                        contentDescription = "Follow Performer",
+                                                        tint = accent,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1849,6 +1899,8 @@ fun StashSceneDetailsScreen(
                         },
                         apiKey = studioApiKey,
                         isBetaTest = isBetaTest,
+                        allStudios = allStudios,
+                        isStashDbOrJavStashScene = isStashDbOrJavStashScene,
                         studioManualBgLookup = resolveManualStudioBgHex,
                         onOpenPrimaryStudio = {
                             viewModel.openHomeCatalogStudio(currentScene)
@@ -1868,6 +1920,12 @@ fun StashSceneDetailsScreen(
                                 logoUrl = targetLogoUrl,
                                 isSexMex = isSexMexLogo
                             )
+                        },
+                        onToggleSaveStudio = { id, name, logo, isJav ->
+                            viewModel.toggleSaveStudio(id, name, logo, isJav)
+                        },
+                        onUnfollowStudio = { name ->
+                            pendingUnfollowStudio = name
                         }
                     )
                 }
@@ -1969,6 +2027,95 @@ fun StashSceneDetailsScreen(
                     viewModel.openSexMexPerformer(chosen)
                 }
             )
+        }
+
+        if (pendingUnfollowPerformer != null) {
+            val perf = pendingUnfollowPerformer!!
+            val cleanName = cleanPerformerName(perf.name).ifBlank { perf.name }
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val settingsColors = rememberSettingsColors()
+            SettingsModalBottomSheet(
+                title = "إلغاء المتابعة",
+                subtitle = "هل أنت متأكد من إزالة $cleanName من الممثلين المحفوظين؟",
+                onDismissRequest = { pendingUnfollowPerformer = null },
+                sheetState = sheetState,
+                colors = settingsColors,
+                modifier = Modifier.testTag("unfollow_performer_sheet")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.toggleSaveActor(perf)
+                            pendingUnfollowPerformer = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFF4D6D),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_unfollow_performer_button")
+                    ) {
+                        Text("إزالة / إلغاء المتابعة", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { pendingUnfollowPerformer = null },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("إلغاء", color = settingsColors.textPrimary)
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+
+        if (pendingUnfollowStudio != null) {
+            val studioName = pendingUnfollowStudio!!
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val settingsColors = rememberSettingsColors()
+            SettingsModalBottomSheet(
+                title = "إلغاء المتابعة",
+                subtitle = "هل أنت متأكد من إزالة $studioName من الاستوديوهات المحفوظة؟",
+                onDismissRequest = { pendingUnfollowStudio = null },
+                sheetState = sheetState,
+                colors = settingsColors,
+                modifier = Modifier.testTag("unfollow_studio_sheet")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.toggleSaveStudio(studioId = null, studioName = studioName)
+                            pendingUnfollowStudio = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFF4D6D),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_unfollow_studio_button")
+                    ) {
+                        Text("إزالة / إلغاء المتابعة", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { pendingUnfollowStudio = null },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("إلغاء", color = settingsColors.textPrimary)
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
         }
     }
 
@@ -2116,10 +2263,14 @@ private fun SceneStudioHierarchySection(
     primaryStudioName: String,
     apiKey: String,
     isBetaTest: Boolean,
+    allStudios: List<com.example.data.local.entity.StudioEntity>,
+    isStashDbOrJavStashScene: Boolean,
     studioManualBgLookup: (String) -> String?,
     onOpenPrimaryStudio: () -> Unit,
     onOpenParentStudio: (parentId: String?, parentName: String) -> Unit,
-    onLongPressStudioLogo: (studioName: String, logoUrl: String?, isSexMex: Boolean) -> Unit
+    onLongPressStudioLogo: (studioName: String, logoUrl: String?, isSexMex: Boolean) -> Unit,
+    onToggleSaveStudio: (studioId: String?, studioName: String, studioLogo: String?, isJavStash: Boolean) -> Unit,
+    onUnfollowStudio: (studioName: String) -> Unit
 ) {
     val palette = LocalVaultPalette.current
 
@@ -2222,9 +2373,18 @@ private fun SceneStudioHierarchySection(
                 manualBgColorHex = studioManualBgLookup(primaryStudioName),
                 isSexMex = isPrimarySexMex,
                 isBetaTest = isBetaTest,
+                isStashDbOrJavStashScene = isStashDbOrJavStashScene,
+                allStudios = allStudios,
+                scene = scene,
                 onClick = onOpenPrimaryStudio,
                 onLogoLongClick = {
                     onLongPressStudioLogo(primaryStudioName, primaryLogoUrl, isPrimarySexMex)
+                },
+                onToggleSave = {
+                    onToggleSaveStudio(scene.studioId, primaryStudioName, primaryLogoUrl, scene.isJavStash)
+                },
+                onUnfollow = {
+                    onUnfollowStudio(primaryStudioName)
                 },
                 testTag = "scene_details_primary_studio_card",
                 modifier = if (hasParentStudio) Modifier.weight(1f) else Modifier.wrapContentWidth()
@@ -2248,11 +2408,20 @@ private fun SceneStudioHierarchySection(
                     manualBgColorHex = studioManualBgLookup(resolvedParentName),
                     isSexMex = isParentSexMex,
                     isBetaTest = isBetaTest,
+                    isStashDbOrJavStashScene = isStashDbOrJavStashScene,
+                    allStudios = allStudios,
+                    scene = scene,
                     onClick = {
                         onOpenParentStudio(resolvedParentId, resolvedParentName)
                     },
                     onLogoLongClick = {
                         onLongPressStudioLogo(resolvedParentName, parentLogoUrl, isParentSexMex)
+                    },
+                    onToggleSave = {
+                        onToggleSaveStudio(resolvedParentId, resolvedParentName, parentLogoUrl, scene.isJavStash)
+                    },
+                    onUnfollow = {
+                        onUnfollowStudio(resolvedParentName)
                     },
                     testTag = "scene_details_parent_studio_card",
                     modifier = Modifier.weight(1f)
@@ -2272,8 +2441,13 @@ private fun SceneStudioItem(
     manualBgColorHex: String?,
     isSexMex: Boolean,
     isBetaTest: Boolean,
+    isStashDbOrJavStashScene: Boolean,
+    allStudios: List<com.example.data.local.entity.StudioEntity>,
+    scene: StashScene,
     onClick: () -> Unit,
     onLogoLongClick: () -> Unit,
+    onToggleSave: () -> Unit,
+    onUnfollow: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
 ) {
@@ -2282,6 +2456,13 @@ private fun SceneStudioItem(
     val palette = LocalVaultPalette.current
     val accent = LocalAccentColor.current
     val isLight = isAppLightTheme()
+
+    val isStudioSaved = remember(studioName, allStudios, scene.studioId) {
+        allStudios.find {
+            it.name.trim().equals(studioName.trim(), ignoreCase = true) ||
+            (!scene.studioId.isNullOrBlank() && it.stashDbId == scene.studioId)
+        } != null
+    }
 
     var isLogoError by remember(logoUrl) { mutableStateOf(false) }
     val cleanLogoUrl = remember(logoUrl) {
@@ -2376,6 +2557,52 @@ private fun SceneStudioItem(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
+                }
+            }
+
+            if (isStashDbOrJavStashScene && !isSexMex) {
+                AnimatedContent(
+                    targetState = isStudioSaved,
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150))) togetherWith
+                        (fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f, animationSpec = tween(150)))
+                    },
+                    label = "studio_follow_badge_$studioName"
+                ) { isSaved ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 2.dp, y = 2.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(palette.cardBg)
+                            .border(1.5.dp, palette.bg, CircleShape)
+                            .clickable {
+                                if (isSaved) {
+                                    onUnfollow()
+                                } else {
+                                    onToggleSave()
+                                }
+                            }
+                            .testTag(if (isSaved) "${testTag}_favorite_badge" else "${testTag}_add_badge"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSaved) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.HEART, isActive = true),
+                                contentDescription = "Favorite Studio",
+                                tint = Color(0xFFFF4D6D),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.ADD),
+                                contentDescription = "Follow Studio",
+                                tint = accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

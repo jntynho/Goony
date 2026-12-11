@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -56,16 +57,21 @@ import dev.chrisbanes.haze.haze
 private val DialogScrim = Color.Black.copy(alpha = 0.65f)
 
 val LocalHazeState = compositionLocalOf<HazeState?> { null }
+val LocalNavBarBottomInset = compositionLocalOf { 116.dp }
 
 data class LandscapeLogoOverlayState(
     val enabled: Boolean = false,
+    val javstashEnabled: Boolean = false,
     val configs: Map<String, com.example.data.local.entity.StudioLogoConfig> = emptyMap(),
     val studioLogosByName: Map<String, String> = emptyMap(),
     val stashDbApiKey: String = "",
     val javstashApiKey: String = "",
     val onRequestEditStudioLandscapeLogo: ((studioName: String, logoUrl: String?, coverUrl: String?, isJavStash: Boolean, cardAspectRatio: Float) -> Unit)? = null,
     val onRequestSceneCardActions: ((SceneCardQuickActionRequest) -> Unit)? = null
-)
+) {
+    fun isEnabledForScene(isJavStash: Boolean): Boolean =
+        enabled && (!isJavStash || javstashEnabled)
+}
 
 data class SceneCardQuickActionRequest(
     val scene: com.example.network.StashScene? = null,
@@ -196,6 +202,7 @@ fun MainAppShell(viewModel: MainViewModel) {
 
     val landscapeLogoState = remember(
         currentSettings.logoOnLandscape,
+        currentSettings.javstashLogoOnLandscape,
         parsedLogoConfigs,
         currentSettings.stashDbApiKey,
         currentSettings.javstashApiKey,
@@ -229,6 +236,7 @@ fun MainAppShell(viewModel: MainViewModel) {
             }
         LandscapeLogoOverlayState(
             enabled = currentSettings.logoOnLandscape,
+            javstashEnabled = currentSettings.javstashLogoOnLandscape,
             configs = parsedLogoConfigs,
             studioLogosByName = studioLogosByName,
             stashDbApiKey = currentSettings.stashDbApiKey,
@@ -270,12 +278,42 @@ fun MainAppShell(viewModel: MainViewModel) {
     }
 
     val screenTransitionSettledState = remember { mutableStateOf(true) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isShellLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isSettingsSubScreen = currentScreen is ScreenState.Settings &&
+        activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
+    val shouldShowBottomBar = activeVideo == null &&
+        currentScreen.routePolicy.showBottomBar &&
+        !(currentScreen.routePolicy.hideBottomBarOnSettingsSubScreen && isSettingsSubScreen)
+    val sysNavBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var measuredNavBarHeightPx by remember { mutableIntStateOf(0) }
+    val navBarBottomInsetDp = remember(
+        shouldShowBottomBar,
+        measuredNavBarHeightPx,
+        currentSettings.navBarHeightDp,
+        isShellLandscape,
+        sysNavBottomDp,
+        density
+    ) {
+        if (!shouldShowBottomBar) {
+            sysNavBottomDp + 16.dp
+        } else if (measuredNavBarHeightPx > 0) {
+            with(density) { measuredNavBarHeightPx.toDp() } + 12.dp
+        } else {
+            val safeBarH = currentSettings.navBarHeightDp.coerceIn(48, 80)
+            val effectiveBarH = if (isShellLandscape) (safeBarH * 0.82f).dp else safeBarH.dp
+            val verticalPad = if (isShellLandscape) 12.dp else 20.dp
+            effectiveBarH + verticalPad + sysNavBottomDp + 12.dp
+        }
+    }
 
     com.example.ui.components.ProvideSharedShimmer {
     CompositionLocalProvider(
         LocalHazeState provides hazeState,
         LocalLandscapeLogoState provides landscapeLogoState,
         LocalScreenTransitionSettledState provides screenTransitionSettledState,
+        LocalNavBarBottomInset provides navBarBottomInsetDp,
         com.example.ui.components.LocalCardEdgeEffectEnabled provides currentSettings.edgeEffectEnabled,
         com.example.ui.components.LocalSavedActorIndex provides savedActorIndex
     ) {
@@ -300,13 +338,6 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 }
                             }
                         }
-
-                        val isSettingsSubScreen = currentScreen is ScreenState.Settings &&
-                            activeSettingsSection != com.example.ui.SettingsSection.MAIN_MENU
-
-                        val shouldShowBottomBar = activeVideo == null &&
-                            currentScreen.routePolicy.showBottomBar &&
-                            !(currentScreen.routePolicy.hideBottomBarOnSettingsSubScreen && isSettingsSubScreen)
 
                         val isMemoryConstrained by com.example.AppMemoryGuard.isMemoryConstrained.collectAsStateWithLifecycle()
                         // Gate Haze GPU backdrop blur so it never executes offscreen passes during
@@ -787,6 +818,14 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                     isJavStash = screen.isJavStash,
                                                     onBack = { viewModel.navigateBack() }
                                                 )
+                                                is ScreenState.SubStudios -> SubStudiosScreen(
+                                                    viewModel = viewModel,
+                                                    parentStudioId = screen.parentStudioId,
+                                                    parentStudioName = screen.parentStudioName,
+                                                    isJavStash = screen.isJavStash,
+                                                    preloadedSubStudios = screen.preloadedSubStudios,
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
                                                 is ScreenState.HomeSearchScenes -> HomeSearchScenesScreen(
                                                     viewModel = viewModel,
                                                     query = screen.query,
@@ -826,7 +865,9 @@ fun MainAppShell(viewModel: MainViewModel) {
                             visible = shouldShowBottomBar,
                             enter = slideInVertically(animationSpec = AppMotion.DefaultIntOffsetSpec) { it } + AppMotion.DefaultFadeIn,
                             exit = slideOutVertically(animationSpec = AppMotion.DefaultIntOffsetSpec) { it } + AppMotion.DefaultFadeOut,
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .onSizeChanged { measuredNavBarHeightPx = it.height }
                         ) {
                             LiquidGlassNavigationBar(
                                 selectedId = selectedTabId,
@@ -840,8 +881,8 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     } else {
                                         when (item.id) {
                                             "home" -> {
-                                                if (viewModel.searchQuery.value.isNotEmpty()) {
-                                                    viewModel.searchQuery.value = ""
+                                                if (viewModel.isHomeSearchExpanded.value || viewModel.searchQuery.value.isNotEmpty()) {
+                                                    viewModel.collapseAndClearHomeSearch()
                                                 }
                                                 viewModel.triggerScrollToTop("home")
                                             }
@@ -1026,7 +1067,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 }
                                 val savedCfg = landscapeLogoState.configs[target.logoStudioItem.key]
                                     ?: com.example.data.local.entity.defaultStudioLogoConfigFor(target.logoStudioItem.key)
-                                val isLogoCurrentlyVisibleOnCard = currentSettings.logoOnLandscape && savedCfg.enabled
+                                val isLogoCurrentlyVisibleOnCard = landscapeLogoState.isEnabledForScene(target.logoStudioItem.isJavStash) && savedCfg.enabled
                                 val effectiveInitialConfig = savedCfg.copy(
                                     enabled = isLogoCurrentlyVisibleOnCard
                                 )
@@ -1211,6 +1252,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         } else {
                                             currentSettings.logoOnLandscape
                                         }
+                                        val nextJavstashLogoOnLandscape = if (updatedConfig.enabled && target.logoStudioItem.isJavStash) {
+                                            true
+                                        } else {
+                                            currentSettings.javstashLogoOnLandscape
+                                        }
                                         if (updatedConfig.isDefaultFor(target.logoStudioItem.key)) {
                                             updatedMap.remove(target.logoStudioItem.key)
                                         } else if (!nextLogoOnLandscape && !updatedConfig.enabled && !updatedMap.containsKey(target.logoStudioItem.key)) {
@@ -1221,6 +1267,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         viewModel.updateSettings(
                                             currentSettings.copy(
                                                 logoOnLandscape = nextLogoOnLandscape,
+                                                javstashLogoOnLandscape = nextJavstashLogoOnLandscape,
                                                 studioLogoConfigsJson = com.example.data.local.entity.serializeStudioLogoConfigs(updatedMap)
                                             )
                                         )
@@ -1249,7 +1296,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                 val savedConfig = landscapeLogoState.configs[targetStudio.key]
                                     ?: com.example.data.local.entity.defaultStudioLogoConfigFor(targetStudio.key)
                                 val effectiveInitialConfig = savedConfig.copy(
-                                    enabled = currentSettings.logoOnLandscape && savedConfig.enabled
+                                    enabled = landscapeLogoState.isEnabledForScene(targetStudio.isJavStash) && savedConfig.enabled
                                 )
                                 StudioLogoCustomizerBottomSheet(
                                     studioItem = targetStudio,
@@ -1268,6 +1315,11 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         } else {
                                             currentSettings.logoOnLandscape
                                         }
+                                        val nextJavstashLogoOnLandscape = if (updatedConfig.enabled && targetStudio.isJavStash) {
+                                            true
+                                        } else {
+                                            currentSettings.javstashLogoOnLandscape
+                                        }
                                         if (updatedConfig.isDefaultFor(targetStudio.key)) {
                                             updatedMap.remove(targetStudio.key)
                                         } else if (!nextLogoOnLandscape && !updatedConfig.enabled && !updatedMap.containsKey(targetStudio.key)) {
@@ -1278,6 +1330,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         viewModel.updateSettings(
                                             currentSettings.copy(
                                                 logoOnLandscape = nextLogoOnLandscape,
+                                                javstashLogoOnLandscape = nextJavstashLogoOnLandscape,
                                                 studioLogoConfigsJson = com.example.data.local.entity.serializeStudioLogoConfigs(updatedMap)
                                             )
                                         )

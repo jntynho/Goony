@@ -659,23 +659,38 @@ internal fun AnimatedVisibilityScope.PhotosetPreviewOverlay(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (framing.imageUrl.isNotBlank()) {
-                                                    val avatarReq = remember(context, framing.imageUrl) {
-                                                        com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                                    val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+                                                    val actorDisplay = remember(
+                                                        context,
+                                                        framing.imageUrl,
+                                                        framing.posX,
+                                                        framing.posY,
+                                                        framing.zoom,
+                                                        actorMediaVersion
+                                                    ) {
+                                                        com.example.util.ProfileImageOptimizer.resolveActorDisplay(
                                                             context = context,
                                                             rawUrl = framing.imageUrl,
+                                                            posX = framing.posX,
+                                                            posY = framing.posY,
+                                                            zoom = framing.zoom,
                                                             sizePx = 128,
                                                             crossfadeMs = 180
                                                         )
                                                     }
                                                     AsyncImage(
-                                                        model = avatarReq,
+                                                        model = actorDisplay.request,
                                                         contentDescription = displayName,
                                                         contentScale = ContentScale.Crop,
-                                                        alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                        alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                                                         modifier = Modifier
                                                             .fillMaxSize()
                                                             .privacyImageBlur(isBetaTest)
-                                                            .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                                                            .applyActorZoomAndPan(
+                                                                actorDisplay.zoom,
+                                                                actorDisplay.biasX,
+                                                                actorDisplay.biasY
+                                                            )
                                                     )
                                                 } else {
                                                     Icon(

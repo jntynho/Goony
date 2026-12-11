@@ -384,7 +384,6 @@ fun SavedScreen(
 
     val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
     val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val downloadPreparationState by viewModel.downloadPreparationState.collectAsStateWithLifecycle()
 
@@ -392,7 +391,6 @@ fun SavedScreen(
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var currentSort by rememberSaveable { mutableStateOf(SavedSceneSortOption.RECENTLY_SAVED) }
     var showSortSheet by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedSceneIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -468,8 +466,8 @@ fun SavedScreen(
                 selectedSceneIds = emptySet()
             }
             else -> com.example.ui.components.handleScreenBack(
-                hasActiveOverlay = activeOverlayCardId != null,
-                onDismissOverlay = { activeOverlayCardId = null },
+                hasActiveOverlay = false,
+                onDismissOverlay = {},
                 isSearchExpanded = isSearchExpanded,
                 searchQuery = searchQuery,
                 onClearSearch = { searchQuery = "" },
@@ -484,10 +482,6 @@ fun SavedScreen(
         if (gridState.isScrollInProgress) {
             focusManager.clearFocus()
         }
-    }
-
-    LaunchedEffect(currentSort) {
-        activeOverlayCardId = null
     }
 
     val allVisibleSelected = remember(activeVisibleScenes, selectedSceneIds) {
@@ -561,8 +555,8 @@ fun SavedScreen(
                     navIconType = NavIconType.BACK,
                     onNavClick = {
                         com.example.ui.components.handleScreenBack(
-                            hasActiveOverlay = activeOverlayCardId != null,
-                            onDismissOverlay = { activeOverlayCardId = null },
+                            hasActiveOverlay = false,
+                            onDismissOverlay = {},
                             isSearchExpanded = isSearchExpanded,
                             searchQuery = searchQuery,
                             onClearSearch = { searchQuery = "" },
@@ -585,7 +579,6 @@ fun SavedScreen(
                         // Direct Play (Local File or External Stream URL) Button
                         com.example.ui.components.HeaderActionIconButton(
                             onClick = {
-                                activeOverlayCardId = null
                                 directPlayStep = SavedDirectPlayStep.MENU
                                 externalStreamUrlError = null
                                 showDirectPlaySheet = true
@@ -770,9 +763,6 @@ fun SavedScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(modeScenes, key = { it.id }) { scene ->
-                        val cardKey = "saved_feed_${scene.id}"
-                        val isSaving = savingSceneIds.contains(scene.id)
-
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -785,34 +775,12 @@ fun SavedScreen(
                             val isSelected = selectedSceneIds.contains(scene.id)
                             CompactCatalogLinkCard(
                                 scene = scene,
-                                isDirectVideoSource = false,
-                                isActiveCard = !isSelectionMode && activeOverlayCardId == cardKey,
-                                isSaved = true,
-                                isSaving = isSaving,
-                                onActivate = {
-                                    if (!isSelectionMode) {
-                                        activeOverlayCardId = cardKey
-                                    }
-                                },
-                                onDismissActive = {
-                                    if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                },
-                                onPlay = {
-                                    activeOverlayCardId = null
-                                    viewModel.playHomeCatalogScene(scene)
-                                },
-                                onSave = {
-                                    activeOverlayCardId = null
-                                    viewModel.quickSaveHomeCatalogScene(scene)
-                                },
                                 onActorClick = { perf ->
-                                    activeOverlayCardId = null
                                     if (perf != null) {
                                         viewModel.openHomeCatalogActor(scene, perf)
                                     }
                                 },
                                 onStudioClick = {
-                                    activeOverlayCardId = null
                                     viewModel.openHomeCatalogStudio(scene)
                                 },
                                 onCardClick = {
@@ -827,20 +795,15 @@ fun SavedScreen(
                                     }
                                 },
                                 onLongPressOverride = {
-                                    activeOverlayCardId = null
                                     longPressedScene = scene
                                 },
                                 isMultiSelectMode = isSelectionMode,
                                 isSelectedInMultiSelect = isSelected,
-                                preferCatalogueNativeAvatars = true,
-                                onPeekCatalogueNativeAvatar = { perf ->
-                                    viewModel.peekCatalogueNativePerformerAvatar(scene, perf)
-                                },
-                                onResolveCatalogueNativeAvatar = { perf ->
-                                    viewModel.resolveCatalogueNativePerformerAvatar(scene, perf)
-                                },
                                 onRequestSexMexCoverRefresh = { sexMexScene ->
                                     viewModel.requestSexMexCoverRefresh(sexMexScene)
+                                },
+                                onRequestPornhubCoverRefresh = { phScene ->
+                                    viewModel.requestPornhubCoverRefresh(phScene)
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )

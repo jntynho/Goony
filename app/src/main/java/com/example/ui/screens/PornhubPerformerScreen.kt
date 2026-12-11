@@ -65,14 +65,7 @@ fun PornhubPerformerScreen(
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
 
     val cleanDisplayName = remember(performer.name) {
         cleanPerformerName(performer.name).ifBlank { "Model" }
@@ -136,7 +129,6 @@ fun PornhubPerformerScreen(
     var searchQuery by rememberSaveable(profileKey) { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable(profileKey) { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     var activeSwipeTrailerCardId by remember { mutableStateOf<String?>(null) }
 
     val effectiveDisplayName = remember(matchedCatalogue?.modelName, profileDetails?.name, cleanDisplayName) {
@@ -373,7 +365,6 @@ fun PornhubPerformerScreen(
 
     val onSelectSort: (PornhubProfileSort) -> Unit = { selectedSort ->
         if (currentSort != selectedSort) {
-            activeOverlayCardId = null
             activeSwipeTrailerCardId = null
             currentSort = selectedSort
             viewModel.setPornhubProfileSortMode(resolvedProfileUrl, effectiveDisplayName, selectedSort)
@@ -386,8 +377,8 @@ fun PornhubPerformerScreen(
         when {
             activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
             else -> com.example.ui.components.handleScreenBack(
-                hasActiveOverlay = activeOverlayCardId != null,
-                onDismissOverlay = { activeOverlayCardId = null },
+                hasActiveOverlay = false,
+                onDismissOverlay = {},
                 isSearchExpanded = isSearchExpanded,
                 searchQuery = searchQuery,
                 onClearSearch = { searchQuery = "" },
@@ -411,8 +402,8 @@ fun PornhubPerformerScreen(
                         activeSwipeTrailerCardId = null
                     } else {
                         com.example.ui.components.handleScreenBack(
-                            hasActiveOverlay = activeOverlayCardId != null,
-                            onDismissOverlay = { activeOverlayCardId = null },
+                            hasActiveOverlay = false,
+                            onDismissOverlay = {},
                             isSearchExpanded = isSearchExpanded,
                             searchQuery = searchQuery,
                             onClearSearch = { searchQuery = "" },
@@ -434,7 +425,6 @@ fun PornhubPerformerScreen(
                     com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             activeSwipeTrailerCardId = null
-                            activeOverlayCardId = null
                             viewModel.navigateTo(ScreenState.PornhubFeed)
                         },
                         modifier = Modifier.testTag("pornhub_performer_web_feed_button")
@@ -607,44 +597,17 @@ fun PornhubPerformerScreen(
                                 key = { "ph_${currentSort.name}_${it.id}" }
                             ) { scene ->
                                 val cardKey = "pornhub_perf_${scene.id}"
-                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                }
-                                val isSaving = savingSceneIds.contains(scene.id)
 
                                 CompactCatalogLinkCard(
                                     scene = scene,
-                                    isDirectVideoSource = true,
-                                    isActiveCard = activeOverlayCardId == cardKey,
-                                    isSaved = isSaved,
-                                    isSaving = isSaving,
-                                    onActivate = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = cardKey
-                                    },
-                                    onDismissActive = {
-                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                    },
-                                    onPlay = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.playHomeCatalogScene(scene)
-                                    },
-                                    onSave = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                    },
                                     onActorClick = { perf ->
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         if (perf != null && !perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
                                             viewModel.openHomeCatalogActor(scene, perf)
                                         }
                                     },
                                     onStudioClick = {
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
@@ -654,7 +617,6 @@ fun PornhubPerformerScreen(
                                     enableSwipeTrailerPreview = true,
                                     isSwipeTrailerActive = activeSwipeTrailerCardId == cardKey,
                                     onStartSwipeTrailer = {
-                                        activeOverlayCardId = null
                                         activeSwipeTrailerCardId = cardKey
                                     },
                                     onStopSwipeTrailer = {

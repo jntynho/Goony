@@ -56,7 +56,9 @@ data class PreparedCardActor(
     val img: String,
     val zoom: Float,
     val biasX: Float,
-    val biasY: Float
+    val biasY: Float,
+    val posX: Float = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_X,
+    val posY: Float = com.example.data.util.ActorPhotoFraming.DEFAULT_POS_Y
 )
 
 object BtnColors {
@@ -554,20 +556,31 @@ fun ActorCircleButton(
                     )
                 }
 
-                val imageRequest = remember(actor.img, context) {
-                    com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+                val actorDisplay = remember(
+                    actor.img,
+                    actor.posX,
+                    actor.posY,
+                    actor.zoom,
+                    actorMediaVersion,
+                    context
+                ) {
+                    com.example.util.ProfileImageOptimizer.resolveActorDisplay(
                         context = context,
                         rawUrl = actor.img,
+                        posX = actor.posX,
+                        posY = actor.posY,
+                        zoom = actor.zoom,
                         sizePx = 200,
                         crossfadeMs = 260
                     )
                 }
 
                 AsyncImage(
-                    model = imageRequest,
+                    model = actorDisplay.request,
                     contentDescription = actor.name,
                     contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(actor.biasX, actor.biasY),
+                    alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                     onSuccess = {
                         isImageLoaded = true
                         isImageError = false
@@ -580,13 +593,14 @@ fun ActorCircleButton(
                         .fillMaxSize()
                         .graphicsLayer {
                             alpha = imageAlpha
-                            val combinedScale = actor.zoom * imageRevealScale
-                            val maxX = size.width * (actor.zoom - 1f) / 2f
-                            val maxY = size.height * (actor.zoom - 1f) / 2f
+                            val displayZoom = actorDisplay.zoom
+                            val combinedScale = displayZoom * imageRevealScale
+                            val maxX = size.width * (displayZoom - 1f) / 2f
+                            val maxY = size.height * (displayZoom - 1f) / 2f
                             scaleX = combinedScale
                             scaleY = combinedScale
-                            translationX = -actor.biasX * maxX
-                            translationY = -actor.biasY * maxY
+                            translationX = -actorDisplay.biasX * maxX
+                            translationY = -actorDisplay.biasY * maxY
                         }
                         .privacyImageBlur(isBetaTest)
                 )

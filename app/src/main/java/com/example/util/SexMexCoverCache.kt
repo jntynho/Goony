@@ -66,9 +66,13 @@ object SexMexCoverCache {
         val studioNameLower = scene.studioName?.trim()?.lowercase(Locale.US).orEmpty()
         if (studioNameLower == "sexmex") return true
         val idLower = scene.id.trim().lowercase(Locale.US)
-        if (idLower.contains("sexmex.xxx") || idLower.startsWith("sexmex:")) return true
+        if (idLower.contains("sexmex") || idLower.startsWith("sexmex:")) return true
         val suLower = scene.studioUrl?.trim()?.lowercase(Locale.US).orEmpty()
-        return suLower.contains("sexmex.xxx")
+        if (suLower.contains("sexmex.xxx")) return true
+        if (scene.coverUrl?.contains("sexmex", ignoreCase = true) == true) return true
+        if (scene.coverUrl?.contains("contentthumbs", ignoreCase = true) == true) return true
+        if (scene.fallbackCoverUrl?.contains("sexmex", ignoreCase = true) == true) return true
+        return scene.sceneUrls.any { it.url.contains("sexmex.xxx", ignoreCase = true) }
     }
 
     fun isTemporarySexMexCoverUrl(url: String?): Boolean {
@@ -130,15 +134,20 @@ object SexMexCoverCache {
     fun getCachedCoverFile(context: Context, sceneId: String): File? {
         val trimmed = sceneId.trim()
         if (trimmed.isEmpty()) return null
+        val key = hashKey(trimmed)
+        cachedFileIndex[key]?.let { if (it.exists() && it.length() >= MIN_VALID_IMAGE_BYTES) return it }
+        val diskFile = File(cacheDir(context), "$key.jpg")
+        if (diskFile.exists() && diskFile.length() >= MIN_VALID_IMAGE_BYTES) {
+            cachedFileIndex[key] = diskFile
+            return diskFile
+        }
         if (!isIndexWarmed) {
-            // Trigger background index warm without blocking composition / Main Thread
             val appCtx = context.applicationContext
             com.example.GoonyApplication.appScope.launch {
                 warmIndexAsync(appCtx)
             }
-            return null
         }
-        return cachedFileIndex[hashKey(trimmed)]
+        return null
     }
 
     fun evictCover(context: Context, sceneId: String) {

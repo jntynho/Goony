@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -35,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.example.R
 import com.example.data.local.entity.ActorEntity
 import com.example.network.StashDbApiService
 import com.example.ui.theme.LocalAccentColor
@@ -141,6 +144,7 @@ fun ActorDetailsDialog(
             .data(candidateUrl)
             .size(256, 256)
             .precision(coil.size.Precision.INEXACT)
+            .diskCachePolicy(CachePolicy.DISABLED)
             .allowHardware(true)
             .build()
         val result = try {
@@ -499,7 +503,24 @@ fun ActorDetailsDialog(
                         colors = settingsColors
                     )
 
-                    // Big Circular Preview
+                    val currentPreviewUrl = selectedImageUrl.ifBlank { actor.imageUrl }.trim()
+                    DisposableEffect(adjustMode) {
+                        onDispose {
+                            val urlsToEvict = (fetchedImages + listOf(actor.imageUrl, editedImageUrl, selectedImageUrl))
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                            com.example.util.ProfileImageOptimizer.evictEphemeralActorPreviewCache(
+                                context = context,
+                                rawUrls = urlsToEvict
+                            )
+                        }
+                    }
+
+                    var isOriginalLoading by remember(currentPreviewUrl) { mutableStateOf(currentPreviewUrl.isNotEmpty()) }
+                    var isOriginalError by remember(currentPreviewUrl) { mutableStateOf(false) }
+
+                    // Big Circular Preview (loads uncropped original transiently)
                     Box(
                         modifier = Modifier
                             .size(164.dp)
@@ -508,17 +529,15 @@ fun ActorDetailsDialog(
                             .background(settingsColors.cardContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        val currentPreviewUrl = selectedImageUrl.ifBlank { actor.imageUrl }
-                        if (currentPreviewUrl.isNotBlank()) {
+                        if (currentPreviewUrl.isNotEmpty()) {
                             val z = zoom.coerceIn(1f, 3f)
                             val biasX = (posX.coerceIn(0f, 100f) - 50f) / 50f
                             val biasY = (posY.coerceIn(0f, 100f) - 50f) / 50f
-                            val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
-                            val previewRequest = remember(currentPreviewUrl, actorMediaVersion, context) {
-                                com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                            val previewRequest = remember(currentPreviewUrl, context) {
+                                com.example.util.ProfileImageOptimizer.buildActorOriginalPreviewRequest(
                                     context = context,
                                     rawUrl = currentPreviewUrl,
-                                    sizePx = 512
+                                    sizePx = 1024
                                 )
                             }
                             AsyncImage(
@@ -526,11 +545,44 @@ fun ActorDetailsDialog(
                                 contentDescription = actor.name,
                                 contentScale = ContentScale.Crop,
                                 alignment = BiasAlignment(biasX, biasY),
+                                onLoading = {
+                                    isOriginalLoading = true
+                                    isOriginalError = false
+                                },
+                                onSuccess = {
+                                    isOriginalLoading = false
+                                    isOriginalError = false
+                                },
+                                onError = {
+                                    isOriginalLoading = false
+                                    isOriginalError = true
+                                },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .privacyImageBlur(isBetaTest)
                                     .applyActorZoomAndPan(z, biasX, biasY)
                             )
+                            if (isOriginalLoading && !isOriginalError) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(settingsColors.cardContainer.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = accent,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            } else if (isOriginalError) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.ACTOR),
+                                    contentDescription = actor.name,
+                                    tint = settingsColors.textSecondary,
+                                    modifier = Modifier.size(56.dp)
+                                )
+                            }
                             if (isBetaTest) {
                                 Box(
                                     modifier = Modifier
@@ -554,6 +606,32 @@ fun ActorDetailsDialog(
                                 .fillMaxSize()
                                 .border(2.5.dp, circleBorderColor, CircleShape)
                         )
+                    }
+
+                    if (currentPreviewUrl.isNotEmpty()) {
+                        val statusText = when {
+                            isOriginalError -> stringResource(R.string.adjust_photo_original_unavailable)
+                            isOriginalLoading -> stringResource(R.string.adjust_photo_loading_original)
+                            else -> stringResource(R.string.adjust_photo_full_hd_badge)
+                        }
+                        val statusColor = when {
+                            isOriginalError -> settingsColors.danger
+                            isOriginalLoading -> settingsColors.textSecondary
+                            else -> accent
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = statusColor.copy(alpha = 0.12f),
+                            modifier = Modifier.testTag("adjust_photo_hd_status_badge")
+                        ) {
+                            Text(
+                                text = statusText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     // 3 Compact Sliders inside GroupedCard

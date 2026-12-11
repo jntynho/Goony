@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -24,17 +28,24 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,15 +57,17 @@ import com.example.ui.theme.icons.appIcon
 import com.example.ui.util.HomeSkeletonCatalogSlot
 
 /**
- * Single screen-level synchronized shimmer driver shared across all Home skeleton rows
- * so the diagonal light sweep flows harmoniously across rows and cards without creating
- * separate InfiniteTransitions per card.
+ * Single screen-level synchronized shimmer driver shared across all Home skeleton rows.
+ * Returns [State<Float>] so composables never read `.value` during composition; only
+ * draw-phase modifiers ([homeShimmerBackground]) read the state, achieving 0 recompositions/sec.
  */
 @Composable
-fun rememberHomeSkeletonWavePhase(active: Boolean): Float {
-    if (!active) return 0f
+fun rememberHomeSkeletonWavePhase(active: Boolean): State<Float> {
+    if (!active) {
+        return remember { mutableFloatStateOf(0f) }
+    }
     val transition = rememberInfiniteTransition(label = "home_catalog_skeleton_wave")
-    val phase by transition.animateFloat(
+    return transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -63,43 +76,66 @@ fun rememberHomeSkeletonWavePhase(active: Boolean): Float {
         ),
         label = "home_catalog_skeleton_wave_phase"
     )
-    return phase
+}
+
+/**
+ * Draw-phase synchronized wave shimmer modifier. Updates shader local matrix inside [onDrawBehind]
+ * with zero per-frame allocations and zero Compose recompositions.
+ */
+fun Modifier.homeShimmerBackground(
+    phaseProvider: (() -> Float)?,
+    staggerIndex: Int = 0,
+    baseColor: Color,
+    highlightColor: Color
+): Modifier = drawWithCache {
+    val span = 1260f
+    val bandWidth = 420f
+    val baseArgb = baseColor.toArgb()
+    val highlightArgb = highlightColor.toArgb()
+    val shader = LinearGradient(
+        0f,
+        0f,
+        bandWidth,
+        bandWidth * 0.45f,
+        intArrayOf(baseArgb, highlightArgb, baseArgb),
+        floatArrayOf(0f, 0.5f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val matrix = Matrix()
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.shader = shader
+    }
+
+    onDrawBehind {
+        if (phaseProvider == null) {
+            drawRect(baseColor)
+            return@onDrawBehind
+        }
+        val wavePhase = phaseProvider()
+        val shiftedPhase = (wavePhase - (staggerIndex * 0.055f)).let { raw ->
+            val mod = raw % 1f
+            if (mod < 0f) mod + 1f else mod
+        }
+        val startOffset = shiftedPhase * (span + bandWidth) - bandWidth
+        matrix.setTranslate(startOffset, startOffset * 0.45f)
+        shader.setLocalMatrix(matrix)
+        drawContext.canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
+    }
 }
 
 @Composable
-fun rememberPhaseShiftedShimmerBrush(
-    wavePhase: Float,
-    staggerIndex: Int = 0
-): Brush {
+private fun rememberHomeShimmerColors(): Pair<Color, Color> {
     val palette = LocalVaultPalette.current
     val isLight = palette.name.equals("light", ignoreCase = true)
-    val baseColor = remember(palette.skeletonBg, isLight) {
-        palette.skeletonBg.copy(alpha = if (isLight) 0.56f else 0.44f)
-    }
-    val highlightColor = remember(palette.textPrimary, isLight) {
-        if (isLight) {
+    return remember(palette.skeletonBg, palette.textPrimary, isLight) {
+        val base = palette.skeletonBg.copy(alpha = if (isLight) 0.56f else 0.44f)
+        val highlight = if (isLight) {
             Color.White.copy(alpha = 0.76f)
         } else {
             palette.textPrimary.copy(alpha = 0.11f)
         }
+        base to highlight
     }
-    val shimmerColors = remember(baseColor, highlightColor) {
-        listOf(baseColor, highlightColor, baseColor)
-    }
-    val span = 1260f
-    val bandWidth = 420f
-    // Subtle phase stagger per row/card creates a unified cascading light wave
-    val shiftedPhase = (wavePhase - (staggerIndex * 0.055f)).let { raw ->
-        val mod = raw % 1f
-        if (mod < 0f) mod + 1f else mod
-    }
-    val endOffset = shiftedPhase * (span + bandWidth)
-    val startOffset = endOffset - bandWidth
-    return Brush.linearGradient(
-        colors = shimmerColors,
-        start = Offset(x = startOffset, y = startOffset * 0.45f),
-        end = Offset(x = endOffset, y = endOffset * 0.45f)
-    )
 }
 
 /**
@@ -108,14 +144,16 @@ fun rememberPhaseShiftedShimmerBrush(
 @Composable
 fun HomeCatalogHeaderSkeleton(
     titleWidthFraction: Float,
-    shimmerBrush: Brush,
+    phaseProvider: () -> Float,
+    staggerIndex: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVaultPalette.current
+    val (baseColor, highlightColor) = rememberHomeShimmerColors()
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(48.dp)
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -126,14 +164,24 @@ fun HomeCatalogHeaderSkeleton(
                 .height(18.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(palette.cardBg)
-                .background(shimmerBrush)
+                .homeShimmerBackground(
+                    phaseProvider = phaseProvider,
+                    staggerIndex = staggerIndex,
+                    baseColor = baseColor,
+                    highlightColor = highlightColor
+                )
         )
         Box(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
                 .background(palette.cardBg)
-                .background(shimmerBrush)
+                .homeShimmerBackground(
+                    phaseProvider = phaseProvider,
+                    staggerIndex = staggerIndex,
+                    baseColor = baseColor,
+                    highlightColor = highlightColor
+                )
         )
     }
 }
@@ -141,29 +189,26 @@ fun HomeCatalogHeaderSkeleton(
 /**
  * Full cold-start Home catalog row skeleton rendered on Frame 0 from the persisted HomeSkeletonBlueprint,
  * honoring each row's exact JAV (545:366) vs Standard (16:9) aspect ratio, proportional header width,
- * inner studio/duration badge silhouettes, and synchronized wave shimmer.
+ * and synchronized draw-phase wave shimmer.
  */
 @Composable
 fun HomeColdStartCatalogRowSkeleton(
     slot: HomeSkeletonCatalogSlot,
     rowIndex: Int,
-    wavePhase: Float,
+    phaseProvider: () -> Float,
     cardWidth: Dp = 224.dp,
     modifier: Modifier = Modifier
 ) {
-    val headerBrush = rememberPhaseShiftedShimmerBrush(
-        wavePhase = wavePhase,
-        staggerIndex = rowIndex
-    )
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_cold_skeleton_row_${slot.catalogId}"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         HomeCatalogHeaderSkeleton(
             titleWidthFraction = slot.titleWidthFraction,
-            shimmerBrush = headerBrush
+            phaseProvider = phaseProvider,
+            staggerIndex = rowIndex
         )
         LazyRow(
             userScrollEnabled = false,
@@ -172,17 +217,12 @@ fun HomeColdStartCatalogRowSkeleton(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(4, key = { "${slot.catalogId}_cold_card_$it" }) { cardIdx ->
-                val cardBrush = rememberPhaseShiftedShimmerBrush(
-                    wavePhase = wavePhase,
-                    staggerIndex = rowIndex + cardIdx
-                )
                 AdvancedCatalogLinkCardSkeleton(
                     modifier = Modifier.width(cardWidth),
                     isJavStash = slot.isJavRatio,
                     cardIndex = cardIdx,
-                    showStudioBadgeHint = slot.showStudioBadgeHint,
-                    showDurationHint = slot.showDurationHint,
-                    shimmerBrush = cardBrush
+                    phaseProvider = phaseProvider,
+                    staggerIndex = rowIndex + cardIdx
                 )
             }
         }
@@ -190,25 +230,25 @@ fun HomeColdStartCatalogRowSkeleton(
 }
 
 /**
- * Catalog-aware card skeleton with pixel-locked geometry matching CompactCatalogLinkCard:
- * - JAV (545:366) vs Widescreen (16:9) cover aspect ratio
- * - Subtle studio logo badge & duration pill silhouettes inside the cover
- * - Compact JAV code title bar vs full scene title bar with natural per-card width variation
- * - Exact 7.dp / titleRowHeightDp / 3.dp / metaRowHeightDp spacing for zero vertical layout shift
+ * Catalog-aware card skeleton with pixel-locked geometry matching CompactCatalogLinkCard.
  */
 @Composable
 fun AdvancedCatalogLinkCardSkeleton(
     modifier: Modifier = Modifier,
     isJavStash: Boolean = false,
     cardIndex: Int = 0,
-    showStudioBadgeHint: Boolean = true,
-    showDurationHint: Boolean = true,
-    shimmerBrush: Brush? = null
+    shimmerBrush: Brush? = null,
+    phaseProvider: (() -> Float)? = null,
+    staggerIndex: Int = cardIndex
 ) {
     val palette = LocalVaultPalette.current
-    val isLight = palette.name.equals("light", ignoreCase = true)
     val density = LocalDensity.current
-    val effectiveShimmerBrush = shimmerBrush ?: ShimmerBrush(targetValue = 900f)
+    val (baseColor, highlightColor) = rememberHomeShimmerColors()
+    val fallbackBrush = if (phaseProvider == null) {
+        shimmerBrush ?: ShimmerBrush(targetValue = 900f)
+    } else {
+        null
+    }
     val cardAspectRatio = if (isJavStash) {
         StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO
     } else {
@@ -222,7 +262,6 @@ fun AdvancedCatalogLinkCardSkeleton(
         maxOf(16.dp, with(density) { 16.sp.toDp() })
     }
 
-    // JAV scenes display short release codes (e.g. SSIS-842); standard scenes display full titles
     val titleWidthFraction = remember(isJavStash, cardIndex) {
         if (isJavStash) {
             when (cardIndex % 4) {
@@ -248,6 +287,18 @@ fun AdvancedCatalogLinkCardSkeleton(
             else -> 80.dp
         }
     }
+
+    val shimmerFillModifier: Modifier = if (phaseProvider != null) {
+        Modifier.homeShimmerBackground(
+            phaseProvider = phaseProvider,
+            staggerIndex = staggerIndex,
+            baseColor = baseColor,
+            highlightColor = highlightColor
+        )
+    } else {
+        Modifier.background(fallbackBrush!!)
+    }
+
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -255,7 +306,7 @@ fun AdvancedCatalogLinkCardSkeleton(
                 .aspectRatio(cardAspectRatio)
                 .clip(cardShape)
                 .background(palette.cardBg)
-                .background(effectiveShimmerBrush)
+                .then(shimmerFillModifier)
         )
 
         Spacer(modifier = Modifier.height(7.dp))
@@ -272,7 +323,7 @@ fun AdvancedCatalogLinkCardSkeleton(
                     .height(13.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(palette.cardBg)
-                    .background(effectiveShimmerBrush)
+                    .then(shimmerFillModifier)
             )
         }
 
@@ -291,7 +342,7 @@ fun AdvancedCatalogLinkCardSkeleton(
                     .height(11.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(palette.cardBg)
-                    .background(effectiveShimmerBrush)
+                    .then(shimmerFillModifier)
             )
             Box(
                 modifier = Modifier
@@ -299,18 +350,15 @@ fun AdvancedCatalogLinkCardSkeleton(
                     .height(11.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(palette.cardBg)
-                    .background(effectiveShimmerBrush)
+                    .then(shimmerFillModifier)
             )
         }
     }
 }
 
 /**
- * Calm offline/failure placeholder card preserving pixel-exact catalogue geometry:
- * - Identical JAV (545:366) vs Widescreen (16:9) cover aspect ratio and width
- * - Centered circular Info icon from the active Iconsax style with zero raw error text
- * - Static (non-animated) bottom metadata skeleton bars preserving exact vertical height
- * - Tappable with ripple feedback to immediately retry reloading the parent catalogue
+ * Calm offline/failure placeholder card preserving pixel-exact catalogue geometry,
+ * with a concise status hint on the leading card and ripple tap-to-retry.
  */
 @Composable
 fun FailedCatalogPlaceholderCard(
@@ -318,7 +366,8 @@ fun FailedCatalogPlaceholderCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isJavStash: Boolean = false,
-    cardIndex: Int = 0
+    cardIndex: Int = 0,
+    errorMessage: String? = null
 ) {
     val palette = LocalVaultPalette.current
     val isLight = palette.name.equals("light", ignoreCase = true)
@@ -367,11 +416,20 @@ fun FailedCatalogPlaceholderCard(
     val iconTint = remember(palette.textSecondary, isLight) {
         palette.textSecondary.copy(alpha = if (isLight) 0.72f else 0.66f)
     }
+    val hintLabel = remember(errorMessage) {
+        val msg = errorMessage.orEmpty()
+        when {
+            msg.contains("api key", ignoreCase = true) || msg.contains("unauthorized", ignoreCase = true) ->
+                "Check API key · Tap to retry"
+            msg.isNotBlank() -> "Unavailable · Tap to retry"
+            else -> "Tap to reload"
+        }
+    }
 
     Column(
         modifier = modifier
             .clip(cardShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -379,15 +437,31 @@ fun FailedCatalogPlaceholderCard(
                 .aspectRatio(cardAspectRatio)
                 .clip(cardShape)
                 .background(palette.cardBg)
-                .background(staticFillColor),
+                .background(staticFillColor)
+                .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = appIcon(AppIconRole.NO_SIGNAL),
-                contentDescription = "No connection - tap to reload $catalogTitle",
-                tint = iconTint,
-                modifier = Modifier.size(30.dp)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = appIcon(AppIconRole.NO_SIGNAL),
+                    contentDescription = "Unavailable - tap to reload $catalogTitle",
+                    tint = iconTint,
+                    modifier = Modifier.size(28.dp)
+                )
+                if (cardIndex == 0) {
+                    Text(
+                        text = hintLabel,
+                        color = iconTint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(7.dp))

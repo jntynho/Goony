@@ -50,8 +50,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -62,7 +62,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,14 +72,15 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.AppMotion
 import com.example.ui.components.GroupedCard
-import com.example.ui.components.SettingsCapsuleTextField
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
-import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsTokens
+import com.example.ui.components.TopheadInlineSearchFocusEffect
+import com.example.ui.components.TopheadInlineSearchRow
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
+import com.example.ui.components.topheadInlineSearchTransitionSpec
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.AppIconStyle
@@ -468,8 +468,8 @@ fun ActorStudioScreen(
 
 /**
  * Shared Settings-language top bar for Directory and standalone Actors/Studios routes:
- * flat surface, 44dp circular action pills (48dp hit target), accent sort badge dot,
- * and smoothly expanding 50dp capsule search input.
+ * flat surface, circular action pills (48dp hit target), accent sort badge dot,
+ * and single-row Home-style inline borderless search input.
  */
 @Composable
 internal fun DirectorySettingsTopBar(
@@ -493,14 +493,12 @@ internal fun DirectorySettingsTopBar(
     modifier: Modifier = Modifier
 ) {
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val focusManager = LocalFocusManager.current
     val searchFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(isSearchExpanded) {
-        if (isSearchExpanded) {
-            runCatching { searchFocusRequester.requestFocus() }
-        }
-    }
+    TopheadInlineSearchFocusEffect(
+        isSearchActive = isSearchExpanded,
+        focusRequester = searchFocusRequester
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -509,182 +507,123 @@ internal fun DirectorySettingsTopBar(
             .background(colors.background)
             .padding(top = statusBarTopPadding)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .height(SettingsTokens.TopBarHeight)
-                .padding(
-                    start = if (onBack != null) 10.dp else SettingsTokens.PageGutter,
-                    end = 10.dp
-                )
+                .clipToBounds()
         ) {
-            if (onBack != null) {
-                SettingsCircleIconButton(
-                    icon = appIcon(AppIconRole.BACK),
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    colors = colors,
-                    modifier = Modifier.testTag("back_button")
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    lineHeight = 24.sp
-                ),
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                val showCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
-                val searchActive = isSearchExpanded || searchQuery.isNotEmpty()
-                val searchBg by animateColorAsState(
-                    targetValue = if (searchActive) colors.primaryButtonBg else colors.buttonContainer,
-                    animationSpec = AppMotion.DefaultColorSpec,
-                    label = "directory_search_btn_bg"
-                )
-                val searchTint by animateColorAsState(
-                    targetValue = when {
-                        searchActive && showCircles -> colors.primaryButtonText
-                        searchActive && !showCircles -> accent
-                        else -> colors.textPrimary
-                    },
-                    animationSpec = AppMotion.DefaultColorSpec,
-                    label = "directory_search_btn_tint"
-                )
-                com.example.ui.components.HeaderActionIconButton(
-                    onClick = onToggleSearch,
-                    containerColor = searchBg,
-                    colors = colors,
-                    modifier = Modifier.testTag(searchButtonTestTag)
-                ) { iconSize, _ ->
-                    AnimatedContent(
-                        targetState = isSearchExpanded,
-                        transitionSpec = { AppMotion.DefaultFadeIn togetherWith AppMotion.DefaultFadeOut },
-                        label = "directory_search_icon_swap"
-                    ) { expanded ->
-                        Icon(
-                            imageVector = appIcon(if (expanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
-                            contentDescription = if (expanded) "Close Search" else "Search",
-                            tint = searchTint,
-                            modifier = Modifier.size(iconSize)
-                        )
-                    }
-                }
-
-                // Sort action with optional accent indicator dot
-                com.example.ui.components.HeaderActionIconButton(
-                    onClick = onSortClick,
-                    colors = colors,
-                    modifier = Modifier.testTag(sortButtonTestTag),
-                    overlay = if (hasActiveFilterOrSort) {
-                        { circles ->
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(
-                                        x = if (circles) (-8).dp else (-10).dp,
-                                        y = if (circles) 8.dp else 10.dp
-                                    )
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
+            AnimatedContent(
+                targetState = isSearchExpanded,
+                transitionSpec = topheadInlineSearchTransitionSpec(),
+                label = "directory_topbar_inline_search",
+                modifier = Modifier.fillMaxSize()
+            ) { searching ->
+                if (searching) {
+                    TopheadInlineSearchRow(
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onCloseSearch = onToggleSearch,
+                        placeholder = searchPlaceholder,
+                        focusRequester = searchFocusRequester,
+                        searchInputTestTag = searchInputTestTag,
+                        closeSearchTestTag = searchButtonTestTag,
+                        clearSearchTestTag = "${searchInputTestTag}_clear",
+                        colors = colors
+                    )
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = if (onBack != null) 10.dp else SettingsTokens.PageGutter,
+                                end = 10.dp
                             )
+                    ) {
+                        if (onBack != null) {
+                            SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.BACK),
+                                contentDescription = "Back",
+                                onClick = onBack,
+                                colors = colors,
+                                modifier = Modifier.testTag("back_button")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                         }
-                    } else null
-                ) { iconSize, _ ->
-                    Icon(
-                        imageVector = appIcon(AppIconRole.SORT),
-                        contentDescription = "Sort",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(iconSize)
-                    )
-                }
 
-                // Add action
-                SettingsCircleIconButton(
-                    icon = appIcon(AppIconRole.ADD),
-                    contentDescription = addContentDescription,
-                    onClick = onAddClick,
-                    colors = colors,
-                    modifier = Modifier.testTag(addButtonTestTag)
-                )
-            }
-        }
-
-        SettingsExpandableVisibility(
-            visible = isSearchExpanded,
-            label = "directory_capsule_search_expand"
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 600.dp)
-                    .padding(
-                        start = SettingsTokens.PageGutter,
-                        end = SettingsTokens.PageGutter,
-                        top = 2.dp,
-                        bottom = 8.dp
-                    )
-            ) {
-                SettingsCapsuleTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = searchPlaceholder,
-                    colors = colors,
-                    containerColor = colors.cardContainer,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.SEARCH),
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(19.dp)
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                lineHeight = 24.sp
+                            ),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.buttonContainer)
-                                    .clickable(role = Role.Button) { onSearchQueryChange("") }
-                                    .testTag("${searchInputTestTag}_clear")
-                            ) {
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            com.example.ui.components.HeaderActionIconButton(
+                                onClick = onToggleSearch,
+                                containerColor = colors.buttonContainer,
+                                colors = colors,
+                                modifier = Modifier.testTag(searchButtonTestTag)
+                            ) { iconSize, _ ->
                                 Icon(
-                                    imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                    contentDescription = "Clear search",
+                                    imageVector = appIcon(AppIconRole.SEARCH),
+                                    contentDescription = "Search",
                                     tint = colors.textPrimary,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(iconSize)
                                 )
                             }
+
+                            // Sort action with optional accent indicator dot
+                            com.example.ui.components.HeaderActionIconButton(
+                                onClick = onSortClick,
+                                colors = colors,
+                                modifier = Modifier.testTag(sortButtonTestTag),
+                                overlay = if (hasActiveFilterOrSort) {
+                                    { circles ->
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(
+                                                    x = if (circles) (-8).dp else (-10).dp,
+                                                    y = if (circles) 8.dp else 10.dp
+                                                )
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(accent)
+                                        )
+                                    }
+                                } else null
+                            ) { iconSize, _ ->
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.SORT),
+                                    contentDescription = "Sort",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+
+                            // Add action
+                            SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.ADD),
+                                contentDescription = addContentDescription,
+                                onClick = onAddClick,
+                                colors = colors,
+                                modifier = Modifier.testTag(addButtonTestTag)
+                            )
                         }
-                    } else {
-                        null
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { focusManager.clearFocus() },
-                        onDone = { focusManager.clearFocus() }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(searchFocusRequester)
-                        .testTag(searchInputTestTag)
-                )
+                    }
+                }
             }
         }
     }

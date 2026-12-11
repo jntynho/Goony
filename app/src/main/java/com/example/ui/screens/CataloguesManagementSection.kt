@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInVertically
@@ -23,6 +24,7 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,15 +33,20 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,9 +54,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +72,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.entity.SettingsEntity
+import com.example.data.local.entity.StudioEntity
 import com.example.data.local.entity.StudioLogoConfig
 import com.example.data.local.entity.StudioLogoCorner
 import com.example.data.local.entity.defaultStudioLogoConfigFor
@@ -73,12 +85,15 @@ import android.widget.Toast
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import com.example.network.PornhubPerformerSearchResult
 import com.example.network.PornhubScraper
 import com.example.network.CustomXhamsterCatalogue
 import com.example.network.XhamsterCatalogScraper
 import com.example.network.XhamsterPerformerSearchResult
 import com.example.network.StashDbApiService
+import com.example.network.StashScene
 import com.example.ui.MainViewModel
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SettingsBottomSheetDragHandle
@@ -170,7 +185,7 @@ fun CataloguesManagementSection(
         list.add(
             ManageableCatalogItem(
                 id = "JAVSTASH_TRENDING",
-                title = "JAVStash - trending",
+                title = "JAVStash - Trending",
                 subtitle = "JAVStash.org  |  Community",
                 badge = "Built-in",
                 defaultName = "JAVStash"
@@ -340,9 +355,8 @@ fun CataloguesManagementSection(
     }
 
     val pendingLandscapeTarget by viewModel.pendingLandscapeLogoEditTarget.collectAsStateWithLifecycle()
-    var deepLinkedStudio by remember { mutableStateOf<CustomizableCatalogStudio?>(null) }
 
-    // Gather all studios available across catalogues (SexMex, PornHub, Saved Studios, studios in active home catalogues, any previously customized studios, and any deep-linked card studio)
+    // Studio Logo Position & Size displays ONLY followed Studios (allStudios)
     val customizableStudios = remember(
         allStudios,
         homeStashScenes,
@@ -351,141 +365,18 @@ fun CataloguesManagementSection(
         savedActorCatalogs,
         savedStudioCatalogs,
         customPornhubCatalogScenes,
-        customXhamsterCatalogScenes,
-        studioLogoConfigs,
-        deepLinkedStudio
+        customXhamsterCatalogScenes
     ) {
-        val map = LinkedHashMap<String, CustomizableCatalogStudio>()
-
-        // 1. SexMex, PornHub & xHamster catalogue logos
-        val sexMexSaved = allStudios.firstOrNull { it.name.equals("SexMex", ignoreCase = true) }
-        val sexMexLatestCover = homeSexMexScenes.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.trim()
-        map["sexmex"] = CustomizableCatalogStudio(
-            key = "sexmex",
-            name = "SexMex",
-            logoUrl = (sexMexSaved?.logoUrl ?: sexMexSaved?.imageUrl)?.trim()?.takeIf { it.isNotEmpty() }
-                ?: com.example.network.SexMexScraper.SEXMEX_LOGO_URL,
-            previewCoverUrl = sexMexLatestCover,
-            fallbackDrawableRes = R.drawable.ic_sexmex,
-            sourceLabel = "Built-in Catalogue"
+        buildFollowedCustomizableStudios(
+            followedStudios = allStudios,
+            savedStudioCatalogs = savedStudioCatalogs,
+            homeStashScenes = homeStashScenes,
+            homeJavStashScenes = homeJavStashScenes,
+            homeSexMexScenes = homeSexMexScenes,
+            savedActorCatalogs = savedActorCatalogs,
+            customPornhubCatalogScenes = customPornhubCatalogScenes,
+            customXhamsterCatalogScenes = customXhamsterCatalogScenes
         )
-
-        val phLatestCover = customPornhubCatalogScenes.values.flatten()
-            .firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.trim()
-        map["pornhub"] = CustomizableCatalogStudio(
-            key = "pornhub",
-            name = "PornHub",
-            logoUrl = PornhubScraper.PORNHUB_LANDSCAPE_LOGO_URL,
-            previewCoverUrl = phLatestCover,
-            fallbackDrawableRes = null,
-            sourceLabel = "PornHub Model Catalogues"
-        )
-
-        val xhLatestCover = customXhamsterCatalogScenes.values.flatten()
-            .firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.trim()
-        map["xhamster"] = CustomizableCatalogStudio(
-            key = "xhamster",
-            name = "xHamster",
-            logoUrl = XhamsterCatalogScraper.XHAMSTER_LOGO_URL,
-            previewCoverUrl = xhLatestCover,
-            fallbackDrawableRes = null,
-            sourceLabel = "xHamster Profile Catalogues"
-        )
-
-        // 2. Saved Studios (each has a dedicated Studio catalogue rail)
-        for (studio in allStudios) {
-            val sName = studio.name.trim()
-            val sKey = normalizeStudioConfigKey(sName)
-            if (sKey.isEmpty()) continue
-            val logo = (studio.logoUrl ?: studio.imageUrl)?.trim()?.takeIf { it.isNotEmpty() }
-            val existing = map[sKey]
-            val isJav = studio.isJavStash || (existing?.isJavStash == true)
-            map[sKey] = CustomizableCatalogStudio(
-                key = sKey,
-                name = existing?.name ?: sName,
-                logoUrl = logo ?: existing?.logoUrl,
-                previewCoverUrl = existing?.previewCoverUrl,
-                fallbackDrawableRes = existing?.fallbackDrawableRes,
-                sourceLabel = "Saved Studio Catalogue",
-                isJavStash = isJav,
-                previewAspectRatio = if (isJav) StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO else (16f / 9f)
-            )
-        }
-
-        // 3. Studios present in active Home catalogues (StashDB Trending, JAVStash Trending, Saved Actor rails, Saved Studio rails)
-        val allCatalogScenes = buildList {
-            addAll(homeStashScenes)
-            addAll(homeJavStashScenes)
-            addAll(homeSexMexScenes)
-            savedStudioCatalogs.values.forEach { addAll(it) }
-            savedActorCatalogs.values.forEach { addAll(it) }
-            customPornhubCatalogScenes.values.forEach { addAll(it) }
-            customXhamsterCatalogScenes.values.forEach { addAll(it) }
-        }
-        for (scene in allCatalogScenes) {
-            val sName = scene.studioName?.trim().orEmpty()
-            val sKey = normalizeStudioConfigKey(sName)
-            if (sKey.isEmpty()) continue
-            val sLogo = scene.studioLogo?.trim()?.takeIf { it.isNotEmpty() }
-            val sCover = scene.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
-            val existing = map[sKey]
-            if (existing == null) {
-                map[sKey] = CustomizableCatalogStudio(
-                    key = sKey,
-                    name = sName,
-                    logoUrl = sLogo,
-                    previewCoverUrl = sCover,
-                    sourceLabel = "Catalogue Studio",
-                    isJavStash = scene.isJavStash
-                )
-            } else {
-                val updatedLogo = if (existing.logoUrl.isNullOrBlank() && !sLogo.isNullOrBlank()) sLogo else existing.logoUrl
-                val updatedCover = if (existing.previewCoverUrl.isNullOrBlank() && !sCover.isNullOrBlank()) sCover else existing.previewCoverUrl
-                val isJav = existing.isJavStash || scene.isJavStash
-                if (updatedLogo != existing.logoUrl || updatedCover != existing.previewCoverUrl || (scene.isJavStash && !existing.isJavStash)) {
-                    map[sKey] = existing.copy(
-                        logoUrl = updatedLogo,
-                        previewCoverUrl = updatedCover,
-                        isJavStash = isJav,
-                        previewAspectRatio = if (isJav) StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO else (16f / 9f)
-                    )
-                }
-            }
-        }
-
-        // 4. Ensure any previously customized studio in studioLogoConfigs is always listed even before feeds finish loading
-        for (customKey in studioLogoConfigs.keys) {
-            val normKey = normalizeStudioConfigKey(customKey)
-            if (normKey.isNotEmpty() && !map.containsKey(normKey)) {
-                val displayTitle = normKey.split(" ").joinToString(" ") { word ->
-                    word.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
-                }
-                map[normKey] = CustomizableCatalogStudio(
-                    key = normKey,
-                    name = displayTitle,
-                    logoUrl = StashDbApiService.getCachedStudioLogo(displayTitle),
-                    previewCoverUrl = StashDbApiService.getCachedStudioLatestCover(displayTitle),
-                    sourceLabel = "Customized Studio"
-                )
-            }
-        }
-
-        // 5. Ensure any studio deep-linked from a card long-press is always included with the tapped card cover preview
-        deepLinkedStudio?.let { linked ->
-            val existing = map[linked.key]
-            map[linked.key] = if (existing != null) {
-                existing.copy(
-                    logoUrl = linked.logoUrl ?: existing.logoUrl,
-                    previewCoverUrl = linked.previewCoverUrl ?: existing.previewCoverUrl,
-                    fallbackDrawableRes = existing.fallbackDrawableRes ?: linked.fallbackDrawableRes,
-                    isJavStash = existing.isJavStash || linked.isJavStash
-                )
-            } else {
-                linked
-            }
-        }
-
-        map.values.toList()
     }
 
     var selectedStudioForLogoDialog by remember { mutableStateOf<CustomizableCatalogStudio?>(null) }
@@ -527,21 +418,28 @@ fun CataloguesManagementSection(
             sourceLabel = if (target.isJavStash) "JAVStash Studio" else "Selected Card Studio",
             isJavStash = target.isJavStash
         )
-        deepLinkedStudio = builtItem
-        kotlinx.coroutines.yield()
-
         val matchedIdx = customizableStudios.indexOfFirst { it.key == key }
-        val resolvedIdx = matchedIdx.coerceAtLeast(0)
-        val dialogItem = if (matchedIdx >= 0) customizableStudios[matchedIdx] else builtItem
-        if (loadedStudioCount <= resolvedIdx + 1) {
-            loadedStudioCount = maxOf(loadedStudioCount, resolvedIdx + 2)
+        val dialogItem = if (matchedIdx >= 0) {
+            val matched = customizableStudios[matchedIdx]
+            matched.copy(
+                logoUrl = builtItem.logoUrl ?: matched.logoUrl,
+                previewCoverUrl = builtItem.previewCoverUrl ?: matched.previewCoverUrl,
+                fallbackDrawableRes = matched.fallbackDrawableRes ?: builtItem.fallbackDrawableRes
+            )
+        } else {
+            builtItem
+        }
+        if (matchedIdx >= 0 && loadedStudioCount <= matchedIdx + 1) {
+            loadedStudioCount = maxOf(loadedStudioCount, matchedIdx + 2)
         }
         selectedStudioForLogoDialog = dialogItem
-        delay(160L)
-        try {
-            landscapeSectionBringIntoView.bringIntoView()
-            studioLogoListState.scrollToItem(resolvedIdx)
-        } catch (_: Exception) {
+        if (matchedIdx >= 0) {
+            delay(160L)
+            try {
+                landscapeSectionBringIntoView.bringIntoView()
+                studioLogoListState.scrollToItem(matchedIdx)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -721,8 +619,10 @@ fun CataloguesManagementSection(
     }
 
     // Touch zone constants:
+    // - Leftmost 54.dp is the circular Rank editor (isolated from drag/rename gestures)
     // - Rightmost 58.dp is the 3-line drag handle (immediate drag)
     // - Preceding 78.dp is the visibility Switch (excluded from drag gestures so toggles are 100% responsive)
+    val rankZoneWidthPx = with(density) { 54.dp.toPx() }
     val handleZoneWidthPx = with(density) { 58.dp.toPx() }
     val switchAndHandleZoneWidthPx = with(density) { 136.dp.toPx() }
     val isAnyDragActiveState by rememberUpdatedState(draggedItemKey != null)
@@ -733,10 +633,123 @@ fun CataloguesManagementSection(
     val outerCardShape = RoundedCornerShape(SettingsTokens.CardRadius)
     val opaqueCardRowBg = settingsColors.cardContainer
 
+    // Separate right-to-left expandable Search state & Inline Rank Editor state
+    val focusManager = LocalFocusManager.current
+    var isSearchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    var editingRankItemId by remember { mutableStateOf<String?>(null) }
+    var rankDraftValue by remember { mutableStateOf(TextFieldValue("")) }
+    var rankEditHadFocus by remember { mutableStateOf(false) }
+    val rankFocusRequester = remember { FocusRequester() }
+
+    val isSearchFiltering = searchQuery.isNotBlank()
+    val isReorderGestureEnabled = !isSearchFiltering && editingRankItemId == null
+    val isReorderGestureEnabledState by rememberUpdatedState(isReorderGestureEnabled)
+
+    val displayedCatalogRows by remember(customCatalogNames, searchQuery) {
+        derivedStateOf {
+            filterManageableCatalogItems(
+                catalogList = catalogList,
+                customCatalogNames = customCatalogNames,
+                query = searchQuery
+            )
+        }
+    }
+
+    fun collapseSearch() {
+        searchQuery = ""
+        isSearchExpanded = false
+        isSearchFocused = false
+        focusManager.clearFocus()
+    }
+
+    fun cancelRankEdit() {
+        editingRankItemId = null
+        rankEditHadFocus = false
+        focusManager.clearFocus()
+    }
+
+    fun commitRankEdit(targetItemId: String) {
+        if (editingRankItemId != targetItemId) return
+        editingRankItemId = null
+        rankEditHadFocus = false
+        focusManager.clearFocus()
+
+        val parsedRank = rankDraftValue.text.trim().toIntOrNull() ?: return
+        val fromIndex = catalogList.indexOfFirst { it.id == targetItemId }
+        if (fromIndex == -1) return
+
+        val moved = moveCatalogItemToRank(catalogList, targetItemId, parsedRank)
+        if (!moved) return
+
+        val toIndex = catalogList.indexOfFirst { it.id == targetItemId }
+        if (toIndex != -1) {
+            if (!isSearchFiltering && (fromIndex == 0 || toIndex == 0) && listState.firstVisibleItemIndex == 0) {
+                listState.requestScrollToItem(0, listState.firstVisibleItemScrollOffset)
+            } else if (!isSearchFiltering) {
+                val isTargetVisible = listState.layoutInfo.visibleItemsInfo.any { it.key == targetItemId }
+                if (!isTargetVisible) {
+                    dragScope.launch {
+                        listState.animateScrollToItem(toIndex)
+                    }
+                }
+            }
+        }
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        commitNewOrder()
+    }
+
+    fun startRankEdit(itemId: String, currentRank: Int) {
+        editingRankItemId?.let { activeId ->
+            if (activeId != itemId) {
+                commitRankEdit(activeId)
+            }
+        }
+        val initialText = currentRank.toString()
+        rankEditHadFocus = false
+        rankDraftValue = TextFieldValue(
+            text = initialText,
+            selection = TextRange(0, initialText.length)
+        )
+        editingRankItemId = itemId
+    }
+
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            delay(80L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(catalogList.size) {
+        val activeEditId = editingRankItemId
+        if (activeEditId != null && catalogList.none { it.id == activeEditId }) {
+            cancelRankEdit()
+        }
+    }
+
+    BackHandler(enabled = editingRankItemId != null) {
+        cancelRankEdit()
+    }
+
+    BackHandler(enabled = editingRankItemId == null && isSearchExpanded) {
+        collapseSearch()
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(settingsColors.background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = editingRankItemId != null
+            ) {
+                editingRankItemId?.let { commitRankEdit(it) }
+            }
     ) {
         // Allow the reorderable catalogues card height to extend slightly past the middle of the screen (~62% max)
         val maxCardHeight = (maxHeight - contentTopPadding).coerceAtLeast(240.dp) * 0.62f
@@ -760,422 +773,712 @@ fun CataloguesManagementSection(
                     .padding(horizontal = SettingsTokens.PageGutter),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-            // 1. Reorderable Catalogues Card
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxCardHeight)
-                    .clip(outerCardShape),
-                shape = outerCardShape,
-                colors = CardDefaults.cardColors(containerColor = opaqueCardRowBg),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                border = null
+            // 1. Separate Right-to-Left Expandable Search Bar + Reorderable Catalogues Card
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = draggedItemKey == null,
+                // Separate Search Pill anchored on the right; expands leftward to full Drag Card width
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(handleZoneWidthPx, switchAndHandleZoneWidthPx) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val hitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                    down.position.y.toInt() in info.offset..(info.offset + info.size)
-                                } ?: return@awaitEachGesture
-
-                                val key = hitItem.key as? String ?: return@awaitEachGesture
-                                val excludedControlsWidthPx = switchAndHandleZoneWidthPx
-                                val isTouchOnDragHandle = down.position.x >= (size.width - handleZoneWidthPx)
-                                val isTouchOnRightControls = !isTouchOnDragHandle && down.position.x >= (size.width - excludedControlsWidthPx)
-
-                                // Never intercept touches on Switch so clicks/toggles work effortlessly
-                                if (isTouchOnRightControls) return@awaitEachGesture
-
-                                val startPoint = if (isTouchOnDragHandle) {
-                                    down.consume()
-                                    down.position
-                                } else {
-                                    val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                                    longPress.consume()
-                                    longPress.position
-                                }
-
-                                val latestHitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: hitItem
-                                droppingItemKey = null
-                                grabOffsetInItem = (startPoint.y - latestHitItem.offset.toFloat())
-                                    .coerceIn(0f, latestHitItem.size.toFloat().coerceAtLeast(1f))
-                                currentPointerY = startPoint.y
-                                lastSwappedPartnerKey = null
-                                draggedItemKey = key
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-
-                                try {
-                                    drag(down.id) { change ->
-                                        change.consume()
-                                        updatePointerPosition(key, change.position.y)
-                                    }
-                                } finally {
-                                    stopDrag()
-                                }
-                            }
-                        }
-                        .testTag("catalogues_management_list"),
-                    contentPadding = PaddingValues(vertical = 0.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                        .height(48.dp),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
-                    itemsIndexed(catalogList, key = { _, item -> item.id }) { index, item ->
-                        val isBeingDragged = draggedItemKey == item.id
-                        val isSettlingDrop = !isBeingDragged && droppingItemKey == item.id
-                        val isElevatedDrag = isBeingDragged || isSettlingDrop
-                        val isVisible = !disabledSet.contains(item.id)
-                        val rank = index + 1
-                        val customName = customCatalogNames[item.id]
-                        val displayTitle = if (!customName.isNullOrBlank()) {
-                            customName
-                        } else if (currentSettings.hideHomeCatalogSortLabels) {
-                            item.defaultName
-                        } else {
-                            item.title
-                        }
-                        val displaySubtitle = if (!customName.isNullOrBlank()) {
-                            "${item.subtitle}  •  ${item.defaultName}"
-                        } else {
-                            item.subtitle
-                        }
+                    val collapsedSearchSize = 48.dp
+                    val expandedSearchWidth = maxWidth
+                    val searchPillWidth by animateDpAsState(
+                        targetValue = if (isSearchExpanded) expandedSearchWidth else collapsedSearchSize,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "catalogues_search_width"
+                    )
+                    val searchBorderColor by animateColorAsState(
+                        targetValue = when {
+                            isSearchExpanded && isSearchFocused -> accent.copy(alpha = 0.85f)
+                            isSearchExpanded -> settingsColors.divider
+                            else -> settingsColors.divider.copy(alpha = 0.6f)
+                        },
+                        animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
+                        label = "catalogues_search_border"
+                    )
 
-                        // Bidirectional horizontal swipe-to-delete state (strictly disabled during vertical drag reorder)
-                        val swipeOffsetX = remember(item.id) { Animatable(0f) }
-                        var rowWidthPx by remember(item.id) { mutableFloatStateOf(0f) }
-                        var armedForDelete by remember(item.id) { mutableStateOf(false) }
-
-                        LaunchedEffect(isBeingDragged) {
-                            if (isBeingDragged && swipeOffsetX.value != 0f) {
-                                armedForDelete = false
-                                swipeOffsetX.snapTo(0f)
-                            }
-                        }
-
-                        val minThresholdPx = with(density) { 88.dp.toPx() }
-                        val maxThresholdPx = with(density) { 132.dp.toPx() }
-                        val swipeThresholdPx = if (rowWidthPx > 0f) {
-                            (rowWidthPx * 0.30f).coerceIn(minThresholdPx, maxThresholdPx)
-                        } else {
-                            minThresholdPx
-                        }
-                        val maxSwipePx = if (rowWidthPx > 0f) {
-                            (rowWidthPx * 0.44f).coerceAtLeast(swipeThresholdPx + 24f)
-                        } else {
-                            maxThresholdPx + 32f
-                        }
-
-                        val currentSwipeX = swipeOffsetX.value
-                        val absSwipeX = abs(currentSwipeX)
-                        val revealProgress = (absSwipeX / swipeThresholdPx).coerceIn(0f, 1f)
-                        val isArmedNow = absSwipeX >= swipeThresholdPx
-                        val deleteIconScale by animateFloatAsState(
-                            targetValue = when {
-                                isArmedNow -> 1.14f
-                                revealProgress > 0.15f -> 0.84f + (0.16f * revealProgress)
-                                else -> 0.78f
-                            },
-                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
-                            label = "catalog_swipe_delete_icon_scale"
-                        )
-
-                        val dragScale by animateFloatAsState(
-                            targetValue = if (isBeingDragged) 1.015f else 1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = Spring.StiffnessMediumLow
-                            ),
-                            label = "catalog_drag_scale"
-                        )
-                        val dragShadowElevationPx = with(density) { if (isBeingDragged) 10.dp.toPx() else 0f }
-
-                        val rankBadgeBg by animateColorAsState(
-                            targetValue = if (isBeingDragged) {
-                                accent
-                            } else {
-                                settingsColors.buttonContainer
-                            },
-                            animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
-                            label = "catalog_rank_badge_bg"
-                        )
-                        val rankBadgeTextColor by animateColorAsState(
-                            targetValue = if (isBeingDragged) {
-                                Color.White
-                            } else if (isVisible) {
-                                settingsColors.textPrimary
-                            } else {
-                                settingsColors.textSecondary
-                            },
-                            animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
-                            label = "catalog_rank_badge_text"
-                        )
-
-                        val placementModifier = if (isElevatedDrag) {
-                            Modifier.zIndex(10f)
-                        } else {
-                            Modifier
-                                .zIndex(0f)
-                                .animateItem(
-                                    fadeInSpec = null,
-                                    fadeOutSpec = null,
-                                    placementSpec = spring(
-                                        dampingRatio = 0.88f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )
-                        }
-
-                        // IMPORTANT: graphicsLayer MUST come BEFORE background(opaqueCardRowBg, RectangleShape)
-                        // so the 100% opaque edge-to-edge rectangular background moves WITH the dragged item!
-                        Box(
-                            modifier = placementModifier
-                                .fillMaxWidth()
-                                .onSizeChanged { rowWidthPx = it.width.toFloat() }
-                                .graphicsLayer {
-                                    translationY = when {
-                                        isBeingDragged -> computeClampedTranslationY(item.id)
-                                        isSettlingDrop -> dropSettleOffset.value
-                                        else -> 0f
+                    Box(
+                        modifier = Modifier
+                            .width(searchPillWidth)
+                            .height(collapsedSearchSize)
+                            .clip(CircleShape)
+                            .background(settingsColors.cardContainer)
+                            .border(width = 1.dp, color = searchBorderColor, shape = CircleShape)
+                            .then(
+                                if (!isSearchExpanded) {
+                                    Modifier.clickable(role = Role.Button) {
+                                        editingRankItemId?.let { commitRankEdit(it) }
+                                        isSearchExpanded = true
                                     }
-                                    scaleX = dragScale
-                                    scaleY = dragScale
-                                    shadowElevation = dragShadowElevationPx
-                                    alpha = 1f
-                                    shape = RectangleShape
-                                    clip = !isBeingDragged
-                                }
-                                .background(color = opaqueCardRowBg, shape = RectangleShape)
-                                .pointerInput(item.id) {
-                                    var allowHorizontalSwipe = true
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { startOffset ->
-                                            // Ignore drags starting on right switch/handle controls or while reordering
-                                            allowHorizontalSwipe = !isAnyDragActiveState &&
-                                                startOffset.x < (size.width - switchAndHandleZoneWidthPx)
-                                            armedForDelete = false
-                                        },
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            if (!allowHorizontalSwipe || isAnyDragActiveState) return@detectHorizontalDragGestures
-                                            change.consume()
-                                            val current = swipeOffsetX.value
-                                            val resistance = if (abs(current) > swipeThresholdPx) 0.35f else 1f
-                                            val target = (current + dragAmount * resistance)
-                                                .coerceIn(-maxSwipePx, maxSwipePx)
-                                            val crossedNow = abs(target) >= swipeThresholdPx
-                                            if (crossedNow && !armedForDelete) {
-                                                armedForDelete = true
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            } else if (!crossedNow && armedForDelete) {
-                                                armedForDelete = false
-                                            }
-                                            swipeScope.launch {
-                                                swipeOffsetX.snapTo(target)
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            if (!allowHorizontalSwipe) return@detectHorizontalDragGestures
-                                            val shouldConfirmDelete = !isAnyDragActiveState &&
-                                                abs(swipeOffsetX.value) >= swipeThresholdPx
-                                            armedForDelete = false
-                                            swipeScope.launch {
-                                                swipeOffsetX.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
-                                                )
-                                            }
-                                            if (shouldConfirmDelete) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                pendingDeleteCatalogue = item
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            armedForDelete = false
-                                            swipeScope.launch {
-                                                swipeOffsetX.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
-                                .testTag("catalog_manage_row_${item.id}")
-                        ) {
-                            // Predictive Swipe-to-Delete reveal backdrop (supports both Left & Right swipe)
-                            if (absSwipeX > 0.5f && !isBeingDragged) {
-                                val swipingRight = currentSwipeX > 0f
-                                val dangerBgAlpha = (0.14f + 0.78f * revealProgress).coerceIn(0f, 0.94f)
-                                val foregroundContentColor = if (revealProgress > 0.55f) {
-                                    Color.White
                                 } else {
-                                    settingsColors.danger
+                                    Modifier
                                 }
+                            )
+                            .testTag(if (isSearchExpanded) "catalogues_search_bar_expanded" else "catalogues_search_open_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSearchExpanded) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 16.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.SEARCH),
+                                    contentDescription = null,
+                                    tint = if (isSearchFocused) accent else settingsColors.textSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Box(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .background(settingsColors.danger.copy(alpha = dangerBgAlpha))
-                                        .padding(horizontal = 20.dp),
-                                    contentAlignment = if (swipingRight) Alignment.CenterStart else Alignment.CenterEnd
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.graphicsLayer {
-                                            scaleX = deleteIconScale
-                                            scaleY = deleteIconScale
-                                            alpha = (revealProgress * 1.25f).coerceIn(0f, 1f)
-                                        }
-                                    ) {
-                                        if (!swipingRight) {
-                                            Text(
-                                                text = if (isArmedNow) "Release to Delete" else "Delete",
-                                                color = foregroundContentColor,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.DELETE),
-                                            contentDescription = "Delete $displayTitle",
-                                            tint = foregroundContentColor,
-                                            modifier = Modifier.size(20.dp)
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search catalogues...",
+                                            color = settingsColors.textSecondary,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        if (swipingRight) {
-                                            Text(
-                                                text = if (isArmedNow) "Release to Delete" else "Delete",
-                                                color = foregroundContentColor,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { incoming ->
+                                            if (editingRankItemId != null) {
+                                                cancelRankEdit()
+                                            }
+                                            searchQuery = incoming
+                                        },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = settingsColors.textPrimary,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        cursorBrush = SolidColor(accent),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = { focusManager.clearFocus() },
+                                            onDone = { focusManager.clearFocus() }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(searchFocusRequester)
+                                            .onFocusChanged { isSearchFocused = it.isFocused }
+                                            .testTag("catalogues_search_input")
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) { searchQuery = "" }
+                                            .testTag("catalogues_search_clear_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(AppIconRole.BACKSPACE),
+                                            contentDescription = "Clear search text",
+                                            tint = settingsColors.textSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable(role = Role.Button) { collapseSearch() }
+                                        .testTag("catalogues_search_close_button")
+                                ) {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                                        contentDescription = "Close search",
+                                        tint = settingsColors.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.SEARCH),
+                                contentDescription = "Search catalogues",
+                                tint = settingsColors.textPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Drag & Reorder Catalogues Card
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxCardHeight)
+                        .clip(outerCardShape),
+                    shape = outerCardShape,
+                    colors = CardDefaults.cardColors(containerColor = opaqueCardRowBg),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = null
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        userScrollEnabled = draggedItemKey == null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(rankZoneWidthPx, handleZoneWidthPx, switchAndHandleZoneWidthPx) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    if (!isReorderGestureEnabledState) return@awaitEachGesture
+
+                                    val hitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                        down.position.y.toInt() in info.offset..(info.offset + info.size)
+                                    } ?: return@awaitEachGesture
+
+                                    val key = hitItem.key as? String ?: return@awaitEachGesture
+                                    if (key == "catalog_search_empty") return@awaitEachGesture
+
+                                    val excludedControlsWidthPx = switchAndHandleZoneWidthPx
+                                    val isTouchOnRankBadge = down.position.x < rankZoneWidthPx
+                                    val isTouchOnDragHandle = down.position.x >= (size.width - handleZoneWidthPx)
+                                    val isTouchOnRightControls = !isTouchOnDragHandle && down.position.x >= (size.width - excludedControlsWidthPx)
+
+                                    // Never intercept touches on Rank circle or Switch
+                                    if (isTouchOnRankBadge || isTouchOnRightControls) return@awaitEachGesture
+
+                                    val startPoint = if (isTouchOnDragHandle) {
+                                        down.consume()
+                                        down.position
+                                    } else {
+                                        val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                        longPress.consume()
+                                        longPress.position
+                                    }
+
+                                    val latestHitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: hitItem
+                                    droppingItemKey = null
+                                    grabOffsetInItem = (startPoint.y - latestHitItem.offset.toFloat())
+                                        .coerceIn(0f, latestHitItem.size.toFloat().coerceAtLeast(1f))
+                                    currentPointerY = startPoint.y
+                                    lastSwappedPartnerKey = null
+                                    draggedItemKey = key
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                    try {
+                                        drag(down.id) { change ->
+                                            change.consume()
+                                            updatePointerPosition(key, change.position.y)
                                         }
+                                    } finally {
+                                        stopDrag()
                                     }
                                 }
                             }
-
-                            // Foreground Catalogue Row (slides smoothly on GPU during horizontal swipe)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer {
-                                        translationX = if (isBeingDragged) 0f else currentSwipeX
-                                    }
-                                    .background(opaqueCardRowBg)
-                            ) {
-                                Row(
+                            .testTag("catalogues_management_list"),
+                        contentPadding = PaddingValues(vertical = 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        if (displayedCatalogRows.isEmpty() && isSearchFiltering) {
+                            item(key = "catalog_search_empty") {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .padding(horizontal = 20.dp, vertical = 24.dp)
+                                        .testTag("catalogues_search_empty_state"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Tappable Left + Middle area (Rank + Title/Subtitle) -> opens Rename Catalogue sheet
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable(
-                                                enabled = !isAnyDragActiveState && absSwipeX < 2f
-                                            ) {
-                                                renamingCatalogue = item
-                                            }
-                                            .padding(end = 10.dp, top = 2.dp, bottom = 2.dp)
-                                            .testTag("catalog_rename_trigger_${item.id}"),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Text(
+                                        text = "No catalogues match \"${searchQuery.trim()}\"",
+                                        color = settingsColors.textSecondary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    TextButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.testTag("catalogues_search_empty_clear")
                                     ) {
-                                        // Left Circular Rank Indicator (1, 2, 3...) with smooth animated rank transitions during drag
+                                        Text(
+                                            text = "Clear Search",
+                                            color = accent,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(displayedCatalogRows, key = { _, entry -> entry.item.id }) { _, entry ->
+                                val item = entry.item
+                                val rank = entry.fullIndex + 1
+                                val isBeingDragged = draggedItemKey == item.id
+                                val isSettlingDrop = !isBeingDragged && droppingItemKey == item.id
+                                val isElevatedDrag = isBeingDragged || isSettlingDrop
+                                val isVisible = !disabledSet.contains(item.id)
+                                val isEditingThisRank = editingRankItemId == item.id
+                                val customName = customCatalogNames[item.id]
+                                val displayTitle = if (!customName.isNullOrBlank()) {
+                                    customName
+                                } else if (currentSettings.hideHomeCatalogSortLabels) {
+                                    item.defaultName
+                                } else {
+                                    item.title
+                                }
+                                val displaySubtitle = if (!customName.isNullOrBlank()) {
+                                    "${item.subtitle}  •  ${item.defaultName}"
+                                } else {
+                                    item.subtitle
+                                }
+
+                                // Bidirectional horizontal swipe-to-delete state (strictly disabled during vertical drag reorder, search filter, or inline rank edit)
+                                val swipeOffsetX = remember(item.id) { Animatable(0f) }
+                                var rowWidthPx by remember(item.id) { mutableFloatStateOf(0f) }
+                                var armedForDelete by remember(item.id) { mutableStateOf(false) }
+
+                                LaunchedEffect(isBeingDragged, isReorderGestureEnabled) {
+                                    if ((isBeingDragged || !isReorderGestureEnabled) && swipeOffsetX.value != 0f) {
+                                        armedForDelete = false
+                                        swipeOffsetX.snapTo(0f)
+                                    }
+                                }
+
+                                val minThresholdPx = with(density) { 88.dp.toPx() }
+                                val maxThresholdPx = with(density) { 132.dp.toPx() }
+                                val swipeThresholdPx = if (rowWidthPx > 0f) {
+                                    (rowWidthPx * 0.30f).coerceIn(minThresholdPx, maxThresholdPx)
+                                } else {
+                                    minThresholdPx
+                                }
+                                val maxSwipePx = if (rowWidthPx > 0f) {
+                                    (rowWidthPx * 0.44f).coerceAtLeast(swipeThresholdPx + 24f)
+                                } else {
+                                    maxThresholdPx + 32f
+                                }
+
+                                val currentSwipeX = swipeOffsetX.value
+                                val absSwipeX = abs(currentSwipeX)
+                                val revealProgress = (absSwipeX / swipeThresholdPx).coerceIn(0f, 1f)
+                                val isArmedNow = absSwipeX >= swipeThresholdPx
+                                val deleteIconScale by animateFloatAsState(
+                                    targetValue = when {
+                                        isArmedNow -> 1.14f
+                                        revealProgress > 0.15f -> 0.84f + (0.16f * revealProgress)
+                                        else -> 0.78f
+                                    },
+                                    animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                                    label = "catalog_swipe_delete_icon_scale"
+                                )
+
+                                val dragScale by animateFloatAsState(
+                                    targetValue = if (isBeingDragged) 1.015f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.82f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    label = "catalog_drag_scale"
+                                )
+                                val dragShadowElevationPx = with(density) { if (isBeingDragged) 10.dp.toPx() else 0f }
+
+                                val rankBadgeBg by animateColorAsState(
+                                    targetValue = when {
+                                        isEditingThisRank -> accent.copy(alpha = 0.16f)
+                                        isBeingDragged -> accent
+                                        else -> settingsColors.buttonContainer
+                                    },
+                                    animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
+                                    label = "catalog_rank_badge_bg"
+                                )
+                                val rankBadgeTextColor by animateColorAsState(
+                                    targetValue = when {
+                                        isEditingThisRank -> accent
+                                        isBeingDragged -> Color.White
+                                        isVisible -> settingsColors.textPrimary
+                                        else -> settingsColors.textSecondary
+                                    },
+                                    animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
+                                    label = "catalog_rank_badge_text"
+                                )
+
+                                val placementModifier = if (isElevatedDrag) {
+                                    Modifier.zIndex(10f)
+                                } else {
+                                    Modifier
+                                        .zIndex(0f)
+                                        .animateItem(
+                                            fadeInSpec = null,
+                                            fadeOutSpec = null,
+                                            placementSpec = spring(
+                                                dampingRatio = 0.88f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                }
+
+                                // IMPORTANT: graphicsLayer MUST come BEFORE background(opaqueCardRowBg, RectangleShape)
+                                // so the 100% opaque edge-to-edge rectangular background moves WITH the dragged item!
+                                Box(
+                                    modifier = placementModifier
+                                        .fillMaxWidth()
+                                        .onSizeChanged { rowWidthPx = it.width.toFloat() }
+                                        .graphicsLayer {
+                                            translationY = when {
+                                                isBeingDragged -> computeClampedTranslationY(item.id)
+                                                isSettlingDrop -> dropSettleOffset.value
+                                                else -> 0f
+                                            }
+                                            scaleX = dragScale
+                                            scaleY = dragScale
+                                            shadowElevation = dragShadowElevationPx
+                                            alpha = 1f
+                                            shape = RectangleShape
+                                            clip = !isBeingDragged
+                                        }
+                                        .background(color = opaqueCardRowBg, shape = RectangleShape)
+                                        .pointerInput(item.id) {
+                                            var allowHorizontalSwipe = true
+                                            detectHorizontalDragGestures(
+                                                onDragStart = { startOffset ->
+                                                    // Ignore drags starting on rank badge, right controls, during search, or during inline rank edit
+                                                    allowHorizontalSwipe = isReorderGestureEnabledState &&
+                                                        !isAnyDragActiveState &&
+                                                        startOffset.x >= rankZoneWidthPx &&
+                                                        startOffset.x < (size.width - switchAndHandleZoneWidthPx)
+                                                    armedForDelete = false
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    if (!allowHorizontalSwipe || !isReorderGestureEnabledState || isAnyDragActiveState) {
+                                                        return@detectHorizontalDragGestures
+                                                    }
+                                                    change.consume()
+                                                    val current = swipeOffsetX.value
+                                                    val resistance = if (abs(current) > swipeThresholdPx) 0.35f else 1f
+                                                    val target = (current + dragAmount * resistance)
+                                                        .coerceIn(-maxSwipePx, maxSwipePx)
+                                                    val crossedNow = abs(target) >= swipeThresholdPx
+                                                    if (crossedNow && !armedForDelete) {
+                                                        armedForDelete = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    } else if (!crossedNow && armedForDelete) {
+                                                        armedForDelete = false
+                                                    }
+                                                    swipeScope.launch {
+                                                        swipeOffsetX.snapTo(target)
+                                                    }
+                                                },
+                                                onDragEnd = {
+                                                    if (!allowHorizontalSwipe) return@detectHorizontalDragGestures
+                                                    val shouldConfirmDelete = isReorderGestureEnabledState &&
+                                                        !isAnyDragActiveState &&
+                                                        abs(swipeOffsetX.value) >= swipeThresholdPx
+                                                    armedForDelete = false
+                                                    swipeScope.launch {
+                                                        swipeOffsetX.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                                        )
+                                                    }
+                                                    if (shouldConfirmDelete) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        pendingDeleteCatalogue = item
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    armedForDelete = false
+                                                    swipeScope.launch {
+                                                        swipeOffsetX.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        .testTag("catalog_manage_row_${item.id}")
+                                ) {
+                                    // Predictive Swipe-to-Delete reveal backdrop (supports both Left & Right swipe)
+                                    if (absSwipeX > 0.5f && !isBeingDragged) {
+                                        val swipingRight = currentSwipeX > 0f
+                                        val dangerBgAlpha = (0.14f + 0.78f * revealProgress).coerceIn(0f, 0.94f)
+                                        val foregroundContentColor = if (revealProgress > 0.55f) {
+                                            Color.White
+                                        } else {
+                                            settingsColors.danger
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .size(28.dp)
-                                                .graphicsLayer { alpha = if (isVisible || isBeingDragged) 1f else 0.62f }
-                                                .clip(CircleShape)
-                                                .background(rankBadgeBg)
-                                                .testTag("catalog_rank_badge_${item.id}"),
-                                            contentAlignment = Alignment.Center
+                                                .matchParentSize()
+                                                .background(settingsColors.danger.copy(alpha = dangerBgAlpha))
+                                                .padding(horizontal = 20.dp),
+                                            contentAlignment = if (swipingRight) Alignment.CenterStart else Alignment.CenterEnd
                                         ) {
-                                            AnimatedContent(
-                                                targetState = rank,
-                                                transitionSpec = {
-                                                    val movingDown = targetState > initialState
-                                                    val enter = slideInVertically(
-                                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
-                                                    ) { h -> if (movingDown) h / 2 else -h / 2 } +
-                                                        com.example.ui.components.AppMotion.DefaultFadeIn
-                                                    val exit = slideOutVertically(
-                                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
-                                                    ) { h -> if (movingDown) -h / 2 else h / 2 } +
-                                                        com.example.ui.components.AppMotion.DefaultFadeOut
-                                                    (enter togetherWith exit) using SizeTransform(clip = false)
-                                                },
-                                                label = "catalog_rank_number_transition"
-                                            ) { displayedRank ->
-                                                Text(
-                                                    text = displayedRank.toString(),
-                                                    color = rankBadgeTextColor,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = deleteIconScale
+                                                    scaleY = deleteIconScale
+                                                    alpha = (revealProgress * 1.25f).coerceIn(0f, 1f)
+                                                }
+                                            ) {
+                                                if (!swipingRight) {
+                                                    Text(
+                                                        text = if (isArmedNow) "Release to Delete" else "Delete",
+                                                        color = foregroundContentColor,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.DELETE),
+                                                    contentDescription = "Delete $displayTitle",
+                                                    tint = foregroundContentColor,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
+                                                if (swipingRight) {
+                                                    Text(
+                                                        text = if (isArmedNow) "Release to Delete" else "Delete",
+                                                        color = foregroundContentColor,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
-                                        }
-
-                                        Spacer(modifier = Modifier.width(12.dp))
-
-                                        // Middle Column: Display Name + Source | Type
-                                        Column(
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(
-                                                text = displayTitle,
-                                                color = if (isVisible) palette.textPrimary else palette.textPrimary.copy(alpha = 0.72f),
-                                                fontSize = 15.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-
-                                            Spacer(modifier = Modifier.height(2.dp))
-
-                                            Text(
-                                                text = displaySubtitle,
-                                                color = palette.textSecondary,
-                                                fontSize = 12.5.sp,
-                                                lineHeight = 16.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
                                         }
                                     }
 
-                                    // Right Controls: App Toggle Switch + 3-bar Drag Handle
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    // Foreground Catalogue Row (slides smoothly on GPU during horizontal swipe)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                translationX = if (isBeingDragged) 0f else currentSwipeX
+                                            }
+                                            .background(opaqueCardRowBg)
                                     ) {
-                                        AppSwitch(
-                                            checked = isVisible,
-                                            onCheckedChange = { checked ->
-                                                toggleCatalogVisibility(item.id, checked)
-                                            },
-                                            modifier = Modifier.testTag("catalog_visibility_switch_${item.id}")
-                                        )
-
-                                        Box(
+                                        Row(
                                             modifier = Modifier
-                                                .size(42.dp)
-                                                .testTag("drag_handle_${item.id}"),
-                                            contentAlignment = Alignment.Center
+                                                .fillMaxWidth()
+                                                .padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Icon(
-                                                imageVector = appIcon(AppIconRole.DRAG_HANDLE),
-                                                contentDescription = "Drag to reorder $displayTitle",
-                                                tint = if (isBeingDragged) accent else palette.textSecondary.copy(alpha = 0.85f),
-                                                modifier = Modifier.size(22.dp)
-                                            )
+                                            // Left + Middle area: Isolated Rank Circle Editor (left) + Rename Trigger (middle)
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                // Isolated 44.dp touch target around the exact 28.dp Rank Circle
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable(
+                                                            enabled = !isAnyDragActiveState && absSwipeX < 2f,
+                                                            role = Role.Button
+                                                        ) {
+                                                            if (!isEditingThisRank) {
+                                                                startRankEdit(item.id, rank)
+                                                            }
+                                                        }
+                                                        .testTag("catalog_rank_trigger_${item.id}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .graphicsLayer {
+                                                                alpha = if (isVisible || isBeingDragged || isEditingThisRank) 1f else 0.62f
+                                                            }
+                                                            .clip(CircleShape)
+                                                            .background(rankBadgeBg)
+                                                            .then(
+                                                                if (isEditingThisRank) {
+                                                                    Modifier.border(1.5.dp, accent, CircleShape)
+                                                                } else {
+                                                                    Modifier
+                                                                }
+                                                            )
+                                                            .testTag("catalog_rank_badge_${item.id}"),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (isEditingThisRank) {
+                                                            LaunchedEffect(item.id) {
+                                                                delay(35L)
+                                                                runCatching { rankFocusRequester.requestFocus() }
+                                                            }
+                                                            BasicTextField(
+                                                                value = rankDraftValue,
+                                                                onValueChange = { incoming ->
+                                                                    val digitsOnly = incoming.text.filter { it.isDigit() }.take(3)
+                                                                    val clampedSelection = TextRange(
+                                                                        incoming.selection.start.coerceIn(0, digitsOnly.length),
+                                                                        incoming.selection.end.coerceIn(0, digitsOnly.length)
+                                                                    )
+                                                                    rankDraftValue = incoming.copy(
+                                                                        text = digitsOnly,
+                                                                        selection = clampedSelection
+                                                                    )
+                                                                },
+                                                                singleLine = true,
+                                                                textStyle = TextStyle(
+                                                                    color = settingsColors.textPrimary,
+                                                                    fontSize = if (rankDraftValue.text.length >= 3) 10.sp else 12.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    textAlign = TextAlign.Center
+                                                                ),
+                                                                cursorBrush = SolidColor(accent),
+                                                                keyboardOptions = KeyboardOptions(
+                                                                    keyboardType = KeyboardType.Number,
+                                                                    imeAction = ImeAction.Done
+                                                                ),
+                                                                keyboardActions = KeyboardActions(
+                                                                    onDone = { commitRankEdit(item.id) }
+                                                                ),
+                                                                decorationBox = { innerTextField ->
+                                                                    Box(
+                                                                        modifier = Modifier.fillMaxSize(),
+                                                                        contentAlignment = Alignment.Center
+                                                                    ) {
+                                                                        innerTextField()
+                                                                    }
+                                                                },
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .focusRequester(rankFocusRequester)
+                                                                    .onFocusChanged { focusState ->
+                                                                        if (focusState.isFocused) {
+                                                                            rankEditHadFocus = true
+                                                                        } else if (rankEditHadFocus && editingRankItemId == item.id) {
+                                                                            commitRankEdit(item.id)
+                                                                        }
+                                                                    }
+                                                                    .testTag("catalog_rank_input_${item.id}")
+                                                            )
+                                                        } else {
+                                                            AnimatedContent(
+                                                                targetState = rank,
+                                                                transitionSpec = {
+                                                                    val movingDown = targetState > initialState
+                                                                    val enter = slideInVertically(
+                                                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                                                    ) { h -> if (movingDown) h / 2 else -h / 2 } +
+                                                                        com.example.ui.components.AppMotion.DefaultFadeIn
+                                                                    val exit = slideOutVertically(
+                                                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntOffsetSpec
+                                                                    ) { h -> if (movingDown) -h / 2 else h / 2 } +
+                                                                        com.example.ui.components.AppMotion.DefaultFadeOut
+                                                                    (enter togetherWith exit) using SizeTransform(clip = false)
+                                                                },
+                                                                label = "catalog_rank_number_transition"
+                                                            ) { displayedRank ->
+                                                                Text(
+                                                                    text = displayedRank.toString(),
+                                                                    color = rankBadgeTextColor,
+                                                                    fontSize = if (displayedRank >= 100) 10.5.sp else 12.5.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Spacer(modifier = Modifier.width(4.dp))
+
+                                                // Middle Column: Display Name + Source | Type -> opens Rename Catalogue sheet
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable(
+                                                            enabled = !isAnyDragActiveState && absSwipeX < 2f
+                                                        ) {
+                                                            if (editingRankItemId != null) {
+                                                                editingRankItemId?.let { commitRankEdit(it) }
+                                                            } else {
+                                                                renamingCatalogue = item
+                                                            }
+                                                        }
+                                                        .padding(start = 2.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+                                                        .testTag("catalog_rename_trigger_${item.id}")
+                                                ) {
+                                                    Text(
+                                                        text = displayTitle,
+                                                        color = if (isVisible) palette.textPrimary else palette.textPrimary.copy(alpha = 0.72f),
+                                                        fontSize = 15.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+
+                                                    Spacer(modifier = Modifier.height(2.dp))
+
+                                                    Text(
+                                                        text = displaySubtitle,
+                                                        color = palette.textSecondary,
+                                                        fontSize = 12.5.sp,
+                                                        lineHeight = 16.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            // Right Controls: App Toggle Switch + 3-bar Drag Handle
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                AppSwitch(
+                                                    checked = isVisible,
+                                                    onCheckedChange = { checked ->
+                                                        editingRankItemId?.let { commitRankEdit(it) }
+                                                        toggleCatalogVisibility(item.id, checked)
+                                                    },
+                                                    modifier = Modifier.testTag("catalog_visibility_switch_${item.id}")
+                                                )
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(42.dp)
+                                                        .testTag("drag_handle_${item.id}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.DRAG_HANDLE),
+                                                        contentDescription = if (isSearchFiltering) {
+                                                            "Reordering paused while searching"
+                                                        } else {
+                                                            "Drag to reorder $displayTitle"
+                                                        },
+                                                        tint = when {
+                                                            isBeingDragged -> accent
+                                                            !isReorderGestureEnabled -> palette.textSecondary.copy(alpha = 0.28f)
+                                                            else -> palette.textSecondary.copy(alpha = 0.85f)
+                                                        },
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1329,9 +1632,69 @@ fun CataloguesManagementSection(
                     }
 
                     SettingsExpandableVisibility(
-                        visible = currentSettings.logoOnLandscape && customizableStudios.isNotEmpty(),
+                        visible = currentSettings.logoOnLandscape,
                         label = "catalogues_logo_on_landscape_list"
                     ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsDivider()
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val nextVal = !currentSettingsUpdated.javstashLogoOnLandscape
+                                        viewModel.updateSettings(currentSettingsUpdated.copy(javstashLogoOnLandscape = nextVal))
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                                    .testTag("javstash_logo_on_landscape_row"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 16.dp)
+                                ) {
+                                    Text(
+                                        text = "JAVStash Logo on Landscape",
+                                        color = palette.textPrimary,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = "Display studio logos on all JAVStash landscape cards (Off by default)",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.8.sp,
+                                        lineHeight = 17.sp
+                                    )
+                                }
+
+                                AppSwitch(
+                                    checked = currentSettings.javstashLogoOnLandscape,
+                                    onCheckedChange = { checked ->
+                                        viewModel.updateSettings(currentSettingsUpdated.copy(javstashLogoOnLandscape = checked))
+                                    },
+                                    modifier = Modifier.testTag("javstash_logo_on_landscape_switch")
+                                )
+                            }
+
+                        if (customizableStudios.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_logo_empty_followed_state")
+                            ) {
+                                SettingsDivider()
+                                Text(
+                                    text = "No followed studios yet — follow a studio to customize its landscape logo.",
+                                    color = palette.textSecondary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                                )
+                            }
+                        } else {
                         var isLoadingMoreStudios by remember { mutableStateOf(false) }
 
                         LaunchedEffect(customizableStudios.size) {
@@ -1543,6 +1906,8 @@ fun CataloguesManagementSection(
                                     }
                                 }
                             }
+                        }
+                        }
                         }
                     }
                 }
@@ -3956,5 +4321,113 @@ private fun PerformerAvatarBadge(
             )
         }
     }
+}
+
+internal data class IndexedManageableCatalogItem(
+    val fullIndex: Int,
+    val item: ManageableCatalogItem
+)
+
+internal fun filterManageableCatalogItems(
+    catalogList: List<ManageableCatalogItem>,
+    customCatalogNames: Map<String, String>,
+    query: String
+): List<IndexedManageableCatalogItem> {
+    val cleanQuery = query.trim().lowercase()
+    if (cleanQuery.isEmpty()) {
+        return catalogList.mapIndexed { index, item ->
+            IndexedManageableCatalogItem(fullIndex = index, item = item)
+        }
+    }
+    return buildList {
+        catalogList.forEachIndexed { index, item ->
+            val customName = customCatalogNames[item.id]?.trim().orEmpty()
+            val matches = customName.lowercase().contains(cleanQuery) ||
+                item.defaultName.lowercase().contains(cleanQuery) ||
+                item.title.lowercase().contains(cleanQuery) ||
+                item.subtitle.lowercase().contains(cleanQuery)
+            if (matches) {
+                add(IndexedManageableCatalogItem(fullIndex = index, item = item))
+            }
+        }
+    }
+}
+
+internal fun moveCatalogItemToRank(
+    catalogList: MutableList<ManageableCatalogItem>,
+    itemId: String,
+    desiredOneBasedRank: Int
+): Boolean {
+    if (catalogList.isEmpty()) return false
+    val fromIndex = catalogList.indexOfFirst { it.id == itemId }
+    if (fromIndex == -1) return false
+    val targetIndex = (desiredOneBasedRank - 1).coerceIn(0, catalogList.lastIndex)
+    if (fromIndex == targetIndex) return false
+    catalogList.move(fromIndex, targetIndex)
+    return true
+}
+
+internal fun buildFollowedCustomizableStudios(
+    followedStudios: List<StudioEntity>,
+    savedStudioCatalogs: Map<String, List<StashScene>> = emptyMap(),
+    homeStashScenes: List<StashScene> = emptyList(),
+    homeJavStashScenes: List<StashScene> = emptyList(),
+    homeSexMexScenes: List<StashScene> = emptyList(),
+    savedActorCatalogs: Map<String, List<StashScene>> = emptyMap(),
+    customPornhubCatalogScenes: Map<String, List<StashScene>> = emptyMap(),
+    customXhamsterCatalogScenes: Map<String, List<StashScene>> = emptyMap()
+): List<CustomizableCatalogStudio> {
+    if (followedStudios.isEmpty()) return emptyList()
+
+    val coverByStudioKey = HashMap<String, String>()
+    for ((studioName, scenes) in savedStudioCatalogs) {
+        val key = normalizeStudioConfigKey(studioName)
+        if (key.isNotEmpty() && !coverByStudioKey.containsKey(key)) {
+            scenes.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.trim()?.let { cover ->
+                coverByStudioKey[key] = cover
+            }
+        }
+    }
+
+    val fallbackScenes = buildList {
+        addAll(homeStashScenes)
+        addAll(homeJavStashScenes)
+        addAll(homeSexMexScenes)
+        savedActorCatalogs.values.forEach { addAll(it) }
+        customPornhubCatalogScenes.values.forEach { addAll(it) }
+        customXhamsterCatalogScenes.values.forEach { addAll(it) }
+    }
+    for (scene in fallbackScenes) {
+        val sName = scene.studioName?.trim().orEmpty()
+        val key = normalizeStudioConfigKey(sName)
+        val cover = scene.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (key.isNotEmpty() && cover != null && !coverByStudioKey.containsKey(key)) {
+            coverByStudioKey[key] = cover
+        }
+    }
+
+    val map = LinkedHashMap<String, CustomizableCatalogStudio>()
+    for (studio in followedStudios) {
+        val sName = studio.name.trim()
+        val sKey = normalizeStudioConfigKey(sName)
+        if (sKey.isEmpty()) continue
+        val logo = (studio.logoUrl ?: studio.imageUrl)?.trim()?.takeIf { it.isNotEmpty() }
+        val previewCover = coverByStudioKey[sKey]
+            ?: StashDbApiService.getCachedStudioLatestCover(sName)
+        val existing = map[sKey]
+        val isJav = studio.isJavStash || (existing?.isJavStash == true)
+        val fallbackRes = if (sName.equals("SexMex", ignoreCase = true)) R.drawable.ic_sexmex else existing?.fallbackDrawableRes
+        map[sKey] = CustomizableCatalogStudio(
+            key = sKey,
+            name = existing?.name ?: sName,
+            logoUrl = logo ?: existing?.logoUrl,
+            previewCoverUrl = existing?.previewCoverUrl ?: previewCover,
+            fallbackDrawableRes = fallbackRes,
+            sourceLabel = if (isJav) "JAVStash.org  |  Followed Studio" else "StashDB  |  Followed Studio",
+            isJavStash = isJav,
+            previewAspectRatio = if (isJav) StashDbApiService.JAVSTASH_COVER_ASPECT_RATIO else (16f / 9f)
+        )
+    }
+    return map.values.toList()
 }
 

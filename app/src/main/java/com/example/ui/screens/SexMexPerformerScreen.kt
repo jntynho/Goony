@@ -56,14 +56,7 @@ fun SexMexPerformerScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
 
     val cleanDisplayName = remember(performer.name) {
         val stripped = SexMexScraper.stripSexMexCatalogSuffix(performer.name)
@@ -107,7 +100,6 @@ fun SexMexPerformerScreen(
 
     var showSortMenu by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
 
     var searchQuery by rememberSaveable(baseKey) { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable(baseKey) { mutableStateOf(false) }
@@ -301,8 +293,8 @@ fun SexMexPerformerScreen(
 
     com.example.ui.components.SafeScreenBackHandler {
         com.example.ui.components.handleScreenBack(
-            hasActiveOverlay = activeOverlayCardId != null,
-            onDismissOverlay = { activeOverlayCardId = null },
+            hasActiveOverlay = false,
+            onDismissOverlay = {},
             isSearchExpanded = isSearchExpanded,
             searchQuery = searchQuery,
             onClearSearch = { searchQuery = "" },
@@ -322,8 +314,8 @@ fun SexMexPerformerScreen(
                 navIconType = NavIconType.BACK,
                 onNavClick = {
                     com.example.ui.components.handleScreenBack(
-                        hasActiveOverlay = activeOverlayCardId != null,
-                        onDismissOverlay = { activeOverlayCardId = null },
+                        hasActiveOverlay = false,
+                        onDismissOverlay = {},
                         isSearchExpanded = isSearchExpanded,
                         searchQuery = searchQuery,
                         onClearSearch = { searchQuery = "" },
@@ -514,38 +506,14 @@ fun SexMexPerformerScreen(
                                 items = displayedSexMexScenes,
                                 key = { "sexmex_${it.id}" }
                             ) { scene ->
-                                val cardKey = "sexmex_perf_${scene.id}"
-                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                }
-                                val isSaving = savingSceneIds.contains(scene.id)
-
                                 CompactCatalogLinkCard(
                                     scene = scene,
-                                    isDirectVideoSource = false,
-                                    isActiveCard = activeOverlayCardId == cardKey,
-                                    isSaved = isSaved,
-                                    isSaving = isSaving,
-                                    onActivate = { activeOverlayCardId = cardKey },
-                                    onDismissActive = {
-                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                    },
-                                    onPlay = {
-                                        activeOverlayCardId = null
-                                        viewModel.playHomeCatalogScene(scene)
-                                    },
-                                    onSave = {
-                                        activeOverlayCardId = null
-                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                    },
                                     onActorClick = { perf ->
-                                        activeOverlayCardId = null
                                         if (perf != null && !perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
                                             viewModel.openSexMexPerformer(perf)
                                         }
                                     },
                                     onStudioClick = {
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
@@ -603,7 +571,6 @@ fun SexMexPerformerScreen(
             onDismiss = { showSortMenu = false },
             onSelectSexMexSort = { sexMexSort = it },
             onReset = {
-                activeOverlayCardId = null
                 sexMexSort = SexMexPerformerSortMode.LATEST
             }
         )

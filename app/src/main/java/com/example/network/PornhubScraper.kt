@@ -2267,5 +2267,61 @@ object PornhubScraper {
         }
         return upgradedPath + queryPart
     }
+
+    /**
+     * Resolves a fresh, non-expired cover image URL pair (high-res primary and fallback)
+     * for a Pornhub scene using its viewkey or page URL.
+     */
+    suspend fun fetchFreshCoverUrls(viewKeyOrUrl: String): Pair<String, String?>? = withContext(Dispatchers.IO) {
+        val trimmed = viewKeyOrUrl.trim()
+        if (trimmed.isEmpty()) return@withContext null
+        val vk = extractViewKey(trimmed) ?: trimmed.removePrefix("ph_").removePrefix("PH_")
+        val pageUrl = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            trimmed
+        } else {
+            "$BASE_URL/view_video.php?viewkey=$vk"
+        }
+        try {
+            val html = NetworkClient.getHtml(pageUrl)
+            if (html.isEmpty()) return@withContext null
+
+            // 1. Fast Regex attempt for og:image or twitter:image
+            var rawCover = Regex("""<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.getOrNull(1)?.trim()
+                ?: Regex("""<meta\s+name=["']twitter:image["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.getOrNull(1)?.trim()
+
+            // 2. Jsoup fallback
+            if (rawCover.isNullOrBlank()) {
+                val doc = Jsoup.parse(html, pageUrl)
+                rawCover = doc.selectFirst("meta[property=og:image], meta[name=twitter:image]")?.attr("content")?.trim()
+                if (rawCover.isNullOrBlank()) {
+                    rawCover = doc.selectFirst("link[rel=image_src]")?.attr("href")?.trim()
+                }
+                if (rawCover.isNullOrBlank()) {
+                    rawCover = doc.selectFirst("img.poster, .phimage img, #player img")?.attr("src")?.trim()
+                }
+            }
+
+            // 3. Fallback from flashvars
+            if (rawCover.isNullOrBlank()) {
+                rawCover = Regex("""image_url["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.getOrNull(1)?.replace("\\/", "/")?.trim()
+            }
+
+            val cleanRaw = rawCover?.takeIf {
+                it.isNotBlank() &&
+                    (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) || it.startsWith("//"))
+            }?.let { if (it.startsWith("//")) "https:$it" else it } ?: return@withContext null
+
+            val upgraded = upgradeThumbnailToHighRes(cleanRaw).ifBlank { cleanRaw }
+            val fallback = if (upgraded != cleanRaw) cleanRaw else null
+            Pair(upgraded, fallback)
+        } catch (e: Exception) {
+            Log.w(TAG, "Error fetching fresh Pornhub cover for $trimmed: ${e.message}")
+            null
+        }
+    }
 }
+
 

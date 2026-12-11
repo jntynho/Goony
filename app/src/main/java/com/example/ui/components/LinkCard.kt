@@ -315,7 +315,9 @@ fun LinkCard(
                 img = framing.imageUrl,
                 zoom = framing.zoom,
                 biasX = framing.biasX,
-                biasY = framing.biasY
+                biasY = framing.biasY,
+                posX = framing.posX,
+                posY = framing.posY
             )
         }
     }

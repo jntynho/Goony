@@ -80,21 +80,13 @@ fun PornhubFeedScreen(
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val currentSort by viewModel.pornhubFeedSort.collectAsStateWithLifecycle()
     val currentTimeFilter by viewModel.pornhubFeedTimeFilter.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     var activeSwipeTrailerCardId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(searchQuery) {
@@ -237,7 +229,6 @@ fun PornhubFeedScreen(
 
         if (forceReload) {
             viewModel.clearPornhubFeedCache(targetKey)
-            activeOverlayCardId = null
             activeSwipeTrailerCardId = null
         } else {
             val cached = viewModel.getPornhubFeedCache(targetKey)
@@ -377,8 +368,8 @@ fun PornhubFeedScreen(
         when {
             activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
             else -> com.example.ui.components.handleScreenBack(
-                hasActiveOverlay = activeOverlayCardId != null,
-                onDismissOverlay = { activeOverlayCardId = null },
+                hasActiveOverlay = false,
+                onDismissOverlay = {},
                 isSearchExpanded = isSearchExpanded,
                 searchQuery = searchQuery,
                 onClearSearch = { searchQuery = "" },
@@ -402,8 +393,8 @@ fun PornhubFeedScreen(
                         activeSwipeTrailerCardId = null
                     } else {
                         com.example.ui.components.handleScreenBack(
-                            hasActiveOverlay = activeOverlayCardId != null,
-                            onDismissOverlay = { activeOverlayCardId = null },
+                            hasActiveOverlay = false,
+                            onDismissOverlay = {},
                             isSearchExpanded = isSearchExpanded,
                             searchQuery = searchQuery,
                             onClearSearch = { searchQuery = "" },
@@ -582,42 +573,15 @@ fun PornhubFeedScreen(
                                 key = { "ph_feed_${currentSort.name}_${effectiveTimeKey}_${it.id}" }
                             ) { scene ->
                                 val cardKey = "pornhub_web_feed_${scene.id}"
-                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                }
-                                val isSaving = savingSceneIds.contains(scene.id)
 
                                 CompactCatalogLinkCard(
                                     scene = scene,
-                                    isDirectVideoSource = true,
-                                    isActiveCard = activeOverlayCardId == cardKey,
-                                    isSaved = isSaved,
-                                    isSaving = isSaving,
-                                    onActivate = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = cardKey
-                                    },
-                                    onDismissActive = {
-                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                    },
-                                    onPlay = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.playHomeCatalogScene(scene)
-                                    },
-                                    onSave = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                    },
                                     onActorClick = { perf ->
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogActor(scene, perf)
                                     },
                                     onStudioClick = {
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
@@ -627,7 +591,6 @@ fun PornhubFeedScreen(
                                     enableSwipeTrailerPreview = true,
                                     isSwipeTrailerActive = activeSwipeTrailerCardId == cardKey,
                                     onStartSwipeTrailer = {
-                                        activeOverlayCardId = null
                                         activeSwipeTrailerCardId = cardKey
                                     },
                                     onStopSwipeTrailer = {
@@ -740,20 +703,17 @@ fun PornhubFeedScreen(
             onDismiss = { showSortMenu = false },
             onSelectSort = { selectedSort ->
                 if (currentSort != selectedSort) {
-                    activeOverlayCardId = null
                     activeSwipeTrailerCardId = null
                     viewModel.setPornhubFeedSort(selectedSort)
                 }
             },
             onSelectTimeFilter = { selectedTime ->
                 if (currentTimeFilter != selectedTime) {
-                    activeOverlayCardId = null
                     activeSwipeTrailerCardId = null
                     viewModel.setPornhubFeedTimeFilter(selectedTime)
                 }
             },
             onReset = {
-                activeOverlayCardId = null
                 activeSwipeTrailerCardId = null
                 viewModel.resetPornhubFeedFilters()
             }

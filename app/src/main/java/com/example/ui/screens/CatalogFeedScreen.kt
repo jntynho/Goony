@@ -114,16 +114,6 @@ fun CatalogFeedScreen(
         ) { viewModel.loadMoreHomeSexMexLatest() }
     }
 
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
-
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
-
     // Scroll position persistence for browse grid (keyed per catalog type)
     val browseScrollKey = remember(catalogType) { "catalog_feed_${catalogType.name}" }
     val gridState = com.example.ui.components.rememberRestorableLazyGridState(
@@ -157,12 +147,6 @@ fun CatalogFeedScreen(
         resetKey = normalizedExecutedQuery
     )
 
-    LaunchedEffect(normalizedExecutedQuery) {
-        if (normalizedExecutedQuery.isNotBlank()) {
-            activeOverlayCardId = null
-        }
-    }
-
     LaunchedEffect(searchGridState.isScrollInProgress) {
         if (searchGridState.isScrollInProgress) {
             focusManager.clearFocus()
@@ -175,11 +159,11 @@ fun CatalogFeedScreen(
         }
     }
 
-    // Back navigation: overlay -> clear query -> collapse search -> exit screen
+    // Back navigation: clear query -> collapse search -> exit screen
     com.example.ui.components.SafeScreenBackHandler {
         com.example.ui.components.handleScreenBack(
-            hasActiveOverlay = activeOverlayCardId != null,
-            onDismissOverlay = { activeOverlayCardId = null },
+            hasActiveOverlay = false,
+            onDismissOverlay = {},
             isSearchExpanded = isSexMexFeed && isSexMexSearchExpanded,
             searchQuery = if (isSexMexFeed) sexMexSearchQuery else "",
             onClearSearch = { viewModel.updateSexMexSearchQuery("") },
@@ -247,8 +231,8 @@ fun CatalogFeedScreen(
                 navIconType = NavIconType.BACK,
                 onNavClick = {
                     com.example.ui.components.handleScreenBack(
-                        hasActiveOverlay = activeOverlayCardId != null,
-                        onDismissOverlay = { activeOverlayCardId = null },
+                        hasActiveOverlay = false,
+                        onDismissOverlay = {},
                         isSearchExpanded = isSexMexFeed && isSexMexSearchExpanded,
                         searchQuery = if (isSexMexFeed) sexMexSearchQuery else "",
                         onClearSearch = { viewModel.updateSexMexSearchQuery("") },
@@ -269,7 +253,6 @@ fun CatalogFeedScreen(
                 isSearchExpanded = isSexMexFeed && isSexMexSearchExpanded,
                 onSearchExpandedChange = if (isSexMexFeed) {
                     { expanded ->
-                        activeOverlayCardId = null
                         viewModel.setSexMexSearchExpanded(expanded)
                     }
                 } else null,
@@ -288,7 +271,6 @@ fun CatalogFeedScreen(
                         com.example.ui.components.TopheadSearchActionButton(
                             isExpanded = isSexMexSearchExpanded,
                             onToggle = {
-                                activeOverlayCardId = null
                                 if (isSexMexSearchExpanded) {
                                     viewModel.clearSexMexSearch()
                                 } else {
@@ -356,32 +338,9 @@ fun CatalogFeedScreen(
                                     verticalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
                                     items(scenes, key = { it.id }) { scene ->
-                                        val cardKey = "feed_${scene.id}"
-                                        val isSaved = remember(savedSceneKeys, scene.id) {
-                                            com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                        }
-                                        val isSaving = savingSceneIds.contains(scene.id)
-
                                         CompactCatalogLinkCard(
                                             scene = scene,
-                                            isDirectVideoSource = catalogType.isDirectVideo,
-                                            isActiveCard = activeOverlayCardId == cardKey,
-                                            isSaved = isSaved,
-                                            isSaving = isSaving,
-                                            onActivate = { activeOverlayCardId = cardKey },
-                                            onDismissActive = {
-                                                if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                            },
-                                            onPlay = {
-                                                activeOverlayCardId = null
-                                                viewModel.playHomeCatalogScene(scene)
-                                            },
-                                            onSave = {
-                                                activeOverlayCardId = null
-                                                viewModel.quickSaveHomeCatalogScene(scene)
-                                            },
                                             onActorClick = { perf ->
-                                                activeOverlayCardId = null
                                                 if (isSexMexFeed && perf != null) {
                                                     viewModel.openSexMexPerformer(perf)
                                                 } else {
@@ -389,12 +348,11 @@ fun CatalogFeedScreen(
                                                 }
                                             },
                                             onStudioClick = {
-                                                activeOverlayCardId = null
                                                 viewModel.openHomeCatalogStudio(scene)
                                             },
-                                            onCardClick = if (!catalogType.isDirectVideo) {
-                                                { viewModel.navigateTo(ScreenState.StashSceneDetails(scene)) }
-                                            } else null,
+                                            onCardClick = {
+                                                viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
+                                            },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .animateItem(
@@ -691,7 +649,6 @@ fun CatalogFeedScreen(
                                                                 performer = performer,
                                                                 isSelected = false,
                                                                 onClick = {
-                                                                    activeOverlayCardId = null
                                                                     focusManager.clearFocus()
                                                                     viewModel.openSexMexPerformer(performer)
                                                                 }
@@ -735,33 +692,9 @@ fun CatalogFeedScreen(
                                                 items = sexMexSearchScenes,
                                                 key = { "sexmex_search_scene_${it.id}" }
                                             ) { scene ->
-                                                val cardKey = "sexmex_search_${scene.id}"
-                                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                                }
-                                                val isSaving = savingSceneIds.contains(scene.id)
-
                                                 CompactCatalogLinkCard(
                                                     scene = scene,
-                                                    isDirectVideoSource = false,
-                                                    isActiveCard = activeOverlayCardId == cardKey,
-                                                    isSaved = isSaved,
-                                                    isSaving = isSaving,
-                                                    onActivate = { activeOverlayCardId = cardKey },
-                                                    onDismissActive = {
-                                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                                    },
-                                                    onPlay = {
-                                                        activeOverlayCardId = null
-                                                        focusManager.clearFocus()
-                                                        viewModel.playHomeCatalogScene(scene)
-                                                    },
-                                                    onSave = {
-                                                        activeOverlayCardId = null
-                                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                                    },
                                                     onActorClick = { perf ->
-                                                        activeOverlayCardId = null
                                                         focusManager.clearFocus()
                                                         if (perf != null) {
                                                             viewModel.openSexMexPerformer(perf)
@@ -770,12 +703,10 @@ fun CatalogFeedScreen(
                                                         }
                                                     },
                                                     onStudioClick = {
-                                                        activeOverlayCardId = null
                                                         focusManager.clearFocus()
                                                         viewModel.setSexMexSearchExpanded(false)
                                                     },
                                                     onCardClick = {
-                                                        activeOverlayCardId = null
                                                         focusManager.clearFocus()
                                                         viewModel.navigateTo(ScreenState.StashSceneDetails(scene))
                                                     },

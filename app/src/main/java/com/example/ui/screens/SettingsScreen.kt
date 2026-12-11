@@ -846,6 +846,10 @@ fun SettingsScreen(
                                 onBlockMalePerformersChange = {
                                     viewModel.updateSettings(currentSettings.copy(blockMalePerformers = it))
                                 },
+                                hideStashCompilations = currentSettings.hideStashCompilations,
+                                onHideStashCompilationsChange = {
+                                    viewModel.updateSettings(currentSettings.copy(hideStashCompilations = it))
+                                },
                                 blockedStudioNames = currentSettings.blockedStudioNames,
                                 onBlockStudio = { name -> viewModel.blockStudio(null, name) },
                                 onUnblockStudio = { name -> viewModel.unblockStudio(name) },

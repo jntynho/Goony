@@ -214,6 +214,17 @@ object SceneNotificationHelper {
         }
     }
 
+    internal fun isSystemNotificationActive(context: Context, notificationId: String): Boolean {
+        if (notificationId.isBlank()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return runCatching {
+            val targetId = notificationIdFor(notificationId)
+            val systemManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return@runCatching false
+            systemManager.activeNotifications.any { it.id == targetId }
+        }.getOrDefault(false)
+    }
+
     suspend fun postNewSceneSystemNotification(
         context: Context,
         notification: NotificationEntity,
@@ -222,7 +233,8 @@ object SceneNotificationHelper {
         actorPositionX: Float = 50f,
         actorPositionY: Float = 0f,
         actorZoom: Float = 1.0f,
-        studioBgColorHex: String? = null
+        studioBgColorHex: String? = null,
+        silent: Boolean = false
     ) {
         postNotificationBatch(
             context = context,
@@ -236,7 +248,8 @@ object SceneNotificationHelper {
                 )
             ),
             hidePreviewImage = hidePreviewImage,
-            redactLockScreen = redactLockScreen
+            redactLockScreen = redactLockScreen,
+            silent = silent
         )
     }
 
@@ -244,7 +257,8 @@ object SceneNotificationHelper {
         context: Context,
         items: List<PendingSystemNotification>,
         hidePreviewImage: Boolean = false,
-        redactLockScreen: Boolean = false
+        redactLockScreen: Boolean = false,
+        silent: Boolean = false
     ) {
         if (items.isEmpty()) return
         ensureChannelCreated(context)
@@ -346,6 +360,7 @@ object SceneNotificationHelper {
                         .bigText(bodyText)
                         .setSummaryText(sourceLabel)
                 )
+                .setSilent(silent)
 
             if (redactLockScreen) {
                 builder.setPublicVersion(
@@ -404,6 +419,7 @@ object SceneNotificationHelper {
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
                 .setStyle(inboxStyle)
+                .setSilent(silent)
 
             if (redactLockScreen) {
                 summaryBuilder.setPublicVersion(

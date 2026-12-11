@@ -3,8 +3,10 @@ package com.example.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.media.ExifInterface
 import android.os.Build
 import coil.Coil
@@ -12,6 +14,8 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
+import com.example.data.util.ActorPhotoFraming
 import com.example.network.NetworkClient
 import com.example.network.SupabaseSyncService
 import kotlinx.coroutines.CancellationException
@@ -42,9 +46,10 @@ data class OptimizedProfileImage(
  * Memory-safe image downloader, downsampler, and local compressor for Account Profile/Background
  * and Saved Actor Photos:
  * - Enforces a strict 20 MB streaming download ceiling (no giant in-memory byte arrays)
- * - Uses two-pass BitmapFactory decoding (inJustDecodeBounds + power-of-2 inSampleSize)
- * - Actor photos: preserves <= 1280x720 (portrait or landscape) bit-for-bit without re-encoding,
- *   scales larger photos cleanly to 1280x720 bounds, and deletes any temporary or Coil-cached originals
+ * - Uses two-pass BitmapFactory / BitmapRegionDecoder decoding (inJustDecodeBounds + power-of-2 inSampleSize)
+ * - Saved Actor photos: crops only the selected Adjust Photo framing (expanded horizontally to 16:9
+ *   up to 1920x1080 Full HD), deletes the uncropped original download & Coil cache immediately, and
+ *   exposes an ephemeral remote preview request for re-adjusting later.
  */
 object ProfileImageOptimizer {
 
@@ -52,17 +57,32 @@ object ProfileImageOptimizer {
     private const val PROFILE_MAX_EDGE = 512
     private const val BACKGROUND_MAX_WIDTH = 1280
     private const val BACKGROUND_MAX_HEIGHT = 720
-    private const val ACTOR_MAX_LONG_EDGE = 1280
-    private const val ACTOR_MAX_SHORT_EDGE = 720
+    private const val ACTOR_CROP_MAX_WIDTH = ActorPhotoFraming.ACTOR_CROP_MAX_WIDTH
+    private const val ACTOR_CROP_MAX_HEIGHT = ActorPhotoFraming.ACTOR_CROP_MAX_HEIGHT
     private const val JPEG_QUALITY = 84
-    private const val ACTOR_JPEG_QUALITY = 85
+    private const val ACTOR_JPEG_QUALITY = 88
     private const val MAX_CACHED_FILES = 16
     private const val ACTOR_MAX_CACHED_FILES = 300
-    private const val ACTOR_MAX_TOTAL_BYTES = 45L * 1024L * 1024L
+    private const val ACTOR_MAX_TOTAL_BYTES = 60L * 1024L * 1024L
     private const val CACHE_DIR_NAME = "profile_media"
     private const val ACTOR_CACHE_DIR_NAME = "actor_media"
+    private const val EPHEMERAL_PREVIEW_MEM_PREFIX = "ephemeral_actor_orig_"
 
-    private val actorCacheIndex = ConcurrentHashMap<String, File>()
+    private data class CachedActorEntry(
+        val file: File,
+        val residualBiasX: Float = 0f,
+        val residualBiasY: Float = 0f
+    )
+
+    data class ResolvedActorImageDisplay(
+        val request: ImageRequest,
+        val isCroppedLocalCache: Boolean,
+        val zoom: Float,
+        val biasX: Float,
+        val biasY: Float
+    )
+
+    private val actorCacheIndex = ConcurrentHashMap<String, CachedActorEntry>()
     private val actorInFlightKeys = ConcurrentHashMap.newKeySet<String>()
     @Volatile
     private var isActorIndexWarmed = false
@@ -86,62 +106,144 @@ object ProfileImageOptimizer {
         return digest.take(16).joinToString("") { "%02x".format(it) }
     }
 
-    fun warmActorIndexAsync(context: Context) {
-        if (isActorIndexWarmed) return
+    fun actorFramingKey(
+        rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): String? {
+        val cleanUrl = SupabaseSyncService.sanitizeAvatarUrl(rawUrl) ?: return null
+        return sha256Short(
+            ActorPhotoFraming.framingCacheSignature(
+                cleanUrl = cleanUrl,
+                posX = posX,
+                posY = posY,
+                zoom = zoom
+            )
+        )
+    }
+
+    private fun readResidualBiasMeta(dir: File, key: String): Pair<Float, Float> {
+        val metaFile = File(dir, "act_${key}.meta")
+        if (!metaFile.exists() || metaFile.length() == 0L) return 0f to 0f
+        return runCatching {
+            val parts = metaFile.readText(Charsets.UTF_8).trim().split(',')
+            val bx = parts.getOrNull(0)?.toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f
+            val by = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f
+            bx to by
+        }.getOrDefault(0f to 0f)
+    }
+
+    private fun writeResidualBiasMeta(dir: File, key: String, biasX: Float, biasY: Float) {
+        val metaFile = File(dir, "act_${key}.meta")
+        runCatching {
+            metaFile.writeText(
+                "${biasX.coerceIn(-1f, 1f)},${biasY.coerceIn(-1f, 1f)}",
+                Charsets.UTF_8
+            )
+        }
+    }
+
+    fun warmActorIndexAsync(context: Context, forceReload: Boolean = false) {
+        if (isActorIndexWarmed && !forceReload) return
+        if (forceReload) {
+            actorCacheIndex.clear()
+        }
         runCatching {
             val dir = File(context.applicationContext.filesDir, ACTOR_CACHE_DIR_NAME)
             if (dir.exists()) {
                 dir.listFiles { f -> f.isFile && f.name.startsWith("act_") && f.name.endsWith(".img") && f.length() > 0L }
                     ?.forEach { file ->
                         val key = file.name.removePrefix("act_").removeSuffix(".img")
-                        if (key.isNotEmpty()) actorCacheIndex[key] = file
+                        if (key.isNotEmpty()) {
+                            val (bx, by) = readResidualBiasMeta(dir, key)
+                            actorCacheIndex[key] = CachedActorEntry(
+                                file = file,
+                                residualBiasX = bx,
+                                residualBiasY = by
+                            )
+                        }
                     }
             }
             isActorIndexWarmed = true
         }
     }
 
-    fun getCachedActorFile(context: Context, rawUrl: String): File? {
-        val cleanUrl = SupabaseSyncService.sanitizeAvatarUrl(rawUrl) ?: return null
-        val key = sha256Short(cleanUrl)
+    private fun getCachedActorEntry(
+        context: Context,
+        rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): CachedActorEntry? {
+        val key = actorFramingKey(rawUrl, posX, posY, zoom) ?: return null
         actorCacheIndex[key]?.let { indexed ->
-            if (indexed.length() > 0L) return indexed
+            if (indexed.file.exists() && indexed.file.length() > 0L) return indexed
             actorCacheIndex.remove(key)
         }
         if (isActorIndexWarmed) return null
-        val file = File(actorMediaDir(context), "act_${key}.img")
+        val dir = actorMediaDir(context)
+        val file = File(dir, "act_${key}.img")
         return if (file.exists() && file.length() > 0L) {
-            actorCacheIndex[key] = file
-            file
+            val (bx, by) = readResidualBiasMeta(dir, key)
+            val entry = CachedActorEntry(file = file, residualBiasX = bx, residualBiasY = by)
+            actorCacheIndex[key] = entry
+            entry
         } else null
     }
 
-    fun hasCachedActorImage(context: Context, rawUrl: String): Boolean =
-        getCachedActorFile(context, rawUrl) != null
-
-    fun resolveActorModel(context: Context, rawUrl: String): Any {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isEmpty()) return ""
-        return getCachedActorFile(context, trimmed) ?: trimmed
-    }
-
-    fun buildActorImageRequest(
+    fun getCachedActorFile(
         context: Context,
         rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): File? = getCachedActorEntry(context, rawUrl, posX, posY, zoom)?.file
+
+    fun hasCachedActorImage(
+        context: Context,
+        rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): Boolean = getCachedActorFile(context, rawUrl, posX, posY, zoom) != null
+
+    fun resolveActorModel(
+        context: Context,
+        rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): Any {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        return getCachedActorFile(context, trimmed, posX, posY, zoom) ?: trimmed
+    }
+
+    fun resolveActorDisplay(
+        context: Context,
+        rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM,
         sizePx: Int = 256,
         crossfadeMs: Int = 0,
         memoryKeySuffix: String = ""
-    ): ImageRequest {
+    ): ResolvedActorImageDisplay {
         val cleanUrl = rawUrl.trim()
-        val model = resolveActorModel(context, cleanUrl)
-        return ImageRequest.Builder(context)
+        val cachedEntry = if (cleanUrl.isNotEmpty()) {
+            getCachedActorEntry(context, cleanUrl, posX, posY, zoom)
+        } else null
+        val model: Any = cachedEntry?.file ?: cleanUrl
+        val request = ImageRequest.Builder(context)
             .data(model)
             .size(sizePx, sizePx)
+            .scale(Scale.FILL)
             .precision(Precision.INEXACT)
             .allowHardware(true)
             .apply {
                 if (model is File) {
-                    // Local compressed copy already lives in filesDir/actor_media — avoid duplicating in Coil disk cache
+                    // Local cropped 1920x1080 copy already lives in filesDir/actor_media — avoid duplicating in Coil disk cache
                     diskCachePolicy(CachePolicy.DISABLED)
                     memoryCacheKey("${model.absolutePath}_${model.length()}_$memoryKeySuffix")
                 } else {
@@ -152,8 +254,90 @@ object ProfileImageOptimizer {
                 if (crossfadeMs > 0) crossfade(crossfadeMs) else crossfade(false)
             }
             .build()
+
+        return if (cachedEntry != null) {
+            ResolvedActorImageDisplay(
+                request = request,
+                isCroppedLocalCache = true,
+                zoom = ActorPhotoFraming.DEFAULT_ZOOM,
+                biasX = cachedEntry.residualBiasX,
+                biasY = cachedEntry.residualBiasY
+            )
+        } else {
+            val clampedX = posX.coerceIn(0f, 100f)
+            val clampedY = posY.coerceIn(0f, 100f)
+            ResolvedActorImageDisplay(
+                request = request,
+                isCroppedLocalCache = false,
+                zoom = zoom.coerceIn(1.0f, 3.0f),
+                biasX = (clampedX - 50f) / 50f,
+                biasY = (clampedY - 50f) / 50f
+            )
+        }
     }
 
+    fun buildActorImageRequest(
+        context: Context,
+        rawUrl: String,
+        sizePx: Int = 256,
+        crossfadeMs: Int = 0,
+        memoryKeySuffix: String = "",
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): ImageRequest = resolveActorDisplay(
+        context = context,
+        rawUrl = rawUrl,
+        posX = posX,
+        posY = posY,
+        zoom = zoom,
+        sizePx = sizePx,
+        crossfadeMs = crossfadeMs,
+        memoryKeySuffix = memoryKeySuffix
+    ).request
+
+    /**
+     * Ephemeral preview request used ONLY inside Adjust Photo to fetch the uncropped original
+     * image transiently into volatile memory without writing persistent uncropped files to disk.
+     */
+    fun buildActorOriginalPreviewRequest(
+        context: Context,
+        rawUrl: String,
+        sizePx: Int = 1024
+    ): ImageRequest {
+        val trimmed = rawUrl.trim()
+        val cleanUrl = SupabaseSyncService.sanitizeAvatarUrl(trimmed) ?: trimmed
+        return ImageRequest.Builder(context)
+            .data(cleanUrl)
+            .size(sizePx, sizePx)
+            .scale(Scale.FILL)
+            .precision(Precision.INEXACT)
+            .allowHardware(true)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .memoryCacheKey("$EPHEMERAL_PREVIEW_MEM_PREFIX$cleanUrl")
+            .crossfade(false)
+            .build()
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun evictEphemeralActorPreviewCache(context: Context, rawUrls: Collection<String>) {
+        if (rawUrls.isEmpty()) return
+        runCatching {
+            val loader = Coil.imageLoader(context.applicationContext)
+            rawUrls.forEach { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isNotEmpty()) {
+                    val clean = SupabaseSyncService.sanitizeAvatarUrl(trimmed) ?: trimmed
+                    loader.memoryCache?.remove(MemoryCache.Key("$EPHEMERAL_PREVIEW_MEM_PREFIX$clean"))
+                    loader.memoryCache?.remove(MemoryCache.Key(clean))
+                    loader.diskCache?.remove(clean)
+                }
+            }
+        }
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun evictCoilCacheForUrl(context: Context, rawUrl: String?) {
         val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
         runCatching {
@@ -163,23 +347,54 @@ object ProfileImageOptimizer {
                 remove(MemoryCache.Key(trimmed))
                 remove(MemoryCache.Key("${trimmed}_200"))
                 remove(MemoryCache.Key("${trimmed}_256"))
+                remove(MemoryCache.Key("$EPHEMERAL_PREVIEW_MEM_PREFIX$trimmed"))
             }
         }
     }
 
-    fun deleteCachedActorImage(context: Context, rawUrl: String?) {
-        val cleanUrl = SupabaseSyncService.sanitizeAvatarUrl(rawUrl)
-        if (cleanUrl != null) {
-            val key = sha256Short(cleanUrl)
+    fun deleteCachedActorImage(
+        context: Context,
+        rawUrl: String?,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ) {
+        val key = rawUrl?.let { actorFramingKey(it, posX, posY, zoom) }
+        if (key != null) {
             val removed = actorCacheIndex.remove(key)
             runCatching {
-                removed?.delete()
-                val file = File(actorMediaDir(context), "act_${key}.img")
-                if (file.exists()) file.delete()
+                removed?.file?.delete()
+                val dir = actorMediaDir(context)
+                File(dir, "act_${key}.img").takeIf { it.exists() }?.delete()
+                File(dir, "act_${key}.meta").takeIf { it.exists() }?.delete()
             }
         }
         evictCoilCacheForUrl(context, rawUrl)
         _actorMediaVersion.update { it + 1 }
+    }
+
+    fun pruneOrphanedActorCache(context: Context, activeFramingKeys: Set<String>) {
+        val dir = actorMediaDir(context)
+        var changed = false
+        runCatching {
+            val files = dir.listFiles { f -> f.isFile && f.name.startsWith("act_") } ?: return
+            for (file in files) {
+                val key = when {
+                    file.name.endsWith(".img") -> file.name.removePrefix("act_").removeSuffix(".img")
+                    file.name.endsWith(".meta") -> file.name.removePrefix("act_").removeSuffix(".meta")
+                    else -> null
+                } ?: continue
+                if (key !in activeFramingKeys) {
+                    actorCacheIndex.remove(key)
+                    if (file.delete()) {
+                        changed = true
+                    }
+                }
+            }
+        }
+        if (changed) {
+            _actorMediaVersion.update { it + 1 }
+        }
     }
 
     fun getCachedFile(context: Context, rawUrl: String, isBackground: Boolean): File? {
@@ -199,14 +414,22 @@ object ProfileImageOptimizer {
         return getCachedFile(context, trimmed, isBackground) ?: trimmed
     }
 
-    suspend fun ensureActorImageCached(context: Context, rawUrl: String): File? = withContext(Dispatchers.IO) {
+    suspend fun ensureActorImageCached(
+        context: Context,
+        rawUrl: String,
+        posX: Float = ActorPhotoFraming.DEFAULT_POS_X,
+        posY: Float = ActorPhotoFraming.DEFAULT_POS_Y,
+        zoom: Float = ActorPhotoFraming.DEFAULT_ZOOM
+    ): File? = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         if (!isActorIndexWarmed) warmActorIndexAsync(appContext)
         val cleanUrl = SupabaseSyncService.sanitizeAvatarUrl(rawUrl) ?: return@withContext null
-        getCachedActorFile(appContext, cleanUrl)?.let { return@withContext it }
+        getCachedActorFile(appContext, cleanUrl, posX, posY, zoom)?.let { return@withContext it }
 
-        val key = sha256Short(cleanUrl)
-        if (!actorInFlightKeys.add(key)) return@withContext getCachedActorFile(appContext, cleanUrl)
+        val key = actorFramingKey(cleanUrl, posX, posY, zoom) ?: return@withContext null
+        if (!actorInFlightKeys.add(key)) {
+            return@withContext getCachedActorFile(appContext, cleanUrl, posX, posY, zoom)
+        }
 
         val dir = actorMediaDir(appContext)
         val targetFile = File(dir, "act_${key}.img")
@@ -253,72 +476,29 @@ object ProfileImageOptimizer {
 
             if (contentType.contains("svg")) {
                 moveTempIntoTarget(tmpDownload, targetFile)
-                finalizeActorCacheEntry(appContext, dir, key, cleanUrl, targetFile)
+                finalizeActorCacheEntry(appContext, dir, key, cleanUrl, targetFile, 0f, 0f)
                 return@withContext targetFile
             }
 
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(tmpDownload.absolutePath, boundsOpts)
-            val rawW = boundsOpts.outWidth
-            val rawH = boundsOpts.outHeight
-            if (rawW <= 0 || rawH <= 0) return@withContext null
-
-            val exifOrientation = readExifOrientation(tmpDownload)
-            val isSwapped = exifOrientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-                exifOrientation == ExifInterface.ORIENTATION_ROTATE_270 ||
-                exifOrientation == ExifInterface.ORIENTATION_TRANSPOSE ||
-                exifOrientation == ExifInterface.ORIENTATION_TRANSVERSE
-            val effW = if (isSwapped) rawH else rawW
-            val effH = if (isSwapped) rawW else rawH
-
-            // Keep image intact as-is if already <= 1280x720 (portrait or landscape)
-            if (max(effW, effH) <= ACTOR_MAX_LONG_EDGE && min(effW, effH) <= ACTOR_MAX_SHORT_EDGE) {
-                moveTempIntoTarget(tmpDownload, targetFile)
-                finalizeActorCacheEntry(appContext, dir, key, cleanUrl, targetFile)
-                return@withContext targetFile
-            }
-
-            // Larger than 1280x720: scale proportionally inside 1280x720 (or 720x1280) and delete original
-            val targetMaxW = if (effW >= effH) ACTOR_MAX_LONG_EDGE else ACTOR_MAX_SHORT_EDGE
-            val targetMaxH = if (effW >= effH) ACTOR_MAX_SHORT_EDGE else ACTOR_MAX_LONG_EDGE
-            val scale = min(targetMaxW.toFloat() / effW.toFloat(), targetMaxH.toFloat() / effH.toFloat())
-            val dstW = max(1, (effW * scale).roundToInt())
-            val dstH = max(1, (effH * scale).roundToInt())
-
-            val mimeLower = boundsOpts.outMimeType?.lowercase().orEmpty()
-            val isHeifOrAvif = mimeLower.contains("heif") || mimeLower.contains("heic") || mimeLower.contains("avif")
-            var finalBitmap = decodeScaledActorBitmap(
-                file = tmpDownload,
-                rawW = rawW,
-                rawH = rawH,
-                dstW = dstW,
-                dstH = dstH,
-                exifOrientation = exifOrientation,
-                isHeifOrAvif = isHeifOrAvif
+            val cropResult = cropAndCompressActorFile(
+                sourceFile = tmpDownload,
+                outputFile = tmpOutput,
+                posX = posX,
+                posY = posY,
+                zoom = zoom
             ) ?: return@withContext null
 
-            try {
-                FileOutputStream(tmpOutput).use { out ->
-                    val compressed = if (finalBitmap.hasAlpha()) {
-                        @Suppress("DEPRECATION")
-                        val webpFmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            Bitmap.CompressFormat.WEBP_LOSSY
-                        } else {
-                            Bitmap.CompressFormat.WEBP
-                        }
-                        finalBitmap.compress(webpFmt, 86, out)
-                    } else {
-                        finalBitmap.compress(Bitmap.CompressFormat.JPEG, ACTOR_JPEG_QUALITY, out)
-                    }
-                    if (!compressed) return@withContext null
-                    out.flush()
-                }
-                moveTempIntoTarget(tmpOutput, targetFile)
-                finalizeActorCacheEntry(appContext, dir, key, cleanUrl, targetFile)
-                return@withContext targetFile
-            } finally {
-                if (!finalBitmap.isRecycled) finalBitmap.recycle()
-            }
+            moveTempIntoTarget(tmpOutput, targetFile)
+            finalizeActorCacheEntry(
+                appContext = appContext,
+                dir = dir,
+                key = key,
+                cleanUrl = cleanUrl,
+                targetFile = targetFile,
+                residualBiasX = cropResult.residualBiasX,
+                residualBiasY = cropResult.residualBiasY
+            )
+            return@withContext targetFile
         } catch (e: CancellationException) {
             throw e
         } catch (_: OutOfMemoryError) {
@@ -333,15 +513,87 @@ object ProfileImageOptimizer {
         }
     }
 
+    /**
+     * Crops [sourceFile] strictly to the Adjust Photo selection expanded to 16:9 (up to 1920x1080 Full HD)
+     * and writes the compressed JPEG/WebP output to [outputFile].
+     */
+    internal fun cropAndCompressActorFile(
+        sourceFile: File,
+        outputFile: File,
+        posX: Float,
+        posY: Float,
+        zoom: Float
+    ): ActorPhotoFraming.ActorCropRect? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts)
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        val exifOrientation = readExifOrientation(sourceFile)
+        val isSwapped = isExifDimensionsSwapped(exifOrientation)
+        val effW = if (isSwapped) rawH else rawW
+        val effH = if (isSwapped) rawW else rawH
+
+        val cropRect = ActorPhotoFraming.computeFullHdCropRect(
+            sourceWidth = effW,
+            sourceHeight = effH,
+            posX = posX,
+            posY = posY,
+            zoom = zoom,
+            maxWidth = ACTOR_CROP_MAX_WIDTH,
+            maxHeight = ACTOR_CROP_MAX_HEIGHT
+        )
+
+        val mimeLower = boundsOpts.outMimeType?.lowercase().orEmpty()
+        val isHeifOrAvif = mimeLower.contains("heif") || mimeLower.contains("heic") || mimeLower.contains("avif")
+        var finalBitmap = decodeCroppedActorBitmap(
+            file = sourceFile,
+            rawW = rawW,
+            rawH = rawH,
+            exifOrientation = exifOrientation,
+            cropRect = cropRect,
+            isHeifOrAvif = isHeifOrAvif
+        ) ?: return null
+
+        try {
+            FileOutputStream(outputFile).use { out ->
+                val compressed = if (finalBitmap.hasAlpha()) {
+                    @Suppress("DEPRECATION")
+                    val webpFmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        Bitmap.CompressFormat.WEBP
+                    }
+                    finalBitmap.compress(webpFmt, ACTOR_JPEG_QUALITY, out)
+                } else {
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, ACTOR_JPEG_QUALITY, out)
+                }
+                if (!compressed) return null
+                out.flush()
+            }
+            return cropRect
+        } finally {
+            if (!finalBitmap.isRecycled) finalBitmap.recycle()
+        }
+    }
+
     private fun finalizeActorCacheEntry(
         appContext: Context,
         dir: File,
         key: String,
         cleanUrl: String,
-        targetFile: File
+        targetFile: File,
+        residualBiasX: Float,
+        residualBiasY: Float
     ) {
         targetFile.setLastModified(System.currentTimeMillis())
-        actorCacheIndex[key] = targetFile
+        writeResidualBiasMeta(dir, key, residualBiasX, residualBiasY)
+        actorCacheIndex[key] = CachedActorEntry(
+            file = targetFile,
+            residualBiasX = residualBiasX,
+            residualBiasY = residualBiasY
+        )
         // Delete any previously cached uncompressed original copy held by Coil
         evictCoilCacheForUrl(appContext, cleanUrl)
         pruneActorCache(dir)
@@ -363,54 +615,188 @@ object ProfileImageOptimizer {
         )
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-    private fun decodeScaledActorBitmap(
+    private fun isExifDimensionsSwapped(exifOrientation: Int): Boolean =
+        exifOrientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            exifOrientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            exifOrientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            exifOrientation == ExifInterface.ORIENTATION_TRANSVERSE
+
+    private fun buildExifMatrix(exifOrientation: Int): Matrix = Matrix().apply {
+        when (exifOrientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(270f); postScale(-1f, 1f) }
+        }
+    }
+
+    private fun mapOrientedRectToRaw(
+        orientedLeft: Int,
+        orientedTop: Int,
+        orientedWidth: Int,
+        orientedHeight: Int,
+        rawW: Int,
+        rawH: Int,
+        exifOrientation: Int
+    ): Rect {
+        val l = orientedLeft
+        val t = orientedTop
+        val r = orientedLeft + orientedWidth
+        val b = orientedTop + orientedHeight
+        val rawRect = when (exifOrientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Rect(rawW - r, t, rawW - l, b)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> Rect(l, rawH - b, r, rawH - t)
+            ExifInterface.ORIENTATION_ROTATE_180 -> Rect(rawW - r, rawH - b, rawW - l, rawH - t)
+            ExifInterface.ORIENTATION_ROTATE_90 -> Rect(t, rawH - r, b, rawH - l)
+            ExifInterface.ORIENTATION_ROTATE_270 -> Rect(rawW - b, l, rawW - t, r)
+            ExifInterface.ORIENTATION_TRANSPOSE -> Rect(t, l, b, r)
+            ExifInterface.ORIENTATION_TRANSVERSE -> Rect(rawW - b, rawH - r, rawW - t, rawH - l)
+            else -> Rect(l, t, r, b)
+        }
+        return Rect(
+            rawRect.left.coerceIn(0, max(0, rawW - 1)),
+            rawRect.top.coerceIn(0, max(0, rawH - 1)),
+            rawRect.right.coerceIn(1, rawW),
+            rawRect.bottom.coerceIn(1, rawH)
+        )
+    }
+
+    private fun decodeCroppedActorBitmap(
         file: File,
         rawW: Int,
         rawH: Int,
-        dstW: Int,
-        dstH: Int,
         exifOrientation: Int,
+        cropRect: ActorPhotoFraming.ActorCropRect,
         isHeifOrAvif: Boolean
     ): Bitmap? {
+        val sampleSize = calculatePowerOfTwoSampleSize(
+            srcWidth = cropRect.width,
+            srcHeight = cropRect.height,
+            maxWidth = cropRect.targetWidth,
+            maxHeight = cropRect.targetHeight
+        )
+
         if (isHeifOrAvif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
-                decoder.setTargetSize(dstW, dstH)
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val decoded = runCatching {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                    decoder.setTargetSampleSize(sampleSize)
+                    decoder.crop = Rect(
+                        cropRect.left,
+                        cropRect.top,
+                        cropRect.left + cropRect.width,
+                        cropRect.top + cropRect.height
+                    )
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull()
+            if (decoded != null) {
+                return scaleToExactTargetIfNeeded(decoded, cropRect.targetWidth, cropRect.targetHeight)
             }
         }
-        val sampleSize = if (isHeifOrAvif) 1 else calculatePowerOfTwoSampleSize(rawW, rawH, max(dstW, dstH), max(dstW, dstH))
+
+        // Fast OOM-safe partial region decode
+        val rawCropRect = mapOrientedRectToRaw(
+            orientedLeft = cropRect.left,
+            orientedTop = cropRect.top,
+            orientedWidth = cropRect.width,
+            orientedHeight = cropRect.height,
+            rawW = rawW,
+            rawH = rawH,
+            exifOrientation = exifOrientation
+        )
+        if (rawCropRect.width() > 0 && rawCropRect.height() > 0) {
+            val regionBitmap = runCatching {
+                @Suppress("DEPRECATION")
+                val decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    BitmapRegionDecoder.newInstance(file.absolutePath)
+                } else {
+                    BitmapRegionDecoder.newInstance(file.absolutePath, false)
+                }
+                decoder?.let { regionDecoder ->
+                    try {
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inScaled = false
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                            inDither = true
+                        }
+                        regionDecoder.decodeRegion(rawCropRect, opts)
+                    } finally {
+                        regionDecoder.recycle()
+                    }
+                }
+            }.getOrNull()
+            if (regionBitmap != null) {
+                val oriented = applyExifOrientation(regionBitmap, exifOrientation)
+                return scaleToExactTargetIfNeeded(oriented, cropRect.targetWidth, cropRect.targetHeight)
+            }
+        }
+
+        // Fallback full decode + exact oriented crop (e.g., formats without region decoder support)
+        val effW = if (isExifDimensionsSwapped(exifOrientation)) rawH else rawW
+        val effH = if (isExifDimensionsSwapped(exifOrientation)) rawW else rawH
+        val fallbackScale = min(
+            1f,
+            max(
+                (ACTOR_CROP_MAX_WIDTH * 2f) / max(1, effW).toFloat(),
+                (ACTOR_CROP_MAX_HEIGHT * 2f) / max(1, effH).toFloat()
+            )
+        )
+        val fallbackSample = if (fallbackScale < 1f) {
+            calculatePowerOfTwoSampleSize(rawW, rawH, max(1, (rawW * fallbackScale).roundToInt()), max(1, (rawH * fallbackScale).roundToInt()))
+        } else {
+            1
+        }
         val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
+            inSampleSize = fallbackSample
             inScaled = false
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inDither = true
         }
-        var current = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
-        val matrix = Matrix()
-        when (exifOrientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
-            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
-        }
-        if (!matrix.isIdentity) {
-            val rotated = Bitmap.createBitmap(current, 0, 0, current.width, current.height, matrix, true)
-            if (rotated !== current) {
-                current.recycle()
-                current = rotated
+        val decodedFull = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+        val orientedFull = applyExifOrientation(decodedFull, exifOrientation)
+        val scaleX = orientedFull.width.toFloat() / max(1, effW).toFloat()
+        val scaleY = orientedFull.height.toFloat() / max(1, effH).toFloat()
+        val subLeft = (cropRect.left * scaleX).roundToInt().coerceIn(0, max(0, orientedFull.width - 1))
+        val subTop = (cropRect.top * scaleY).roundToInt().coerceIn(0, max(0, orientedFull.height - 1))
+        val subW = (cropRect.width * scaleX).roundToInt().coerceIn(1, orientedFull.width - subLeft)
+        val subH = (cropRect.height * scaleY).roundToInt().coerceIn(1, orientedFull.height - subTop)
+        val cropped = if (subLeft == 0 && subTop == 0 && subW == orientedFull.width && subH == orientedFull.height) {
+            orientedFull
+        } else {
+            Bitmap.createBitmap(orientedFull, subLeft, subTop, subW, subH).also {
+                if (it !== orientedFull) orientedFull.recycle()
             }
         }
-        if (current.width > dstW || current.height > dstH) {
-            val scaled = Bitmap.createScaledBitmap(current, dstW, dstH, true)
-            if (scaled !== current) {
-                current.recycle()
-                current = scaled
-            }
+        return scaleToExactTargetIfNeeded(cropped, cropRect.targetWidth, cropRect.targetHeight)
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, exifOrientation: Int): Bitmap {
+        val matrix = buildExifMatrix(exifOrientation)
+        if (matrix.isIdentity) return bitmap
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) {
+            bitmap.recycle()
         }
-        return current
+        return rotated
+    }
+
+    private fun scaleToExactTargetIfNeeded(bitmap: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+        if (bitmap.width <= targetWidth && bitmap.height <= targetHeight) return bitmap
+        val scale = min(
+            targetWidth.toFloat() / max(1, bitmap.width).toFloat(),
+            targetHeight.toFloat() / max(1, bitmap.height).toFloat()
+        )
+        val dstW = max(1, (bitmap.width * scale).roundToInt())
+        val dstH = max(1, (bitmap.height * scale).roundToInt())
+        val scaled = Bitmap.createScaledBitmap(bitmap, dstW, dstH, true)
+        if (scaled !== bitmap) {
+            bitmap.recycle()
+        }
+        return scaled
     }
 
     private fun pruneActorCache(dir: File) {
@@ -423,8 +809,10 @@ object ProfileImageOptimizer {
             for (file in sortedOldestFirst) {
                 if (remainingCount <= ACTOR_MAX_CACHED_FILES && totalBytes <= ACTOR_MAX_TOTAL_BYTES) break
                 val size = file.length()
+                val key = file.name.removePrefix("act_").removeSuffix(".img")
                 if (file.delete()) {
-                    actorCacheIndex.remove(file.name.removePrefix("act_").removeSuffix(".img"))
+                    actorCacheIndex.remove(key)
+                    File(dir, "act_${key}.meta").takeIf { it.exists() }?.delete()
                     totalBytes -= size
                     remainingCount--
                 }

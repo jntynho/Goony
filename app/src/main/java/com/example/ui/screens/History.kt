@@ -30,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -40,7 +42,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,28 +53,33 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.entity.defaultStudioLogoConfigFor
 import com.example.data.local.entity.normalizeStudioConfigKey
+import com.example.network.CoverImageResolver
 import com.example.network.PornhubScraper
 import com.example.network.StashDbApiService
 import com.example.network.StashScene
 import com.example.network.XhamsterCatalogScraper
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
+import com.example.util.PornhubCoverCache
+import com.example.util.SexMexCoverCache
+import java.io.File
 import com.example.ui.components.AppMotion
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SettingsBottomSheetOptionRow
-import com.example.ui.components.SettingsCapsuleTextField
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
 import com.example.ui.components.SettingsConfirmBottomSheet
 import com.example.ui.components.SettingsDivider
-import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.components.SettingsTokens
 import com.example.ui.components.ShimmerBrush
+import com.example.ui.components.TopheadInlineSearchFocusEffect
+import com.example.ui.components.TopheadInlineSearchRow
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSceneCoverRevealAlpha
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.topheadInlineSearchTransitionSpec
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
@@ -134,6 +140,10 @@ fun HistoryScreen(
         val existingIds = historyScenes.map { it.id }.toHashSet()
         val staleKeys = deletingIds.keys.filter { it !in existingIds }
         staleKeys.forEach { deletingIds.remove(it) }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.hydrateHistoryScenesIfNeeded()
     }
 
     val requestAnimatedDelete: (String) -> Unit = { sceneId ->
@@ -247,6 +257,8 @@ fun HistoryScreen(
                 statusBarTopPadding = statusBarTopPadding,
                 isSortActive = currentSort != HistorySceneSortOption.RECENTLY_WATCHED,
                 isSearchExpanded = isSearchExpanded,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
                 onBack = {
                     com.example.ui.components.handleScreenBack(
                         isSearchExpanded = isSearchExpanded,
@@ -280,62 +292,6 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding())
         ) {
-            // Smooth expandable capsule search field in Settings design language
-            SettingsExpandableVisibility(
-                visible = isSearchExpanded,
-                label = "history_search_bar"
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = SettingsTokens.PageGutter,
-                            end = SettingsTokens.PageGutter,
-                            top = 4.dp,
-                            bottom = 10.dp
-                        )
-                ) {
-                    SettingsCapsuleTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = "Search",
-                        colors = settingsColors,
-                        containerColor = settingsColors.cardContainer,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SEARCH),
-                                contentDescription = null,
-                                tint = settingsColors.textSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        },
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                        contentDescription = "Clear search",
-                                        tint = settingsColors.textSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { focusManager.clearFocus() }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("history_screen_search_input")
-                    )
-                }
-            }
 
             AnimatedContent(
                 targetState = currentSort,
@@ -504,6 +460,12 @@ fun HistoryScreen(
                                         },
                                         onRemoveClick = {
                                             requestAnimatedDelete(scene.id)
+                                        },
+                                        onRequestSexMexCoverRefresh = {
+                                            viewModel.requestSexMexCoverRefresh(it)
+                                        },
+                                        onRequestPornhubCoverRefresh = {
+                                            viewModel.requestPornhubCoverRefresh(it)
                                         }
                                     )
                                 }
@@ -586,6 +548,8 @@ private fun HistorySettingsTopBar(
     statusBarTopPadding: Dp,
     isSortActive: Boolean,
     isSearchExpanded: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onOpenSort: () -> Unit,
     onToggleSearch: () -> Unit,
@@ -593,90 +557,124 @@ private fun HistorySettingsTopBar(
     accent: Color
 ) {
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
+    val focusRequester = remember { FocusRequester() }
+
+    TopheadInlineSearchFocusEffect(
+        isSearchActive = isSearchExpanded,
+        focusRequester = focusRequester
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(totalHeight)
             .background(colors.background)
+            .clipToBounds()
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = statusBarTopPadding)
                 .height(SettingsTokens.TopBarHeight)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Back circular button
-            SettingsCircleIconButton(
-                icon = appIcon(AppIconRole.BACK),
-                contentDescription = "Back",
-                onClick = onBack,
-                colors = colors,
-                modifier = Modifier.testTag("back_button")
-            )
-
-            // Left-aligned title + live count / active filter subtitle
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 10.dp, end = 8.dp),
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "History",
-                    fontSize = 18.sp,
-                    lineHeight = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Right: Sort & Search circular controls
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    SettingsCircleIconButton(
-                        icon = appIcon(AppIconRole.SORT),
-                        contentDescription = "Sort Watch History",
-                        onClick = onOpenSort,
-                        colors = colors,
-                        modifier = Modifier.testTag("history_screen_sort_button")
+            AnimatedContent(
+                targetState = isSearchExpanded,
+                transitionSpec = topheadInlineSearchTransitionSpec(),
+                label = "history_topbar_inline_search",
+                modifier = Modifier.fillMaxSize()
+            ) { searching ->
+                if (searching) {
+                    TopheadInlineSearchRow(
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onCloseSearch = onToggleSearch,
+                        placeholder = "Search",
+                        focusRequester = focusRequester,
+                        searchInputTestTag = "history_screen_search_input",
+                        closeSearchTestTag = "history_screen_search_button",
+                        clearSearchTestTag = "history_screen_search_input_clear",
+                        colors = colors
                     )
-                    if (isSortActive) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 7.dp, end = 7.dp)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                                .border(1.5.dp, colors.background, CircleShape)
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left: Back circular button
+                        SettingsCircleIconButton(
+                            icon = appIcon(AppIconRole.BACK),
+                            contentDescription = "Back",
+                            onClick = onBack,
+                            colors = colors,
+                            modifier = Modifier.testTag("back_button")
                         )
+
+                        // Left-aligned title + live count / active filter subtitle
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 10.dp, end = 8.dp),
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "History",
+                                fontSize = 18.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitle,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // Right: Sort & Search circular controls
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                SettingsCircleIconButton(
+                                    icon = appIcon(AppIconRole.SORT),
+                                    contentDescription = "Sort Watch History",
+                                    onClick = onOpenSort,
+                                    colors = colors,
+                                    modifier = Modifier.testTag("history_screen_sort_button")
+                                )
+                                if (isSortActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 7.dp, end = 7.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                            .border(1.5.dp, colors.background, CircleShape)
+                                    )
+                                }
+                            }
+
+                            SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.SEARCH),
+                                contentDescription = "Search Watch History",
+                                onClick = onToggleSearch,
+                                colors = colors,
+                                modifier = Modifier.testTag("history_screen_search_button")
+                            )
+                        }
                     }
                 }
-
-                SettingsCircleIconButton(
-                    icon = appIcon(if (isSearchExpanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
-                    contentDescription = if (isSearchExpanded) "Close Search" else "Search Watch History",
-                    onClick = onToggleSearch,
-                    colors = colors,
-                    modifier = Modifier.testTag("history_screen_search_button")
-                )
             }
         }
     }
@@ -806,7 +804,9 @@ private fun HistorySceneListRow(
     isBetaTest: Boolean,
     colors: SettingsColors,
     onClick: () -> Unit,
-    onRemoveClick: () -> Unit
+    onRemoveClick: () -> Unit,
+    onRequestSexMexCoverRefresh: ((StashScene) -> Unit)? = null,
+    onRequestPornhubCoverRefresh: ((StashScene) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -939,14 +939,61 @@ private fun HistorySceneListRow(
         parts.joinToString(" • ")
     }
 
-    val primaryCoverUrl = remember(scene.coverUrl, scene.fallbackCoverUrl) {
-        val rawPrimary = scene.coverUrl?.trim()?.replace("http://", "https://").orEmpty()
-        rawPrimary.ifEmpty {
-            scene.fallbackCoverUrl?.trim()?.replace("http://", "https://").orEmpty()
+    val isSexMex = remember(scene.id, scene.studioId, scene.studioName, scene.studioUrl) {
+        SexMexCoverCache.isSexMexScene(scene)
+    }
+    val isPornhub = remember(scene.id, scene.studioId, scene.studioName, scene.studioUrl) {
+        PornhubCoverCache.isPornhubScene(scene)
+    }
+
+    val localCoverFile = remember(scene.id, isSexMex, isPornhub, scene.coverUrl) {
+        when {
+            isSexMex -> SexMexCoverCache.getCachedCoverFile(context, scene.id)
+            isPornhub -> PornhubCoverCache.getCachedCoverFile(context, scene.id)
+            else -> null
         }
     }
-    val fallbackCoverUrl = remember(scene.fallbackCoverUrl) {
-        scene.fallbackCoverUrl?.trim()?.replace("http://", "https://").orEmpty()
+
+    val candidateUrls = remember(scene.coverUrl, scene.fallbackCoverUrl) {
+        CoverImageResolver.buildCoverFallbackChain(
+            primaryUrl = scene.coverUrl,
+            fallbackUrl = scene.fallbackCoverUrl
+        )
+    }
+
+    var candidateIndex by remember(scene.id, scene.coverUrl) { mutableIntStateOf(0) }
+    var triggeredRefresh by remember(scene.id, scene.coverUrl) { mutableStateOf(false) }
+
+    val activeNetworkUrl = candidateUrls.getOrNull(candidateIndex)
+        ?: scene.coverUrl?.trim()?.replace("http://", "https://").orEmpty()
+
+    val effectiveCoverData: Any? = when {
+        localCoverFile != null -> localCoverFile
+        activeNetworkUrl.isNotBlank() -> activeNetworkUrl
+        else -> null
+    }
+
+    val stableCacheKey = remember(scene.id, effectiveCoverData, localCoverFile?.lastModified()) {
+        when (effectiveCoverData) {
+            is File -> "file:${effectiveCoverData.absolutePath}:${effectiveCoverData.lastModified()}"
+            is String -> when {
+                isPornhub -> "ph_cover:${PornhubCoverCache.extractViewKey(scene) ?: scene.id}"
+                isSexMex -> "sm_cover:${scene.id.trim().lowercase(java.util.Locale.US)}"
+                else -> effectiveCoverData
+            }
+            else -> ""
+        }
+    }
+
+    LaunchedEffect(scene.id, isSexMex, isPornhub, scene.coverUrl, localCoverFile) {
+        if (localCoverFile == null && scene.coverUrl.isNullOrBlank() && !triggeredRefresh) {
+            triggeredRefresh = true
+            if (isSexMex) {
+                onRequestSexMexCoverRefresh?.invoke(scene)
+            } else if (isPornhub) {
+                onRequestPornhubCoverRefresh?.invoke(scene)
+            }
+        }
     }
 
     Row(
@@ -964,6 +1011,9 @@ private fun HistorySceneListRow(
                         } else {
                             rawStudioName
                         }
+                        val cardCoverStr = (effectiveCoverData as? String)
+                            ?: localCoverFile?.absolutePath
+                            ?: activeNetworkUrl.ifBlank { null }
                         actionHandler.invoke(
                             SceneCardQuickActionRequest(
                                 scene = scene,
@@ -971,7 +1021,7 @@ private fun HistorySceneListRow(
                                 studioName = rawStudioName,
                                 logoStudioName = targetStudioName,
                                 logoUrl = effectiveLogoUrl,
-                                coverUrl = primaryCoverUrl.ifBlank { null },
+                                coverUrl = cardCoverStr,
                                 isJavStash = isJav,
                                 cardAspectRatio = coverAspectRatio
                             )
@@ -992,15 +1042,9 @@ private fun HistorySceneListRow(
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.fieldContainer)
         ) {
-            var useFallback by remember(scene.id, primaryCoverUrl, fallbackCoverUrl) { mutableStateOf(false) }
-            val effectiveUrl = if (useFallback && fallbackCoverUrl.isNotEmpty()) {
-                fallbackCoverUrl
-            } else {
-                primaryCoverUrl
-            }
-            var isCoverLoaded by remember(effectiveUrl) { mutableStateOf(effectiveUrl.isEmpty()) }
-            var isCoverError by remember(effectiveUrl) { mutableStateOf(false) }
-            var wasMemoryCacheHit by remember(effectiveUrl) { mutableStateOf(false) }
+            var isCoverLoaded by remember(stableCacheKey) { mutableStateOf(effectiveCoverData == null) }
+            var isCoverError by remember(stableCacheKey) { mutableStateOf(false) }
+            var wasMemoryCacheHit by remember(stableCacheKey) { mutableStateOf(false) }
 
             val coverImageAlpha = rememberSceneCoverRevealAlpha(
                 isImageLoaded = isCoverLoaded,
@@ -1009,7 +1053,7 @@ private fun HistorySceneListRow(
                 label = "history_cover_alpha"
             )
 
-            if (coverImageAlpha < 0.99f && effectiveUrl.isNotEmpty() && !isCoverError) {
+            if (coverImageAlpha < 0.99f && effectiveCoverData != null && !isCoverError) {
                 val shimmerBrush = ShimmerBrush(targetValue = 900f)
                 Box(
                     modifier = Modifier
@@ -1020,15 +1064,15 @@ private fun HistorySceneListRow(
                 )
             }
 
-            if (effectiveUrl.isNotEmpty() && !isCoverError) {
-                val imgRequest = remember(effectiveUrl, context, isJav) {
+            if (effectiveCoverData != null && !isCoverError) {
+                val imgRequest = remember(effectiveCoverData, stableCacheKey, context, isJav) {
                     ImageRequest.Builder(context)
-                        .data(effectiveUrl)
+                        .data(effectiveCoverData)
                         .size(if (isJav) 552 else 520, if (isJav) 372 else 292)
                         .crossfade(false)
                         .allowHardware(true)
-                        .memoryCacheKey(effectiveUrl)
-                        .diskCacheKey(effectiveUrl)
+                        .memoryCacheKey(stableCacheKey.ifBlank { null })
+                        .diskCacheKey(stableCacheKey.ifBlank { null })
                         .build()
                 }
                 AsyncImage(
@@ -1041,13 +1085,35 @@ private fun HistorySceneListRow(
                         }
                         isCoverLoaded = true
                         isCoverError = false
+                        if (effectiveCoverData is String && localCoverFile == null) {
+                            val appCtx = context.applicationContext
+                            val urlToCache = effectiveCoverData
+                            com.example.GoonyApplication.appScope.launch {
+                                if (isSexMex) {
+                                    SexMexCoverCache.cacheCoverFromUrl(appCtx, scene.id, urlToCache)
+                                } else if (isPornhub) {
+                                    PornhubCoverCache.cacheCoverFromUrl(appCtx, scene.id, urlToCache)
+                                }
+                            }
+                        }
                     },
                     onError = {
-                        if (!useFallback && fallbackCoverUrl.isNotEmpty() && fallbackCoverUrl != effectiveUrl) {
-                            useFallback = true
+                        if (candidateIndex < candidateUrls.lastIndex) {
+                            candidateIndex++
+                            isCoverLoaded = false
+                            isCoverError = false
+                        } else if (localCoverFile != null && effectiveCoverData != localCoverFile) {
                             isCoverLoaded = false
                             isCoverError = false
                         } else {
+                            if (!triggeredRefresh) {
+                                triggeredRefresh = true
+                                if (isSexMex) {
+                                    onRequestSexMexCoverRefresh?.invoke(scene)
+                                } else if (isPornhub) {
+                                    onRequestPornhubCoverRefresh?.invoke(scene)
+                                }
+                            }
                             isCoverLoaded = true
                             isCoverError = true
                         }
@@ -1072,7 +1138,7 @@ private fun HistorySceneListRow(
             }
 
             // Studio Logo on Landscape Card (reuses exact per-studio config)
-            if (landscapeLogoState.enabled && logoConfig.enabled && rawStudioName.isNotBlank()) {
+            if (landscapeLogoState.isEnabledForScene(isJav) && logoConfig.enabled && rawStudioName.isNotBlank()) {
                 val cardTransitionSettledState = com.example.ui.components.LocalScreenTransitionSettledState.current
                 LaunchedEffect(rawStudioName, studioId, immediateLogoUrl, isParentCustomized) {
                     val isDirectPlatformCard = rawStudioName.equals("PornHub", ignoreCase = true) ||

@@ -10,6 +10,8 @@ import com.example.data.local.entity.PendingUpcomingReleaseEntity
 import com.example.data.local.entity.SavedCatalogBaselineEntity
 import com.example.data.local.entity.SettingsEntity
 import com.example.data.local.entity.StudioEntity
+import com.example.data.local.entity.normalizeStudioConfigKey
+import com.example.data.local.entity.parseStudioLogoConfigs
 import com.example.data.repository.GoonyRepository
 import com.example.data.util.PendingSystemNotification
 import com.example.data.util.SceneNotificationHelper
@@ -47,6 +49,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
@@ -92,6 +95,7 @@ object NotificationSyncEngine {
     private const val PAWCHIVE_SAVED_CREATORS_PREFS = "pawchive_saved_creators_prefs"
     private const val DEDUP_PREFS_NAME = "background_notif_sync_prefs"
     private const val KEY_INBOX_DEDUP_V1_DONE = "inbox_dedup_v1_done"
+    private const val KEY_INBOX_DEDUP_V2_DONE = "inbox_dedup_v2_done"
 
     private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val WHITESPACE_REGEX = Regex("\\s+")
@@ -147,16 +151,215 @@ object NotificationSyncEngine {
         }
     }
 
-    internal fun sourcePriorityRank(sourceType: String, sourceId: String): Int {
+    private data class SceneStudioMetadata(
+        val studioId: String?,
+        val studioName: String?,
+        val studioLogo: String?,
+        val parentStudioId: String?,
+        val parentStudioName: String?
+    )
+
+    private fun extractSceneStudioMetadata(
+        studioId: String?,
+        studioName: String?,
+        studioLogo: String?,
+        sceneJson: String
+    ): SceneStudioMetadata {
+        val cleanStudioId = studioId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanStudioName = studioName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanStudioLogo = studioLogo?.trim()?.takeIf { it.isNotEmpty() }
+        if (sceneJson.isBlank()) {
+            return SceneStudioMetadata(
+                studioId = cleanStudioId,
+                studioName = cleanStudioName,
+                studioLogo = cleanStudioLogo,
+                parentStudioId = null,
+                parentStudioName = null
+            )
+        }
+        return runCatching {
+            val obj = JSONObject(sceneJson)
+            SceneStudioMetadata(
+                studioId = obj.optString("studioId").trim().takeIf { it.isNotEmpty() } ?: cleanStudioId,
+                studioName = obj.optString("studioName").trim().takeIf { it.isNotEmpty() } ?: cleanStudioName,
+                studioLogo = obj.optString("studioLogo").trim().takeIf { it.isNotEmpty() } ?: cleanStudioLogo,
+                parentStudioId = obj.optString("parentStudioId").trim().takeIf { it.isNotEmpty() },
+                parentStudioName = obj.optString("parentStudioName").trim().takeIf { it.isNotEmpty() }
+            )
+        }.getOrElse {
+            SceneStudioMetadata(
+                studioId = cleanStudioId,
+                studioName = cleanStudioName,
+                studioLogo = cleanStudioLogo,
+                parentStudioId = null,
+                parentStudioName = null
+            )
+        }
+    }
+
+    internal fun isDirectStudioAttribution(
+        sourceType: String,
+        sourceId: String,
+        sourceName: String,
+        studioId: String?,
+        studioName: String?,
+        sceneJson: String = ""
+    ): Boolean {
+        if (!sourceType.equals("STUDIO", ignoreCase = true)) return false
+        val cleanSourceId = sourceId.trim()
+        val cleanSourceName = sourceName.trim()
+        val quickStudioId = studioId?.trim().orEmpty()
+        val quickStudioName = studioName?.trim().orEmpty()
+
+        if (quickStudioId.isNotEmpty() && cleanSourceId.isNotEmpty() && cleanSourceId.equals(quickStudioId, ignoreCase = true)) {
+            return true
+        }
+        if (quickStudioName.isNotEmpty() && cleanSourceName.isNotEmpty() && cleanSourceName.equals(quickStudioName, ignoreCase = true)) {
+            return true
+        }
+
+        val meta = if (quickStudioId.isEmpty() && quickStudioName.isEmpty() && sceneJson.isNotBlank()) {
+            extractSceneStudioMetadata(studioId, studioName, null, sceneJson)
+        } else {
+            SceneStudioMetadata(
+                studioId = quickStudioId.takeIf { it.isNotEmpty() },
+                studioName = quickStudioName.takeIf { it.isNotEmpty() },
+                studioLogo = null,
+                parentStudioId = null,
+                parentStudioName = null
+            )
+        }
+
+        val effectiveStudioId = meta.studioId.orEmpty()
+        val effectiveStudioName = meta.studioName.orEmpty()
+        if (effectiveStudioId.isNotEmpty() && cleanSourceId.isNotEmpty() && cleanSourceId.equals(effectiveStudioId, ignoreCase = true)) {
+            return true
+        }
+        if (effectiveStudioName.isNotEmpty() && cleanSourceName.isNotEmpty() && cleanSourceName.equals(effectiveStudioName, ignoreCase = true)) {
+            return true
+        }
+        if (effectiveStudioId.isNotEmpty() || effectiveStudioName.isNotEmpty()) {
+            return false
+        }
+        return true
+    }
+
+    internal fun sourcePriorityRank(
+        sourceType: String,
+        sourceId: String,
+        sourceName: String = "",
+        studioId: String? = null,
+        studioName: String? = null,
+        sceneJson: String = ""
+    ): Int {
         return when {
-            sourceType.equals("ACTOR", ignoreCase = true) -> 3
-            sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true) -> 2
+            sourceType.equals("ACTOR", ignoreCase = true) -> 4
+            sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true) -> 3
             sourceType.equals("CATALOGUE", ignoreCase = true) && (
                 sourceId.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) ||
                     sourceId.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true)
-                ) -> 2
+                ) -> 3
+            sourceType.equals("STUDIO", ignoreCase = true) -> {
+                if (isDirectStudioAttribution(sourceType, sourceId, sourceName, studioId, studioName, sceneJson)) {
+                    2
+                } else {
+                    1
+                }
+            }
             else -> 1
         }
+    }
+
+    internal fun sourcePriorityRank(entity: NotificationEntity): Int =
+        sourcePriorityRank(
+            sourceType = entity.sourceType,
+            sourceId = entity.sourceId,
+            sourceName = entity.sourceName,
+            studioId = entity.studioId,
+            studioName = entity.studioName,
+            sceneJson = entity.sceneJson
+        )
+
+    internal fun sourcePriorityRank(pending: PendingUpcomingReleaseEntity): Int =
+        sourcePriorityRank(
+            sourceType = pending.sourceType,
+            sourceId = pending.sourceId,
+            sourceName = pending.sourceName,
+            studioId = pending.studioId,
+            studioName = pending.studioName,
+            sceneJson = pending.sceneJson
+        )
+
+    internal fun findMatchingSavedSubStudio(
+        savedStudios: List<StudioEntity>,
+        sceneStudioId: String?,
+        sceneStudioName: String?,
+        isJavStash: Boolean,
+        currentSourceId: String,
+        currentSourceName: String
+    ): StudioEntity? {
+        if (savedStudios.isEmpty()) return null
+        val cleanSceneStudioId = sceneStudioId?.trim().orEmpty()
+        val cleanSceneStudioName = sceneStudioName?.trim().orEmpty()
+        if (cleanSceneStudioId.isEmpty() && cleanSceneStudioName.isEmpty()) return null
+
+        val cleanCurrentId = currentSourceId.trim()
+        val cleanCurrentName = currentSourceName.trim()
+        if (cleanSceneStudioId.isNotEmpty() && cleanCurrentId.isNotEmpty() &&
+            cleanCurrentId.equals(cleanSceneStudioId, ignoreCase = true)
+        ) {
+            return null
+        }
+        if (cleanSceneStudioName.isNotEmpty() && cleanCurrentName.isNotEmpty() &&
+            cleanCurrentName.equals(cleanSceneStudioName, ignoreCase = true)
+        ) {
+            return null
+        }
+
+        val candidates = savedStudios.filter { it.isJavStash == isJavStash }
+        val matched = (if (cleanSceneStudioId.isNotEmpty()) {
+            candidates.firstOrNull { saved ->
+                saved.stashDbId?.trim()?.equals(cleanSceneStudioId, ignoreCase = true) == true
+            }
+        } else null) ?: if (cleanSceneStudioName.isNotEmpty()) {
+            candidates.firstOrNull { saved ->
+                saved.name.trim().equals(cleanSceneStudioName, ignoreCase = true)
+            }
+        } else null
+
+        if (matched != null && matched.name.trim().equals(cleanCurrentName, ignoreCase = true)) {
+            return null
+        }
+        return matched
+    }
+
+    private fun resolveStudioSourceId(studio: StudioEntity, fallbackStudioId: String?): String =
+        studio.stashDbId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackStudioId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: studio.id
+
+    private fun resolveStudioLogoUrl(studio: StudioEntity, fallbackLogo: String?): String =
+        studio.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: studio.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackLogo?.trim()?.takeIf { it.isNotEmpty() }
+            ?: StashDbApiService.getCachedStudioLogo(studio.name).orEmpty()
+
+    private fun resolveStudioBgColorHex(
+        studio: StudioEntity,
+        settings: SettingsEntity,
+        fallbackBgColorHex: String? = null
+    ): String? {
+        val directBg = studio.logoBgColor?.trim()?.takeIf { it.isNotEmpty() }
+        if (directBg != null) return directBg
+        val configKey = normalizeStudioConfigKey(studio.name)
+        if (configKey.isNotEmpty()) {
+            val fromSettings = parseStudioLogoConfigs(settings.studioLogoConfigsJson)[configKey]
+                ?.circleBgColorHex
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            if (fromSettings != null) return fromSettings
+        }
+        return fallbackBgColorHex?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     private fun readDeletedCatalogIds(context: Context): Set<String> {
@@ -597,10 +800,13 @@ object NotificationSyncEngine {
     }
 
     /**
-     * One-time idempotent cleanup for existing inbox duplicates:
-     * Collapses duplicate rows sharing the same canonical sceneId, keeping the single highest-priority
-     * row (Actor > Pornhub/xHamster Model Catalogue > Studio/General Catalogue) while preserving all
-     * unique existing notifications untouched.
+     * One-time idempotent cleanup for existing inbox duplicates plus continuous unread sub-studio
+     * reconciliation:
+     * - Collapses duplicate rows sharing the same canonical sceneId, keeping the single highest-priority
+     *   row (Actor > Onlyhaven/PH/xHamster Model > Direct/Sub-Studio > Parent Studio/General Catalogue).
+     * - Upgrades any existing unread Parent-Studio notification in-place when its scene's direct
+     *   sub-studio is followed, preserving unread state & creation timestamp and quietly updating any
+     *   active OS notification.
      */
     suspend fun deduplicateExistingNotificationsIfNeeded(
         context: Context,
@@ -608,46 +814,151 @@ object NotificationSyncEngine {
     ) {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_INBOX_DEDUP_V1_DONE, false)) return
 
         sceneDedupMutex.withLock {
-            if (prefs.getBoolean(KEY_INBOX_DEDUP_V1_DONE, false)) return@withLock
-            runCatching {
-                val all = repository.getAllNotificationsOnce()
-                if (all.size > 1) {
-                    val grouped = all.groupBy { canonicalSceneId(it.sceneId) }
-                    val idsToDelete = mutableListOf<String>()
-                    val toUpgradeReadState = mutableListOf<NotificationEntity>()
+            if (!prefs.getBoolean(KEY_INBOX_DEDUP_V2_DONE, false)) {
+                runCatching {
+                    val all = repository.getAllNotificationsOnce()
+                    if (all.size > 1) {
+                        val grouped = all.groupBy { canonicalSceneId(it.sceneId) }
+                        val idsToDelete = mutableListOf<String>()
+                        val toUpgradeReadState = mutableListOf<NotificationEntity>()
 
-                    for ((_, group) in grouped) {
-                        if (group.size <= 1) continue
-                        val sorted = group.sortedWith(
-                            compareByDescending<NotificationEntity> { sourcePriorityRank(it.sourceType, it.sourceId) }
-                                .thenByDescending { it.sourceImageUrl.isNotBlank() }
-                                .thenByDescending { it.createdAt }
-                        )
-                        val winner = sorted.first()
-                        val losers = sorted.drop(1)
-                        idsToDelete.addAll(losers.map { it.id })
+                        for ((_, group) in grouped) {
+                            if (group.size <= 1) continue
+                            val sorted = group.sortedWith(
+                                compareByDescending<NotificationEntity> { sourcePriorityRank(it) }
+                                    .thenByDescending { it.sourceImageUrl.isNotBlank() }
+                                    .thenByDescending { it.createdAt }
+                            )
+                            val winner = sorted.first()
+                            val losers = sorted.drop(1)
+                            idsToDelete.addAll(losers.map { it.id })
 
-                        val allWereRead = group.all { it.isRead }
-                        if (allWereRead && !winner.isRead) {
-                            toUpgradeReadState.add(winner.copy(isRead = true))
+                            val allWereRead = group.all { it.isRead }
+                            if (allWereRead && !winner.isRead) {
+                                toUpgradeReadState.add(winner.copy(isRead = true))
+                            }
+                        }
+
+                        if (idsToDelete.isNotEmpty()) {
+                            repository.deleteNotificationsByIds(idsToDelete)
+                            SceneNotificationHelper.cancelSystemNotifications(appContext, idsToDelete)
+                        }
+                        toUpgradeReadState.forEach { entity ->
+                            repository.upsertNotification(entity)
                         }
                     }
-
-                    if (idsToDelete.isNotEmpty()) {
-                        repository.deleteNotificationsByIds(idsToDelete)
-                        SceneNotificationHelper.cancelSystemNotifications(appContext, idsToDelete)
-                    }
-                    toUpgradeReadState.forEach { entity ->
-                        repository.upsertNotification(entity)
-                    }
+                    prefs.edit()
+                        .putBoolean(KEY_INBOX_DEDUP_V1_DONE, true)
+                        .putBoolean(KEY_INBOX_DEDUP_V2_DONE, true)
+                        .apply()
+                }.onFailure { err ->
+                    Log.w(TAG, "Inbox deduplication failed", err)
                 }
-                prefs.edit().putBoolean(KEY_INBOX_DEDUP_V1_DONE, true).apply()
-            }.onFailure { err ->
-                Log.w(TAG, "One-time inbox deduplication failed", err)
             }
+
+            reconcileUnreadSubStudioNotificationsLocked(appContext, repository)
+        }
+    }
+
+    private suspend fun reconcileUnreadSubStudioNotificationsLocked(
+        appContext: Context,
+        repository: GoonyRepository
+    ) {
+        runCatching {
+            val all = repository.getAllNotificationsOnce()
+            val unreadStudioRows = all.filter { !it.isRead && it.sourceType.equals("STUDIO", ignoreCase = true) }
+            if (unreadStudioRows.isEmpty()) return
+
+            val savedStudios = repository.allStudios.first()
+            if (savedStudios.isEmpty()) return
+
+            val byCanonicalSceneId = all.groupBy { canonicalSceneId(it.sceneId) }
+            val settings = repository.getSettingsOnce()
+            val hidePreview = settings.blurCovers || settings.betaTestPrivacy
+            val redactLockScreen = shouldRedactLockScreen(settings)
+            val silentOsReplacements = mutableListOf<PendingSystemNotification>()
+
+            for (notif in unreadStudioRows) {
+                val sceneKey = canonicalSceneId(notif.sceneId)
+                if (sceneKey.isBlank()) continue
+
+                val siblings = byCanonicalSceneId[sceneKey].orEmpty()
+                val highestSiblingRank = siblings.maxOfOrNull { sourcePriorityRank(it) } ?: 0
+                if (highestSiblingRank > 2) continue
+
+                val meta = extractSceneStudioMetadata(
+                    studioId = notif.studioId,
+                    studioName = notif.studioName,
+                    studioLogo = notif.studioLogo,
+                    sceneJson = notif.sceneJson
+                )
+                if (isDirectStudioAttribution(
+                        sourceType = notif.sourceType,
+                        sourceId = notif.sourceId,
+                        sourceName = notif.sourceName,
+                        studioId = meta.studioId,
+                        studioName = meta.studioName,
+                        sceneJson = notif.sceneJson
+                    )
+                ) {
+                    continue
+                }
+
+                val matchedSubStudio = findMatchingSavedSubStudio(
+                    savedStudios = savedStudios,
+                    sceneStudioId = meta.studioId,
+                    sceneStudioName = meta.studioName,
+                    isJavStash = notif.isJavStash,
+                    currentSourceId = notif.sourceId,
+                    currentSourceName = notif.sourceName
+                ) ?: continue
+
+                val subSourceId = resolveStudioSourceId(matchedSubStudio, meta.studioId)
+                val subLogo = resolveStudioLogoUrl(matchedSubStudio, meta.studioLogo)
+                val subBgHex = resolveStudioBgColorHex(matchedSubStudio, settings)
+                val cleanSubKey = matchedSubStudio.name.trim().lowercase().replace(WHITESPACE_REGEX, "_")
+                val upgradedId = "STUDIO_${cleanSubKey}_$sceneKey"
+
+                val upgraded = notif.copy(
+                    id = upgradedId,
+                    sourceId = subSourceId,
+                    sourceName = matchedSubStudio.name,
+                    sourceImageUrl = subLogo,
+                    studioId = meta.studioId ?: subSourceId,
+                    studioName = meta.studioName ?: matchedSubStudio.name,
+                    studioLogo = subLogo.ifBlank { notif.studioLogo }
+                )
+
+                val wasActiveInOsShade = SceneNotificationHelper.isSystemNotificationActive(appContext, notif.id)
+                if (upgradedId != notif.id) {
+                    repository.deleteNotificationsByIds(listOf(notif.id))
+                    SceneNotificationHelper.cancelSystemNotifications(appContext, listOf(notif.id))
+                }
+                repository.upsertNotification(upgraded)
+
+                if (wasActiveInOsShade) {
+                    silentOsReplacements.add(
+                        PendingSystemNotification(
+                            notification = upgraded,
+                            studioBgColorHex = subBgHex
+                        )
+                    )
+                }
+            }
+
+            if (silentOsReplacements.isNotEmpty()) {
+                SceneNotificationHelper.postNotificationBatch(
+                    context = appContext,
+                    items = silentOsReplacements,
+                    hidePreviewImage = hidePreview,
+                    redactLockScreen = redactLockScreen,
+                    silent = true
+                )
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Unread sub-studio reconciliation failed", err)
         }
     }
 
@@ -877,7 +1188,8 @@ object NotificationSyncEngine {
                                 useMicroProbe = true,
                                 preFetchedProbe = preFetchedProbes[sourceKey],
                                 pendingAlertsOut = pendingSystemNotifications,
-                                todayDateKey = todayDateKey
+                                todayDateKey = todayDateKey,
+                                savedStudios = studios
                             )
                             if (res.first < 0) failedSourceKeys.add(sourceKey)
                             studio.name to res
@@ -986,7 +1298,7 @@ object NotificationSyncEngine {
                 .groupBy { canonicalSceneId(it.notification.sceneId) }
                 .values
                 .map { group ->
-                    group.maxByOrNull { sourcePriorityRank(it.notification.sourceType, it.notification.sourceId) }
+                    group.maxByOrNull { sourcePriorityRank(it.notification) }
                         ?: group.first()
                 }
             val hidePreview = settings.blurCovers || settings.betaTestPrivacy
@@ -1804,7 +2116,8 @@ object NotificationSyncEngine {
         useMicroProbe: Boolean = false,
         preFetchedProbe: SceneProbeResult? = null,
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
-        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey(),
+        savedStudios: List<StudioEntity>? = null
     ): Pair<Int, List<StashScene>> {
         val isJav = studio.isJavStash
         val apiKey = if (isJav) {
@@ -1917,6 +2230,7 @@ object NotificationSyncEngine {
                 }
 
                 if (fetched.isNotEmpty()) {
+                    val effectiveSavedStudios = savedStudios ?: repository.allStudios.first()
                     val inserted = processFetchedScenesForSavedSource(
                         context = context,
                         repository = repository,
@@ -1930,7 +2244,8 @@ object NotificationSyncEngine {
                         fetchedScenes = fetched,
                         studioBgColorHex = studio.logoBgColor,
                         pendingAlertsOut = pendingAlertsOut,
-                        todayDateKey = todayDateKey
+                        todayDateKey = todayDateKey,
+                        savedStudios = effectiveSavedStudios
                     )
                     return inserted to fetched
                 }
@@ -1958,15 +2273,15 @@ object NotificationSyncEngine {
         val canonicalId = canonicalSceneId(entity.sceneId)
         val normalizedEntity = if (canonicalId != entity.sceneId) entity.copy(sceneId = canonicalId) else entity
         val existingForScene = repository.getNotificationsBySceneId(canonicalId)
-        val incomingPriority = sourcePriorityRank(normalizedEntity.sourceType, normalizedEntity.sourceId)
+        val incomingPriority = sourcePriorityRank(normalizedEntity)
 
         if (existingForScene.isNotEmpty()) {
-            val highestExistingPriority = existingForScene.maxOf { sourcePriorityRank(it.sourceType, it.sourceId) }
+            val highestExistingPriority = existingForScene.maxOf { sourcePriorityRank(it) }
             if (highestExistingPriority >= incomingPriority) {
                 return@withLock false to normalizedEntity
             }
 
-            // Upgrade lower-priority studio/catalogue alert to Actor/Model alert in-place
+            // Upgrade lower-priority parent-studio/catalogue alert to Sub-Studio/Model/Actor alert in-place
             val preserveRead = existingForScene.any { it.isRead }
             val upgraded = normalizedEntity.copy(isRead = preserveRead)
             val loserIds = existingForScene.map { it.id }
@@ -1996,7 +2311,8 @@ object NotificationSyncEngine {
         actorZoom: Float = 1.0f,
         studioBgColorHex: String? = null,
         pendingAlertsOut: MutableList<PendingSystemNotification>? = null,
-        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey()
+        todayDateKey: Int = SceneReleasePolicy.currentLocalDateKey(),
+        savedStudios: List<StudioEntity> = emptyList()
     ): Int = sourceMutexFor(sourceKey).withLock {
         if (fetchedScenes.isEmpty()) return@withLock 0
 
@@ -2065,9 +2381,13 @@ object NotificationSyncEngine {
             for (scene in fetchedScenes) {
                 val sceneIdClean = canonicalSceneId(scene.id)
                 if (sceneIdClean.isEmpty()) continue
+                val isHiddenStashCompilation = settings.hideStashCompilations &&
+                    StashDbApiService.isStashDbCompilationTitleScene(scene)
                 val releaseKey = SceneReleasePolicy.parseDateKey(scene.date)
                 if (releaseKey != null && releaseKey > todayDateKey) {
-                    upcomingToQueue.add(buildPendingEntity(scene, releaseKey))
+                    if (!isHiddenStashCompilation) {
+                        upcomingToQueue.add(buildPendingEntity(scene, releaseKey))
+                    }
                 } else {
                     releasedIds.add(sceneIdClean)
                 }
@@ -2107,6 +2427,10 @@ object NotificationSyncEngine {
         val fetchedById = fetchedScenes.associateBy { canonicalSceneId(it.id) }
         for ((sceneIdClean, pendingItem) in existingPendingBySceneId) {
             val freshScene = fetchedById[sceneIdClean] ?: continue
+            if (settings.hideStashCompilations && StashDbApiService.isStashDbCompilationTitleScene(freshScene)) {
+                repository.deletePendingUpcomingById(pendingItem.id)
+                continue
+            }
             val freshKey = SceneReleasePolicy.parseDateKey(freshScene.date)
             if (freshKey != null && freshKey > todayDateKey) {
                 pendingUpdates.add(
@@ -2129,6 +2453,12 @@ object NotificationSyncEngine {
         for (scene in newlyDiscovered) {
             val sceneIdClean = canonicalSceneId(scene.id)
             if (sceneIdClean.isEmpty()) continue
+            if (settings.hideStashCompilations && StashDbApiService.isStashDbCompilationTitleScene(scene)) {
+                existingPendingBySceneId[sceneIdClean]?.let {
+                    repository.deletePendingUpcomingById(it.id)
+                }
+                continue
+            }
             val dateKey = SceneReleasePolicy.parseDateKey(scene.date)
             when {
                 dateKey != null && dateKey > todayDateKey -> {
@@ -2182,8 +2512,35 @@ object NotificationSyncEngine {
         val redactLockScreen = shouldRedactLockScreen(settings)
         for (scene in readyToNotify.reversed()) {
             val sceneIdClean = canonicalSceneId(scene.id)
-            val notificationId = "${sourceType}_${cleanSourceKey}_$sceneIdClean"
-            val finalSourceImageUrl = resolveSourceImageForScene(scene)
+            val matchedSubStudio = if (sourceType.equals("STUDIO", ignoreCase = true) && savedStudios.isNotEmpty()) {
+                findMatchingSavedSubStudio(
+                    savedStudios = savedStudios,
+                    sceneStudioId = scene.studioId,
+                    sceneStudioName = scene.studioName,
+                    isJavStash = scene.isJavStash || isJavStash,
+                    currentSourceId = sourceId,
+                    currentSourceName = sourceName
+                )
+            } else null
+
+            val effectiveSourceId = if (matchedSubStudio != null) {
+                resolveStudioSourceId(matchedSubStudio, scene.studioId)
+            } else {
+                sourceId
+            }
+            val effectiveSourceName = matchedSubStudio?.name ?: sourceName
+            val effectiveCleanKey = effectiveSourceName.trim().lowercase().replace(WHITESPACE_REGEX, "_")
+            val notificationId = "${sourceType}_${effectiveCleanKey}_$sceneIdClean"
+            val finalSourceImageUrl = if (matchedSubStudio != null) {
+                resolveStudioLogoUrl(matchedSubStudio, scene.studioLogo)
+            } else {
+                resolveSourceImageForScene(scene)
+            }
+            val effectiveStudioBgColorHex = if (matchedSubStudio != null) {
+                resolveStudioBgColorHex(matchedSubStudio, settings, studioBgColorHex)
+            } else {
+                studioBgColorHex
+            }
 
             // Clean up any matching entry in pending_upcoming_releases now that it is released today
             existingPendingBySceneId[sceneIdClean]?.let { pendingItem ->
@@ -2198,12 +2555,12 @@ object NotificationSyncEngine {
                 sceneCoverUrl = scene.coverUrl.orEmpty(),
                 sceneDate = scene.date,
                 studioId = scene.studioId,
-                studioName = scene.studioName ?: if (sourceType == "STUDIO") sourceName else null,
+                studioName = scene.studioName ?: if (sourceType == "STUDIO") effectiveSourceName else null,
                 studioLogo = scene.studioLogo ?: if (sourceType == "STUDIO") finalSourceImageUrl.ifBlank { null } else null,
                 durationSeconds = scene.durationSeconds,
                 sourceType = sourceType,
-                sourceId = sourceId,
-                sourceName = sourceName,
+                sourceId = effectiveSourceId,
+                sourceName = effectiveSourceName,
                 sourceImageUrl = finalSourceImageUrl,
                 isJavStash = scene.isJavStash || isJavStash,
                 isRead = false,
@@ -2222,7 +2579,7 @@ object NotificationSyncEngine {
                     actorPositionX = actorPositionX,
                     actorPositionY = actorPositionY,
                     actorZoom = actorZoom,
-                    studioBgColorHex = studioBgColorHex
+                    studioBgColorHex = effectiveStudioBgColorHex
                 )
                 if (pendingAlertsOut != null) {
                     pendingAlertsOut.add(pending)
@@ -2265,12 +2622,13 @@ object NotificationSyncEngine {
                 }
             }
         }
-        val activeStudiosByKey = repository.allStudios.first()
+        val allSavedStudios = repository.allStudios.first()
+        val activeStudiosByKey = allSavedStudios
             .associateBy { studioBaselineKey(it.name) }
 
-        // Sort Actor promotions before Studio promotions so Actor claims shared scenes first
+        // Sort Actor promotions first, then Direct/Sub-Studio promotions before Parent-Studio promotions
         val prioritizedDueItems = dueItems.sortedByDescending {
-            sourcePriorityRank(it.sourceType, it.sourceId)
+            sourcePriorityRank(it)
         }
 
         var promotedCount = 0
@@ -2305,6 +2663,11 @@ object NotificationSyncEngine {
                     return@withLock
                 }
 
+                if (settings.hideStashCompilations && StashDbApiService.isStashDbCompilationTitlePendingRelease(item)) {
+                    repository.deletePendingUpcomingById(item.id)
+                    return@withLock
+                }
+
                 val canonicalId = canonicalSceneId(item.sceneId)
 
                 // Mark scene as known in baseline now that its date is <= today
@@ -2331,10 +2694,43 @@ object NotificationSyncEngine {
                     return@withLock
                 }
 
+                val matchedSubStudio = if (isStudioSource) {
+                    val meta = extractSceneStudioMetadata(
+                        studioId = item.studioId,
+                        studioName = item.studioName,
+                        studioLogo = item.studioLogo,
+                        sceneJson = item.sceneJson
+                    )
+                    findMatchingSavedSubStudio(
+                        savedStudios = allSavedStudios,
+                        sceneStudioId = meta.studioId,
+                        sceneStudioName = meta.studioName,
+                        isJavStash = item.isJavStash,
+                        currentSourceId = item.sourceId,
+                        currentSourceName = item.sourceName
+                    )
+                } else null
+
+                val effectiveStudio = matchedSubStudio ?: latestStudio
+                val effectiveSourceId = if (matchedSubStudio != null) {
+                    resolveStudioSourceId(matchedSubStudio, item.studioId)
+                } else {
+                    item.sourceId
+                }
+                val effectiveSourceName = matchedSubStudio?.name ?: item.sourceName
+                val effectiveNotificationId = if (matchedSubStudio != null) {
+                    val cleanSubKey = matchedSubStudio.name.trim().lowercase().replace(WHITESPACE_REGEX, "_")
+                    "${item.sourceType}_${cleanSubKey}_$canonicalId"
+                } else {
+                    item.id
+                }
+
                 val latestSourceImageUrl = when {
                     isActorSource -> latestActor?.imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: item.sourceImageUrl
-                    isStudioSource -> latestStudio?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: latestStudio?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+                    isStudioSource -> effectiveStudio?.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: effectiveStudio?.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: (if (matchedSubStudio != null) item.studioLogo?.trim()?.takeIf { it.isNotEmpty() } else null)
+                        ?: StashDbApiService.getCachedStudioLogo(effectiveSourceName)?.trim()?.takeIf { it.isNotEmpty() }
                         ?: item.sourceImageUrl
                     else -> item.sourceImageUrl
                 }
@@ -2344,13 +2740,14 @@ object NotificationSyncEngine {
                     item.studioLogo
                 }
                 val latestStudioBgColorHex = if (isStudioSource) {
-                    latestStudio?.logoBgColor?.takeIf { it.isNotBlank() } ?: item.studioBgColorHex
+                    effectiveStudio?.let { resolveStudioBgColorHex(it, settings, item.studioBgColorHex) }
+                        ?: item.studioBgColorHex
                 } else {
                     item.studioBgColorHex
                 }
 
                 val notificationEntity = NotificationEntity(
-                    id = item.id,
+                    id = effectiveNotificationId,
                     sceneId = canonicalId,
                     sceneTitle = item.sceneTitle,
                     sceneCode = item.sceneCode,
@@ -2361,8 +2758,8 @@ object NotificationSyncEngine {
                     studioLogo = latestStudioLogo,
                     durationSeconds = item.durationSeconds,
                     sourceType = item.sourceType,
-                    sourceId = item.sourceId,
-                    sourceName = item.sourceName,
+                    sourceId = effectiveSourceId,
+                    sourceName = effectiveSourceName,
                     sourceImageUrl = latestSourceImageUrl,
                     isJavStash = item.isJavStash,
                     isRead = false,

@@ -44,6 +44,7 @@ class ScrollPositionStore(
 
     private fun isPinnedKey(key: String): Boolean {
         return key == "home_main_vertical" ||
+            key.startsWith("home_row_") ||
             key.startsWith("saved_") ||
             key.startsWith("history_") ||
             key.startsWith("bookmarks_") ||
@@ -78,12 +79,14 @@ class ScrollPositionStore(
         }
     }
 
-    fun reset(key: String) {
+    fun reset(key: String, emitEvent: Boolean = true) {
         synchronized(lock) {
             entries[key] = 0 to 0
             resetVersions[key] = (resetVersions[key] ?: 0) + 1
         }
-        _resetEvents.tryEmit(key)
+        if (emitEvent) {
+            _resetEvents.tryEmit(key)
+        }
     }
 
     fun getResetVersion(key: String): Int {
@@ -518,19 +521,25 @@ fun rememberRestorableScrollState(
 }
 
 /**
- * Atomically resets scroll memory to (0, 0) and animates a LazyListState to top.
+ * Smoothly scrolls a LazyListState to top and atomically resets scroll memory without canceling animation.
  */
 suspend fun LazyListState.scrollToTopAndReset(scrollKey: String, viewModel: MainViewModel) {
-    viewModel.resetScrollPosition(scrollKey)
-    runCatching { animateScrollToItem(0) }
-    viewModel.saveScrollPosition(scrollKey, 0, 0)
+    try {
+        animateScrollToItem(0)
+    } finally {
+        viewModel.resetScrollPosition(scrollKey, emitEvent = false)
+        viewModel.saveScrollPosition(scrollKey, 0, 0)
+    }
 }
 
 /**
- * Atomically resets scroll memory to (0, 0) and animates a LazyGridState to top.
+ * Smoothly scrolls a LazyGridState to top and atomically resets scroll memory without canceling animation.
  */
 suspend fun LazyGridState.scrollToTopAndReset(scrollKey: String, viewModel: MainViewModel) {
-    viewModel.resetScrollPosition(scrollKey)
-    runCatching { animateScrollToItem(0) }
-    viewModel.saveScrollPosition(scrollKey, 0, 0)
+    try {
+        animateScrollToItem(0)
+    } finally {
+        viewModel.resetScrollPosition(scrollKey, emitEvent = false)
+        viewModel.saveScrollPosition(scrollKey, 0, 0)
+    }
 }

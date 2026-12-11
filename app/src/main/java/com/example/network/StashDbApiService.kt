@@ -40,13 +40,24 @@ data class StashPerformer(
     val isJavStash: Boolean = false
 )
 
+data class StashStudioRef(
+    val id: String,
+    val name: String,
+    val logoUrl: String? = null,
+    val isJavStash: Boolean = false,
+    val hasChildStudios: Boolean = false
+)
+
 data class StashStudio(
     val id: String,
     val name: String,
     val parentName: String? = null,
     val logoUrl: String? = null,
     val childIds: List<String> = emptyList(),
-    val isJavStash: Boolean = false
+    val isJavStash: Boolean = false,
+    val parentId: String? = null,
+    val parentLogoUrl: String? = null,
+    val childStudios: List<StashStudioRef> = emptyList()
 )
 
 data class StashSceneLink(
@@ -214,6 +225,7 @@ object StashDbApiService {
     private val performerSearchCache = com.example.util.BoundedTtlCache<String, List<StashPerformer>>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
     private val performerImagesGalleryCache = com.example.util.BoundedTtlCache<String, List<String>>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
     private val studioSearchCache = com.example.util.BoundedTtlCache<String, List<StashStudio>>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
+    private val studioDetailCache = com.example.util.BoundedTtlCache<String, StashStudio>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
     private val sceneTermSearchCache = com.example.util.BoundedTtlCache<String, StashSceneQueryResult>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
     private val performerScenesPreviewCache = com.example.util.BoundedTtlCache<String, StashSceneQueryResult>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
     private val studioScenesPreviewCache = com.example.util.BoundedTtlCache<String, StashSceneQueryResult>(MAX_SEARCH_CACHE_ENTRIES, SEARCH_CACHE_TTL_MS)
@@ -1052,6 +1064,7 @@ object StashDbApiService {
             child_studios {
               id
               name
+              images { url }
               child_studios {
                 id
               }
@@ -1076,6 +1089,7 @@ object StashDbApiService {
             child_studios {
               id
               name
+              images { url }
               child_studios {
                 id
               }
@@ -1686,6 +1700,106 @@ object StashDbApiService {
         }
     }
 
+    private fun studioDetailCacheKey(id: String, isJavStash: Boolean): String =
+        "${if (isJavStash) "jav" else "stash"}:${id.trim().lowercase()}"
+
+    fun getCachedStudioDetail(id: String, isJavStash: Boolean = false): StashStudio? {
+        val clean = id.trim()
+        if (clean.isEmpty()) return null
+        return getCachedSearchValue(studioDetailCache, studioDetailCacheKey(clean, isJavStash))
+    }
+
+    internal fun parseStudioJsonObject(
+        studioObj: JSONObject,
+        isJavStash: Boolean = false,
+        fallbackId: String? = null
+    ): StashStudio? {
+        val id = studioObj.optString("id").trim().ifBlank { fallbackId?.trim().orEmpty() }
+        val name = studioObj.optString("name").trim()
+        if (id.isBlank() || name.isBlank()) return null
+
+        val parentObj = studioObj.optJSONObject("parent")
+        val parentId = parentObj?.optString("id")?.trim()?.ifBlank { null }
+        val parentName = parentObj?.optString("name")?.trim()?.ifBlank { null }
+        val parentLogoUrl = extractStudioLogo(parentObj)
+        val logoUrl = extractStudioLogo(studioObj)
+
+        if (!parentName.isNullOrBlank() && !parentLogoUrl.isNullOrBlank()) {
+            cacheResolvedStudioLogo(parentName, parentLogoUrl, isJavStash)
+        }
+        if (!logoUrl.isNullOrBlank()) {
+            cacheResolvedStudioLogo(name, logoUrl, isJavStash)
+        }
+
+        val childIds = LinkedHashSet<String>()
+        val childStudios = mutableListOf<StashStudioRef>()
+        val seenChildKeys = HashSet<String>()
+        val childArray = studioObj.optJSONArray("child_studios")
+        if (childArray != null) {
+            for (c in 0 until childArray.length()) {
+                val childObj = childArray.optJSONObject(c) ?: continue
+                val cId = childObj.optString("id").trim()
+                val cName = childObj.optString("name").trim()
+                if (cId.isNotBlank()) childIds.add(cId)
+
+                val directChildImages = childObj.optJSONArray("images")
+                val childLogo = directChildImages?.optJSONObject(0)?.optString("url")?.trim()?.takeIf { it.isNotEmpty() }
+                if (cName.isNotBlank() && !childLogo.isNullOrBlank()) {
+                    cacheResolvedStudioLogo(cName, childLogo, isJavStash)
+                }
+
+                val subChildArr = childObj.optJSONArray("child_studios")
+                var hasNestedChildren = false
+                if (subChildArr != null) {
+                    for (j in 0 until subChildArr.length()) {
+                        val subId = subChildArr.optJSONObject(j)?.optString("id")?.trim()
+                        if (!subId.isNullOrBlank()) {
+                            childIds.add(subId)
+                            hasNestedChildren = true
+                        }
+                    }
+                }
+
+                if (cId.isNotBlank() && cName.isNotBlank()) {
+                    val dedupKey = cId.lowercase()
+                    if (seenChildKeys.add(dedupKey)) {
+                        childStudios.add(
+                            StashStudioRef(
+                                id = cId,
+                                name = cName,
+                                logoUrl = childLogo,
+                                isJavStash = isJavStash,
+                                hasChildStudios = hasNestedChildren
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val childIdList = childIds.toList()
+        putCachedStudioHierarchy(hierarchyCacheKey(id, isJavStash), (listOf(id) + childIdList).distinct())
+
+        return StashStudio(
+            id = id,
+            name = name,
+            parentName = parentName,
+            logoUrl = logoUrl,
+            childIds = childIdList,
+            isJavStash = isJavStash,
+            parentId = parentId,
+            parentLogoUrl = parentLogoUrl,
+            childStudios = childStudios.sortedBy { it.name.lowercase() }
+        )
+    }
+
+    private fun cacheResolvedStudioLogo(studioName: String, logoUrl: String, isJavStash: Boolean) {
+        val baseKey = studioName.trim().lowercase().replace(nonAlphaNumRegex, "")
+        if (baseKey.length < 2 || logoUrl.isBlank()) return
+        val cacheKey = if (isJavStash) "jav:$baseKey" else baseKey
+        studioStashLogoCache[cacheKey] = logoUrl
+    }
+
     suspend fun searchStudios(
         query: String,
         apiKey: String,
@@ -1704,42 +1818,9 @@ object StashDbApiService {
 
             for (i in 0 until studiosArray.length()) {
                 val item = studiosArray.optJSONObject(i) ?: continue
-                val id = item.optString("id")
-                val name = item.optString("name")
-                if (id.isBlank() || name.isBlank()) continue
-
-                val parentName = item.optJSONObject("parent")?.optString("name")?.ifBlank { null }
-                val logoUrl = extractStudioLogo(item)
-
-                val childIds = LinkedHashSet<String>()
-                val childArray = item.optJSONArray("child_studios")
-                if (childArray != null) {
-                    for (c in 0 until childArray.length()) {
-                        val childObj = childArray.optJSONObject(c) ?: continue
-                        val cId = childObj.optString("id")
-                        if (cId.isNotBlank()) childIds.add(cId)
-                        val subChildArr = childObj.optJSONArray("child_studios")
-                        if (subChildArr != null) {
-                            for (j in 0 until subChildArr.length()) {
-                                val subId = subChildArr.optJSONObject(j)?.optString("id")
-                                if (!subId.isNullOrBlank()) childIds.add(subId)
-                            }
-                        }
-                    }
-                }
-                val childIdList = childIds.toList()
-                putCachedStudioHierarchy(hierarchyCacheKey(id, isJavStash), (listOf(id) + childIdList).distinct())
-
-                results.add(
-                    StashStudio(
-                        id = id,
-                        name = name,
-                        parentName = parentName,
-                        logoUrl = logoUrl,
-                        childIds = childIdList,
-                        isJavStash = isJavStash
-                    )
-                )
+                val parsed = parseStudioJsonObject(item, isJavStash = isJavStash) ?: continue
+                results.add(parsed)
+                putCachedSearchValue(studioDetailCache, studioDetailCacheKey(parsed.id, isJavStash), parsed)
             }
             val deduped = results.distinctBy { it.id }
             putCachedSearchValue(studioSearchCache, cacheKey, deduped)
@@ -1750,43 +1831,65 @@ object StashDbApiService {
     suspend fun findStudio(
         id: String,
         apiKey: String = "",
-        isJavStash: Boolean = false
+        isJavStash: Boolean = false,
+        forceRefresh: Boolean = false
     ): StashStudio? {
-        if (id.isBlank()) return null
-        val vars = JSONObject().apply { put("id", id) }
+        val cleanId = id.trim()
+        if (cleanId.isBlank()) return null
+        if (!forceRefresh) {
+            getCachedStudioDetail(cleanId, isJavStash)?.let { return it }
+        }
+        val vars = JSONObject().apply { put("id", cleanId) }
         val result = executeGraphQL(FIND_STUDIO_QUERY, vars, apiKey, isJavStash)
         val studioObj = result.getOrNull()?.optJSONObject("findStudio") ?: return null
+        val parsed = parseStudioJsonObject(studioObj, isJavStash = isJavStash, fallbackId = cleanId) ?: return null
+        putCachedSearchValue(studioDetailCache, studioDetailCacheKey(parsed.id, isJavStash), parsed)
+        return parsed
+    }
 
-        val name = studioObj.optString("name")
-        val parentName = studioObj.optJSONObject("parent")?.optString("name")?.ifBlank { null }
-        val logoUrl = extractStudioLogo(studioObj)
-        val childIds = LinkedHashSet<String>()
-        val childArr = studioObj.optJSONArray("child_studios")
-        if (childArr != null) {
-            for (i in 0 until childArr.length()) {
-                val childObj = childArr.optJSONObject(i) ?: continue
-                val cId = childObj.optString("id")
-                if (cId.isNotBlank()) childIds.add(cId)
-                val subChildArr = childObj.optJSONArray("child_studios")
-                if (subChildArr != null) {
-                    for (j in 0 until subChildArr.length()) {
-                        val subId = subChildArr.optJSONObject(j)?.optString("id")
-                        if (!subId.isNullOrBlank()) childIds.add(subId)
-                    }
-                }
-            }
+    suspend fun resolveStudioHierarchy(
+        studioId: String?,
+        studioName: String,
+        apiKey: String,
+        isJavStash: Boolean = false,
+        forceRefresh: Boolean = false
+    ): StashStudio? {
+        val cleanId = studioId?.trim().orEmpty()
+        val isRemoteId = cleanId.isNotEmpty() &&
+            !cleanId.equals("sexmex", ignoreCase = true) &&
+            !cleanId.equals("pornhub", ignoreCase = true) &&
+            !cleanId.equals("xhamster", ignoreCase = true) &&
+            !cleanId.startsWith("http", ignoreCase = true) &&
+            !cleanId.startsWith("studio_", ignoreCase = true)
+        if (isRemoteId) {
+            val found = findStudio(
+                id = cleanId,
+                apiKey = apiKey,
+                isJavStash = isJavStash,
+                forceRefresh = forceRefresh
+            )
+            if (found != null) return found
         }
-        val childIdList = childIds.toList()
-        putCachedStudioHierarchy(hierarchyCacheKey(id, isJavStash), (listOf(id) + childIdList).distinct())
 
-        return StashStudio(
-            id = id,
-            name = name,
-            parentName = parentName,
-            logoUrl = logoUrl,
-            childIds = childIdList,
+        val cleanName = studioName.trim()
+        if (cleanName.isBlank() || cleanName.equals("SexMex", ignoreCase = true)) return null
+        val searchList = searchStudios(
+            query = cleanName,
+            apiKey = apiKey,
             isJavStash = isJavStash
-        )
+        ).getOrNull().orEmpty()
+        val matched = searchList.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+            ?: searchList.firstOrNull {
+                it.name.lowercase().replace(nonAlphaNumRegex, "") ==
+                    cleanName.lowercase().replace(nonAlphaNumRegex, "")
+            }
+            ?: return null
+        return findStudio(
+            id = matched.id,
+            apiKey = apiKey,
+            isJavStash = isJavStash,
+            forceRefresh = forceRefresh
+        ) ?: matched
     }
 
     private suspend fun fetchStudioHierarchyIds(
@@ -1817,6 +1920,99 @@ object StashDbApiService {
             }
         }
         return idsList.toList().also { putCachedStudioHierarchy(hKey, it) }
+    }
+
+    private val STASHDB_COMPILATION_WORD_REGEX = Regex("\\bcompilations?\\b", RegexOption.IGNORE_CASE)
+
+    fun isCompilationTitle(title: String?): Boolean {
+        val clean = title?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return STASHDB_COMPILATION_WORD_REGEX.containsMatchIn(clean)
+    }
+
+    fun isStashDbScene(scene: StashScene): Boolean {
+        if (scene.isJavStash) return false
+        if (isPornhubOrXhamsterCatalogScene(scene)) return false
+        if (com.example.util.SexMexCoverCache.isSexMexScene(scene)) return false
+        return true
+    }
+
+    fun isStashDbCompilationTitleScene(scene: StashScene): Boolean {
+        if (!isStashDbScene(scene)) return false
+        return isCompilationTitle(scene.rawTitle) || isCompilationTitle(scene.title)
+    }
+
+    private fun extractRawTitleFromSceneJson(sceneJson: String): String? {
+        if (sceneJson.isBlank() || !sceneJson.contains("compilation", ignoreCase = true)) return null
+        return runCatching {
+            JSONObject(sceneJson).optString("rawTitle").takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun isNonStashDbNotificationOrPending(
+        isJavStash: Boolean,
+        sourceType: String,
+        sourceId: String,
+        studioId: String?,
+        studioName: String?,
+        sceneId: String
+    ): Boolean {
+        if (isJavStash) return true
+        if (sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)) return true
+        if (sourceType.equals("CATALOGUE", ignoreCase = true)) return true
+        val sIdLower = sourceId.trim().lowercase()
+        val stIdLower = studioId?.trim()?.lowercase().orEmpty()
+        val stNameLower = studioName?.trim()?.lowercase().orEmpty()
+        val scIdLower = sceneId.trim().lowercase()
+        if (stIdLower == "sexmex" || stNameLower == "sexmex" ||
+            sIdLower.startsWith("sexmex") || sIdLower.contains("sexmex.xxx") ||
+            scIdLower.contains("sexmex.xxx") || scIdLower.startsWith("sexmex:")
+        ) {
+            return true
+        }
+        if (stIdLower == "pornhub" || stNameLower == "pornhub" ||
+            sIdLower.startsWith("ph_") || sIdLower.startsWith("pornhub") || scIdLower.startsWith("ph_")
+        ) {
+            return true
+        }
+        if (stIdLower == "xhamster" || stNameLower == "xhamster" ||
+            sIdLower.startsWith("xh_") || sIdLower.startsWith("xhamster") || scIdLower.startsWith("xh_")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun isStashDbCompilationTitleNotification(entity: com.example.data.local.entity.NotificationEntity): Boolean {
+        if (isNonStashDbNotificationOrPending(
+                isJavStash = entity.isJavStash,
+                sourceType = entity.sourceType,
+                sourceId = entity.sourceId,
+                studioId = entity.studioId,
+                studioName = entity.studioName,
+                sceneId = entity.sceneId
+            )
+        ) {
+            return false
+        }
+        if (isCompilationTitle(entity.sceneTitle)) return true
+        return isCompilationTitle(extractRawTitleFromSceneJson(entity.sceneJson))
+    }
+
+    fun isStashDbCompilationTitlePendingRelease(item: com.example.data.local.entity.PendingUpcomingReleaseEntity): Boolean {
+        if (isNonStashDbNotificationOrPending(
+                isJavStash = item.isJavStash,
+                sourceType = item.sourceType,
+                sourceId = item.sourceId,
+                studioId = item.studioId,
+                studioName = item.studioName,
+                sceneId = item.sceneId
+            )
+        ) {
+            return false
+        }
+        if (isCompilationTitle(item.sceneTitle)) return true
+        return isCompilationTitle(extractRawTitleFromSceneJson(item.sceneJson))
     }
 
     fun isCompilationScene(scene: StashScene): Boolean {

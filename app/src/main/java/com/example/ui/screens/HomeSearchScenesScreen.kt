@@ -62,14 +62,6 @@ fun HomeSearchScenesScreen(
     val isLoadingMore = if (isJavStash) isJavLoadingMore else isStashLoadingMore
     val canLoadMore = if (isJavStash) javCanLoadMore else stashCanLoadMore
 
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
-
     val filterKey = remember(query, isJavStash) {
         "search_scenes_grid_${if (isJavStash) "jav" else "stash"}_${query.trim().lowercase()}"
     }
@@ -90,7 +82,6 @@ fun HomeSearchScenesScreen(
         }
     }
 
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     val gridState = com.example.ui.components.rememberRestorableLazyGridState(
         scrollKey = filterKey,
         viewModel = viewModel,
@@ -107,8 +98,8 @@ fun HomeSearchScenesScreen(
 
     com.example.ui.components.SafeScreenBackHandler {
         com.example.ui.components.handleScreenBack(
-            hasActiveOverlay = activeOverlayCardId != null,
-            onDismissOverlay = { activeOverlayCardId = null },
+            hasActiveOverlay = false,
+            onDismissOverlay = {},
             isSearchExpanded = isFilterExpanded,
             searchQuery = localFilterQuery,
             onClearSearch = { localFilterQuery = "" },
@@ -152,8 +143,8 @@ fun HomeSearchScenesScreen(
                 navIconType = NavIconType.BACK,
                 onNavClick = {
                     com.example.ui.components.handleScreenBack(
-                        hasActiveOverlay = activeOverlayCardId != null,
-                        onDismissOverlay = { activeOverlayCardId = null },
+                        hasActiveOverlay = false,
+                        onDismissOverlay = {},
                         isSearchExpanded = isFilterExpanded,
                         searchQuery = localFilterQuery,
                         onClearSearch = { localFilterQuery = "" },
@@ -294,38 +285,14 @@ fun HomeSearchScenesScreen(
                         }
 
                         items(displayedScenes, key = { it.id }) { scene ->
-                            val cardKey = "search_grid_${if (isJavStash) "jav" else "stash"}_${scene.id}"
-                            val isSaved = remember(savedSceneKeys, scene.id) {
-                                com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                            }
-                            val isSaving = savingSceneIds.contains(scene.id)
-
                             CompactCatalogLinkCard(
                                 scene = scene,
-                                isDirectVideoSource = false,
-                                isActiveCard = activeOverlayCardId == cardKey,
-                                isSaved = isSaved,
-                                isSaving = isSaving,
-                                onActivate = { activeOverlayCardId = cardKey },
-                                onDismissActive = {
-                                    if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                },
-                                onPlay = {
-                                    activeOverlayCardId = null
-                                    viewModel.playHomeCatalogScene(scene)
-                                },
-                                onSave = {
-                                    activeOverlayCardId = null
-                                    viewModel.quickSaveHomeCatalogScene(scene)
-                                },
                                 onActorClick = { perf ->
-                                    activeOverlayCardId = null
                                     if (perf != null) {
                                         viewModel.openHomeCatalogActor(scene, perf)
                                     }
                                 },
                                 onStudioClick = {
-                                    activeOverlayCardId = null
                                     viewModel.openHomeCatalogStudio(scene)
                                 },
                                 onCardClick = {

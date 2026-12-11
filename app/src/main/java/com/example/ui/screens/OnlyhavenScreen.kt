@@ -2,11 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,22 +13,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,20 +49,21 @@ import com.example.ui.components.OnlyhavenPostGridCardSkeleton
 import com.example.ui.components.OnlyhavenPostsFilterBottomSheet
 import com.example.ui.components.OnlyhavenPreviewOverlay
 import com.example.ui.components.ScrollToTopButton
-import com.example.ui.components.SettingsCapsuleTextField
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
 import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.components.SettingsTokens
+import com.example.ui.components.TopheadInlineSearchFocusEffect
+import com.example.ui.components.TopheadInlineSearchRow
 import com.example.ui.components.rememberRestorableLazyGridState
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
+import com.example.ui.components.topheadInlineSearchTransitionSpec
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -898,132 +890,49 @@ internal fun OnlyhavenSettingsTopBar(
     val accent = LocalAccentColor.current
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
     val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(isSearchExpanded) {
-        if (isSearchExpanded) {
-            delay(AppMotion.HeaderSearchFocusDelayMs)
-            runCatching {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
-        } else {
-            focusManager.clearFocus()
-            keyboardController?.hide()
-        }
-    }
+    TopheadInlineSearchFocusEffect(
+        isSearchActive = isSearchExpanded,
+        focusRequester = focusRequester
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(totalHeight)
             .background(colors.background)
+            .clipToBounds()
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = statusBarTopPadding)
-                .height(SettingsTokens.TopBarHeight)
-                .padding(horizontal = 12.dp),
+                .height(SettingsTokens.TopBarHeight),
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
                 targetState = isSearchExpanded,
-                transitionSpec = {
-                    val enterSpec = tween<androidx.compose.ui.unit.IntOffset>(
-                        durationMillis = AppMotion.HeaderSearchEnterMs,
-                        easing = AppMotion.SmoothEaseOut
-                    )
-                    val exitSpec = tween<androidx.compose.ui.unit.IntOffset>(
-                        durationMillis = AppMotion.HeaderSearchExitMs,
-                        easing = AppMotion.FadeOutEasing
-                    )
-                    if (targetState) {
-                        (fadeIn(tween(AppMotion.HeaderSearchFadeInMs, easing = AppMotion.SmoothEaseOut)) +
-                            slideInHorizontally(enterSpec) { (it * AppMotion.HeaderSearchSlideOffsetFraction).toInt() }) togetherWith
-                            (fadeOut(tween(AppMotion.HeaderSearchFadeOutMs, easing = AppMotion.FadeOutEasing)) +
-                                slideOutHorizontally(exitSpec) { -(it * AppMotion.HeaderSearchCounterSlideFraction).toInt() })
-                    } else {
-                        (fadeIn(tween(AppMotion.HeaderSearchFadeInMs, easing = AppMotion.SmoothEaseOut)) +
-                            slideInHorizontally(enterSpec) { -(it * AppMotion.HeaderSearchCounterSlideFraction).toInt() }) togetherWith
-                            (fadeOut(tween(AppMotion.HeaderSearchFadeOutMs, easing = AppMotion.FadeOutEasing)) +
-                                slideOutHorizontally(exitSpec) { (it * AppMotion.HeaderSearchSlideOffsetFraction).toInt() })
-                    }
-                },
+                transitionSpec = topheadInlineSearchTransitionSpec(),
                 label = "onlyhaven_topbar_search_switch",
                 modifier = Modifier.fillMaxSize()
             ) { searchOpen ->
                 if (searchOpen) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SettingsCircleIconButton(
-                            icon = appIcon(AppIconRole.BACK),
-                            contentDescription = "Close search",
-                            onClick = onToggleSearch,
-                            colors = colors,
-                            modifier = Modifier.testTag(searchToggleTestTag)
-                        )
-
-                        SettingsCapsuleTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            placeholder = searchPlaceholder,
-                            colors = colors,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                }
-                            ),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.SEARCH),
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            trailingIcon = if (searchQuery.isNotEmpty()) {
-                                {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.buttonContainer)
-                                            .clickable(
-                                                role = Role.Button,
-                                                onClick = { onSearchQueryChange("") }
-                                            )
-                                            .testTag("${searchInputTestTag}_clear"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                            contentDescription = "Clear search",
-                                            tint = colors.textPrimary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            } else null,
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(focusRequester)
-                                .testTag(searchInputTestTag)
-                        )
-                    }
+                    TopheadInlineSearchRow(
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onCloseSearch = onToggleSearch,
+                        placeholder = searchPlaceholder,
+                        focusRequester = focusRequester,
+                        searchInputTestTag = searchInputTestTag,
+                        closeSearchTestTag = searchToggleTestTag,
+                        clearSearchTestTag = "${searchInputTestTag}_clear",
+                        colors = colors
+                    )
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {

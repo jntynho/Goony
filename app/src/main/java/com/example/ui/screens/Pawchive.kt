@@ -899,21 +899,11 @@ internal fun PawchiveTopBar(
 ) {
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
     val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(isSearchExpanded) {
-        if (isSearchExpanded) {
-            delay(AppMotion.HeaderSearchFocusDelayMs)
-            runCatching {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
-        } else {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-        }
-    }
+    com.example.ui.components.TopheadInlineSearchFocusEffect(
+        isSearchActive = isSearchExpanded,
+        focusRequester = focusRequester
+    )
 
     Box(
         modifier = Modifier
@@ -926,156 +916,32 @@ internal fun PawchiveTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = statusBarTopPadding)
-                .height(SettingsTokens.TopBarHeight)
-                .padding(horizontal = 4.dp),
+                .height(SettingsTokens.TopBarHeight),
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
                 targetState = isSearchExpanded,
-                transitionSpec = {
-                    if (targetState) {
-                        (fadeIn(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchFadeInMs,
-                                easing = AppMotion.SmoothEaseOut
-                            )
-                        ) + slideInHorizontally(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchEnterMs,
-                                easing = AppMotion.SmoothEaseOut
-                            ),
-                            initialOffsetX = { fullWidth ->
-                                (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
-                            }
-                        )) togetherWith (fadeOut(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchFadeOutMs,
-                                easing = AppMotion.FadeOutEasing
-                            )
-                        ) + slideOutHorizontally(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchExitMs,
-                                easing = AppMotion.FadeOutEasing
-                            ),
-                            targetOffsetX = { fullWidth ->
-                                -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
-                            }
-                        ))
-                    } else {
-                        (fadeIn(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchFadeInMs,
-                                easing = AppMotion.SmoothEaseOut
-                            )
-                        ) + slideInHorizontally(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchEnterMs,
-                                easing = AppMotion.SmoothEaseOut
-                            ),
-                            initialOffsetX = { fullWidth ->
-                                -(fullWidth * AppMotion.HeaderSearchCounterSlideFraction).toInt()
-                            }
-                        )) togetherWith (fadeOut(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchFadeOutMs,
-                                easing = AppMotion.FadeOutEasing
-                            )
-                        ) + slideOutHorizontally(
-                            animationSpec = tween(
-                                durationMillis = AppMotion.HeaderSearchExitMs,
-                                easing = AppMotion.FadeOutEasing
-                            ),
-                            targetOffsetX = { fullWidth ->
-                                (fullWidth * AppMotion.HeaderSearchSlideOffsetFraction).toInt()
-                            }
-                        ))
-                    } using SizeTransform(clip = true)
-                },
+                transitionSpec = com.example.ui.components.topheadInlineSearchTransitionSpec(),
                 label = "pawchive_tophead_inline_search_transition",
                 modifier = Modifier.fillMaxSize()
             ) { searching ->
                 if (searching) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SettingsCircleIconButton(
-                            icon = appIcon(AppIconRole.BACK),
-                            contentDescription = "Close Search",
-                            onClick = {
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                onToggleSearch()
-                            },
-                            colors = colors,
-                            modifier = Modifier.testTag("close_search_button")
-                        )
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = colors.textPrimary,
-                                fontSize = 17.sp
-                            ),
-                            cursorBrush = SolidColor(accent),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(focusRequester)
-                                .testTag(searchInputTestTag),
-                            decorationBox = { innerTextField ->
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = searchPlaceholder,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = 17.sp,
-                                                color = colors.textSecondary
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            }
-                        )
-
-                        AnimatedVisibility(
-                            visible = searchQuery.isNotEmpty(),
-                            enter = AppMotion.defaultScaleFadeIn(0.82f),
-                            exit = AppMotion.defaultScaleFadeOut(0.82f),
-                            label = "pawchive_inline_clear_btn_anim"
-                        ) {
-                            SettingsCircleIconButton(
-                                icon = appIcon(AppIconRole.CANCEL_CLOSE),
-                                contentDescription = "Clear Search",
-                                onClick = { onSearchQueryChange("") },
-                                colors = colors,
-                                modifier = Modifier.testTag("${searchInputTestTag}_clear")
-                            )
-                        }
-                    }
+                    com.example.ui.components.TopheadInlineSearchRow(
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onCloseSearch = onToggleSearch,
+                        placeholder = searchPlaceholder,
+                        focusRequester = focusRequester,
+                        searchInputTestTag = searchInputTestTag,
+                        closeSearchTestTag = "close_search_button",
+                        clearSearchTestTag = "${searchInputTestTag}_clear",
+                        colors = colors
+                    )
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {

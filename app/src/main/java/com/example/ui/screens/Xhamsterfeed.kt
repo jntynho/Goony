@@ -83,22 +83,14 @@ fun XhamsterFeedScreen(
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val currentSort by viewModel.xhamsterFeedSort.collectAsStateWithLifecycle()
     val currentQuality by viewModel.xhamsterFeedQuality.collectAsStateWithLifecycle()
     val currentTimeFilter by viewModel.xhamsterFeedTimeFilter.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     var activeSwipeTrailerCardId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(searchQuery) {
@@ -249,7 +241,6 @@ fun XhamsterFeedScreen(
 
         if (forceReload) {
             viewModel.clearXhamsterFeedCache(targetKey)
-            activeOverlayCardId = null
             activeSwipeTrailerCardId = null
         } else {
             val cached = viewModel.getXhamsterFeedCache(targetKey)
@@ -399,8 +390,8 @@ fun XhamsterFeedScreen(
         when {
             activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
             else -> com.example.ui.components.handleScreenBack(
-                hasActiveOverlay = activeOverlayCardId != null,
-                onDismissOverlay = { activeOverlayCardId = null },
+                hasActiveOverlay = false,
+                onDismissOverlay = {},
                 isSearchExpanded = isSearchExpanded,
                 searchQuery = searchQuery,
                 onClearSearch = { searchQuery = "" },
@@ -424,8 +415,8 @@ fun XhamsterFeedScreen(
                         activeSwipeTrailerCardId = null
                     } else {
                         com.example.ui.components.handleScreenBack(
-                            hasActiveOverlay = activeOverlayCardId != null,
-                            onDismissOverlay = { activeOverlayCardId = null },
+                            hasActiveOverlay = false,
+                            onDismissOverlay = {},
                             isSearchExpanded = isSearchExpanded,
                             searchQuery = searchQuery,
                             onClearSearch = { searchQuery = "" },
@@ -604,42 +595,15 @@ fun XhamsterFeedScreen(
                                 key = { "xh_feed_${currentSort.name}_${currentQuality.name}_${effectiveTimeKey}_${it.id}" }
                             ) { scene ->
                                 val cardKey = "xhamster_web_feed_${scene.id}"
-                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                }
-                                val isSaving = savingSceneIds.contains(scene.id)
 
                                 CompactCatalogLinkCard(
                                     scene = scene,
-                                    isDirectVideoSource = true,
-                                    isActiveCard = activeOverlayCardId == cardKey,
-                                    isSaved = isSaved,
-                                    isSaving = isSaving,
-                                    onActivate = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = cardKey
-                                    },
-                                    onDismissActive = {
-                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                    },
-                                    onPlay = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.playHomeCatalogScene(scene)
-                                    },
-                                    onSave = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                    },
                                     onActorClick = { perf ->
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogActor(scene, perf)
                                     },
                                     onStudioClick = {
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
@@ -649,7 +613,6 @@ fun XhamsterFeedScreen(
                                     enableSwipeTrailerPreview = true,
                                     isSwipeTrailerActive = activeSwipeTrailerCardId == cardKey,
                                     onStartSwipeTrailer = {
-                                        activeOverlayCardId = null
                                         activeSwipeTrailerCardId = cardKey
                                     },
                                     onStopSwipeTrailer = {
@@ -766,27 +729,23 @@ fun XhamsterFeedScreen(
             onDismiss = { showSortMenu = false },
             onSelectSort = { selectedSort ->
                 if (currentSort != selectedSort) {
-                    activeOverlayCardId = null
                     activeSwipeTrailerCardId = null
                     viewModel.setXhamsterFeedSort(selectedSort)
                 }
             },
             onSelectQuality = { selectedQuality ->
                 if (currentQuality != selectedQuality) {
-                    activeOverlayCardId = null
                     activeSwipeTrailerCardId = null
                     viewModel.setXhamsterFeedQuality(selectedQuality)
                 }
             },
             onSelectTimeFilter = { selectedTime ->
                 if (currentTimeFilter != selectedTime) {
-                    activeOverlayCardId = null
                     activeSwipeTrailerCardId = null
                     viewModel.setXhamsterFeedTimeFilter(selectedTime)
                 }
             },
             onReset = {
-                activeOverlayCardId = null
                 activeSwipeTrailerCardId = null
                 viewModel.resetXhamsterFeedFilters()
             }

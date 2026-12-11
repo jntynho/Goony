@@ -70,14 +70,7 @@ fun XhamsterPerformerScreen(
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
     val customXhamsterCatalogues by viewModel.customXhamsterCatalogues.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
 
     val cleanDisplayName = remember(performer.name) {
         cleanPerformerName(performer.name).ifBlank { "Profile" }
@@ -146,7 +139,6 @@ fun XhamsterPerformerScreen(
     var searchQuery by rememberSaveable(profileKey) { mutableStateOf("") }
     var isSearchExpanded by rememberSaveable(profileKey) { mutableStateOf(false) }
     var showSortQualitySheet by remember { mutableStateOf(false) }
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
     var activeSwipeTrailerCardId by remember { mutableStateOf<String?>(null) }
 
     val effectiveDisplayName = remember(matchedCatalogue?.modelName, profileDetails?.name, cleanDisplayName) {
@@ -393,7 +385,6 @@ fun XhamsterPerformerScreen(
 
     val onSelectSort: (XhamsterProfileSort) -> Unit = { selectedSort ->
         if (currentSort != selectedSort) {
-            activeOverlayCardId = null
             activeSwipeTrailerCardId = null
             currentSort = selectedSort
             viewModel.setXhamsterProfileSortMode(resolvedProfileUrl, effectiveDisplayName, selectedSort)
@@ -402,7 +393,6 @@ fun XhamsterPerformerScreen(
 
     val onSelectQuality: (XhamsterQualityFilter) -> Unit = { selectedQuality ->
         if (currentQuality != selectedQuality) {
-            activeOverlayCardId = null
             activeSwipeTrailerCardId = null
             currentQuality = selectedQuality
             viewModel.setXhamsterProfileQualityFilter(resolvedProfileUrl, effectiveDisplayName, selectedQuality)
@@ -411,7 +401,6 @@ fun XhamsterPerformerScreen(
 
     val onResetFilters: () -> Unit = {
         if (currentSort != XhamsterProfileSort.NEWEST || currentQuality != XhamsterQualityFilter.ALL) {
-            activeOverlayCardId = null
             activeSwipeTrailerCardId = null
             currentSort = XhamsterProfileSort.NEWEST
             currentQuality = XhamsterQualityFilter.ALL
@@ -425,8 +414,8 @@ fun XhamsterPerformerScreen(
         when {
             activeSwipeTrailerCardId != null -> activeSwipeTrailerCardId = null
             else -> com.example.ui.components.handleScreenBack(
-                hasActiveOverlay = activeOverlayCardId != null,
-                onDismissOverlay = { activeOverlayCardId = null },
+                hasActiveOverlay = false,
+                onDismissOverlay = {},
                 isSearchExpanded = isSearchExpanded,
                 searchQuery = searchQuery,
                 onClearSearch = { searchQuery = "" },
@@ -450,8 +439,8 @@ fun XhamsterPerformerScreen(
                         activeSwipeTrailerCardId = null
                     } else {
                         com.example.ui.components.handleScreenBack(
-                            hasActiveOverlay = activeOverlayCardId != null,
-                            onDismissOverlay = { activeOverlayCardId = null },
+                            hasActiveOverlay = false,
+                            onDismissOverlay = {},
                             isSearchExpanded = isSearchExpanded,
                             searchQuery = searchQuery,
                             onClearSearch = { searchQuery = "" },
@@ -474,7 +463,6 @@ fun XhamsterPerformerScreen(
                     com.example.ui.components.HeaderActionIconButton(
                         onClick = {
                             activeSwipeTrailerCardId = null
-                            activeOverlayCardId = null
                             focusManager.clearFocus()
                             viewModel.navigateTo(ScreenState.XhamsterFeed)
                         },
@@ -661,44 +649,17 @@ fun XhamsterPerformerScreen(
                                 key = { "xh_${currentSort.name}_${currentQuality.name}_${it.id}" }
                             ) { scene ->
                                 val cardKey = "xhamster_perf_${scene.id}"
-                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                }
-                                val isSaving = savingSceneIds.contains(scene.id)
 
                                 CompactCatalogLinkCard(
                                     scene = scene,
-                                    isDirectVideoSource = true,
-                                    isActiveCard = activeOverlayCardId == cardKey,
-                                    isSaved = isSaved,
-                                    isSaving = isSaving,
-                                    onActivate = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = cardKey
-                                    },
-                                    onDismissActive = {
-                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                    },
-                                    onPlay = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.playHomeCatalogScene(scene)
-                                    },
-                                    onSave = {
-                                        activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
-                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                    },
                                     onActorClick = { perf ->
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         if (perf != null && !perf.name.equals(effectiveDisplayName, ignoreCase = true)) {
                                             viewModel.openHomeCatalogActor(scene, perf)
                                         }
                                     },
                                     onStudioClick = {
                                         activeSwipeTrailerCardId = null
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
@@ -708,7 +669,6 @@ fun XhamsterPerformerScreen(
                                     enableSwipeTrailerPreview = true,
                                     isSwipeTrailerActive = activeSwipeTrailerCardId == cardKey,
                                     onStartSwipeTrailer = {
-                                        activeOverlayCardId = null
                                         activeSwipeTrailerCardId = cardKey
                                     },
                                     onStopSwipeTrailer = {

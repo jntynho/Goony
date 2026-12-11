@@ -9,14 +9,12 @@ import org.json.JSONObject
 /**
  * Lightweight cold-start blueprint describing a single visible Home catalog row
  * so Frame 0 can render pixel-accurate skeletons (exact order, JAV 545:366 vs 16:9 ratio,
- * proportional header width, and inner badge hints) before Room/DataStore/network finish hydrating.
+ * and proportional header width) before Room/DataStore/network finish hydrating.
  */
 data class HomeSkeletonCatalogSlot(
     val catalogId: String,
     val isJavRatio: Boolean,
-    val titleWidthFraction: Float = 0.44f,
-    val showStudioBadgeHint: Boolean = true,
-    val showDurationHint: Boolean = true
+    val titleWidthFraction: Float = 0.44f
 )
 
 object HomeSkeletonBlueprint {
@@ -27,35 +25,23 @@ object HomeSkeletonBlueprint {
         HomeSkeletonCatalogSlot(
             catalogId = "STASHDB_TRENDING",
             isJavRatio = false,
-            titleWidthFraction = estimateTitleWidthFraction("StashDB - Trending"),
-            showStudioBadgeHint = true,
-            showDurationHint = true
+            titleWidthFraction = estimateTitleWidthFraction("StashDB - Trending")
         ),
         HomeSkeletonCatalogSlot(
             catalogId = "JAVSTASH_TRENDING",
             isJavRatio = true,
-            titleWidthFraction = estimateTitleWidthFraction("JAVStash - Trending"),
-            showStudioBadgeHint = true,
-            showDurationHint = true
+            titleWidthFraction = estimateTitleWidthFraction("JAVStash - Trending")
         ),
         HomeSkeletonCatalogSlot(
             catalogId = "SEXMEX_LATEST",
             isJavRatio = false,
-            titleWidthFraction = estimateTitleWidthFraction("SexMex - Latest"),
-            showStudioBadgeHint = true,
-            showDurationHint = true
+            titleWidthFraction = estimateTitleWidthFraction("SexMex - Latest")
         )
     )
 
     /**
      * Determines whether a Home catalog row uses the taller JAV cover ratio (545:366)
      * or the standard 16:9 widescreen ratio.
-     *
-     * Priority:
-     * 1. Explicit SexMex / Pornhub / built-in catalog rules
-     * 2. Loaded scenes' actual isJavStash flag (when already loaded)
-     * 3. Saved Actor/Studio entity's isJavStash flag
-     * 4. Previous cold-start blueprint ratio fallback
      */
     fun resolveIsJavRatio(
         catalogId: String,
@@ -92,29 +78,15 @@ object HomeSkeletonBlueprint {
         return raw.coerceIn(0.28f, 0.66f)
     }
 
-    fun resolveHintsForCatalog(catalogId: String, isJavRatio: Boolean): Pair<Boolean, Boolean> {
-        val cleanId = catalogId.trim()
-        val showStudioHint = when {
-            cleanId.startsWith(PornhubScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) -> true
-            cleanId.startsWith(XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX, ignoreCase = true) -> true
-            else -> true
-        }
-        val showDurationHint = !isJavRatio || cleanId == "JAVSTASH_TRENDING" || cleanId.startsWith("ACTOR:") || cleanId.startsWith("STUDIO:")
-        return showStudioHint to showDurationHint
-    }
-
     fun createSlot(
         catalogId: String,
         headerText: String,
         isJavRatio: Boolean
     ): HomeSkeletonCatalogSlot {
-        val (studioHint, durationHint) = resolveHintsForCatalog(catalogId, isJavRatio)
         return HomeSkeletonCatalogSlot(
             catalogId = catalogId.trim(),
             isJavRatio = isJavRatio,
-            titleWidthFraction = estimateTitleWidthFraction(headerText),
-            showStudioBadgeHint = studioHint,
-            showDurationHint = durationHint
+            titleWidthFraction = estimateTitleWidthFraction(headerText)
         )
     }
 
@@ -130,8 +102,6 @@ object HomeSkeletonBlueprint {
                         put("id", slot.catalogId)
                         put("jav", slot.isJavRatio)
                         put("tw", slot.titleWidthFraction.toDouble())
-                        put("sb", slot.showStudioBadgeHint)
-                        put("dh", slot.showDurationHint)
                     }
                 )
             }
@@ -151,15 +121,11 @@ object HomeSkeletonBlueprint {
                 if (id.isEmpty() || !seen.add(id)) continue
                 val isJav = obj.optBoolean("jav", id == "JAVSTASH_TRENDING")
                 val tw = obj.optDouble("tw", 0.44).toFloat().coerceIn(0.28f, 0.66f)
-                val sb = obj.optBoolean("sb", true)
-                val dh = obj.optBoolean("dh", true)
                 parsed.add(
                     HomeSkeletonCatalogSlot(
                         catalogId = id,
                         isJavRatio = isJav,
-                        titleWidthFraction = tw,
-                        showStudioBadgeHint = sb,
-                        showDurationHint = dh
+                        titleWidthFraction = tw
                     )
                 )
                 if (parsed.size >= MAX_SLOTS) break

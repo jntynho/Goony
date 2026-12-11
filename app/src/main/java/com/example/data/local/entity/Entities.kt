@@ -108,6 +108,7 @@ data class SettingsEntity(
     val debridOrder: String = "AUTO", // "AUTO", "REAL_DEBRID_FIRST", "TORBOX_FIRST"
     val enableStudioFilter: Boolean = true,
     val blockMalePerformers: Boolean = true,
+    val hideStashCompilations: Boolean = false,
     val blockedStudioNames: List<String> = emptyList(),
     val blockedStudioIds: List<String> = emptyList(),
     val navBarHeightDp: Int = 70,
@@ -120,6 +121,7 @@ data class SettingsEntity(
     val catalogOrder: List<String> = emptyList(),
     val disabledCatalogIds: List<String> = emptyList(),
     val logoOnLandscape: Boolean = false,
+    val javstashLogoOnLandscape: Boolean = false,
     val logoOnDetails: Boolean = false,
     val studioLogoConfigsJson: String = "{}",
     val cardDepthConfigJson: String = "{}",

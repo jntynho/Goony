@@ -64,8 +64,9 @@ class GoonyApplication : Application(), ImageLoaderFactory {
                     }
                     prefs.edit().putBoolean(KEY_LEGACY_IMAGE_CACHE_PURGED, true).apply()
                 }
-                // Warm SexMexCoverCache & Actor media directory indexes once off the main thread
+                // Warm SexMexCoverCache, PornhubCoverCache & Actor media directory indexes once off the main thread
                 com.example.util.SexMexCoverCache.warmIndexAsync(applicationContext)
+                com.example.util.PornhubCoverCache.warmIndexAsync(applicationContext)
                 com.example.util.ProfileImageOptimizer.warmActorIndexAsync(applicationContext)
                 // Lightweight idle maintenance for stale orphaned .part files & oversized WebView cache (AUD-030)
                 runCatching {

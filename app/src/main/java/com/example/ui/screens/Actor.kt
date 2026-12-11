@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -104,14 +100,6 @@ fun ActorScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val savingSceneIds by viewModel.savingHomeSceneIds.collectAsStateWithLifecycle()
-
-    val savedCatalogScenes by viewModel.savedCatalogScenes.collectAsStateWithLifecycle()
-
-    val savedSceneKeys = remember(allLinks, savedCatalogScenes) {
-        com.example.data.util.SceneSavePolicy.buildSavedSceneKeys(allLinks, savedCatalogScenes)
-    }
 
     val allActors by viewModel.allActors.collectAsStateWithLifecycle()
     val cleanDisplayName = remember(performer.name) {
@@ -126,6 +114,7 @@ fun ActorScreen(
     val hideJavCompilations by viewModel.hideJavCompilations.collectAsStateWithLifecycle()
     val hideJavVr by viewModel.hideJavVr.collectAsStateWithLifecycle()
     val effectiveHideCompilations = isJavStash && hideJavCompilations
+    val effectiveHideStashCompilations = !isJavStash && !isPornhubMode && settings.hideStashCompilations
     val effectiveHideVr = isJavStash && hideJavVr
     val effectiveHideUpcoming = settings.hideUpcomingJavScenes
 
@@ -197,7 +186,8 @@ fun ActorScreen(
         mutableStateOf(
             (initialCache?.scenes ?: emptyList()).filterNot { scene ->
                 viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) ||
-                    viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                    viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings) ||
+                    (effectiveHideStashCompilations && StashDbApiService.isStashDbCompilationTitleScene(scene))
             }
         )
     }
@@ -212,12 +202,10 @@ fun ActorScreen(
     var resolvedAvatarUrl by remember(actorCacheKey) { mutableStateOf<String?>(null) }
     var isResolvingAvatar by remember(actorCacheKey) { mutableStateOf(false) }
 
-    var activeOverlayCardId by remember { mutableStateOf<String?>(null) }
-
     com.example.ui.components.SafeScreenBackHandler {
         com.example.ui.components.handleScreenBack(
-            hasActiveOverlay = activeOverlayCardId != null,
-            onDismissOverlay = { activeOverlayCardId = null },
+            hasActiveOverlay = false,
+            onDismissOverlay = {},
             isSearchExpanded = isSearchExpanded,
             searchQuery = studioSearchQuery,
             onClearSearch = { studioSearchQuery = "" },
@@ -241,6 +229,7 @@ fun ActorScreen(
         currentSort,
         debouncedStudioQuery,
         effectiveHideCompilations,
+        effectiveHideStashCompilations,
         effectiveHideVr,
         effectiveHideUpcoming
     ) {
@@ -379,6 +368,7 @@ fun ActorScreen(
                     (settings.blockedStudioNames.isNotEmpty() || settings.blockedStudioIds.isNotEmpty())
                 val maxExtraAutoPages = if (
                     effectiveHideCompilations ||
+                    effectiveHideStashCompilations ||
                     effectiveHideVr ||
                     effectiveHideUpcoming ||
                     hasStudioFilter
@@ -409,7 +399,8 @@ fun ActorScreen(
                         val rawFetched = queryResult.scenes
                         val fetched = rawFetched.filterNot { scene ->
                             viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) ||
-                                viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                                viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings) ||
+                                (effectiveHideStashCompilations && StashDbApiService.isStashDbCompilationTitleScene(scene))
                         }
                         val beforeIds = if (append || extraPagesFetched > 0) {
                             accumulatedScenes.mapTo(HashSet(accumulatedScenes.size)) { it.id }
@@ -450,6 +441,7 @@ fun ActorScreen(
                                 studioQuery = debouncedStudioQuery,
                                 blockMalePerformers = settings.blockMalePerformers,
                                 hideCompilations = effectiveHideCompilations,
+                                hideStashCompilations = settings.hideStashCompilations,
                                 hideVr = effectiveHideVr,
                                 hideUpcoming = effectiveHideUpcoming,
                                 studioFilterSignature = currentStudioFilterSignature
@@ -462,13 +454,15 @@ fun ActorScreen(
                                 scene.parentStudioName?.lowercase()?.contains(localStudioQuery) == true ||
                                 scene.title.lowercase().contains(localStudioQuery)
                             val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
+                            val matchesStashComp = !effectiveHideStashCompilations || !StashDbApiService.isStashDbCompilationTitleScene(scene)
                             val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
                             val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
-                            matchesStudio && matchesComp && matchesVr && matchesUpcoming
+                            matchesStudio && matchesComp && matchesStashComp && matchesVr && matchesUpcoming
                         }
 
                         val shouldAutoFetchMore = (
                             effectiveHideCompilations ||
+                                effectiveHideStashCompilations ||
                                 effectiveHideVr ||
                                 effectiveHideUpcoming ||
                                 hasStudioFilter
@@ -525,16 +519,16 @@ fun ActorScreen(
         }
     }
 
-    LaunchedEffect(actorCacheKey, currentStudioFilterSignature) {
+    LaunchedEffect(actorCacheKey, currentStudioFilterSignature, effectiveHideStashCompilations) {
         val base = rawScenes.ifEmpty { scenes }
         if (base.isNotEmpty()) {
             val filtered = base.filterNot { scene ->
                 viewModel.isStudioBlocked(scene.studioId, scene.studioName, settings) ||
-                    viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings)
+                    viewModel.isStudioBlocked(scene.parentStudioId, scene.parentStudioName, settings) ||
+                    (effectiveHideStashCompilations && StashDbApiService.isStashDbCompilationTitleScene(scene))
             }
             if (filtered != scenes) {
                 scenes = filtered
-                activeOverlayCardId = null
             }
         }
     }
@@ -547,6 +541,7 @@ fun ActorScreen(
         debouncedStudioQuery,
         settings.blockMalePerformers,
         effectiveHideCompilations,
+        settings.hideStashCompilations,
         effectiveHideVr,
         effectiveHideUpcoming,
         currentStudioFilterSignature
@@ -558,12 +553,12 @@ fun ActorScreen(
             latestCache.studioQuery == debouncedStudioQuery &&
             latestCache.blockMalePerformers == settings.blockMalePerformers &&
             latestCache.hideCompilations == effectiveHideCompilations &&
+            latestCache.hideStashCompilations == settings.hideStashCompilations &&
             latestCache.hideVr == effectiveHideVr &&
             latestCache.hideUpcoming == effectiveHideUpcoming &&
             latestCache.studioFilterSignature == currentStudioFilterSignature
         if (!isCacheValid) {
             com.example.ui.components.awaitScreenTransitionSettled(transitionSettledState)
-            activeOverlayCardId = null
             triggerReload()
         }
     }
@@ -575,6 +570,7 @@ fun ActorScreen(
         currentSort,
         isPornhubMode,
         effectiveHideCompilations,
+        effectiveHideStashCompilations,
         effectiveHideVr,
         effectiveHideUpcoming,
         settings.enableStudioFilter,
@@ -596,9 +592,10 @@ fun ActorScreen(
                     scene.parentStudioName?.lowercase()?.contains(q) == true ||
                     scene.title.lowercase().contains(q)
                 val matchesComp = !effectiveHideCompilations || !StashDbApiService.isCompilationScene(scene)
+                val matchesStashComp = !effectiveHideStashCompilations || !StashDbApiService.isStashDbCompilationTitleScene(scene)
                 val matchesVr = !effectiveHideVr || !StashDbApiService.isVrScene(scene)
                 val matchesUpcoming = !effectiveHideUpcoming || !com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene)
-                isAllowedStudio && matchesStudio && matchesComp && matchesVr && matchesUpcoming
+                isAllowedStudio && matchesStudio && matchesComp && matchesStashComp && matchesVr && matchesUpcoming
             }
         }
         if (isPornhubMode) {
@@ -756,8 +753,8 @@ fun ActorScreen(
                 navIconType = NavIconType.BACK,
                 onNavClick = {
                     com.example.ui.components.handleScreenBack(
-                        hasActiveOverlay = activeOverlayCardId != null,
-                        onDismissOverlay = { activeOverlayCardId = null },
+                        hasActiveOverlay = false,
+                        onDismissOverlay = {},
                         isSearchExpanded = isSearchExpanded,
                         searchQuery = studioSearchQuery,
                         onClearSearch = { studioSearchQuery = "" },
@@ -956,38 +953,14 @@ fun ActorScreen(
                             }
                         } else {
                             items(displayedScenes, key = { it.id }) { scene ->
-                                val cardKey = "actor_feed_${scene.id}"
-                                val isSaved = remember(savedSceneKeys, scene.id) {
-                                    com.example.data.util.SceneSavePolicy.isSceneKeySaved(savedSceneKeys, scene)
-                                }
-                                val isSaving = savingSceneIds.contains(scene.id)
-
                                 CompactCatalogLinkCard(
                                     scene = scene,
-                                    isDirectVideoSource = false,
-                                    isActiveCard = activeOverlayCardId == cardKey,
-                                    isSaved = isSaved,
-                                    isSaving = isSaving,
-                                    onActivate = { activeOverlayCardId = cardKey },
-                                    onDismissActive = {
-                                        if (activeOverlayCardId == cardKey) activeOverlayCardId = null
-                                    },
-                                    onPlay = {
-                                        activeOverlayCardId = null
-                                        viewModel.playHomeCatalogScene(scene)
-                                    },
-                                    onSave = {
-                                        activeOverlayCardId = null
-                                        viewModel.quickSaveHomeCatalogScene(scene)
-                                    },
                                     onActorClick = { perf ->
-                                        activeOverlayCardId = null
                                         if (perf != null && !perf.id.equals(performer.id, ignoreCase = true) && !perf.name.equals(performer.name, ignoreCase = true)) {
                                             viewModel.openHomeCatalogActor(scene, perf)
                                         }
                                     },
                                     onStudioClick = {
-                                        activeOverlayCardId = null
                                         viewModel.openHomeCatalogStudio(scene)
                                     },
                                     onCardClick = {
@@ -1237,14 +1210,17 @@ internal fun ActorProfileHeader(
                 val cleanUrl = avatarUrl.trim()
                 if (cleanUrl.isNotEmpty()) {
                     val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsStateWithLifecycle()
-                    val imageRequest = remember(cleanUrl, actorMediaVersion, context) {
-                        com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                    val actorDisplay = remember(cleanUrl, posX, posY, zoom, actorMediaVersion, context) {
+                        com.example.util.ProfileImageOptimizer.resolveActorDisplay(
                             context = context,
                             rawUrl = cleanUrl,
+                            posX = posX,
+                            posY = posY,
+                            zoom = zoom,
                             sizePx = 256
                         )
                     }
-                    val painter = rememberAsyncImagePainter(model = imageRequest)
+                    val painter = rememberAsyncImagePainter(model = actorDisplay.request)
                     val painterState = painter.state
                     val isPainterLoading = painterState is AsyncImagePainter.State.Loading
                     val isPainterError = painterState is AsyncImagePainter.State.Error
@@ -1270,15 +1246,11 @@ internal fun ActorProfileHeader(
                     }
 
                     if (!isPainterError) {
-                        val z = zoom.coerceIn(1f, 3f)
-                        val biasX = (posX.coerceIn(0f, 100f) - 50f) / 50f
-                        val biasY = (posY.coerceIn(0f, 100f) - 50f) / 50f
-
                         Image(
                             painter = painter,
                             contentDescription = displayName,
                             contentScale = ContentScale.Crop,
-                            alignment = BiasAlignment(biasX, biasY),
+                            alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -1288,7 +1260,7 @@ internal fun ActorProfileHeader(
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                                 }
                                 .privacyImageBlur(isBetaTest)
-                                .applyActorZoomAndPan(z, biasX, biasY)
+                                .applyActorZoomAndPan(actorDisplay.zoom, actorDisplay.biasX, actorDisplay.biasY)
                         )
 
                         if (isBetaTest && !isPainterLoading) {
@@ -1339,13 +1311,12 @@ internal fun ActorProfileHeader(
                         onClick = {},
                         onLongClickLabel = "Copy actor name",
                         onLongClick = {
-                            val nameToCopy = displayName.trim()
-                            if (nameToCopy.isNotEmpty()) {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("Actor Name", nameToCopy))
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                Toast.makeText(context, "Copied \"$nameToCopy\"", Toast.LENGTH_SHORT).show()
-                            }
+                            com.example.ui.components.copyProfileNameToClipboard(
+                                context = context,
+                                haptic = haptic,
+                                label = "Actor Name",
+                                rawName = displayName
+                            )
                         }
                     )
                     .padding(horizontal = 4.dp, vertical = 4.dp)

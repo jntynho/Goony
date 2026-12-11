@@ -705,6 +705,7 @@ object CloudBackupCodec {
             if (settings.debridOrder != def.debridOrder) stObj.put("do", settings.debridOrder)
             if (settings.enableStudioFilter != def.enableStudioFilter) stObj.put("sf", settings.enableStudioFilter)
             if (settings.blockMalePerformers != def.blockMalePerformers) stObj.put("bm", settings.blockMalePerformers)
+            if (settings.hideStashCompilations != def.hideStashCompilations) stObj.put("hsc", settings.hideStashCompilations)
             if (settings.blockedStudioNames.isNotEmpty()) stObj.put("bsn", JSONArray(settings.blockedStudioNames))
             if (settings.blockedStudioIds.isNotEmpty()) stObj.put("bsi", JSONArray(settings.blockedStudioIds))
             if (settings.navBarHeightDp != def.navBarHeightDp) stObj.put("nh", settings.navBarHeightDp)
@@ -715,6 +716,7 @@ object CloudBackupCodec {
             if (settings.catalogOrder.isNotEmpty()) stObj.put("co", JSONArray(settings.catalogOrder))
             if (settings.disabledCatalogIds.isNotEmpty()) stObj.put("dc", JSONArray(settings.disabledCatalogIds))
             stObj.put("ll", settings.logoOnLandscape)
+            stObj.put("jll", settings.javstashLogoOnLandscape)
             stObj.put("lod", settings.logoOnDetails)
             if (settings.blurCovers != def.blurCovers) stObj.put("bc", settings.blurCovers)
             if (settings.defaultAspectRatio != def.defaultAspectRatio) stObj.put("dar", settings.defaultAspectRatio)
@@ -1426,6 +1428,7 @@ object CloudBackupCodec {
                 debridOrder = stObj.optString("do", base.debridOrder).ifBlank { base.debridOrder },
                 enableStudioFilter = if (stObj.has("sf")) stObj.optBoolean("sf", base.enableStudioFilter) else base.enableStudioFilter,
                 blockMalePerformers = if (stObj.has("bm")) stObj.optBoolean("bm", base.blockMalePerformers) else base.blockMalePerformers,
+                hideStashCompilations = if (stObj.has("hsc")) stObj.optBoolean("hsc", base.hideStashCompilations) else base.hideStashCompilations,
                 blockedStudioNames = if (stObj.has("bsn")) readStringList(stObj.optJSONArray("bsn")) else base.blockedStudioNames,
                 blockedStudioIds = if (stObj.has("bsi")) readStringList(stObj.optJSONArray("bsi")) else base.blockedStudioIds,
                 navBarHeightDp = stObj.optInt("nh", base.navBarHeightDp),
@@ -1436,6 +1439,7 @@ object CloudBackupCodec {
                 catalogOrder = if (stObj.has("co")) readStringList(stObj.optJSONArray("co")) else base.catalogOrder,
                 disabledCatalogIds = if (stObj.has("dc")) readStringList(stObj.optJSONArray("dc")) else base.disabledCatalogIds,
                 logoOnLandscape = if (stObj.has("ll")) stObj.optBoolean("ll", base.logoOnLandscape) else base.logoOnLandscape,
+                javstashLogoOnLandscape = if (stObj.has("jll")) stObj.optBoolean("jll", base.javstashLogoOnLandscape) else base.javstashLogoOnLandscape,
                 logoOnDetails = if (stObj.has("lod")) stObj.optBoolean("lod", base.logoOnDetails) else base.logoOnDetails,
                 blurCovers = if (stObj.has("bc")) stObj.optBoolean("bc", base.blurCovers) else base.blurCovers,
                 defaultAspectRatio = stObj.optString("dar", base.defaultAspectRatio).ifBlank { base.defaultAspectRatio },

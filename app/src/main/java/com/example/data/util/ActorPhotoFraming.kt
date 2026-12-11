@@ -123,6 +123,121 @@ object ActorPhotoFraming {
     fun toLookupIdKey(raw: String?): String? = normalizeIdKey(raw)
 
     fun toFlippedTwoWordKey(cleanLower: String): String? = flippedTwoWordName(cleanLower)
+
+    const val ACTOR_CROP_MAX_WIDTH: Int = 1920
+    const val ACTOR_CROP_MAX_HEIGHT: Int = 1080
+
+    data class ActorCropRect(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int,
+        val targetWidth: Int,
+        val targetHeight: Int,
+        val residualBiasX: Float,
+        val residualBiasY: Float
+    )
+
+    fun framingCacheSignature(
+        cleanUrl: String,
+        posX: Float = DEFAULT_POS_X,
+        posY: Float = DEFAULT_POS_Y,
+        zoom: Float = DEFAULT_ZOOM
+    ): String {
+        val nx = kotlin.math.round(posX.coerceIn(0f, 100f) * 10f).toInt()
+        val ny = kotlin.math.round(posY.coerceIn(0f, 100f) * 10f).toInt()
+        val nz = kotlin.math.round(zoom.coerceIn(1.0f, 3.0f) * 100f).toInt()
+        return "$cleanUrl|$nx|$ny|$nz"
+    }
+
+    fun isSameFraming(a: ActorEntity?, b: ActorEntity?): Boolean {
+        if (a == null || b == null) return false
+        val urlA = a.imageUrl.trim()
+        val urlB = b.imageUrl.trim()
+        if (urlA.isEmpty() || urlA != urlB) return false
+        return framingCacheSignature(urlA, a.imagePositionX, a.imagePositionY, a.imageZoom) ==
+            framingCacheSignature(urlB, b.imagePositionX, b.imagePositionY, b.imageZoom)
+    }
+
+    /**
+     * Maps the user's 1:1 Adjust Photo selection ([posX], [posY], [zoom]) on an EXIF-oriented
+     * [sourceWidth] x [sourceHeight] image into a horizontal 16:9 expanded crop capped at
+     * [maxWidth] x [maxHeight] (1920x1080 Full HD) without losing vertical coverage of the 1:1 frame.
+     */
+    fun computeFullHdCropRect(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        posX: Float,
+        posY: Float,
+        zoom: Float,
+        maxWidth: Int = ACTOR_CROP_MAX_WIDTH,
+        maxHeight: Int = ACTOR_CROP_MAX_HEIGHT
+    ): ActorCropRect {
+        val w = sourceWidth.coerceAtLeast(1)
+        val h = sourceHeight.coerceAtLeast(1)
+        val z = zoom.coerceIn(1.0f, 3.0f)
+        val fracX = posX.coerceIn(0f, 100f) / 100f
+        val fracY = posY.coerceIn(0f, 100f) / 100f
+
+        val minSide = kotlin.math.min(w, h).toFloat()
+        val squareSide = (minSide / z).coerceIn(1f, minSide)
+        val squareLeft = (w.toFloat() - squareSide) * fracX
+        val squareTop = (h.toFloat() - squareSide) * fracY
+        val centerX = squareLeft + squareSide / 2f
+        val centerY = squareTop + squareSide / 2f
+
+        val cropHf = squareSide.coerceIn(1f, h.toFloat())
+        val targetWf = cropHf * (16f / 9f)
+        val cropWf = targetWf.coerceIn(kotlin.math.min(cropHf, w.toFloat()), w.toFloat())
+
+        val maxLeft = kotlin.math.max(0f, w.toFloat() - cropWf)
+        val maxTop = kotlin.math.max(0f, h.toFloat() - cropHf)
+        val cropLeftF = (centerX - cropWf / 2f).coerceIn(0f, maxLeft)
+        val cropTopF = (centerY - cropHf / 2f).coerceIn(0f, maxTop)
+
+        val left = kotlin.math.round(cropLeftF).toInt().coerceIn(0, kotlin.math.max(0, w - 1))
+        val top = kotlin.math.round(cropTopF).toInt().coerceIn(0, kotlin.math.max(0, h - 1))
+        val cropW = kotlin.math.round(cropWf).toInt().coerceIn(1, w - left)
+        val cropH = kotlin.math.round(cropHf).toInt().coerceIn(1, h - top)
+
+        val slackX = (cropW - cropH).toFloat()
+        val residualBiasX = if (slackX > 0.5f) {
+            val fracInCropX = ((squareLeft - left.toFloat()) / slackX).coerceIn(0f, 1f)
+            (fracInCropX * 2f - 1f).coerceIn(-1f, 1f)
+        } else {
+            0f
+        }
+
+        val slackY = (cropH - cropW).toFloat()
+        val residualBiasY = if (slackY > 0.5f) {
+            val fracInCropY = ((squareTop - top.toFloat()) / slackY).coerceIn(0f, 1f)
+            (fracInCropY * 2f - 1f).coerceIn(-1f, 1f)
+        } else {
+            0f
+        }
+
+        val (targetWidth, targetHeight) = if (cropW > maxWidth || cropH > maxHeight) {
+            val scale = kotlin.math.min(
+                maxWidth.toFloat() / cropW.toFloat(),
+                maxHeight.toFloat() / cropH.toFloat()
+            )
+            kotlin.math.max(1, kotlin.math.round(cropW * scale).toInt()) to
+                kotlin.math.max(1, kotlin.math.round(cropH * scale).toInt())
+        } else {
+            cropW to cropH
+        }
+
+        return ActorCropRect(
+            left = left,
+            top = top,
+            width = cropW,
+            height = cropH,
+            targetWidth = targetWidth,
+            targetHeight = targetHeight,
+            residualBiasX = residualBiasX,
+            residualBiasY = residualBiasY
+        )
+    }
 }
 
 class ActorLookupIndex(val actors: List<ActorEntity>) {

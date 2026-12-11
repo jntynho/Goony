@@ -282,16 +282,33 @@ internal fun ActorsManagementPageContent(
                                                 .background(settingsColors.buttonContainer),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            val framing = remember(actor.id, actor.imageUrl, actor.name) {
+                                            val framing = remember(
+                                                actor.id,
+                                                actor.imageUrl,
+                                                actor.name,
+                                                actor.imagePositionX,
+                                                actor.imagePositionY,
+                                                actor.imageZoom
+                                            ) {
                                                 com.example.data.util.ActorPhotoFraming.resolveFraming(actor)
                                             }
                                             if (framing.imageUrl.isNotEmpty()) {
                                                 val context = LocalContext.current
                                                 val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
-                                                val imageRequest = remember(framing.imageUrl, actorMediaVersion, context) {
-                                                    com.example.util.ProfileImageOptimizer.buildActorImageRequest(
+                                                val actorDisplay = remember(
+                                                    framing.imageUrl,
+                                                    framing.posX,
+                                                    framing.posY,
+                                                    framing.zoom,
+                                                    actorMediaVersion,
+                                                    context
+                                                ) {
+                                                    com.example.util.ProfileImageOptimizer.resolveActorDisplay(
                                                         context = context,
                                                         rawUrl = framing.imageUrl,
+                                                        posX = framing.posX,
+                                                        posY = framing.posY,
+                                                        zoom = framing.zoom,
                                                         sizePx = 200,
                                                         memoryKeySuffix = "200"
                                                     )
@@ -318,10 +335,10 @@ internal fun ActorsManagementPageContent(
                                                 }
 
                                                 AsyncImage(
-                                                    model = imageRequest,
+                                                    model = actorDisplay.request,
                                                     contentDescription = actor.name,
                                                     contentScale = ContentScale.Crop,
-                                                    alignment = BiasAlignment(framing.biasX, framing.biasY),
+                                                    alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                                                     onSuccess = { state ->
                                                         if (state.result.dataSource == DataSource.MEMORY_CACHE) {
                                                             wasAvatarCacheHit = true
@@ -342,7 +359,11 @@ internal fun ActorsManagementPageContent(
                                                             transformOrigin = TransformOrigin.Center
                                                         }
                                                         .privacyImageBlur(isBetaTest)
-                                                        .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                                                        .applyActorZoomAndPan(
+                                                            actorDisplay.zoom,
+                                                            actorDisplay.biasX,
+                                                            actorDisplay.biasY
+                                                        )
                                                 )
                                                 if (isBetaTest) {
                                                     Box(

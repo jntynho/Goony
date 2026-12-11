@@ -45,6 +45,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -204,6 +205,10 @@ fun NotificationsScreen(
             SceneNotificationHelper.markRuntimePermissionRequested(context)
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    LaunchedEffect(allStudios) {
+        viewModel.reconcileUnreadSubStudioNotifications()
     }
 
     val runManualRefreshCheck: () -> Unit = {
@@ -782,11 +787,12 @@ fun NotificationsScreen(
                                                                 )
                                                         } else null
                                                         val matchedStudio = if (isStudio) {
-                                                            studiosByLookupKey["id:$srcIdKey"]
-                                                                ?: studiosByLookupKey["stash:$srcIdKey"]
-                                                                ?: studiosByLookupKey["name:$srcNameKey"]
-                                                                ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
-                                                                ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
+                                                            resolveMatchedStudioForNotification(
+                                                                notification = notification,
+                                                                studiosByLookupKey = studiosByLookupKey,
+                                                                srcIdKey = srcIdKey,
+                                                                srcNameKey = srcNameKey
+                                                            )
                                                         } else null
                                                         val matchedCatalogueAvatar = customCatalogueAvatarById[srcIdKey]
 
@@ -880,11 +886,12 @@ fun NotificationsScreen(
                                                                 )
                                                         } else null
                                                         val matchedStudio = if (isStudio) {
-                                                            studiosByLookupKey["id:$srcIdKey"]
-                                                                ?: studiosByLookupKey["stash:$srcIdKey"]
-                                                                ?: studiosByLookupKey["name:$srcNameKey"]
-                                                                ?: notification.studioId?.trim()?.lowercase()?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
-                                                                ?: notification.studioName?.trim()?.lowercase()?.let { studiosByLookupKey["name:$it"] }
+                                                            resolveMatchedStudioForNotification(
+                                                                notification = notification,
+                                                                studiosByLookupKey = studiosByLookupKey,
+                                                                srcIdKey = srcIdKey,
+                                                                srcNameKey = srcNameKey
+                                                            )
                                                         } else null
                                                         val matchedCatalogueAvatar = customCatalogueAvatarById[srcIdKey]
 
@@ -1196,18 +1203,30 @@ private fun NotificationSettingsRow(
                         savedActor = matchedActor,
                         fallbackImageUrl = effectiveImageUrl
                     )
+                    val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsState()
+                    val actorDisplay = remember(
+                        effectiveImageUrl,
+                        framing.posX,
+                        framing.posY,
+                        framing.zoom,
+                        actorMediaVersion,
+                        context
+                    ) {
+                        com.example.util.ProfileImageOptimizer.resolveActorDisplay(
+                            context = context,
+                            rawUrl = effectiveImageUrl,
+                            posX = framing.posX,
+                            posY = framing.posY,
+                            zoom = framing.zoom,
+                            sizePx = 200,
+                            crossfadeMs = 180
+                        )
+                    }
                     AsyncImage(
-                        model = remember(effectiveImageUrl, context) {
-                            com.example.util.ProfileImageOptimizer.buildActorImageRequest(
-                                context = context,
-                                rawUrl = effectiveImageUrl,
-                                sizePx = 200,
-                                crossfadeMs = 180
-                            )
-                        },
+                        model = actorDisplay.request,
                         contentDescription = notification.sourceName,
                         contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(framing.biasX, framing.biasY),
+                        alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
                         onError = {
                             if (effectiveImageUrl == primaryImageUrl) {
                                 isImageLoadError = true
@@ -1216,7 +1235,11 @@ private fun NotificationSettingsRow(
                         modifier = Modifier
                             .fillMaxSize()
                             .privacyImageBlur(enabled = blurCovers || isBetaPrivacy)
-                            .applyActorZoomAndPan(framing.zoom, framing.biasX, framing.biasY)
+                            .applyActorZoomAndPan(
+                                actorDisplay.zoom,
+                                actorDisplay.biasX,
+                                actorDisplay.biasY
+                            )
                     )
                 } else {
                     Text(
@@ -1291,8 +1314,18 @@ private fun NotificationSettingsRow(
                             .background(accent)
                     )
                 }
+                val displaySourceName = if (
+                    isStudioSource &&
+                    isUnread &&
+                    matchedStudio != null &&
+                    matchedStudio.isJavStash == notification.isJavStash
+                ) {
+                    matchedStudio.name
+                } else {
+                    notification.sourceName
+                }
                 Text(
-                    text = notification.sourceName,
+                    text = displaySourceName,
                     color = if (isUnread) colors.textPrimary else colors.textSecondary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -1490,6 +1523,33 @@ private fun extractFallbackImageFromSceneJson(
     } catch (_: Exception) {
         null
     }
+}
+
+private fun resolveMatchedStudioForNotification(
+    notification: NotificationEntity,
+    studiosByLookupKey: Map<String, StudioEntity>,
+    srcIdKey: String,
+    srcNameKey: String
+): StudioEntity? {
+    val directMatched = notification.studioId
+        ?.trim()
+        ?.lowercase()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { studiosByLookupKey["stash:$it"] ?: studiosByLookupKey["id:$it"] }
+        ?: notification.studioName
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { studiosByLookupKey["name:$it"] }
+
+    if (!notification.isRead && directMatched != null && directMatched.isJavStash == notification.isJavStash) {
+        return directMatched
+    }
+
+    return studiosByLookupKey["id:$srcIdKey"]
+        ?: studiosByLookupKey["stash:$srcIdKey"]
+        ?: studiosByLookupKey["name:$srcNameKey"]
+        ?: directMatched
 }
 
 private fun formatNotificationRelativeTime(timestampMs: Long): String {

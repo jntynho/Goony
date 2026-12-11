@@ -10,11 +10,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 
@@ -25,6 +27,8 @@ fun SettingsFilterSection(
     onEnableStudioFilterChange: (Boolean) -> Unit,
     blockMalePerformers: Boolean = true,
     onBlockMalePerformersChange: (Boolean) -> Unit = {},
+    hideStashCompilations: Boolean = false,
+    onHideStashCompilationsChange: (Boolean) -> Unit = {},
     blockedStudioNames: List<String>,
     onBlockStudio: (String) -> Unit = {},
     onUnblockStudio: (String) -> Unit,
@@ -74,7 +78,31 @@ fun SettingsFilterSection(
             )
         }
 
-        // 2. Studios Filter
+        // 2. StashDB Scenes Filter
+        Column {
+            SettingsSectionHeader(
+                text = stringResource(R.string.settings_filter_scenes_section)
+            )
+            GroupedCard {
+                SettingsRow(
+                    title = stringResource(R.string.settings_filter_hide_compilation_title),
+                    trailing = {
+                        AppSwitch(
+                            checked = hideStashCompilations,
+                            onCheckedChange = onHideStashCompilationsChange,
+                            modifier = Modifier.testTag("hide_compilation_switch")
+                        )
+                    },
+                    onClick = { onHideStashCompilationsChange(!hideStashCompilations) },
+                    modifier = Modifier.testTag("hide_compilation_row")
+                )
+            }
+            SettingsFooterCaption(
+                text = stringResource(R.string.settings_filter_hide_compilation_caption)
+            )
+        }
+
+        // 3. Studios Filter
         Column {
             Row(
                 modifier = Modifier.fillMaxWidth(),

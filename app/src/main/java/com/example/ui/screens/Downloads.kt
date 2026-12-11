@@ -66,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -80,7 +82,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -105,7 +106,6 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenState
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SettingsBottomSheetOptionRow
-import com.example.ui.components.SettingsCapsuleTextField
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
 import com.example.ui.components.SettingsDivider
@@ -113,7 +113,10 @@ import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.components.SettingsTokens
+import com.example.ui.components.TopheadInlineSearchFocusEffect
+import com.example.ui.components.TopheadInlineSearchRow
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.topheadInlineSearchTransitionSpec
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
@@ -583,6 +586,8 @@ fun DownloadsScreen(
                 },
                 isSortActive = currentSort != DownloadSortOption.QUEUE_ACTIVE_FIRST,
                 isSearchExpanded = isSearchExpanded,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
                 onBack = {
                     com.example.ui.components.handleScreenBack(
                         isSearchExpanded = isSearchExpanded,
@@ -616,62 +621,6 @@ fun DownloadsScreen(
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding())
         ) {
-            // Smooth expandable capsule search field in Settings design language
-            SettingsExpandableVisibility(
-                visible = isSearchExpanded,
-                label = "downloads_search_bar"
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = SettingsTokens.PageGutter,
-                            end = SettingsTokens.PageGutter,
-                            top = 4.dp,
-                            bottom = 10.dp
-                        )
-                ) {
-                    SettingsCapsuleTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = "Search",
-                        colors = settingsColors,
-                        containerColor = settingsColors.cardContainer,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = appIcon(AppIconRole.SEARCH),
-                                contentDescription = null,
-                                tint = settingsColors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
-                                        contentDescription = "Clear search",
-                                        tint = settingsColors.textSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { focusManager.clearFocus() }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("downloads_search_input")
-                    )
-                }
-            }
 
             // Quick-control strip for clearing completed downloads when present
             SettingsExpandableVisibility(
@@ -1115,6 +1064,8 @@ private fun DownloadsSettingsTopBar(
     onToggleQueuePauseResume: () -> Unit,
     isSortActive: Boolean,
     isSearchExpanded: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onOpenSort: () -> Unit,
     onToggleSearch: () -> Unit,
@@ -1123,119 +1074,153 @@ private fun DownloadsSettingsTopBar(
     modifier: Modifier = Modifier
 ) {
     val totalHeight = statusBarTopPadding + SettingsTokens.TopBarHeight
+    val focusRequester = remember { FocusRequester() }
+
+    TopheadInlineSearchFocusEffect(
+        isSearchActive = isSearchExpanded,
+        focusRequester = focusRequester
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(totalHeight)
             .background(colors.background)
+            .clipToBounds()
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = statusBarTopPadding)
                 .height(SettingsTokens.TopBarHeight)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            SettingsCircleIconButton(
-                icon = appIcon(AppIconRole.BACK),
-                contentDescription = "Back",
-                onClick = onBack,
-                colors = colors,
-                modifier = Modifier.testTag("back_button")
-            )
-
-            Column(
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 10.dp, end = 8.dp)
-            ) {
-                Text(
-                    text = "Downloads",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        lineHeight = 21.sp
-                    ),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                AnimatedVisibility(
-                    visible = showQueueToggle,
-                    enter = AppMotion.defaultScaleFadeIn(0.85f),
-                    exit = AppMotion.defaultScaleFadeOut(0.85f)
-                ) {
-                    AnimatedContent(
-                        targetState = isPauseAllMode,
-                        transitionSpec = {
-                            AppMotion.defaultScaleFadeIn(0.88f) togetherWith
-                                AppMotion.defaultScaleFadeOut(0.88f)
-                        },
-                        label = "downloads_header_pause_resume_icon"
-                    ) { pauseMode ->
-                        SettingsCircleIconButton(
-                            icon = appIcon(
-                                if (pauseMode) AppIconRole.PAUSE else AppIconRole.PLAY,
-                                isActive = false
-                            ),
-                            contentDescription = if (pauseMode) "Pause All Downloads" else "Resume All Downloads",
-                            onClick = onToggleQueuePauseResume,
-                            colors = colors,
-                            modifier = Modifier.testTag(
-                                if (pauseMode) "downloads_pause_all_chip" else "downloads_resume_all_chip"
-                            )
-                        )
-                    }
-                }
-
-                Box {
-                    SettingsCircleIconButton(
-                        icon = appIcon(AppIconRole.SORT, isActive = false),
-                        contentDescription = "Sort Downloads",
-                        onClick = onOpenSort,
-                        colors = colors,
-                        modifier = Modifier.testTag("downloads_sort_button")
+            AnimatedContent(
+                targetState = isSearchExpanded,
+                transitionSpec = topheadInlineSearchTransitionSpec(),
+                label = "downloads_topbar_inline_search",
+                modifier = Modifier.fillMaxSize()
+            ) { searching ->
+                if (searching) {
+                    TopheadInlineSearchRow(
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onCloseSearch = onToggleSearch,
+                        placeholder = "Search",
+                        focusRequester = focusRequester,
+                        searchInputTestTag = "downloads_search_input",
+                        closeSearchTestTag = "downloads_search_button",
+                        clearSearchTestTag = "downloads_search_input_clear",
+                        colors = colors
                     )
-                    if (isSortActive) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 7.dp, end = 7.dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                                .border(1.5.dp, colors.background, CircleShape)
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsCircleIconButton(
+                            icon = appIcon(AppIconRole.BACK),
+                            contentDescription = "Back",
+                            onClick = onBack,
+                            colors = colors,
+                            modifier = Modifier.testTag("back_button")
                         )
+
+                        Column(
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 10.dp, end = 8.dp)
+                        ) {
+                            Text(
+                                text = "Downloads",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    lineHeight = 21.sp
+                                ),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            AnimatedVisibility(
+                                visible = showQueueToggle,
+                                enter = AppMotion.defaultScaleFadeIn(0.85f),
+                                exit = AppMotion.defaultScaleFadeOut(0.85f)
+                            ) {
+                                AnimatedContent(
+                                    targetState = isPauseAllMode,
+                                    transitionSpec = {
+                                        AppMotion.defaultScaleFadeIn(0.88f) togetherWith
+                                            AppMotion.defaultScaleFadeOut(0.88f)
+                                    },
+                                    label = "downloads_header_pause_resume_icon"
+                                ) { pauseMode ->
+                                    SettingsCircleIconButton(
+                                        icon = appIcon(
+                                            if (pauseMode) AppIconRole.PAUSE else AppIconRole.PLAY,
+                                            isActive = false
+                                        ),
+                                        contentDescription = if (pauseMode) "Pause All Downloads" else "Resume All Downloads",
+                                        onClick = onToggleQueuePauseResume,
+                                        colors = colors,
+                                        modifier = Modifier.testTag(
+                                            if (pauseMode) "downloads_pause_all_chip" else "downloads_resume_all_chip"
+                                        )
+                                    )
+                                }
+                            }
+
+                            Box {
+                                SettingsCircleIconButton(
+                                    icon = appIcon(AppIconRole.SORT, isActive = false),
+                                    contentDescription = "Sort Downloads",
+                                    onClick = onOpenSort,
+                                    colors = colors,
+                                    modifier = Modifier.testTag("downloads_sort_button")
+                                )
+                                if (isSortActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 7.dp, end = 7.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                            .border(1.5.dp, colors.background, CircleShape)
+                                    )
+                                }
+                            }
+
+                            SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.SEARCH),
+                                contentDescription = "Search Downloads",
+                                onClick = onToggleSearch,
+                                colors = colors,
+                                modifier = Modifier.testTag("downloads_search_button")
+                            )
+                        }
                     }
                 }
-
-                SettingsCircleIconButton(
-                    icon = appIcon(if (isSearchExpanded) AppIconRole.CANCEL_CLOSE else AppIconRole.SEARCH),
-                    contentDescription = if (isSearchExpanded) "Close Search" else "Search Downloads",
-                    onClick = onToggleSearch,
-                    colors = colors,
-                    modifier = Modifier.testTag("downloads_search_button")
-                )
             }
         }
     }
@@ -1606,7 +1591,7 @@ private fun DownloadSceneRowCard(
             }
 
             // Studio Logo on Landscape Card (reuses exact per-studio position, scale, and shadow config)
-            if (landscapeLogoState.enabled && logoConfig.enabled && rawStudioName.isNotBlank()) {
+            if (landscapeLogoState.isEnabledForScene(isJav) && logoConfig.enabled && rawStudioName.isNotBlank()) {
                 LaunchedEffect(rawStudioName, studioId, immediateLogoUrl, isParentCustomized) {
                     val isDirectPlatformCard = rawStudioName.equals("PornHub", ignoreCase = true) ||
                         studioId.equals("pornhub", ignoreCase = true) ||
